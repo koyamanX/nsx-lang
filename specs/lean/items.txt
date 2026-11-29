@@ -1,0 +1,5 @@
+# Leanで証明する仕様項目を1行に1件記載する。
+# 編集後、リポジトリのルートで python3 specs/tools/sync_lean_headers.py を実行する。
+NSX-3.1-009
+NSX-3.1-010
+NSX-3.1-011

@@ -46,27 +46,42 @@ def check_tags(body):
     return None
 
 
+def iter_items(path):
+    """コード例を除き、行番号、仕様番号、仕様本文を仕様書の順に返す。"""
+    fence = ""
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    for number, line in enumerate(lines, 1):
+        if fence:
+            if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+                fence = ""
+            continue
+        if marker := FENCE.match(line):
+            fence = marker[1]
+            continue
+        if item := ITEM.match(line):
+            body = [item[2]]
+            # リスト項目内で折り返した本文を、次の項目やコード例と区別する。
+            index = number
+            while index < len(lines) and lines[index].startswith(("  ", "\t")):
+                continuation = lines[index].strip()
+                if not continuation or ITEM.match(continuation) or FENCE.match(continuation):
+                    break
+                body.append(continuation)
+                index += 1
+            yield number, item[1], "\n".join(body)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("documents", nargs="*", type=Path, default=DOCUMENTS)
     count = errors = 0
     for path in cli.parse_args().documents:
         items = 0
-        fence = ""
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            # 回路例などのコードブロックに現れる文字列は、仕様項目に数えない。
-            if fence:
-                if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
-                    fence = ""
-                continue
-            if marker := FENCE.match(line):
-                fence = marker[1]
-                continue
-            if item := ITEM.match(line):
-                items += 1
-                if error := check_tags(item[2]):
-                    print(f"{path}:{number}: {item[1]}: {error}", file=sys.stderr)
-                    errors += 1
+        for number, item_id, body in iter_items(path):
+            items += 1
+            if error := check_tags(body):
+                print(f"{path}:{number}: {item_id}: {error}", file=sys.stderr)
+                errors += 1
         if not items:
             print(f"{path}: 番号付きの仕様項目がありません", file=sys.stderr)
             errors += 1

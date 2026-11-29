@@ -1,0 +1,11 @@
+name = "nsx-spec"
+defaultTargets = ["Items", "common"]
+
+[[lean_lib]]
+name = "common"
+globs = ["common.+"]
+
+[[lean_lib]]
+name = "Items"
+globs = ["Items.+"]
+

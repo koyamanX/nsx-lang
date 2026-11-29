@@ -21,8 +21,8 @@ from lark.load_grammar import Grammar, resolve_term_references
 from check import CaseError, discover, read_case
 
 
-HERE = Path(__file__).resolve().parent
-SPEC = HERE.parent / "nsx-language-specification.md"
+SPECS = Path(__file__).resolve().parents[1]
+SPEC = SPECS / "nsx-language-specification.md"
 START = "unit"
 HEADING = re.compile(r"#### (EBNF-[0-9]+)\b.*")
 FENCE = re.compile(r"`{3}([^`]*?)\s*")
@@ -193,7 +193,7 @@ def make_parser(blocks):
     resolve_term_references({name: tree for name, (tree, _) in terminals.items()})
     terminals["FILE_END"] = (None, 0)  # 最後の字句の後で CheckedTokens が渡す。
     grammar = Grammar(productions, list(terminals.items()), ignored)
-    with (HERE.parent / "reserved-words.csv").open(encoding="utf-8", newline="") as data:
+    with (SPECS / "reserved-words.csv").open(encoding="utf-8", newline="") as data:
         reserved = {row["予約語"] for row in csv.DictReader(data)}
     tokens = CheckedTokens(reserved)
     parser = Lark(grammar, start=START, parser="earley", lexer="basic",
@@ -261,7 +261,7 @@ def main():
         groups = {label: [] for label in blocks}
         for ref in ids.values():
             groups[ref.label].append(ref.name)
-        paths = discover(args.paths or [HERE / "cases"])
+        paths = discover(args.paths or [SPECS / "compliance" / "cases"])
     except (ValueError, OSError, GrammarError) as exc:
         cli.error(str(exc))
     print(f"Specification: {len(ids)} productions in {len(groups)} numbered blocks; start = {START}")

@@ -26,5 +26,5 @@ description: NSX の適合試験に関する文書をレビューするときに
 ## このリポジトリで参照する資料
 
 - [NSX言語仕様](../../specs/nsx-language-specification.md)で、各試験が参照する仕様番号と文法規則を確認する。公式NSLの規則との一致を述べる場合は、[NOTICE.md](../../NOTICE.md)に記載されたリファレンスの該当箇所も確かめ、NSX独自の規則と出典を区別する。
-- [適合試験の手引き](../../specs/compliance/README.md)のコマンドや合否の説明は、[check.py](../../specs/compliance/check.py)と[実際の試験ファイル](../../specs/compliance/cases/)で確認する。試験用コメントの書式、保存済みの応答との比較、処理系での試験では、確かめられる範囲が異なる。
-- 試験範囲については、[coverage.py](../../specs/compliance/coverage.py)が[対応表](../../specs/compliance/coverage.csv)の各項目を何から集計しているかを確認する。
+- [適合試験の手引き](../../specs/compliance/README.md)のコマンドや合否の説明は、[check.py](../../specs/tools/check.py)と[実際の試験ファイル](../../specs/compliance/cases/)で確認する。試験用コメントの書式、保存済みの応答との比較、処理系での試験では、確かめられる範囲が異なる。
+- 試験範囲については、[coverage.py](../../specs/tools/coverage.py)が[対応表](../../specs/compliance/coverage.csv)の各項目を何から集計しているかを確認する。

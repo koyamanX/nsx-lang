@@ -9,7 +9,7 @@ from check import read_case
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[1] / "compliance"
     anchors = []
     for filename in ("nsx-language-specification.md", "COMPATIBILITY_GUIDE.md"):
         document = (root.parent / filename).read_text(encoding="utf-8")

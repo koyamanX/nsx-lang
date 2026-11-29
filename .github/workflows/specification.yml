@@ -22,8 +22,10 @@ jobs:
         with:
           python-version: '3.14'
       - name: Check requirement tags
-        run: python3 specs/compliance/check_spec_tags.py
+        run: python3 specs/tools/check_spec_tags.py
+      - name: Check Lean headers against the specification
+        run: python3 specs/tools/sync_lean_headers.py --check
       - name: Install grammar checker dependency
         run: python3 -m pip install lark==1.3.1
       - name: Check specification grammar against compliance cases
-        run: python3 specs/compliance/check_syntax.py --syntax-only
+        run: python3 specs/tools/check_syntax.py --syntax-only
