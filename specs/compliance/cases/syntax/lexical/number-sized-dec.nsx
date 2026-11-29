@@ -1,0 +1,12 @@
+// SPEC: EBNF-085, NSX-A.2-008
+// EXPECT: accept
+// TOP: Number
+// SAMPLE: q
+// CHECK: q=137
+
+declare Number {
+	 output q[16];
+ }
+module Number {
+	 q=8'd137;
+ }

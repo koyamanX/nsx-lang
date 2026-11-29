@@ -1,0 +1,13 @@
+// SPEC: NSX-6.3-007
+// TOP: sample
+// EXPECT: accept
+
+declare sample  {
+	 input en,d[8];
+	 output q[8];
+ }
+module sample {
+	 reg r[8]=3;
+	 if(en) _monitor("FMT b=%b o=%o d=%d x=%x c=%c",d,d,d,d,d);
+	 q=r;
+}

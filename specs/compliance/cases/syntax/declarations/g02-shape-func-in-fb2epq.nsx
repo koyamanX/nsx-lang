@@ -1,0 +1,9 @@
+// SPEC: EBNF-006, EBNF-087
+// EXPECT: reject
+
+declare M {
+	 input a,b;
+	 output r;
+	 func_in f[2]();
+ }
+ module M { }

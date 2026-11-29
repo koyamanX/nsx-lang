@@ -1,0 +1,19 @@
+declare BitMask {
+	input a[4];
+	output andv[4],orv[4],xorv[4];
+}
+module BitMask {
+	 andv=a&19;
+	 orv=a|19;
+	 xorv=a^19;
+ }
+
+// SPEC: NSX-2.3-009
+// EXPECT: accept
+// TOP: BitMask
+// DRIVE: a=12
+// SAMPLE: andv orv xorv
+// CHECK: andv=0 orv=15 xorv=15
+// DRIVE: a=3
+// SAMPLE: andv orv xorv
+// CHECK: andv=3 orv=3 xorv=0

@@ -1,0 +1,13 @@
+// SPEC: EBNF-076
+// EXPECT: reject
+
+declare sample  {
+	 input en,d[8];
+	 output q[8];
+ }
+module sample {
+	 mem m[2][8];
+	reg r[8]=3;
+	 _readmemh("data.mem");
+	 q=r;
+}

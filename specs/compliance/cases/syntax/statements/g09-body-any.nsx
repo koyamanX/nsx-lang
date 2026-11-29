@@ -1,0 +1,14 @@
+// SPEC: EBNF-091
+// EXPECT: accept
+
+declare probe {
+	input go,adv,stop,choose;
+	func_out a,b,c;
+}
+ module probe {
+	state_name S;
+	state S any {
+		adv:a();
+		choose:b();
+	}
+}

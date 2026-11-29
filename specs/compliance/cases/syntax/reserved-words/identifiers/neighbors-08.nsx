@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Pull1;
+    wire pull10;
+    wire Pulldown;
+    wire pulldown0;
+    wire Pullup;
+    wire pullup0;
+    wire Pulsestyle_ondetect;
+    wire pulsestyle_ondetect0;
+    wire Pulsestyle_onevent;
+    wire pulsestyle_onevent0;
+    wire Pure;
+    wire pure0;
+    wire Rand;
+    wire rand0;
+    wire Randc;
+    wire randc0;
+    wire Randcase;
+    wire randcase0;
+    wire Randsequence;
+    wire randsequence0;
+    wire Rcmos;
+    wire rcmos0;
+    wire Real;
+    wire real0;
+    wire Realtime;
+    wire realtime0;
+    wire Ref;
+    wire ref0;
+    wire Reg;
+    wire reg0;
+    wire Reject_on;
+    wire reject_on0;
+    wire Release;
+    wire release0;
+    wire Repeat;
+    wire repeat0;
+    wire Restrict;
+    wire restrict0;
+    wire Return;
+    wire return0;
+    wire Rnmos;
+    wire rnmos0;
+    wire Rpmos;
+    wire rpmos0;
+    wire Rtran;
+    wire rtran0;
+    wire Rtranif0;
+    wire rtranif00;
+    q = d;
+}

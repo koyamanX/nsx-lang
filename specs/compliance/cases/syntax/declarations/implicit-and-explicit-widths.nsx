@@ -1,0 +1,18 @@
+// SPEC: EBNF-005, EBNF-034, EBNF-049, NSX-A.2-017, NSX-A.2-018
+// EXPECT: accept
+// TOP: Widths
+// DRIVE: a=0 b=0 c=0
+// SAMPLE: widths raw
+// CHECK: widths=84 raw=0
+// DRIVE: a=1 b=1 c=3
+// SAMPLE: widths raw
+// CHECK: widths=127 raw=15
+
+declare Widths {
+	 input a,b[1],c[2];
+	 output widths[8],raw[4];
+ }
+module Widths {
+	 widths={1'b1,a,1'b1,b,1'b1,c};
+	 raw={a,b,c};
+ }

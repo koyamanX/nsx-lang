@@ -1,0 +1,29 @@
+name: NSX specification
+
+on:
+  push:
+    paths:
+      - 'specs/**'
+      - '.github/workflows/specification.yml'
+  pull_request:
+    paths:
+      - 'specs/**'
+      - '.github/workflows/specification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  specification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Check requirement tags
+        run: python3 specs/compliance/check_spec_tags.py
+      - name: Install grammar checker dependency
+        run: python3 -m pip install lark==1.3.1
+      - name: Check specification grammar against compliance cases
+        run: python3 specs/compliance/check_syntax.py --syntax-only

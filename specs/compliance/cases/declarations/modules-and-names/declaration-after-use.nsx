@@ -1,0 +1,12 @@
+// SPEC: NSX-1.2-008, NSX-5.3-006, NSX-6.4-012
+// TOP: DeclarationOrder
+// EXPECT: reject
+// DIAG: E4021
+
+declare DeclarationOrder {
+    output q;
+}
+module DeclarationOrder {
+    q = r;
+    reg r = 1;
+}

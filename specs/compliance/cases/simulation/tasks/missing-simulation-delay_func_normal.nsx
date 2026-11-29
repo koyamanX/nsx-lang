@@ -1,0 +1,19 @@
+// SPEC: NSX-6.3-027, NSX-6.3-032
+// TOP: sample
+// EXPECT: reject
+// DIAG: E5001
+
+declare sample  {
+	 input en,d[8];
+	 output q[8];
+	 func_in fire;
+ }
+module sample {
+	 reg r[8]=3;
+	 func fire seq {
+		_display("BEGIN");
+		_delay(3);
+		_display("DONE");
+	}
+	 q=r;
+}

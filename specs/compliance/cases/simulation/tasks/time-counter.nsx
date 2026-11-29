@@ -1,0 +1,20 @@
+// SPEC: NSX-6.3-017, NSX-6.3-018, NSX-6.3-036
+// TOP: D
+// EXPECT: accept
+// SAMPLE: q time_copy marked
+// CHECK: q=0 time_copy=0 marked=msb(64)
+// TICK:
+// SAMPLE: q time_copy marked
+// CHECK: q=1 time_copy=1 marked=msb(64)
+// TICK:
+// SAMPLE: q time_copy marked
+// CHECK: q=2 time_copy=2 marked=msb(64)
+
+declare D simulation {
+	output q[64],time_copy[64], marked[65];
+}
+module D {
+	q=_time;
+	 time_copy=_time();
+	 marked={0b1,_time};
+}

@@ -1,0 +1,18 @@
+declare DUT {
+	 input a[4];
+	 output hi[2],lo[2];
+ }
+ module DUT {
+	 hi=a[3:2];
+	 lo=a[1:0];
+ }
+
+// SPEC: NSX-2.4-010
+// EXPECT: accept
+// TOP: DUT
+// DRIVE: a=13
+// SAMPLE: hi lo
+// CHECK: hi=3 lo=1
+// DRIVE: a=6
+// SAMPLE: hi lo
+// CHECK: hi=1 lo=2

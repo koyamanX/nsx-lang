@@ -1,0 +1,12 @@
+declare M {
+	 input x;
+	 output q;
+ }
+module M {
+	 wire a,b,r;
+	 func_self f[2]();
+	 q=x;
+ }
+
+// SPEC: NSX-1.3-011
+// EXPECT: reject

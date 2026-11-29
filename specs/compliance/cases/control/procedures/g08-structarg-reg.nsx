@@ -1,0 +1,33 @@
+// SPEC: NSX-4.2-002, NSX-4.2-005, NSX-4.2-007
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: go=0 v=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 v=9
+// TICK:
+// DRIVE: go=0 v=5
+// SAMPLE: q
+// CHECK: q=9
+// TICK:
+// SAMPLE: q
+// CHECK: q=9
+
+struct Word {
+	hi[2];
+	lo[2];
+};
+declare DUT {
+	input go,v[4];
+	output q[4];
+}
+module DUT {
+	Word reg w;
+	proc_name Q(w);
+	 q=w;
+	 if(go) Q(v);
+	proc Q {
+		finish();
+	}
+}

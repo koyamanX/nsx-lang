@@ -1,0 +1,63 @@
+// SPEC: NSX-3.2-006, NSX-3.2-008, NSX-3.2-010, NSX-3.2-015
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: a=0 b=0
+// SAMPLE: aa bb cc
+// CHECK: aa=0 bb=0 cc=1
+// DRIVE: a=0 b=1
+// SAMPLE: aa bb cc
+// CHECK: aa=0 bb=1 cc=0
+// DRIVE: a=0 b=2
+// SAMPLE: aa bb cc
+// CHECK: aa=0 bb=0 cc=1
+// DRIVE: a=0 b=3
+// SAMPLE: aa bb cc
+// CHECK: aa=0 bb=1 cc=0
+// DRIVE: a=1 b=0
+// SAMPLE: aa bb cc
+// CHECK: aa=1 bb=0 cc=0
+// DRIVE: a=1 b=1
+// SAMPLE: aa bb cc
+// CHECK: aa=1 bb=0 cc=0
+// DRIVE: a=1 b=2
+// SAMPLE: aa bb cc
+// CHECK: aa=1 bb=0 cc=0
+// DRIVE: a=1 b=3
+// SAMPLE: aa bb cc
+// CHECK: aa=1 bb=0 cc=0
+// DRIVE: a=2 b=0
+// SAMPLE: aa bb cc
+// CHECK: aa=0 bb=0 cc=1
+// DRIVE: a=2 b=1
+// SAMPLE: aa bb cc
+// CHECK: aa=0 bb=1 cc=0
+// DRIVE: a=2 b=2
+// SAMPLE: aa bb cc
+// CHECK: aa=0 bb=0 cc=1
+// DRIVE: a=2 b=3
+// SAMPLE: aa bb cc
+// CHECK: aa=0 bb=1 cc=0
+// DRIVE: a=3 b=0
+// SAMPLE: aa bb cc
+// CHECK: aa=1 bb=0 cc=0
+// DRIVE: a=3 b=1
+// SAMPLE: aa bb cc
+// CHECK: aa=1 bb=0 cc=0
+// DRIVE: a=3 b=2
+// SAMPLE: aa bb cc
+// CHECK: aa=1 bb=0 cc=0
+// DRIVE: a=3 b=3
+// SAMPLE: aa bb cc
+// CHECK: aa=1 bb=0 cc=0
+
+declare DUT {
+	input a[2],b[2];
+	func_out aa(),bb(),cc();
+}
+ module DUT {
+	alt{
+		a:aa();
+		 b:bb();
+		 else:cc();
+	}
+}

@@ -1,0 +1,21 @@
+// SPEC: EBNF-063
+// EXPECT: accept
+
+declare DUT {
+	input d[8];
+	func_in go(d);
+	output saved[8],live[8],firststage[8];
+}
+module DUT {
+	reg r[8]=0,s[8]=0,t[8]=0;
+	firststage=r;
+	saved=s;
+	live=t;
+	func go seq {
+		r:=d;
+		{
+			s:=r;
+			t:=d;
+		}
+	}
+}

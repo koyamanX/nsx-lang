@@ -1,0 +1,21 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 {
+		 wire localA;
+		 localA=d;
+	 }
+	 q=localA;
+ }
+
+// SPEC: NSX-1.2-010
+// EXPECT: accept
+// TOP: Probe
+// DRIVE: d=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: d=1
+// SAMPLE: q
+// CHECK: q=1

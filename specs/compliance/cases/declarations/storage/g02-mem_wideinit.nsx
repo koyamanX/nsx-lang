@@ -1,0 +1,22 @@
+declare M {
+	 input a[2],en;
+	output q[2];
+ }
+module M {
+	 mem m[3][2] = {4'h5,4'h2};
+	 q=m[a];
+	 if (en) m[a]:=1;
+ }
+
+// SPEC: NSX-1.4-018, NSX-1.4-019
+// EXPECT: accept
+// TOP: M
+// DRIVE: a=0 en=0
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: a=1
+// SAMPLE: q
+// CHECK: q=2
+// DRIVE: a=2
+// SAMPLE: q
+// CHECK: q=0

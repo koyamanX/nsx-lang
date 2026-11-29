@@ -1,0 +1,20 @@
+// SPEC: NSX-2.2-011, NSX-2.2-012, NSX-2.3-022, NSX-6.4-022, NSX-6.4-023
+// TOP: ConditionalSelection
+// EXPECT: accept
+// DRIVE: sel=0
+// SAMPLE: q
+// CHECK: q=4
+// DRIVE: sel=1
+// SAMPLE: q
+// CHECK: q=11
+// DRIVE: sel=0
+// SAMPLE: q
+// CHECK: q=4
+
+declare ConditionalSelection {
+    input sel;
+    output q[6];
+}
+module ConditionalSelection {
+    q = if (sel) 11 else 4;
+}

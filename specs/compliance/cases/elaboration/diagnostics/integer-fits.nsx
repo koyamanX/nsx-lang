@@ -1,0 +1,22 @@
+// SPEC: NSX-5.3-015
+// TOP: P
+// EXPECT: accept
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: q
+// CHECK: q=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=15
+
+declare P {
+	output q[4];
+}
+module P {
+	integer i;
+	reg r[4]=0;
+	 i=15;
+	r:=i;
+	q=r;
+}

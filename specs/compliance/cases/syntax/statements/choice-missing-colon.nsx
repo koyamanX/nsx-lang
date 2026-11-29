@@ -1,0 +1,14 @@
+// SPEC: EBNF-014
+// TOP: DUT
+// EXPECT: reject
+
+// 条件と動作文の間に必須のコロンがない。
+declare DUT {
+	input a;
+	output q[2];
+}
+ module DUT {
+	alt{
+		a q=1;
+	}
+}

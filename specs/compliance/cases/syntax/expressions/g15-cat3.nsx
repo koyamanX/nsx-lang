@@ -1,0 +1,10 @@
+// SPEC: EBNF-049, EBNF-082
+// EXPECT: accept
+
+declare D {
+	input a[8],b[8],c[8];
+	output q[16];
+}
+ module D {
+	q={a[3],a[5:4],1'b0};
+}

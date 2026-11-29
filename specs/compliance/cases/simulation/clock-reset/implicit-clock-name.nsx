@@ -1,0 +1,19 @@
+// SPEC: NSX-1.2-018, NSX-6.4-015
+// TOP: ImplicitClockName
+// EXPECT: accept
+// DRIVE: m_clock=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: m_clock=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: m_clock=0
+// SAMPLE: q
+// CHECK: q=0
+
+declare ImplicitClockName {
+    output q;
+}
+module ImplicitClockName {
+    q = m_clock;
+}

@@ -1,0 +1,23 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 proc_name P(),T();
+	 if(d) P();
+	 proc T {
+		 state_name Other;
+		 state Other {
+			 q=1;
+		 }
+	 }
+	 proc P {
+		 state_name One;
+		 state One {
+			 goto Other;
+		 }
+	 }
+ }
+
+// SPEC: NSX-1.2-011
+// EXPECT: reject

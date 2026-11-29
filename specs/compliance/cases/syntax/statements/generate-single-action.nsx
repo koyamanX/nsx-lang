@@ -1,0 +1,16 @@
+// SPEC: EBNF-073, EBNF-088, NSX-5.2-001
+// TOP: probe
+// EXPECT: accept
+
+// 宣言済みの整数を使って初期化・条件・後置インクリメントを指定し、単文を展開できる。
+declare probe {
+	output trace[32],idx[32];
+}
+ module probe {
+	integer i;
+	integer k;
+	k=1;
+	generate(i=2;i<3;i++) k=k+5;
+	trace=k;
+	idx=i;
+}

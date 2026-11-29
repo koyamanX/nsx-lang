@@ -1,0 +1,13 @@
+declare PortTypes interface {
+	 input a,b[3];
+	output r[5];
+	inout bus[2];
+}
+module PortTypes {
+	r={a,b};
+}
+
+// SPEC: NSX-1.2-001, NSX-1.2-002, NSX-1.3-003, NSX-1.3-004
+// EXPECT: accept
+// TOP: PortTypes
+// CHECK-PORTS: {"a":["input",1],"b":["input",3],"r":["output",5],"bus":["inout",2]}

@@ -1,0 +1,23 @@
+// SPEC: NSX-3.1-032, NSX-3.1-034
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: q saved
+// CHECK: q=19 saved=3
+// TICK:
+// SAMPLE: q saved
+// CHECK: q=18 saved=2
+// TICK:
+
+declare DUT {
+	input en;
+	output q[5],saved[4];
+}
+ module DUT {
+	 reg r[4]=3;
+	 saved=r;
+	 q={1'b1,(r--)};
+}

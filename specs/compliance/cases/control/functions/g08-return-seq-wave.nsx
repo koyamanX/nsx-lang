@@ -1,0 +1,22 @@
+// SPEC: NSX-4.1-011, NSX-4.1-012, NSX-3.4-002
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: f=0 a=0 b=0 cond=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: f=1 a=3 b=9
+// SAMPLE: y act
+// CHECK: y=57 act=1
+
+declare DUT {
+	input a[4],b[4],cond;
+	 output y[8],act;
+	 func_in f(a,b):y;
+}
+module DUT {
+	act=f;
+	 func f seq {
+		return {a,b};
+	}
+}

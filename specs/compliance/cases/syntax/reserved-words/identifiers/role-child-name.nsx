@@ -1,0 +1,16 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004
+// EXPECT: reject
+
+declare Leaf {
+	output q;
+}
+module Leaf {
+	q=0;
+}
+declare P {
+	output q;
+}
+module P {
+	Leaf interface;
+	 q=0;
+}

@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Case;
+    wire case0;
+    wire Casex;
+    wire casex0;
+    wire Casez;
+    wire casez0;
+    wire Cell;
+    wire cell0;
+    wire Chandle;
+    wire chandle0;
+    wire Checker;
+    wire checker0;
+    wire Class;
+    wire class0;
+    wire Clocking;
+    wire clocking0;
+    wire Cmos;
+    wire cmos0;
+    wire Config;
+    wire config0;
+    wire Const;
+    wire const0;
+    wire Constraint;
+    wire constraint0;
+    wire Context;
+    wire context0;
+    wire Continue;
+    wire continue0;
+    wire Cover;
+    wire cover0;
+    wire Covergroup;
+    wire covergroup0;
+    wire Coverpoint;
+    wire coverpoint0;
+    wire Cross;
+    wire cross0;
+    wire Deassign;
+    wire deassign0;
+    wire Declare;
+    wire declare0;
+    wire Default;
+    wire default0;
+    wire Defparam;
+    wire defparam0;
+    wire Design;
+    wire design0;
+    wire Disable;
+    wire disable0;
+    q = d;
+}

@@ -1,0 +1,17 @@
+declare Child {
+	param_str FileName="default";
+	output q;
+}
+module Child {
+	q=1;
+}
+declare Host {
+	output q;
+}
+module Host {
+	Child u(FileName=3);
+	q=u.q;
+}
+
+// SPEC: NSX-1.5-010
+// EXPECT: reject

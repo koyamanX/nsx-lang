@@ -1,0 +1,10 @@
+declare DUT {
+	input a[4],b[4],sm[3],c;
+	 output q[20];
+}
+ module DUT {
+	q = {1'b1, (a[4:1])};
+}
+
+// SPEC: NSX-2.4-005
+// EXPECT: reject

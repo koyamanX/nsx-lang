@@ -1,0 +1,36 @@
+declare ResetMemory {
+	input data[4],write;
+	output a[4],b[4];
+}
+module ResetMemory {
+    mem initialized_mem[2][4]={3,4};
+	 mem plain[2][4];
+    if (write) {
+		initialized_mem[0]:=data;
+		plain[0]:=data;
+	}
+    a=initialized_mem[0];
+	b=plain[0];
+}
+
+// SPEC: NSX-1.4-020
+// EXPECT: accept
+// TOP: ResetMemory
+// DRIVE: write=0 data=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: write=1 data=9
+// TICK:
+// SAMPLE: a b
+// CHECK: a=9 b=9
+// DRIVE: write=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: a b
+// CHECK: a=* b=*
+// DRIVE: write=1 data=5
+// TICK:
+// SAMPLE: a b
+// CHECK: a=5 b=5

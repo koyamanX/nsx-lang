@@ -1,0 +1,5 @@
+// SPEC: NSX-A.2-015
+// EXPECT: reject
+
+module D { }
+ declare D {}

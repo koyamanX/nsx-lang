@@ -1,0 +1,11 @@
+declare DUT {
+	output a[4],b[4];
+}
+ module DUT {
+	reg r[4]=0;
+	a=r++;
+	b=r--;
+}
+
+// SPEC: NSX-2.5-006
+// EXPECT: reject

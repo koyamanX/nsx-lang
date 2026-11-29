@@ -1,0 +1,16 @@
+// SPEC: NSX-4.2-002
+// TOP: DUT
+// EXPECT: reject
+
+declare DUT {
+	input go;
+	 output q;
+}
+module DUT {
+	variable x;
+	proc_name Q(x);
+	if(go) Q(1);
+	proc Q {
+		q=x;
+	}
+}

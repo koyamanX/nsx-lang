@@ -1,0 +1,9 @@
+// SPEC: EBNF-048
+// EXPECT: reject
+
+declare NoUnary {
+	 output q[4];
+ }
+module NoUnary {
+	 q=~;
+ }

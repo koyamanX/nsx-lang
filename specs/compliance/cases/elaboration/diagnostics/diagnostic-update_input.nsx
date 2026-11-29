@@ -1,0 +1,15 @@
+// SPEC: NSX-5.3-011
+// TOP: P
+// EXPECT: reject
+// DIAG: E3002
+
+declare P {
+	input a,b;
+	output q;
+}
+module P {
+	integer i,j;
+	j=0;
+	generate(i=0;i<4;i=i+a) j=j+1;
+	q=j;
+}

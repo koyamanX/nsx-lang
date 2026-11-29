@@ -1,0 +1,27 @@
+// SPEC: EBNF-038, NSX-A.2-021, NSX-A.2-022, NSX-A.3-001, NSX-A.3-002
+// EXPECT: accept
+// TOP: Acc
+// DRIVE: a=0 b=0 en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=3 b=5 en=1
+// SAMPLE: word
+// CHECK: word=12
+// TICK:
+// SAMPLE: word
+// CHECK: word=140
+
+declare Acc {
+    input a[4], b[4], en;
+    output word[8];
+}
+module Acc {
+    reg r[4] = 0;
+    wire x[4];
+    x = a + b;
+    if (en) {
+		 r := x;
+	 }
+    word = {r, a[0:3]};
+}

@@ -1,0 +1,23 @@
+declare Pattern {
+	 input src[4];
+	 output dst[4];
+ }
+module Pattern {
+    integer i;
+    variable t[4];
+    generate (i = 0; i < 4; i++) {
+        if (i == 2) t[i] = 1;
+        else t[i] = src[3-i];
+    }
+    dst = t;
+}
+
+// SPEC: NSX-1.4-015, NSX-1.4-016, NSX-2.4-020
+// EXPECT: accept
+// TOP: Pattern
+// DRIVE: src=8
+// SAMPLE: dst
+// CHECK: dst=5
+// DRIVE: src=3
+// SAMPLE: dst
+// CHECK: dst=12

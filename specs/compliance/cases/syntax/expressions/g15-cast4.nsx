@@ -1,0 +1,17 @@
+// SPEC: EBNF-049, EBNF-060, NSX-A.2-012
+// EXPECT: accept
+// TOP: D
+// DRIVE: a=155 b=0 c=0
+// SAMPLE: q
+// CHECK: q=11
+// DRIVE: a=240
+// SAMPLE: q
+// CHECK: q=0
+
+declare D {
+	input a[8],b[8],c[8];
+	output q[16];
+}
+ module D {
+	q=4'(a);
+}

@@ -1,0 +1,10 @@
+// SPEC: EBNF-085, NSX-A.2-014
+// EXPECT: reject
+
+declare D {
+	input a[8],b[8],c[8];
+	output q[16];
+}
+ module D {
+	q=4'b00 11;
+}

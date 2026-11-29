@@ -1,0 +1,5 @@
+// SPEC: EBNF-001, EBNF-032
+// EXPECT: reject
+
+declare Open {
+	 input a;

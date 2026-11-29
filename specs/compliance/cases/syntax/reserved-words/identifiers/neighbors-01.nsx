@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Accept_on;
+    wire accept_on0;
+    wire Alias;
+    wire alias0;
+    wire Alt;
+    wire alt0;
+    wire Always;
+    wire always0;
+    wire Always_comb;
+    wire always_comb0;
+    wire Always_ff;
+    wire always_ff0;
+    wire Always_latch;
+    wire always_latch0;
+    wire And;
+    wire and0;
+    wire Any;
+    wire any0;
+    wire Assert;
+    wire assert0;
+    wire Assign;
+    wire assign0;
+    wire Assume;
+    wire assume0;
+    wire Automatic;
+    wire automatic0;
+    wire Before;
+    wire before0;
+    wire Begin;
+    wire begin0;
+    wire Bind;
+    wire bind0;
+    wire Bins;
+    wire bins0;
+    wire Binsof;
+    wire binsof0;
+    wire Bit;
+    wire bit0;
+    wire Break;
+    wire break0;
+    wire Buf;
+    wire buf0;
+    wire Bufif0;
+    wire bufif00;
+    wire Bufif1;
+    wire bufif10;
+    wire Byte;
+    wire byte0;
+    q = d;
+}

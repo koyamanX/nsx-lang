@@ -1,0 +1,34 @@
+// SPEC: EBNF-015, EBNF-038, NSX-A.2-025
+// EXPECT: accept
+// TOP: Branch
+// DRIVE: a=0 b=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=0 b=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: a=1 b=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: a=0 b=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: a=1 b=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=2
+
+declare Branch {
+	 input a,b;
+	 output q[2];
+ }
+module Branch {
+    reg r[2]=0;
+    if(a) if(b) r:=1;
+	 else r:=2;
+    q=r;
+}

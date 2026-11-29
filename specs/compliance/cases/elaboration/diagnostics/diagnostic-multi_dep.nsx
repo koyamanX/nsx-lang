@@ -1,0 +1,12 @@
+// SPEC: NSX-5.3-030
+// TOP: P
+// EXPECT: reject
+// DIAG: E4021
+
+declare P {
+	input a,b;
+	output q;
+}
+module P {
+	q=lost[7:5];
+}

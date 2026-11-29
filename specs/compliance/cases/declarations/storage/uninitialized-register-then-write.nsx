@@ -1,0 +1,24 @@
+declare Uninitialized {
+	input write, data[4];
+	output q[4];
+}
+module Uninitialized {
+	reg r[4];
+	q=r;
+	if(write)r:=data;
+}
+
+// SPEC: NSX-1.4-006, NSX-2.1-006
+// EXPECT: accept
+// TOP: Uninitialized
+// DRIVE: write=0 data=0
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: write=1 data=9
+// TICK:
+// SAMPLE: q
+// CHECK: q=9
+// DRIVE: write=0 data=2
+// TICK:
+// SAMPLE: q
+// CHECK: q=9

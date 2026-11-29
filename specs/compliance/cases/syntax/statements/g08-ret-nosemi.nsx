@@ -1,0 +1,14 @@
+// SPEC: EBNF-063, EBNF-064
+// EXPECT: reject
+
+declare DUT {
+	input a[4],b[4],cond;
+	 output y[8],act;
+	 func_in f(a,b):y;
+}
+module DUT {
+	act=f;
+	func f {
+		return a
+	}
+}

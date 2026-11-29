@@ -1,0 +1,11 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 q=d;
+	 if (d) _display("RESULT 文字");
+ }
+
+// SPEC: NSX-1.1-007, NSX-1.1-012, NSX-1.1-017
+// EXPECT: accept

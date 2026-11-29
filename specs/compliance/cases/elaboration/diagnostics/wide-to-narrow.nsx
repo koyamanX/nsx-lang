@@ -1,0 +1,17 @@
+// SPEC: NSX-5.3-014, NSX-5.3-016
+// TOP: P
+// EXPECT: accept
+// DRIVE: a=14
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: a=15
+// SAMPLE: q
+// CHECK: q=1
+
+declare P {
+	input a[4];
+	output q;
+}
+module P {
+	q=a;
+}

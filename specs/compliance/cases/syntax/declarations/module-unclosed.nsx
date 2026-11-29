@@ -1,0 +1,11 @@
+// SPEC: EBNF-035, NSX-1.1-015
+// TOP: D
+// EXPECT: reject
+
+// 転送の直後に入力が終わり、モジュール本体を閉じる括弧が欠けている。
+declare D {
+	input a;
+	output q;
+}
+ module D {
+	q=a;

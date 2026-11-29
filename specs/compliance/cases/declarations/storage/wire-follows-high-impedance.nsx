@@ -1,0 +1,22 @@
+declare Cell {
+	 input data;
+	 output q;
+ }
+module Cell {
+	 wire w;
+	 w=data;
+	 q=w;
+ }
+
+// SPEC: NSX-1.4-003
+// EXPECT: accept
+// TOP: Cell
+// DRIVE: data=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: data=z
+// SAMPLE: q
+// CHECK: q=z
+// DRIVE: data=0
+// SAMPLE: q
+// CHECK: q=0

@@ -1,0 +1,23 @@
+// SPEC: NSX-6.3-021, NSX-6.3-022, NSX-6.3-024, NSX-6.3-025
+// TOP: D
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":3,"kind":"display","text":"begin\n"},{"tick":5,"kind":"display","text":"end\n"}]
+// RESET-ON:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+
+declare D simulation {
+	 output q;
+ }
+module D {
+	 q=0;
+	 _init {
+		 _display("begin");
+		 _delay(1);
+		 _display("end");
+	 }
+ }

@@ -1,0 +1,20 @@
+// SPEC: NSX-6.1-014
+// TOP: P
+// EXPECT: accept
+// DRIVE: en=0 d=7
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: en=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=7
+
+declare P {
+	 input en,d[4];
+	 output q[4];
+ }
+module P {
+    reg r[4];
+	 if(en) r:=d;
+	 q=r;
+}

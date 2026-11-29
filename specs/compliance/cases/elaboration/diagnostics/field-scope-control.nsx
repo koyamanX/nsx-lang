@@ -1,0 +1,27 @@
+// SPEC: NSX-5.3-008
+// TOP: P
+// EXPECT: accept
+// DRIVE: a=0 b=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: a=0 b=1
+// SAMPLE: q
+// CHECK: q=1
+
+struct X {
+	a;
+};
+ struct Y {
+	b;
+};
+declare P {
+	input a,b;
+	output q;
+}
+module P {
+	X wire x;
+	Y wire y;
+	x.a=a;
+	y.b=b;
+	q=x.a|y.b;
+}

@@ -1,0 +1,13 @@
+// SPEC: EBNF-011, EBNF-013
+// EXPECT: accept
+
+declare DUT {
+	input a[2],b[2];
+	func_out aa(),bb(),cc();
+}
+ module DUT {
+	alt{
+		a:aa();
+		 b:bb();
+	}
+}

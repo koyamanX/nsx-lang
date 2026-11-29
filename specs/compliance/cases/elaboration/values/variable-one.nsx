@@ -1,0 +1,23 @@
+// SPEC: NSX-6.4-031
+// TOP: one
+// EXPECT: accept
+// DRIVE: a=3 b=12 c=0
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: a=3 b=12 c=1
+// SAMPLE: q
+// CHECK: q=3
+// DRIVE: a=3 b=12 c=0
+// SAMPLE: q
+// CHECK: q=*
+
+declare one {
+    input c;
+    input a[4], b[4];
+    output q[4];
+}
+module one {
+    variable t[4];
+    if (c) t = a;
+    q = t;
+}

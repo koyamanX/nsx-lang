@@ -1,0 +1,13 @@
+// SPEC: NSX-A.2-020
+// EXPECT: reject
+// DIAG: E4020
+
+declare Duplicate {
+	 input d;
+	 output q;
+ }
+module Duplicate {
+    wire a;
+    reg a;
+    q=d;
+}

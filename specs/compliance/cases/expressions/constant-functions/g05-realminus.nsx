@@ -1,0 +1,13 @@
+declare DUT {
+	input a[4],b[4],sm[3],c;
+	 output q[20];
+}
+ module DUT {
+	q = _int(3.5-2.5);
+}
+
+// SPEC: NSX-2.5-007
+// EXPECT: accept
+// TOP: DUT
+// SAMPLE: q
+// CHECK: q=1

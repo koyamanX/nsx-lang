@@ -1,0 +1,25 @@
+// SPEC: NSX-5.3-025
+// TOP: P
+// EXPECT: accept
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: q
+// CHECK: q=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=0
+
+declare P {
+	output q;
+}
+module P {
+	reg r=0;
+	wire w;
+	w=~r;
+	r:=w;
+	q=r;
+}

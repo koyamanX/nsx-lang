@@ -1,0 +1,15 @@
+// SPEC: NSX-5.3-017
+// TOP: P
+// EXPECT: reject
+// DIAG: E4031
+
+declare P {
+	input a,b;
+	output q;
+}
+module P {
+	{
+		q=a;
+		q=b;
+	}
+}

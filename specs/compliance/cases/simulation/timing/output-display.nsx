@@ -1,0 +1,22 @@
+// SPEC: NSX-6.2-010, NSX-6.3-004, NSX-6.3-005
+// TOP: P
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":2,"kind":"display","text":"A\n"},{"tick":3,"kind":"display","text":"A\n"}]
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1
+// TICK:
+// TICK:
+// DRIVE: en=0
+// TICK:
+
+declare P {
+	 input en;
+	 output q;
+ }
+module P {
+    q=en;
+    if(en) _display("A");
+}

@@ -1,0 +1,20 @@
+declare Child {
+	param_str FileName="default";
+	output q;
+}
+module Child {
+	q=1;
+}
+declare Host {
+	output q;
+}
+module Host {
+	Child u(FileName="abc");
+	q=u.q;
+}
+
+// SPEC: NSX-1.5-010
+// EXPECT: accept
+// TOP: Host
+// SAMPLE: q
+// CHECK: q=1

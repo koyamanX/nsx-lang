@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Trireg;
+    wire trireg0;
+    wire Type;
+    wire type0;
+    wire Typedef;
+    wire typedef0;
+    wire Union;
+    wire union0;
+    wire Unique;
+    wire unique9;
+    wire Unique0;
+    wire unique00;
+    wire Unsigned;
+    wire unsigned0;
+    wire Until;
+    wire until0;
+    wire Until_with;
+    wire until_with0;
+    wire Untyped;
+    wire untyped0;
+    wire Use;
+    wire use0;
+    wire Uwire;
+    wire uwire0;
+    wire Var;
+    wire var0;
+    wire Variable;
+    wire variable0;
+    wire Vectored;
+    wire vectored0;
+    wire Virtual;
+    wire virtual0;
+    wire Void;
+    wire void0;
+    wire Wait;
+    wire wait0;
+    wire Wait_order;
+    wire wait_order0;
+    wire Wand;
+    wire wand0;
+    wire Weak;
+    wire weak9;
+    wire Weak0;
+    wire weak00;
+    wire Weak1;
+    wire weak10;
+    wire While;
+    wire while0;
+    q = d;
+}

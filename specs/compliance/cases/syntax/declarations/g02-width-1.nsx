@@ -1,0 +1,10 @@
+// SPEC: EBNF-005, EBNF-034, NSX-A.2-018
+// EXPECT: accept
+
+declare M {
+	 input p[1];
+	 output q[1];
+ }
+module M {
+	 q=p;
+ }

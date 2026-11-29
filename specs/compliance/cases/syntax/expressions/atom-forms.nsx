@@ -1,0 +1,37 @@
+// SPEC: EBNF-049, EBNF-060, EBNF-079, EBNF-082
+// EXPECT: accept
+// TOP: Atom
+// DRIVE: a=0
+// SAMPLE: name bitval sliceval bitsval longval grouped joined zeroext signext
+// CHECK: name=0 bitval=0 sliceval=0 bitsval=9 longval=17 grouped=0 joined=128 zeroext=0 signext=0
+// DRIVE: a=1
+// SAMPLE: name bitval sliceval bitsval longval grouped joined zeroext signext
+// CHECK: name=1 bitval=0 sliceval=0 bitsval=9 longval=17 grouped=1 joined=145 zeroext=1 signext=1
+// DRIVE: a=7
+// SAMPLE: name bitval sliceval bitsval longval grouped joined zeroext signext
+// CHECK: name=7 bitval=0 sliceval=3 bitsval=9 longval=17 grouped=7 joined=247 zeroext=7 signext=7
+// DRIVE: a=8
+// SAMPLE: name bitval sliceval bitsval longval grouped joined zeroext signext
+// CHECK: name=8 bitval=1 sliceval=4 bitsval=9 longval=17 grouped=8 joined=136 zeroext=8 signext=248
+// DRIVE: a=13
+// SAMPLE: name bitval sliceval bitsval longval grouped joined zeroext signext
+// CHECK: name=13 bitval=1 sliceval=6 bitsval=9 longval=17 grouped=13 joined=221 zeroext=13 signext=253
+// DRIVE: a=15
+// SAMPLE: name bitval sliceval bitsval longval grouped joined zeroext signext
+// CHECK: name=15 bitval=1 sliceval=7 bitsval=9 longval=17 grouped=15 joined=255 zeroext=15 signext=255
+
+declare Atom {
+	 input a[4];
+	 output name[4], bitval, sliceval[3], bitsval[4], longval[8], grouped[4], joined[8], zeroext[8], signext[8];
+ }
+module Atom {
+    name=a;
+	 bitval=a[3];
+	 sliceval=a[3:1];
+	 bitsval=4'b1001;
+	 longval=17;
+    grouped=(a);
+	 joined={1'b1,a[2:0],a};
+	 zeroext=8'(a);
+	 signext=8#(a);
+}

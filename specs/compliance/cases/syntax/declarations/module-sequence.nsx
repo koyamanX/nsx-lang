@@ -1,0 +1,9 @@
+// SPEC: EBNF-031, NSX-1.2-005, EBNF-093
+// TOP: D
+// EXPECT: accept
+
+// 二つの宣言の後に逆の順で同名のモジュール本体を定義できる。
+declare D {}
+ declare G {}
+ module G {}
+ module D {}

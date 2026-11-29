@@ -1,0 +1,24 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Wildcard;
+    wire wildcard0;
+    wire Wire;
+    wire wire0;
+    wire With;
+    wire with0;
+    wire Within;
+    wire within0;
+    wire Wor;
+    wire wor0;
+    wire Xnor;
+    wire xnor0;
+    wire Xor;
+    wire xor0;
+    q = d;
+}

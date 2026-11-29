@@ -1,0 +1,13 @@
+declare Probe simulation {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 q=d;
+	 _init {
+		 _display("s");
+	 }
+ }
+
+// SPEC: NSX-1.2-022
+// EXPECT: accept

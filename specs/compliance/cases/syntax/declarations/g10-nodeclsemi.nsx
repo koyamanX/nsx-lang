@@ -1,0 +1,10 @@
+// SPEC: EBNF-072
+// EXPECT: reject
+
+declare probe {
+	input a[8];
+	output q[32];
+}
+ module probe {
+	variable t[2] q=1;
+}

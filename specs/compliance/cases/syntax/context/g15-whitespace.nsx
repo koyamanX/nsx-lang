@@ -1,0 +1,13 @@
+// SPEC: NSX-A.2-013
+// EXPECT: accept
+// TOP: D
+// DRIVE: a=155 b=0 c=0
+// SAMPLE: q
+// CHECK: q=155
+// DRIVE: a=0
+// SAMPLE: q
+// CHECK: q=0
+
+declare D {input a[8],b[8],c[8];output q[16];} module D {q /* prefix */ = 
+ // note
+ a ;}

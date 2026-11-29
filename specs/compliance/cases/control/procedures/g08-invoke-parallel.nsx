@@ -1,0 +1,48 @@
+// SPEC: NSX-4.2-030
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: go=0 off=0 a=0 b=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 off=0 a=3 b=9
+// TICK:
+// SAMPLE: watched active count
+// CHECK: watched=57 active=1 count=0
+// SAMPLE: seen
+// CHECK: seen=57
+// DRIVE: go=0 off=0 a=12 b=2
+// TICK:
+// SAMPLE: watched active count
+// CHECK: watched=57 active=1 count=1
+// SAMPLE: seen
+// CHECK: seen=57
+// DRIVE: go=0 off=1 a=12 b=2
+// TICK:
+// SAMPLE: watched active count
+// CHECK: watched=57 active=0 count=2
+// DRIVE: go=0 off=0 a=0 b=0
+// TICK:
+// SAMPLE: watched active count
+// CHECK: watched=57 active=0 count=2
+
+declare DUT {
+	func_in go();
+	input off,a[4],b[4];
+	 output watched[8],count[4],active,seen[8];
+}
+module DUT {
+	reg x[4]=0,y[4]=0,c[4]=0;
+	 proc_name Q(x,y);
+	watched={x,y};
+	count=c;
+	active=Q;
+	func go {
+		Q.invoke(a,b);
+	}
+	proc Q {
+		seen={x,y};
+		c++;
+		if(off) finish();
+	}
+}

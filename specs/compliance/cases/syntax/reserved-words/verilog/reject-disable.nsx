@@ -1,0 +1,11 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004
+// EXPECT: reject
+
+declare Names {
+	 input d;
+	 output q;
+ }
+module Names {
+    wire disable;
+    q = d;
+}

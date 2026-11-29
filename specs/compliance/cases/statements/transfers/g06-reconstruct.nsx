@@ -1,0 +1,32 @@
+// SPEC: NSX-3.1-020, NSX-3.1-021, NSX-3.4-006, EBNF-096
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: en=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: d=3 en=1
+// SAMPLE: ob rb mb
+// CHECK: ob=15 rb=10 mb=9
+// TICK:
+// SAMPLE: ob rb mb
+// CHECK: ob=15 rb=11 mb=11
+
+declare DUT {
+	input en;
+	 input d[2];
+	 output ob[4],rb[4],mb[4];
+}
+ module DUT {
+	wire w[4];
+	 reg r[4]=10;
+	mem m[2][4]={9,6};
+	w=0b1100;
+	ob={w[3:2],d};
+	rb=r;
+	mb=m[0];
+	if(en){
+		r:={r[3:2],d};
+		 m[0]:={m[0][3:2],d};
+	}
+}

@@ -1,0 +1,12 @@
+declare probe {
+	input a[4],b[8],c;
+	output q[20];
+}
+ module probe {
+	wire hi[4], lo[2];
+	 {hi,lo}=b;
+	q={hi,lo};
+}
+
+// SPEC: NSX-2.2-019
+// EXPECT: reject

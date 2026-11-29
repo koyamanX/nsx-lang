@@ -1,0 +1,29 @@
+// SPEC: NSX-4.3-014, NSX-4.3-015
+// TOP: probe
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":2,"kind":"hazard","text":"","min_count":1}]
+// DRIVE: go=0 adv=0 choose=0 stop=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: adv=1 choose=1
+// TICK:
+
+declare probe {
+	input go,adv,stop,choose;
+	 func_out a,b,c;
+}
+ module probe {
+	state_name S,T,U;
+	 state S {
+		a();
+		 if(adv) goto T;
+		 if(choose) goto U;
+	}
+	 state T {
+		b();
+	}
+	 state U {
+		c();
+	}
+}

@@ -1,0 +1,7 @@
+// SPEC: EBNF-004, EBNF-005, EBNF-033, EBNF-034
+// EXPECT: reject
+
+declare M {
+	 inout a,;
+ }
+ module M {}

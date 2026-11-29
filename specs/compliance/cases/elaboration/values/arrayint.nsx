@@ -1,0 +1,25 @@
+// SPEC: NSX-5.1-003
+// TOP: probe
+// EXPECT: reject
+
+declare Child {
+	input a;
+	output v;
+}
+ module Child {
+	v=a;
+}
+ declare probe {
+	output q[8];
+}
+module probe {
+	integer i;
+	integer j;
+	i=2;
+	 {
+		Child ch[i];
+		 ch[0].a=0;
+		ch[1].a=1;
+		q={ch[1].v,ch[0].v};
+	}
+}

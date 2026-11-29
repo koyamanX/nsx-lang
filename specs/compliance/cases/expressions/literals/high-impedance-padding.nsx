@@ -1,0 +1,27 @@
+// SPEC: NSX-2.1-019, NSX-2.1-021
+// TOP: LiteralPadding
+// EXPECT: accept
+// SAMPLE: allZ leadingZ lowOne leadingZero lowZ octalHigh octalLow hexHigh hexLow
+// CHECK: allZ=z leadingZ=z lowOne=1 leadingZero=0 lowZ=z octalHigh=z octalLow=5 hexHigh=0 hexLow=z
+
+declare LiteralPadding {
+    output allZ[4], leadingZ[3], lowOne, leadingZero[3], lowZ;
+    output octalHigh[4], octalLow[3], hexHigh[5], hexLow[4];
+}
+module LiteralPadding {
+    wire zThenOne[4], zeroThenZ[4], octalValue[7], hexValue[9];
+    allZ = 4'bz;
+    zThenOne = 4'bz1;
+    zeroThenZ = 4'b0z;
+    octalValue = 7'oZ5;
+    hexValue = 9'h0Z;
+
+    leadingZ = zThenOne[3:1];
+    lowOne = zThenOne[0];
+    leadingZero = zeroThenZ[3:1];
+    lowZ = zeroThenZ[0];
+    octalHigh = octalValue[6:3];
+    octalLow = octalValue[2:0];
+    hexHigh = hexValue[8:4];
+    hexLow = hexValue[3:0];
+}

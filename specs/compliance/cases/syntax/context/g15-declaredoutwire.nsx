@@ -1,0 +1,12 @@
+// SPEC: NSX-A.2-016, NSX-A.2-020
+// EXPECT: reject
+// DIAG: E4020
+
+declare D {
+	input a;
+	output q;
+}
+ module D {
+	wire q;
+	q=a;
+}

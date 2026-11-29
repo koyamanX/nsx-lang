@@ -1,0 +1,13 @@
+// SPEC: NSX-5.3-014
+// TOP: P
+// EXPECT: reject
+
+declare P {
+	input a[4];
+	output q;
+}
+module P {
+	wire x;
+	x:=a;
+	q=x;
+}

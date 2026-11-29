@@ -1,0 +1,17 @@
+// SPEC: NSX-5.3-018
+// TOP: P
+// EXPECT: reject
+// DIAG: E4032
+
+declare P {
+	 input a;
+	 output q;
+ }
+module P {
+    reg r=0;
+	 {
+		 r:=0;
+		 r:=1;
+	 }
+	 q=r;
+}

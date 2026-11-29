@@ -1,0 +1,53 @@
+// SPEC: NSX-0.1-006, NSX-3.3-031, NSX-3.3-032, NSX-3.3-033, NSX-3.3-035, NSX-3.3-036, NSX-3.3-037, NSX-3.4-003, NSX-6.4-053, NSX-6.4-054, NSX-6.4-055
+// TOP: probe
+// EXPECT: accept
+// DRIVE: go=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1
+// SAMPLE: value visit done
+// CHECK: value=7 visit=0 done=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+// DRIVE: go=0
+// SAMPLE: value visit done
+// CHECK: value=0 visit=1 done=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=1
+// DRIVE: go=0
+// SAMPLE: value visit done
+// CHECK: value=1 visit=1 done=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=2
+// DRIVE: go=0
+// SAMPLE: value visit done
+// CHECK: value=2 visit=0 done=1
+// TICK:
+// SAMPLE: value
+// CHECK: value=2
+// DRIVE: go=0
+// SAMPLE: value visit done
+// CHECK: value=2 visit=0 done=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=2
+
+declare probe {
+	 func_in go;
+	 func_out visit, done;
+	 output value[4];
+ }
+module probe {
+	  reg i[4] = 7;
+	  value = i;
+	  func go seq {
+		 for (i := 0; i < 2; i++) {
+			 visit();
+		 }
+		 done();
+	 }
+}

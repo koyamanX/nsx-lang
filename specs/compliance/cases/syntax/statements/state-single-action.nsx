@@ -1,0 +1,13 @@
+// SPEC: EBNF-070, EBNF-091
+// TOP: probe
+// EXPECT: accept
+
+// 状態の本体としてブロックで囲まない単一の起動文を指定できる。
+declare probe {
+	input go,adv,stop,choose;
+	 func_out a,b,c;
+}
+ module probe {
+	state_name S;
+	 state S a();
+}

@@ -1,0 +1,31 @@
+declare DUT {
+	input a,b;
+	output q[2],qs,qt;
+}
+ module DUT {
+	reg r[2]=0,s=0,t=0;
+	q=r;
+	qs=s;
+	qt=t;
+	alt{
+		a:r:=1;
+		b:r:=2;
+	}
+}
+
+// SPEC: NSX-5.3-020
+// EXPECT: accept
+// TOP: DUT
+// CHECK-EVENTS: []
+// DRIVE: a=0 b=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=1 b=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: a=0 b=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=2

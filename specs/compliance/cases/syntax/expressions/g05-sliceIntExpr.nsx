@@ -1,0 +1,10 @@
+// SPEC: EBNF-049, EBNF-079
+// EXPECT: accept
+
+declare DUT {
+	input a[4],b[4],sm[3],c;
+	 output q[20];
+}
+ module DUT {
+	q = {1'b1, (a[1+1:0])};
+}

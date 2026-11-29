@@ -1,0 +1,18 @@
+// SPEC: EBNF-053
+// EXPECT: accept
+
+declare Other {
+	param_int Depth=4;
+	output q[8];
+}
+module Other {
+	reg rr[Depth]=1;
+	q=rr;
+}
+declare Host {
+	output q[8];
+}
+ module Host {
+	Other u(Depth=6);
+	q=u.q;
+}

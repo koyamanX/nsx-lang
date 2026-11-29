@@ -1,0 +1,29 @@
+declare Bits {
+	input a,b;
+	output q;
+}
+module Bits {
+	q=a^b;
+}
+
+// SPEC: NSX-2.3-001
+// EXPECT: accept
+// TOP: Bits
+// DRIVE: a=0 b=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: a=0 b=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: a=1 b=0
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: a=1 b=1
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: a=z
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: a=0
+// SAMPLE: q
+// CHECK: q=1

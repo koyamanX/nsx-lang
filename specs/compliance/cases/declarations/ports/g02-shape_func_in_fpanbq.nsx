@@ -1,0 +1,9 @@
+declare M {
+	 input a,b;
+	 output r;
+	 func_in f(a,b);
+ }
+ module M { }
+
+// SPEC: NSX-1.3-009
+// EXPECT: accept

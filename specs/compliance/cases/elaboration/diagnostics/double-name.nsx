@@ -1,0 +1,14 @@
+// SPEC: NSX-5.3-004
+// TOP: P
+// EXPECT: reject
+// DIAG: E4020
+
+declare P {
+	 input a;
+	 output q;
+ }
+module P {
+    wire w;
+	 wire w;
+	 q=a;
+}

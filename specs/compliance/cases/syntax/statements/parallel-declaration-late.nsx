@@ -1,0 +1,16 @@
+// SPEC: EBNF-012
+// TOP: DUT
+// EXPECT: reject
+
+// 並列ブロックで最初の転送の後に内部宣言が現れる。
+declare DUT {
+	input a;
+	output q;
+}
+ module DUT {
+	{
+		q=a;
+		 wire w;
+		 w=a;
+	}
+}

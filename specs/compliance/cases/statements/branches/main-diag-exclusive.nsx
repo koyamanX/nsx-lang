@@ -1,0 +1,14 @@
+// SPEC: NSX-6.4-039
+// TOP: probe
+// EXPECT: accept
+
+declare probe {
+	 input a,b;
+	 output q;
+ }
+module probe {
+	 reg r[2]=0;
+	if(a)r:=1;
+	else r:=2;
+	q=r;
+ }

@@ -1,0 +1,37 @@
+// SPEC: NSX-6.2-001, NSX-6.2-004, NSX-6.2-005, NSX-6.2-006, NSX-6.2-007, NSX-6.2-009
+// TOP: sample
+// EXPECT: accept
+// DRIVE: en=0 addr=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1 addr=1 d=11
+// SAMPLE: q old live invoked outarg
+// CHECK: q=4 old=0 live=11 invoked=1 outarg=11
+// TICK:
+// SAMPLE: q old live invoked outarg
+// CHECK: q=11 old=4 live=11 invoked=1 outarg=11
+// DRIVE: en=0 addr=0
+// SAMPLE: q
+// CHECK: q=3
+
+declare sample {
+	 input en,addr,d[8];
+	 output q[8],old[8],live[8];
+	 output outarg[8];
+	 func_out invoked(outarg);
+ }
+module sample {
+	 mem m[2][8]={3,4};
+	 reg saved[8]=0;
+	 wire w[8];
+	 q=m[addr];
+	 old=saved;
+	 live=w;
+	 if(en){
+		m[addr]:=w;
+		saved:=m[addr];
+		invoked(w);
+	}
+	 w=d;
+ }

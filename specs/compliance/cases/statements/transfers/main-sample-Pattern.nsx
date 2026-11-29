@@ -1,0 +1,65 @@
+// SPEC: NSX-3.1-023
+// TOP: Pattern
+// EXPECT: accept
+// DRIVE: src=0
+// SAMPLE: dst
+// CHECK: dst=4
+// DRIVE: src=1
+// SAMPLE: dst
+// CHECK: dst=12
+// DRIVE: src=2
+// SAMPLE: dst
+// CHECK: dst=4
+// DRIVE: src=3
+// SAMPLE: dst
+// CHECK: dst=12
+// DRIVE: src=4
+// SAMPLE: dst
+// CHECK: dst=6
+// DRIVE: src=5
+// SAMPLE: dst
+// CHECK: dst=14
+// DRIVE: src=6
+// SAMPLE: dst
+// CHECK: dst=6
+// DRIVE: src=7
+// SAMPLE: dst
+// CHECK: dst=14
+// DRIVE: src=8
+// SAMPLE: dst
+// CHECK: dst=5
+// DRIVE: src=9
+// SAMPLE: dst
+// CHECK: dst=13
+// DRIVE: src=10
+// SAMPLE: dst
+// CHECK: dst=5
+// DRIVE: src=11
+// SAMPLE: dst
+// CHECK: dst=13
+// DRIVE: src=12
+// SAMPLE: dst
+// CHECK: dst=7
+// DRIVE: src=13
+// SAMPLE: dst
+// CHECK: dst=15
+// DRIVE: src=14
+// SAMPLE: dst
+// CHECK: dst=7
+// DRIVE: src=15
+// SAMPLE: dst
+// CHECK: dst=15
+
+declare Pattern {
+	 input src[4];
+	 output dst[4];
+ }
+module Pattern {
+    integer i;
+    variable t[4];
+    generate (i = 0; i < 4; i++) {
+        if (i == 2) t[i] = 1;
+        else t[i] = src[3-i];
+    }
+    dst = t;
+}

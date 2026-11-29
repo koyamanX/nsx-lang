@@ -1,0 +1,40 @@
+// SPEC: NSX-4.2-013
+// TOP: probe
+// EXPECT: accept
+// DRIVE: start=0 nextq=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: start=1
+// TICK:
+// SAMPLE: elapsed xp
+// CHECK: elapsed=1 xp=0
+// DRIVE: start=0
+// TICK:
+// SAMPLE: elapsed xp
+// CHECK: elapsed=2 xp=1
+// TICK:
+// SAMPLE: elapsed xp
+// CHECK: elapsed=3 xp=2
+
+declare probe {
+	 input start,nextq;
+	output xp[4],xq[4],elapsed[4];
+ }
+module probe {
+	 reg timer[4]=0;
+	 proc_name P(),Q();
+	 reg pp[4]=0,qq[4]=0;
+	 elapsed=timer;
+	 timer++;
+	 xp=pp;
+	xq=qq;
+	if(start)P();
+	 proc P {
+		pp++;
+		if(nextq) Q();
+	}
+	 proc Q {
+		qq++;
+	}
+ }

@@ -1,0 +1,11 @@
+// SPEC: NSX-4.1-002
+// TOP: DUT
+// EXPECT: reject
+
+declare DUT {
+	input a,y;
+	func_out f(a):y;
+}
+module DUT {
+	f(1);
+}

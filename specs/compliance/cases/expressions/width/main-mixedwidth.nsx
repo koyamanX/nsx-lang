@@ -1,0 +1,27 @@
+// SPEC: NSX-6.4-034, NSX-6.4-035, NSX-6.4-036
+// TOP: probe
+// EXPECT: accept
+// DRIVE: en=0 a=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=9 en=1
+// SAMPLE: q s
+// CHECK: q=9 s=255
+// TICK:
+// SAMPLE: s
+// CHECK: s=9
+// DRIVE: a=2 en=0
+// SAMPLE: q s
+// CHECK: q=2 s=9
+
+declare probe {
+	 input en,a[4];
+	output q[8],s[8];
+ }
+module probe {
+	 reg r[8]=255;
+	 q=a;
+	 s=r;
+	 if(en)r:=a;
+ }

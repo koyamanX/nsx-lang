@@ -1,0 +1,26 @@
+// SPEC: NSX-4.3-004
+// TOP: probe
+// EXPECT: reject
+
+declare probe {
+	input go,adv,stop,choose;
+	func_out a,b,c;
+}
+ module probe {
+	proc_name P();
+	state_name S,T;
+	state S {
+		a();
+	}
+	state T {
+		b();
+	}
+	 if(go)P();
+	proc P {
+		state_name U;
+		state U {
+			c();
+			if(adv)goto T;
+		}
+	}
+}

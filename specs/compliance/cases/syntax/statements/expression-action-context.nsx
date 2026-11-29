@@ -1,0 +1,33 @@
+// SPEC: NSX-3.4-001
+// TOP: Context
+// EXPECT: accept
+// DRIVE: a=0 b=0 go=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=7 b=21 go=1
+// SAMPLE: q prev
+// CHECK: q=4 prev=2
+// TICK:
+// SAMPLE: prev
+// CHECK: prev=4
+// DRIVE: a=0 b=2
+// SAMPLE: q prev
+// CHECK: q=2 prev=4
+// TICK:
+// SAMPLE: prev
+// CHECK: prev=5
+
+declare Context {
+	input a[3], b[5];
+	 output q[3], prev[3];
+	 func_in go;
+}
+module Context {
+	reg r[3]=2;
+	 prev=r;
+	 q=a+b;
+	 func go {
+		r:=if(a) a+b else r+1;
+	}
+}

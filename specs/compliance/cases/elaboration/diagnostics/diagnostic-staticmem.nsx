@@ -1,0 +1,16 @@
+// SPEC: NSX-5.3-019
+// TOP: P
+// EXPECT: reject
+// DIAG: E4033
+
+declare P {
+	output q[2];
+}
+module P {
+	mem m[2][2];
+	{
+		m[0]:=1;
+		m[0]:=2;
+	}
+	q=m[0];
+}

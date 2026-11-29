@@ -1,0 +1,15 @@
+// SPEC: NSX-6.3-015, NSX-6.3-034
+// TOP: sample
+// EXPECT: reject
+// MEMORY-FILE: data.mem 00001010 00001110
+// DIAG: E5003
+
+declare sample  {
+	 input en,d[8];
+	 output q[8];
+ }
+module sample {
+	 reg r[8]=3;
+	 _readmemb("data.mem",r);
+	 q=r;
+}

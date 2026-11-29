@@ -1,0 +1,17 @@
+declare ConditionalWidth {
+	input flag,v[3];
+	output q[5];
+}
+module ConditionalWidth {
+	q={1'b1,(if(flag) 17 else v)};
+}
+
+// SPEC: NSX-2.2-021, NSX-2.2-022
+// EXPECT: accept
+// TOP: ConditionalWidth
+// DRIVE: flag=0 v=6
+// SAMPLE: q
+// CHECK: q=14
+// DRIVE: flag=1
+// SAMPLE: q
+// CHECK: q=9

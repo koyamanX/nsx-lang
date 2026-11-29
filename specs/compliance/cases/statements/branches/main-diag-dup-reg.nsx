@@ -1,0 +1,17 @@
+// SPEC: NSX-3.2-002, NSX-3.2-012, NSX-6.4-038
+// TOP: probe
+// EXPECT: reject
+// DIAG: E4032
+
+declare probe {
+	 input a,b;
+	 output q;
+ }
+module probe {
+	 reg r[2]=0;
+	{
+		r:=1;
+		r:=2;
+	}
+	q=r;
+ }

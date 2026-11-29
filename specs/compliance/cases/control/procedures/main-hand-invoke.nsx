@@ -1,0 +1,38 @@
+// SPEC: NSX-4.2-012, NSX-4.2-016, NSX-4.2-017, NSX-6.4-069, NSX-6.4-071
+// TOP: probe
+// EXPECT: accept
+// DRIVE: start=0 nextq=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: start=1 nextq=0
+// TICK:
+// SAMPLE: xp xq
+// CHECK: xp=0 xq=0
+// DRIVE: start=0 nextq=1
+// TICK:
+// SAMPLE: xp xq
+// CHECK: xp=1 xq=0
+// DRIVE: start=0 nextq=0
+// TICK:
+// SAMPLE: xp xq
+// CHECK: xp=2 xq=1
+
+declare probe {
+	 input start,nextq;
+	output xp[4],xq[4];
+ }
+module probe {
+	 proc_name P(),Q();
+	 reg pp[4]=0,qq[4]=0;
+	 xp=pp;
+	xq=qq;
+	if(start)P();
+	 proc P {
+		pp++;
+		if(nextq) Q.invoke();
+	}
+	 proc Q {
+		qq++;
+	}
+ }

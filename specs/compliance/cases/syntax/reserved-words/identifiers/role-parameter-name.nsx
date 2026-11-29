@@ -1,0 +1,10 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004
+// EXPECT: reject
+
+declare P {
+	 param_int automatic=2;
+	 output q;
+ }
+module P {
+	q=0;
+}

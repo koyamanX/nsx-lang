@@ -1,0 +1,14 @@
+// SPEC: EBNF-051
+// TOP: M
+// EXPECT: reject
+
+// メモリの初期値列を記述するなら少なくとも一つの値が必要である。
+declare M {
+	 input a[2],en;
+	output q[2];
+ }
+module M {
+	 mem m[3][2] = {};
+	 q=m[a];
+	 if (en) m[a]:=1;
+ }

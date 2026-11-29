@@ -1,0 +1,20 @@
+// SPEC: NSX-1.2-020, NSX-1.2-021, NSX-6.4-016, NSX-6.4-017
+// TOP: Probe
+// EXPECT: accept
+// DRIVE: m_clock=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: m_clock=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: m_clock=0
+// SAMPLE: q
+// CHECK: q=0
+
+declare Probe interface {
+	 input m_clock,p_reset;
+	output q;
+ }
+module Probe {
+	 q=m_clock;
+ }

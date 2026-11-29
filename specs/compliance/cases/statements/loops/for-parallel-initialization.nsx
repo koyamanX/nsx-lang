@@ -1,0 +1,42 @@
+// SPEC: NSX-3.3-040, NSX-3.3-041, NSX-6.4-064
+// TOP: Loop
+// EXPECT: accept
+// DRIVE: go=0 keep=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1
+// TICK:
+// DRIVE: go=0
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// SAMPLE: visits firstPair secondPair
+// CHECK: visits=2 firstPair=7 secondPair=23
+
+declare Loop {
+	func_in go;
+	 input keep;
+	 output ai[4], aj[4];
+	 func_out visit(ai,aj);
+	 output firstPair[8], secondPair[8], visits[4];
+}
+module Loop {
+	reg i[4]=7,j[4]=1;
+	 reg cnt[4]=0, v1[8]=0, v2[8]=0;
+	 firstPair=v1;
+	 secondPair=v2;
+	 visits=cnt;
+	 if(visit) {
+		cnt++;
+		 if(cnt==0) v1:={ai,aj};
+		 if(cnt==1) v2:={ai,aj};
+	}
+	 func go seq {
+		for (i := 0, j := i) {
+			visit(i,j);
+			 i++;
+		}
+	 }
+ }

@@ -1,0 +1,18 @@
+// SPEC: EBNF-077
+// EXPECT: accept
+
+declare sample simulation {
+	 input en,d[8];
+	 output q[8];
+	 func_in fire;
+ }
+module sample {
+	 reg r[8]=3;
+	 _init {
+		_display("START t=%d",_time);
+		 _delay(3);
+		 _display("LATE t=%d",_time);
+		 _finish();
+	}
+	 q=r;
+}

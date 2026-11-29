@@ -1,0 +1,12 @@
+// SPEC: EBNF-015
+// TOP: DUT
+// EXPECT: reject
+
+// 条件を丸括弧で囲まずに転送文を続けている。
+declare DUT {
+	input a;
+	output q[2];
+}
+ module DUT {
+	if a q=1;
+}

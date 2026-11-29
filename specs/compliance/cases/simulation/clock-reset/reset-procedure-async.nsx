@@ -1,0 +1,45 @@
+// SPEC: NSX-6.1-015
+// TOP: sample
+// EXPECT: accept
+// RESET-MODE: async
+// DRIVE: en=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1 d=9
+// TICK:
+// SAMPLE: first second third
+// CHECK: first=1 second=0 third=0
+// DRIVE: en=0
+// TICK:
+// SAMPLE: first second third
+// CHECK: first=0 second=1 third=0
+// RESET-ON:
+// SAMPLE: first second third
+// CHECK: first=0 second=0 third=0
+// TICK:
+// SAMPLE: first second third
+// CHECK: first=0 second=0 third=0
+// RESET-OFF:
+// SAMPLE: first second third
+// CHECK: first=0 second=0 third=0
+
+declare sample {
+	input en,d[8];
+	 output q[8];
+	 func_out first,second,third;
+ }
+module sample {
+	reg r[8]=3;
+	 proc_name P();
+	 q=r;
+	 if(en) P();
+	 proc P seq {
+		 first();
+		 {
+			second();
+			r:=d;
+		}
+		 third();
+	 }
+ }

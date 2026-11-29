@@ -1,0 +1,35 @@
+declare DUT {
+	input a[4],b[4],c[4];
+	output raw[8],p[8],altv[8],agrees;
+}
+module DUT {
+	raw=a + b * c;
+	p=a + (b * c);
+	altv=(a + b) * c;
+	 agrees=(raw==p);
+ }
+
+// SPEC: NSX-2.3-028
+// EXPECT: accept
+// TOP: DUT
+// DRIVE: a=1 b=2 c=3
+// SAMPLE: agrees
+// CHECK: agrees=1
+// DRIVE: a=8 b=1 c=2
+// SAMPLE: agrees
+// CHECK: agrees=1
+// DRIVE: a=13 b=2 c=0
+// SAMPLE: agrees
+// CHECK: agrees=1
+// DRIVE: a=0 b=3 c=5
+// SAMPLE: agrees
+// CHECK: agrees=1
+// DRIVE: a=7 b=15 c=3
+// SAMPLE: agrees
+// CHECK: agrees=1
+// DRIVE: a=15 b=0 c=12
+// SAMPLE: agrees
+// CHECK: agrees=1
+// DRIVE: a=0 b=0 c=0
+// SAMPLE: agrees
+// CHECK: agrees=1

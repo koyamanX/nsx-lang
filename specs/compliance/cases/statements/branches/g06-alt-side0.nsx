@@ -1,0 +1,49 @@
+// SPEC: NSX-3.2-016
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: go=0 a=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=0 a=1
+// SAMPLE: aa bb cc q
+// CHECK: aa=0 bb=0 cc=0 q=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: go=1 a=1
+// SAMPLE: aa bb cc q
+// CHECK: aa=1 bb=0 cc=0 q=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: go=1 a=0
+// SAMPLE: aa bb cc q
+// CHECK: aa=0 bb=1 cc=0 q=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=2
+// DRIVE: go=0 a=0
+// SAMPLE: aa bb cc q
+// CHECK: aa=0 bb=0 cc=0 q=2
+// TICK:
+// SAMPLE: q
+// CHECK: q=2
+
+declare DUT {
+	input a;
+	func_in go();
+	func_out aa(),bb(),cc();
+	output q[3];
+}
+ module DUT {
+	reg r[3]=0;
+	q=r;
+	func go {
+		alt {
+			a:aa();
+			 (r++ != 0):bb();
+			 else:cc();
+		}
+	}
+}

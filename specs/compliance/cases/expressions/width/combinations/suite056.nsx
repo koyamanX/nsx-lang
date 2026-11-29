@@ -1,0 +1,43 @@
+// SPEC: NSX-2.2-023, NSX-2.2-024, NSX-2.2-025, NSX-2.2-026, NSX-2.2-027, NSX-2.2-028, NSX-2.2-029, NSX-2.2-030, NSX-2.2-031
+// TOP: T
+// EXPECT: accept
+// 改訂時追試 width2/suite056。上位に連結した1の位置から式の幅を検査する。
+// 期待幅の根拠は第2.2節。この10式は過去の観測でも一致した。
+// DRIVE: a=0 b=0 c=0 d=0 e=0 n=0
+// SAMPLE: q0 q1 q2 q3 q4 q5 q6 q7 q8 q9
+// CHECK: q0=msb(4) q1=msb(7) q2=msb(1) q3=msb(9) q4=msb(7) q5=msb(5) q6=msb(5) q7=msb(2) q8=msb(17) q9=msb(1)
+// DRIVE: a=7 b=21 c=1 d=101 e=399 n=2
+// SAMPLE: q0 q1 q2 q3 q4 q5 q6 q7 q8 q9
+// CHECK: q0=msb(4) q1=msb(7) q2=msb(1) q3=msb(9) q4=msb(7) q5=msb(5) q6=msb(5) q7=msb(2) q8=msb(17) q9=msb(1)
+// DRIVE: a=4 b=17 c=0 d=85 e=257 n=3
+// SAMPLE: q0 q1 q2 q3 q4 q5 q6 q7 q8 q9
+// CHECK: q0=msb(4) q1=msb(7) q2=msb(1) q3=msb(9) q4=msb(7) q5=msb(5) q6=msb(5) q7=msb(2) q8=msb(17) q9=msb(1)
+
+declare T {
+    input a[3],b[5],c[2],d[7],e[9],n[4];
+    output q0[64];
+    output q1[64];
+    output q2[64];
+    output q3[64];
+    output q4[64];
+    output q5[64];
+    output q6[64];
+    output q7[64];
+    output q8[64];
+    output q9[64];
+}
+module T {
+    q0={0b1,((((if(c) (((a)|(((c)|(n))))) else (!((if(c) (e) else (a))))))
+		>>(((((b)<<1))&&(((((e)>>1))<<1))))))};
+    q1={0b1,(((c)*(d)))};
+    q2={0b1,(((c)&&(d)))};
+    q3={0b1,(((e)^((if(c) (a) else (d)))))};
+    q4={0b1,(((((d)&(b)))+(c)))};
+    q5={0b1,({(~((if(c) ({(((b)&&(a))),((if(c) (a) else (a)))})
+		 else ((if(c) (((a)>>(n))) else (((d)==(e)))))))),(!(n))})};
+    q6={0b1,(((b)+(n)))};
+    q7={0b1,(((~(((((c)+(c)))<<1)))*(!((({(b),(d)})<<1)))))};
+    q8={0b1,({(((((b)<(e)))&({(e),(b)}))),(a)})};
+    q9={0b1,(((((((((e)-(e)))&&(((n)==(n)))))<<(((((e)>>(e)))&&(((c)>>(b)))))))
+		>>((if(c) (((((c)==(d)))*(((a)^(d))))) else (((((n)+(n)))>>(!(n))))))))};
+}

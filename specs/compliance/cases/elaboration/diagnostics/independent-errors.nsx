@@ -1,0 +1,16 @@
+// SPEC: NSX-5.3-003, NSX-5.3-029, NSX-6.4-109, NSX-6.4-110
+// TOP: P
+// EXPECT: reject
+// DIAG-SUBSET: E4021 E4032
+
+declare P {
+	 output q;
+ }
+module P {
+    reg r=0;
+	 q=unknown;
+	 {
+		 r:=1;
+		 r:=0;
+	 }
+}

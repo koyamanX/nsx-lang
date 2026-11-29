@@ -1,0 +1,36 @@
+// SPEC: NSX-3.2-002, NSX-3.2-017, NSX-3.2-019
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: a=0 b=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=0 b=1
+// TICK:
+// SAMPLE: q qs qt
+// CHECK: q=2 qs=0 qt=0
+// DRIVE: a=1 b=0
+// TICK:
+// SAMPLE: q qs qt
+// CHECK: q=1 qs=0 qt=0
+// DRIVE: a=1 b=1
+// TICK:
+// SAMPLE: q qs qt
+// CHECK: q=x qs=0 qt=0
+// DRIVE: a=1 b=0
+// TICK:
+// SAMPLE: q qs qt
+// CHECK: q=1 qs=0 qt=0
+
+declare DUT {
+	input a,b;
+	output q[2],qs,qt;
+}
+ module DUT {
+	reg r[2]=0,s=0,t=0;
+	q=r;
+	qs=s;
+	qt=t;
+	if(b) r:=2;
+	 if(a) r:=1;
+}

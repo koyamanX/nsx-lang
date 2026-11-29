@@ -1,0 +1,25 @@
+// SPEC: NSX-6.3-037
+// TOP: sample
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":2,"kind":"display","text":"OLD=3\n"}]
+// DRIVE: en=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=9
+
+declare sample  {
+	 input en,d[8];
+	 output q[8];
+ }
+module sample {
+	 reg r[4]=3;
+	 if(en){
+		r:=9;
+		_display("OLD=%x",r);
+	}
+	 q=r;
+}

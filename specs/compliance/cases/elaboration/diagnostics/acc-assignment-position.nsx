@@ -1,0 +1,16 @@
+// SPEC: NSX-A.3-004
+// TOP: Acc
+// EXPECT: reject
+// CHECK-DETAIL: {"file":"acc-assignment-position.nsx","line":14,"column":17}
+
+declare Acc {
+    input a[4], b[4], en;
+    output word[8];
+}
+module Acc {
+    reg r[4] = 0;
+    wire x[4];
+    x = a + b;
+    if (en) { r = x; }
+    word = {r, a[0:3]};
+}

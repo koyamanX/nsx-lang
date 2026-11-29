@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Rtranif1;
+    wire rtranif10;
+    wire S_always;
+    wire s_always0;
+    wire S_eventually;
+    wire s_eventually0;
+    wire S_nexttime;
+    wire s_nexttime0;
+    wire S_until;
+    wire s_until0;
+    wire S_until_with;
+    wire s_until_with0;
+    wire Scalared;
+    wire scalared0;
+    wire Seq;
+    wire seq0;
+    wire Sequence;
+    wire sequence0;
+    wire Shortint;
+    wire shortint0;
+    wire Shortreal;
+    wire shortreal0;
+    wire Showcancelled;
+    wire showcancelled0;
+    wire Signed;
+    wire signed0;
+    wire Simulation;
+    wire simulation0;
+    wire Small;
+    wire small0;
+    wire Soft;
+    wire soft0;
+    wire Solve;
+    wire solve0;
+    wire Specify;
+    wire specify0;
+    wire Specparam;
+    wire specparam0;
+    wire State;
+    wire state0;
+    wire State_name;
+    wire state_name0;
+    wire Static;
+    wire static0;
+    wire String;
+    wire string0;
+    wire Strong;
+    wire strong9;
+    q = d;
+}

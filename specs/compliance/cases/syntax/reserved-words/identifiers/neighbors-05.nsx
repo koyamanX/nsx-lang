@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Goto;
+    wire goto0;
+    wire Highz0;
+    wire highz00;
+    wire Highz1;
+    wire highz10;
+    wire If;
+    wire if0;
+    wire Iff;
+    wire iff0;
+    wire Ifnone;
+    wire ifnone0;
+    wire Ignore_bins;
+    wire ignore_bins0;
+    wire Illegal_bins;
+    wire illegal_bins0;
+    wire Implements;
+    wire implements0;
+    wire Implies;
+    wire implies0;
+    wire Import;
+    wire import0;
+    wire Incdir;
+    wire incdir0;
+    wire Include;
+    wire include0;
+    wire Initial;
+    wire initial0;
+    wire Inout;
+    wire inout0;
+    wire Input;
+    wire input0;
+    wire Inside;
+    wire inside0;
+    wire Instance;
+    wire instance0;
+    wire Int;
+    wire int0;
+    wire Integer;
+    wire integer0;
+    wire Interconnect;
+    wire interconnect0;
+    wire Interface;
+    wire interface0;
+    wire Intersect;
+    wire intersect0;
+    wire Invoke;
+    wire invoke0;
+    q = d;
+}

@@ -1,0 +1,12 @@
+// SPEC: EBNF-049, EBNF-082
+// EXPECT: accept
+
+declare DUT {
+	input a[4],b[4],c[4];
+	output raw[8],p[8],altv[8];
+}
+module DUT {
+	raw={2'b10,a};
+	p={2'b10,a};
+	altv={2'b10,a};
+}

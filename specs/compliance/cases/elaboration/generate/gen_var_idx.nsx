@@ -1,0 +1,12 @@
+// SPEC: NSX-5.2-001
+// TOP: probe
+// EXPECT: reject
+
+declare probe {
+	input a[8];
+	output q[32];
+}
+ module probe {
+	variable i[4];
+	generate(i=0;i<1;i++) q=a;
+}

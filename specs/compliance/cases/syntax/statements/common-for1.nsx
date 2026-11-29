@@ -1,0 +1,18 @@
+// SPEC: EBNF-020, EBNF-092
+// EXPECT: accept
+
+declare probe {
+	 func_in go;
+	 func_out visit, done;
+	 output value[4];
+ }
+module probe {
+	  reg i[4] = 7;
+	  value = i;
+	  func go seq {
+		 for (i := 0; i < 2; i++) {
+			 visit();
+		 }
+		 done();
+	 }
+}

@@ -1,0 +1,46 @@
+// SPEC: NSX-3.2-001, NSX-3.3-007, NSX-6.4-040, NSX-6.4-041
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: go=0 c=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 c=0
+// TICK:
+// SAMPLE: qa qb qs
+// CHECK: qa=0 qb=0 qs=0
+// DRIVE: go=0 c=1
+// TICK:
+// SAMPLE: qa qb qs
+// CHECK: qa=0 qb=0 qs=1
+// DRIVE: go=0 c=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 c=1
+// TICK:
+// SAMPLE: qa qb qs
+// CHECK: qa=1 qb=1 qs=0
+// DRIVE: go=0 c=0
+// TICK:
+// SAMPLE: qa qb qs
+// CHECK: qa=1 qb=1 qs=1
+
+declare DUT {
+	 input c;
+	 func_in go;
+	 output qa,qb,qs;
+ }
+module DUT {
+	reg a=0,b=0,s=0;
+	 qa=a;
+	 qb=b;
+	 qs=s;
+	 func go seq {
+		 if(c) {
+			 a:=1;
+			 b:=1;
+		 }
+		 s:=1;
+	 }
+}

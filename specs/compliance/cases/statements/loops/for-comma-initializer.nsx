@@ -1,0 +1,77 @@
+// SPEC: NSX-3.3-039, NSX-3.3-042, NSX-3.3-043, NSX-6.4-062, NSX-6.4-063
+// TOP: ForCommaInitializer
+// EXPECT: accept
+// RESET: positive
+// DRIVE: go=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: visits completions visits_at_done arg_or index_value
+// CHECK: visits=0 completions=0 visits_at_done=0 arg_or=0 index_value=7
+// DRIVE: go=1
+// TICK:
+// DRIVE: go=0
+
+// 起動から24端まで進め、保持した集計値を読む。途中のクロックへの割り付けは照合しない。
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// SAMPLE: visits completions visits_at_done arg_or index_value
+// CHECK: visits=6 completions=1 visits_at_done=6 arg_or=0 index_value=0
+
+declare ForCommaInitializer {
+    func_in go;
+    output arg[4];
+    func_out visit(arg), done;
+    output visits[6], completions[6], visits_at_done[6];
+    output arg_or[4], index_value[4];
+}
+module ForCommaInitializer {
+    reg i[4] = 7;
+    reg seen[6] = 0, finished[6] = 0, seen_at_done[6] = 0;
+    reg captured[4] = 0;
+    visits = seen;
+    completions = finished;
+    visits_at_done = seen_at_done;
+    arg_or = captured;
+    index_value = i;
+
+    // 六つの引数のビットORが0なら、すべての visit の引数が0。
+    if (visit) {
+        seen := seen + 1;
+        captured := captured | arg;
+    }
+    if (done) {
+        finished := finished + 1;
+        seen_at_done := seen;
+    }
+
+    func go seq {
+        label_name Exit;
+        for (i := 0, 4) {
+            visit(i);
+            if (seen == 6) goto Exit;
+        }
+        Exit: done();
+    }
+}

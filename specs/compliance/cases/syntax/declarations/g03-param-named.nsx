@@ -1,0 +1,18 @@
+// SPEC: EBNF-052, EBNF-053
+// EXPECT: accept
+
+declare Child {
+    param_int Depth=4;
+    param_str FileName="default";
+    output q[4];
+}
+module Child {
+	 q=1;
+ }
+declare Host {
+	 output q[4];
+ }
+module Host {
+    Child u(FileName="xyz",Depth=8);
+    q=u.q;
+}

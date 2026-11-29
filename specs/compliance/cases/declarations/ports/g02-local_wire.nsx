@@ -1,0 +1,22 @@
+declare M {
+	 input x;
+	 output q;
+ }
+module M {
+	 wire a,r;
+	 func_self f(a):r;
+	 func f {
+		return a;
+	}
+	 q=f(x);
+ }
+
+// SPEC: NSX-1.3-018, NSX-1.3-019
+// EXPECT: accept
+// TOP: M
+// DRIVE: x=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: x=1
+// SAMPLE: q
+// CHECK: q=1

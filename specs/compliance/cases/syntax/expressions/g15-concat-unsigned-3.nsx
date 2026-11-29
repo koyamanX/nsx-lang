@@ -1,0 +1,10 @@
+// SPEC: EBNF-049, EBNF-082
+// EXPECT: reject
+
+declare NoWidth {
+	 input a[4],b[4];
+	 output q[12];
+ }
+module NoWidth {
+	 q={a,b,2};
+ }

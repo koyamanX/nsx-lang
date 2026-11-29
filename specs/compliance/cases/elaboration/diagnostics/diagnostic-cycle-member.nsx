@@ -1,0 +1,14 @@
+// SPEC: NSX-5.3-024
+// TOP: P
+// EXPECT: reject
+// CHECK-DETAIL: {"code":"E4030","mentions":"feedback_signal"}
+// DIAG: E4030
+
+declare P {
+	 output q;
+ }
+module P {
+    wire feedback_signal;
+	 feedback_signal=~feedback_signal;
+	 q=feedback_signal;
+}

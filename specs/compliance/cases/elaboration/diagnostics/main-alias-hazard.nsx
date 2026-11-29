@@ -1,0 +1,31 @@
+// SPEC: NSX-5.3-031, NSX-5.3-032, NSX-5.3-033, NSX-6.4-097, NSX-6.4-098, NSX-6.4-099, NSX-6.4-100, NSX-6.4-101
+// TOP: probe
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":4,"kind":"hazard","text":""},{"tick":4,"kind":"error-stop","text":""}]
+// DRIVE: a=0 b=0 i=0 j=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=1 b=1 i=0 j=1
+// TICK:
+// SAMPLE: q0 q1
+// CHECK: q0=3 q1=9
+// DRIVE: a=1 b=0 i=1 j=1
+// TICK:
+// SAMPLE: q0 q1
+// CHECK: q0=3 q1=3
+// DRIVE: a=1 b=1 i=0 j=0
+// TICK:
+// TICK:
+
+declare probe {
+	 input a,b,i,j;
+	 output q0[4],q1[4];
+ }
+module probe {
+	 mem m[2][4];
+	 q0=m[0];
+	 q1=m[1];
+	 if (a) m[i]:=3;
+	 if (b) m[j]:=9;
+ }

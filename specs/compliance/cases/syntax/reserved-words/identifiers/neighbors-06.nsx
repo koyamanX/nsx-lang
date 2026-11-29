@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Join;
+    wire join0;
+    wire Join_any;
+    wire join_any0;
+    wire Join_none;
+    wire join_none0;
+    wire Label;
+    wire label0;
+    wire Label_name;
+    wire label_name0;
+    wire Large;
+    wire large0;
+    wire Let;
+    wire let0;
+    wire Liblist;
+    wire liblist0;
+    wire Library;
+    wire library0;
+    wire Local;
+    wire local0;
+    wire Localparam;
+    wire localparam0;
+    wire Logic;
+    wire logic0;
+    wire Longint;
+    wire longint0;
+    wire Macromodule;
+    wire macromodule0;
+    wire Matches;
+    wire matches0;
+    wire Medium;
+    wire medium0;
+    wire Mem;
+    wire mem0;
+    wire Modport;
+    wire modport0;
+    wire Module;
+    wire module0;
+    wire Nand;
+    wire nand0;
+    wire Negedge;
+    wire negedge0;
+    wire Nettype;
+    wire nettype0;
+    wire New;
+    wire new0;
+    wire Nexttime;
+    wire nexttime0;
+    q = d;
+}

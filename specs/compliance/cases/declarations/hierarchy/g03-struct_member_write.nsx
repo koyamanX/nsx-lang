@@ -1,0 +1,42 @@
+struct F {
+	tag[2];
+	data[6];
+};
+declare Host {
+	input a[8],en;
+	 output q[8],rout[8],tag[2],data[6];
+}
+ module Host {
+	 F wire dec;
+	 F reg frame=0;
+	dec.tag=a[1:0];
+	dec.data=a[7:2];
+	q=dec;
+	tag=dec.tag;
+	data=dec.data;
+	 if(en) frame:=dec;
+	 rout=frame;
+ }
+
+// SPEC: NSX-1.5-017, NSX-1.5-018, NSX-1.5-019, NSX-1.5-020, NSX-1.5-021, NSX-1.5-022, NSX-1.5-023, NSX-2.4-019
+// EXPECT: accept
+// TOP: Host
+// DRIVE: a=0 en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=149
+// SAMPLE: q tag data rout
+// CHECK: q=101 tag=1 data=37 rout=0
+// DRIVE: a=106 en=1
+// SAMPLE: q tag data rout
+// CHECK: q=154 tag=2 data=26 rout=0
+// TICK:
+// SAMPLE: rout
+// CHECK: rout=154
+// DRIVE: a=195 en=0
+// SAMPLE: q tag data rout
+// CHECK: q=240 tag=3 data=48 rout=154
+// TICK:
+// SAMPLE: rout
+// CHECK: rout=154

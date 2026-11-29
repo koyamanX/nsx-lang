@@ -1,0 +1,26 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 func_self go();
+	 proc_name P();
+	 state_name Idle,Busy;
+	 if(d) go();
+	 func go {
+		P();
+	}
+	 proc P {
+		q=1;
+		 finish();
+	}
+	 state Idle {
+		 if(d) goto Busy;
+	 }
+	 state Busy {
+		 goto Idle;
+	 }
+ }
+
+// SPEC: NSX-1.2-009
+// EXPECT: accept

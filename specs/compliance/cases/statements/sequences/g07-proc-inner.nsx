@@ -1,0 +1,24 @@
+// SPEC: NSX-3.3-011
+// TOP: probe
+// EXPECT: reject
+
+declare probe {
+	func_in go;
+	 input gate,other;
+	 func_out aa,bb,cc,dd;
+	 output val[4];
+}
+module probe {
+	reg i[4]=7;
+	proc_name P();
+	val=i;
+	if(go) P();
+	 proc P seq {
+		aa();
+		 seq {
+			bb();
+			cc();
+		}
+		 dd();
+	}
+}

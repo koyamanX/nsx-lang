@@ -1,0 +1,20 @@
+// SPEC: EBNF-054, NSX-1.1-016
+// TOP: Host
+// EXPECT: reject
+
+// 構造体の閉じ括弧の後に必要なセミコロンがない。
+struct F {
+	only;
+}
+declare Host {
+	input a[8],en;
+	 output q[8],rout[8],tag[2],data[6];
+}
+ module Host {
+	 F wire d;
+	d=a;
+	q=d;
+	rout=0;
+	tag=0;
+	data=0;
+ }

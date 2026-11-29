@@ -1,0 +1,12 @@
+// SPEC: EBNF-013, NSX-3.2-011
+// EXPECT: reject
+
+declare DUT {
+	input a[2],b[2];
+	func_out aa(),bb(),cc();
+}
+ module DUT {
+	any{
+		else:cc();
+	}
+}

@@ -1,0 +1,13 @@
+// SPEC: NSX-A.2-028
+// EXPECT: accept
+// TOP: IntOrder
+// SAMPLE: plain grouped
+// CHECK: plain=14 grouped=20
+
+declare IntOrder {
+	 output plain[8],grouped[8];
+ }
+module IntOrder {
+	 plain=2+3*4;
+	 grouped=(2+3)*4;
+ }

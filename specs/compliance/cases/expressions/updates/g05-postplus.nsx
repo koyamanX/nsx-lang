@@ -1,0 +1,29 @@
+declare DUT {
+	input en;
+	output q[5],saved[4];
+}
+ module DUT {
+	 reg r[4]=3;
+	 saved=r;
+	 q={1'b1,(r++)};
+}
+
+// SPEC: NSX-2.5-001, NSX-2.5-003, NSX-2.5-004
+// EXPECT: accept
+// TOP: DUT
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=0
+// SAMPLE: q saved
+// CHECK: q=19 saved=3
+// TICK:
+// SAMPLE: q saved
+// CHECK: q=20 saved=4
+// DRIVE: en=1
+// SAMPLE: q saved
+// CHECK: q=20 saved=4
+// TICK:
+// SAMPLE: q saved
+// CHECK: q=21 saved=5

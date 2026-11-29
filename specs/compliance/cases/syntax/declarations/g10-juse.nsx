@@ -1,0 +1,13 @@
+// SPEC: EBNF-072
+// EXPECT: accept
+
+declare probe {
+	output a[32],b[32];
+}
+ module probe {
+	integer i;
+	i=2;
+	a=i;
+	i=5;
+	b=i;
+}

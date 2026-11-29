@@ -1,0 +1,29 @@
+// SPEC: NSX-3.1-030
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1
+// SAMPLE: q
+// CHECK: q=3
+// TICK:
+// SAMPLE: q
+// CHECK: q=4
+// DRIVE: en=1
+// SAMPLE: q
+// CHECK: q=4
+// TICK:
+// SAMPLE: q
+// CHECK: q=5
+
+declare DUT {
+	input en;
+	output q[3];
+}
+ module DUT {
+	reg r[3]=3;
+	 q=r;
+	if(en) ++r;
+}

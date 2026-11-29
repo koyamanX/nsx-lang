@@ -1,0 +1,20 @@
+// SPEC: NSX-6.4-016, NSX-6.4-017
+// TOP: ExplicitResetPort
+// EXPECT: accept
+// DRIVE: p_reset=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: p_reset=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: p_reset=0
+// SAMPLE: q
+// CHECK: q=0
+
+declare ExplicitResetPort interface {
+    input p_reset;
+    output q;
+}
+module ExplicitResetPort {
+    q = p_reset;
+}

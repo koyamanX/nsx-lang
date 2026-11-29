@@ -1,0 +1,30 @@
+// SPEC: NSX-5.2-012
+// TOP: probe
+// EXPECT: accept
+// DRIVE: a=0 b=0 c=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=15 b=240 c=0
+// SAMPLE: q
+// CHECK: q=240
+// DRIVE: c=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=15
+// DRIVE: c=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=240
+
+declare probe {
+	input c;
+	 input a[8],b[8];
+	output q[8];
+}
+ module probe {
+	reg r=0;
+	r:=c;
+	if(r) q=a;
+	else q=b;
+}

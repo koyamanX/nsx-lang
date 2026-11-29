@@ -1,0 +1,12 @@
+// SPEC: EBNF-069
+// TOP: probe
+// EXPECT: reject
+
+// 状態名のコンマの後に次の名前が欠けている。
+declare probe {
+	input go,adv,stop,choose;
+	 func_out a,b,c;
+}
+ module probe {
+	state_name S,T,;
+}

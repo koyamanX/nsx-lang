@@ -1,0 +1,22 @@
+// SPEC: EBNF-068
+// TOP: DUT
+// EXPECT: accept
+
+// 手続きの外から名前と空括弧を用いて終了を要求できる。
+declare DUT {
+	input go,off,a[4],b[4];
+	 output watched[8],count[4],active,seen[8];
+}
+module DUT {
+	reg x[4]=0,y[4]=0,c[4]=0;
+	 proc_name Q(x,y);
+	watched={x,y};
+	count=c;
+	active=Q;
+	if(go) Q(a,b);
+	proc Q {
+		seen={x,y};
+		c++;
+	}
+	if(off) Q.finish();
+}

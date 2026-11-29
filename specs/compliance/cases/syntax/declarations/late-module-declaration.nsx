@@ -1,0 +1,13 @@
+// SPEC: EBNF-002, EBNF-035
+// TOP: D
+// EXPECT: reject
+
+// 未使用の配線でも、モジュール本体の転送文の後に宣言できない。
+declare D {
+	input a;
+	output q;
+}
+ module D {
+	q=a;
+	 wire unused;
+}

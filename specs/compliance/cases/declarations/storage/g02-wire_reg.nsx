@@ -1,0 +1,38 @@
+declare M {
+	 input a[4],en;
+	output live[4],saved[4],undefined[4];
+ }
+module M {
+	 wire path[4];
+	reg hold[4]=10,uninit[4];
+	if(en){
+		path=a;
+		 hold:=a;
+		 uninit:=a;
+	}
+	 live=path;
+	saved=hold;
+	undefined=uninit;
+ }
+
+// SPEC: NSX-1.4-001, NSX-1.4-002, NSX-1.4-004, NSX-1.4-005, NSX-2.2-015, NSX-2.2-016
+// EXPECT: accept
+// TOP: M
+// DRIVE: en=0 a=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: saved
+// CHECK: saved=10
+// DRIVE: en=1 a=3
+// SAMPLE: live saved
+// CHECK: live=3 saved=10
+// TICK:
+// SAMPLE: live saved
+// CHECK: live=3 saved=3
+// DRIVE: a=12
+// SAMPLE: live saved
+// CHECK: live=12 saved=3
+// TICK:
+// SAMPLE: saved
+// CHECK: saved=12

@@ -1,0 +1,97 @@
+// SPEC: NSX-3.3-016, NSX-3.3-017, NSX-3.4-009
+// TOP: probe
+// EXPECT: accept
+// DRIVE: go=0 gate=0 other=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 gate=1 other=0
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=1 bb=0 cc=0 dd=0 val=7
+// TICK:
+// SAMPLE: val
+// CHECK: val=7
+// DRIVE: go=0 gate=1 other=1
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=7
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=1 other=0
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=1
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=0
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=1
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=0
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=1
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=0
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=1
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=0
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+// DRIVE: go=0 gate=0 other=1
+// SAMPLE: aa bb cc dd val
+// CHECK: aa=0 bb=0 cc=0 dd=0 val=2
+// TICK:
+// SAMPLE: val
+// CHECK: val=2
+
+declare probe {
+	func_in go;
+	 input gate,other;
+	 func_out aa,bb,cc,dd;
+	 output val[4];
+}
+module probe {
+	reg i[4]=7;
+	val=i;
+	func go seq {
+		alt{
+			 gate: aa();
+			 else: bb();
+		 }
+		 i:=2;
+	}
+}

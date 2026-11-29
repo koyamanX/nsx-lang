@@ -1,0 +1,10 @@
+// SPEC: EBNF-005, EBNF-034, NSX-A.2-018
+// EXPECT: reject
+
+declare Width {
+	 input d;
+	 output q[-1];
+ }
+module Width {
+	 q=d;
+ }

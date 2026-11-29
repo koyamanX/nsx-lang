@@ -1,0 +1,55 @@
+// SPEC: NSX-3.3-003, NSX-3.3-008, NSX-3.3-009, NSX-3.3-010, NSX-6.4-050, NSX-6.4-051, NSX-6.4-052
+// TOP: probe
+// EXPECT: accept
+// RESET: negative
+
+// DRIVE: go=0 c=0
+// RESET-ON:
+// TICK:
+// SAMPLE: qr qs
+// CHECK: qr=2 qs=3
+// RESET-OFF:
+// DRIVE: go=1 c=0
+// TICK:
+// SAMPLE: qr qs
+// CHECK: qr=2 qs=3
+// DRIVE: go=0 c=1
+// TICK:
+// SAMPLE: qr qs
+// CHECK: qr=2 qs=1
+// TICK:
+// SAMPLE: qr qs
+// CHECK: qr=2 qs=1
+
+// DRIVE: go=0 c=0
+// RESET-ON:
+// TICK:
+// SAMPLE: qr qs
+// CHECK: qr=2 qs=3
+// RESET-OFF:
+// DRIVE: go=1 c=1
+// TICK:
+// SAMPLE: qr qs
+// CHECK: qr=1 qs=3
+// DRIVE: go=0 c=0
+// TICK:
+// SAMPLE: qr qs
+// CHECK: qr=1 qs=1
+// TICK:
+// SAMPLE: qr qs
+// CHECK: qr=1 qs=1
+
+declare probe {
+	 input c;
+	 func_in go;
+	 output qr[2],qs[2];
+ }
+module probe {
+	 reg r[2]=2,s[2]=3;
+	 qr=r;
+	qs=s;
+	func go seq {
+		 if(c) r:=1;
+		s:=1;
+	}
+ }

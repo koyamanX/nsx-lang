@@ -1,0 +1,32 @@
+declare Child {
+	param_int A=2;
+	param_int B=4;
+	output width[16],order[8];
+}
+module Child {
+    wire bits[A];
+	 bits=0;
+    width={1'b1,bits};
+    order=A*10+B;
+}
+declare Host {
+	output defWidth[16],namedWidth[16],posWidth[16];
+              output defOrder[8],namedOrder[8],posOrder[8];
+}
+module Host {
+    Child original;
+    Child named(B=3,A=6);
+    Child positional(3,6);
+    defWidth=original.width;
+	 defOrder=original.order;
+    namedWidth=named.width;
+	 namedOrder=named.order;
+    posWidth=positional.width;
+	 posOrder=positional.order;
+}
+
+// SPEC: NSX-1.5-012, NSX-1.5-014, NSX-5.1-001
+// EXPECT: accept
+// TOP: Host
+// SAMPLE: defWidth namedWidth posWidth defOrder namedOrder posOrder
+// CHECK: defWidth=4 namedWidth=64 posWidth=8 defOrder=24 namedOrder=63 posOrder=36

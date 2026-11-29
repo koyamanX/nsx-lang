@@ -1,0 +1,27 @@
+// SPEC: NSX-6.4-105, NSX-6.3-010, NSX-6.3-030, NSX-6.3-031, NSX-6.4-106, NSX-6.4-107
+// TOP: P
+// EXPECT: accept
+// CLOCK-PERIOD-NS: 10
+// FIRST-EDGE-NS: 5
+// CHECK-EVENTS: [{"tick":3,"kind":"display","text":"A\n","time_ns":25},{"tick":3,"kind":"finish","text":"END","time_ns":25}]
+// DRIVE: en=0 tail=0
+// TICK:
+// TICK:
+// DRIVE: en=1
+// TICK:
+// DRIVE: en=0 tail=1
+// TICK:
+// TICK:
+
+declare P {
+	 input en,tail;
+	 output q;
+ }
+module P {
+    q=en;
+	 if(en) {
+		_display("A");
+		 _finish("END");
+	}
+	 if(tail) _display("tail");
+}

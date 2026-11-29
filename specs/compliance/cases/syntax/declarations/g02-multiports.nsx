@@ -1,0 +1,14 @@
+// SPEC: EBNF-004, EBNF-005, EBNF-033, EBNF-034
+// EXPECT: accept
+
+declare M {
+	 input a,b[3];
+	 output q,z[2];
+	 inout u,v[4];
+ }
+module M {
+	 q=a;
+	 z=b;
+	 u=a;
+	 v=b;
+ }

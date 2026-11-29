@@ -1,0 +1,19 @@
+// SPEC: NSX-5.1-003, NSX-5.2-009
+// TOP: probe
+// EXPECT: accept
+// SAMPLE: q
+// CHECK: q=3
+
+declare probe {
+	output q[8];
+}
+module probe {
+	integer i;
+	integer j;
+	i=2;
+	 {
+		variable t[4];
+		generate(j=0;j<i;j++) t[j]=1;
+		q=t;
+	}
+}

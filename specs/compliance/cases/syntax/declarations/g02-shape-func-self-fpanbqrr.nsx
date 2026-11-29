@@ -1,0 +1,12 @@
+// SPEC: EBNF-081, EBNF-087
+// EXPECT: accept
+
+declare M {
+	 input x;
+	 output q;
+ }
+module M {
+	 wire a,b,r;
+	 func_self f(a,b):r;
+	 q=x;
+ }

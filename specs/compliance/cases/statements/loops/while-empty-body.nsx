@@ -1,0 +1,14 @@
+// SPEC: NSX-3.3-023
+// TOP: T
+// EXPECT: reject
+
+declare T {
+	input c;
+	func_in go;
+}
+module T {
+	reg i[3]=0;
+	func go seq {
+		while(c) {}
+	}
+}

@@ -1,0 +1,16 @@
+// SPEC: EBNF-012
+// TOP: DUT
+// EXPECT: accept
+
+// 並列ブロックの先頭に内部配線を宣言し、その後に二つの転送を置く。
+declare DUT {
+	input a;
+	output q;
+}
+ module DUT {
+	{
+		wire w;
+		 w=a;
+		 q=w;
+	}
+}

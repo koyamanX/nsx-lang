@@ -1,0 +1,18 @@
+// SPEC: NSX-5.1-003
+// TOP: probe
+// EXPECT: accept
+// SAMPLE: q
+// CHECK: q=6
+
+declare probe {
+	output q[8];
+}
+module probe {
+	integer i;
+	integer j;
+	i=2;
+	 {
+		mem r[i][4]={1,6};
+		 q=r[1];
+	}
+}

@@ -1,0 +1,23 @@
+declare DrivePad {
+	input a,b,enableA,enableB;
+	 inout pad;
+	 output q;
+}
+module DrivePad {
+    pad=if(enableA) a else 1'bz;
+    pad=if(enableB) b else 1'bz;
+    q=pad;
+}
+
+// SPEC: NSX-5.3-035
+// EXPECT: accept
+// TOP: DrivePad
+// DRIVE: a=0 b=1 enableA=1 enableB=0 pad=z
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: enableA=0 enableB=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: enableA=1
+// SAMPLE: q
+// CHECK: q=*

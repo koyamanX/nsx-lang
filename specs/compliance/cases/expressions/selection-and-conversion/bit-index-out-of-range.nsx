@@ -1,0 +1,23 @@
+declare BitIndex {
+	input a[4],pos[3];
+	output q;
+}
+ module BitIndex {
+	q=a[pos];
+}
+
+// SPEC: NSX-2.4-023
+// EXPECT: accept
+// TOP: BitIndex
+// DRIVE: a=10 pos=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: pos=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: pos=4
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: pos=3
+// SAMPLE: q
+// CHECK: q=1

@@ -1,0 +1,12 @@
+// SPEC: NSX-5.2-013
+// TOP: probe
+// EXPECT: reject
+// DIAG: E4021
+
+declare probe {
+	input a;
+	output q;
+}
+ module probe {
+	if(0) q=missing;
+}

@@ -1,0 +1,16 @@
+// SPEC: NSX-6.1-003
+// TOP: sample
+// EXPECT: accept
+// CLOCK-NAME: clka
+// RESET-NAME: rsta
+// CHECK-PORTS: {"en":["input",1],"d":["input",8],"q":["output",8],"clka":["input",1],"rsta":["input",1]}
+
+declare sample  {
+	 input en,d[8];
+	 output q[8];
+ }
+module sample {
+	 reg r[8]=3;
+	 if(en) r:=d;
+	 q=r;
+}

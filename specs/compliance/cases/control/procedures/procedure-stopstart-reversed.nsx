@@ -1,0 +1,82 @@
+// SPEC: NSX-4.2-026, NSX-4.2-027, NSX-4.2-031, NSX-4.2-032, NSX-6.4-079, NSX-6.4-080, NSX-6.4-081, NSX-6.4-082
+// TOP: proc_check
+// EXPECT: accept
+// DRIVE: start=0 data=0 stop=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: start=1 stop=0 data=3
+// TICK:
+// SAMPLE: active
+// CHECK: active=1
+// SAMPLE: first second third fourth seen
+// CHECK: first=1 second=0 third=0 fourth=0 seen=3
+// DRIVE: start=0 stop=0 data=0
+// TICK:
+// SAMPLE: active
+// CHECK: active=1
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=1 third=0 fourth=0 seen=3
+// DRIVE: start=1 stop=1 data=11
+// TICK:
+// SAMPLE: active
+// CHECK: active=1
+// SAMPLE: first second third fourth seen
+// CHECK: first=1 second=0 third=0 fourth=0 seen=11
+// DRIVE: start=0 stop=0 data=0
+// TICK:
+// SAMPLE: active
+// CHECK: active=1
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=1 third=0 fourth=0 seen=11
+// DRIVE: start=0 stop=0 data=0
+// TICK:
+// SAMPLE: active
+// CHECK: active=1
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=1 fourth=0 seen=11
+// DRIVE: start=0 stop=0 data=0
+// TICK:
+// SAMPLE: active
+// CHECK: active=1
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=0 fourth=1 seen=11
+// DRIVE: start=0 stop=0 data=0
+// TICK:
+// SAMPLE: active
+// CHECK: active=1
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=0 fourth=0 seen=11
+// DRIVE: start=0 stop=0 data=0
+// TICK:
+// SAMPLE: active
+// CHECK: active=0
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=0 fourth=0 seen=11
+// DRIVE: start=0 stop=0 data=0
+// TICK:
+// SAMPLE: active
+// CHECK: active=0
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=0 fourth=0 seen=11
+
+declare proc_check {
+	  input start, stop, data[4];
+	  output seen[4],active;
+	  func_out first, second, third, fourth;
+}
+module proc_check {
+	  reg arg[4] = 0;
+	  proc_name Q(arg);
+	  seen = arg;
+	 active=Q;
+	  if (stop) Q.finish();
+	  if (start) Q(data);
+	  proc Q seq {
+		 first();
+		 second();
+		 third();
+		 fourth();
+		 finish;
+	 }
+}

@@ -1,0 +1,7 @@
+// SPEC: NSX-A.2-005
+// EXPECT: reject
+
+declare D {
+	input m_clock;
+}
+ module D {}

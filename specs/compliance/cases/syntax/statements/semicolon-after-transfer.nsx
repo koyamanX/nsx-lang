@@ -1,0 +1,12 @@
+// SPEC: NSX-3.4-007
+// TOP: Term
+// EXPECT: accept
+// SAMPLE: q
+// CHECK: q=1
+
+declare Term {
+	output q;
+}
+module Term {
+	q=0b1;
+}

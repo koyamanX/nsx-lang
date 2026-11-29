@@ -1,0 +1,16 @@
+// SPEC: EBNF-073
+// TOP: probe
+// EXPECT: reject
+
+// 条件が初めから偽でも構造展開の更新欄は必要である。
+declare probe {
+	output trace[32],idx[32];
+}
+ module probe {
+	integer i;
+	integer k;
+	k=1;
+	generate(i=2;0;) k=k+5;
+	trace=k;
+	idx=i;
+}

@@ -1,0 +1,10 @@
+// SPEC: NSX-2.1-007, NSX-2.1-019, NSX-6.4-021
+// TOP: InvalidLiteral
+// EXPECT: reject
+
+declare InvalidLiteral {
+    output q;
+}
+module InvalidLiteral {
+    q = 1'bx;
+}

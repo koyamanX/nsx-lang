@@ -1,0 +1,14 @@
+// SPEC: NSX-5.3-010
+// TOP: P
+// EXPECT: reject
+// DIAG: E3001
+
+declare P {
+	 output q;
+ }
+module P {
+    integer i,v;
+	 v=0;
+	 generate(i=0;i==0;i=0) v=v+1;
+	 q=v;
+}

@@ -1,0 +1,14 @@
+// SPEC: NSX-2.1-004, NSX-2.1-019, NSX-6.4-020
+// TOP: LiteralStates
+// EXPECT: accept
+// SAMPLE: low high released
+// CHECK: low=0 high=1 released=z
+
+declare LiteralStates {
+    output low, high, released;
+}
+module LiteralStates {
+    low = 1'b0;
+    high = 1'b1;
+    released = 1'bz;
+}

@@ -1,0 +1,12 @@
+// SPEC: NSX-3.1-026
+// TOP: P
+// EXPECT: reject
+// CHECK-DETAIL: {"stage":"parse"}
+
+declare P {
+	 input a[2];
+	 output u,v;
+ }
+module P {
+    {u,v}=a;
+}

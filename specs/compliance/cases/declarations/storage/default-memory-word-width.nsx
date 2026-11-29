@@ -1,0 +1,21 @@
+declare Cell {
+	 input data[4];
+	 output q[4];
+ }
+module Cell {
+	 mem m[2];
+	 m[0] := data;
+	 q=m[0];
+ }
+
+// SPEC: NSX-1.4-008
+// EXPECT: accept
+// TOP: Cell
+// DRIVE: data=12
+// TICK:
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: data=11
+// TICK:
+// SAMPLE: q
+// CHECK: q=1

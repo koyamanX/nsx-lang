@@ -1,0 +1,68 @@
+// SPEC: NSX-6.5-001, NSX-6.5-002, NSX-6.5-003, NSX-6.5-004, NSX-6.5-005, NSX-6.5-006
+// TOP: CountWhile
+// EXPECT: accept
+// RESET: positive
+
+// DRIVE: start=0 go=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+
+// DRIVE: start=1 go=1
+// SAMPLE: done
+// CHECK: done=0
+// TICK:
+// SAMPLE: count
+// CHECK: count=1
+
+// DRIVE: start=0 go=1
+// SAMPLE: done
+// CHECK: done=0
+// TICK:
+// SAMPLE: count
+// CHECK: count=2
+
+// DRIVE: start=0 go=0
+// SAMPLE: done
+// CHECK: done=0
+// TICK:
+// SAMPLE: count
+// CHECK: count=2
+
+// DRIVE: start=0 go=0
+// SAMPLE: done
+// CHECK: done=1
+// TICK:
+// SAMPLE: count
+// CHECK: count=2
+
+// DRIVE: start=0 go=0
+// SAMPLE: done
+// CHECK: done=0
+// TICK:
+// SAMPLE: count
+// CHECK: count=2
+
+// DRIVE: start=0 go=0
+// SAMPLE: done
+// CHECK: done=0
+// TICK:
+// SAMPLE: count
+// CHECK: count=2
+
+declare CountWhile {
+    input go;
+    output count[4];
+    func_in start();
+    func_out done();
+}
+module CountWhile {
+    reg n[4] = 0;
+    count = n;
+    func start seq {
+        while (go) {
+			 n := n + 1;
+		 }
+        done();
+    }
+}

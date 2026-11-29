@@ -1,0 +1,15 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 proc_name P();
+	 if(d) P();
+	 proc P {
+		 q=1;
+		 finish();
+	 }
+ }
+
+// SPEC: NSX-1.2-009
+// EXPECT: accept

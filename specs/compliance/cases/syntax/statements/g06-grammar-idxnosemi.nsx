@@ -1,0 +1,11 @@
+// SPEC: EBNF-056
+// EXPECT: reject
+
+declare DUT {
+	input a;
+	output q[2];
+}
+ module DUT {
+	mem m[2][2];
+	m[0]:=2 q=m[0];
+}

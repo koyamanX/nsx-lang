@@ -1,0 +1,16 @@
+// SPEC: EBNF-092, EBNF-059
+// EXPECT: accept
+
+declare Iterate {
+	 input c;
+	 func_in go;
+	 func_out visit;
+ }
+module Iterate {
+    reg i[3]=0;
+    func go seq {
+		 for (i := 7; i > 0; i--) {
+			 visit();
+		 }
+	 }
+}

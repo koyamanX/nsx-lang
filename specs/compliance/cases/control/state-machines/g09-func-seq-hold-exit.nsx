@@ -1,0 +1,72 @@
+// SPEC: NSX-4.3-016, NSX-4.3-017, NSX-4.3-018, NSX-4.3-019
+// TOP: probe
+// EXPECT: accept
+// DRIVE: go=0 adv=0 choose=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 adv=1 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=1 a=0 b=0 d=0 c=0
+// TICK:
+// DRIVE: go=1 adv=0 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=1 b=0 d=0 c=0
+// TICK:
+// DRIVE: go=1 adv=0 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=1 b=1 d=0 c=0
+// TICK:
+// DRIVE: go=1 adv=0 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=1 b=1 d=1 c=0
+// TICK:
+// DRIVE: go=1 adv=0 choose=1
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=1 b=1 d=1 c=0
+// TICK:
+// DRIVE: go=1 adv=0 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=0 b=1 d=1 c=1
+// TICK:
+// DRIVE: go=1 adv=0 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=0 b=0 d=1 c=1
+// TICK:
+// DRIVE: go=1 adv=0 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=0 b=0 d=0 c=1
+// TICK:
+// DRIVE: go=0 adv=0 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=0 b=0 d=0 c=0
+// TICK:
+// DRIVE: go=0 adv=0 choose=0
+// SAMPLE: idle a b d c
+// CHECK: idle=0 a=0 b=0 d=0 c=0
+// TICK:
+
+declare probe {
+	input go,adv,choose;
+	func_out idle,a,b,d,c;
+}
+ module probe {
+	func_self F();
+	if(go) F();
+    func F {
+		state_name Idle,S,T;
+		state Idle {
+			idle();
+			if(adv) goto S;
+		}
+	    state S seq {
+			{
+				a();
+				if(choose)goto T;
+			}
+			 b();
+			d();
+		}
+		 state T c();
+	}
+    }

@@ -1,0 +1,18 @@
+declare DUT {
+	input en, va;
+	output q;
+	func_out f():va;
+}
+module DUT {
+	q=en || f();
+}
+
+// SPEC: NSX-2.3-024
+// EXPECT: accept
+// TOP: DUT
+// DRIVE: en=0 va=1
+// SAMPLE: q f
+// CHECK: q=1 f=1
+// DRIVE: en=1 va=0
+// SAMPLE: q f
+// CHECK: q=1 f=1

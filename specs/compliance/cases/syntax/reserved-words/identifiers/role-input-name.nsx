@@ -1,0 +1,10 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004
+// EXPECT: reject
+
+declare Ports {
+	 input logic;
+	 output q;
+ }
+module Ports {
+	 q=0;
+ }

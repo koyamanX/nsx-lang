@@ -1,0 +1,14 @@
+// SPEC: EBNF-001, EBNF-032
+// EXPECT: accept
+
+declare Probe  {
+	 param_int Width;
+	 input d;
+	 output q;
+	 func_in go();
+ }
+module Probe {
+	 func go {
+		 q=d;
+	 }
+ }

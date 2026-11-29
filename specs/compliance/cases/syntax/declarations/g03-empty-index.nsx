@@ -1,0 +1,20 @@
+// SPEC: EBNF-052
+// EXPECT: reject
+
+declare Child {
+	input a;
+	output p;
+}
+ module Child {
+	reg r=0;
+	 r:=a;
+	 p=r;
+}
+declare Host {
+	input a[3],sel[2];
+	output q[3];
+}
+ module Host {
+	 Child u[];
+	q=0;
+ }

@@ -1,0 +1,9 @@
+// SPEC: EBNF-004, EBNF-033
+// TOP: M
+// EXPECT: reject
+
+// 入力宣言のコンマの後には次の信号名が必要である。
+declare M {
+	 input a,;
+ }
+ module M {}

@@ -1,0 +1,23 @@
+// SPEC: NSX-4.1-003, NSX-4.1-004, NSX-4.1-010
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: go=0
+// SAMPLE: a b
+// CHECK: a=0 b=0
+// DRIVE: go=1
+// SAMPLE: a b
+// CHECK: a=1 b=1
+// DRIVE: go=0
+// SAMPLE: a b
+// CHECK: a=0 b=0
+
+declare DUT {
+	func_in go();
+	output a,b;
+}
+module DUT {
+	func_self localF();
+	 if(go) localF();
+	 a=go;
+	 b=localF;
+}

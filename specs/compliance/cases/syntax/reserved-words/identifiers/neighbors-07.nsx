@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Nmos;
+    wire nmos0;
+    wire Nor;
+    wire nor0;
+    wire Noshowcancelled;
+    wire noshowcancelled0;
+    wire Not;
+    wire not0;
+    wire Notif0;
+    wire notif00;
+    wire Notif1;
+    wire notif10;
+    wire Null;
+    wire null0;
+    wire Or;
+    wire or0;
+    wire Output;
+    wire output0;
+    wire Package;
+    wire package0;
+    wire Packed;
+    wire packed0;
+    wire Param_int;
+    wire param_int0;
+    wire Param_str;
+    wire param_str0;
+    wire Parameter;
+    wire parameter0;
+    wire Pmos;
+    wire pmos0;
+    wire Posedge;
+    wire posedge0;
+    wire Primitive;
+    wire primitive0;
+    wire Priority;
+    wire priority0;
+    wire Proc;
+    wire proc0;
+    wire Proc_name;
+    wire proc_name0;
+    wire Program;
+    wire program0;
+    wire Property;
+    wire property0;
+    wire Protected;
+    wire protected0;
+    wire Pull0;
+    wire pull00;
+    q = d;
+}

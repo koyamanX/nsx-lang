@@ -1,0 +1,10 @@
+// SPEC: EBNF-058
+// EXPECT: reject
+
+declare probe {
+	input a[4],b[8],c;
+	output q[20];
+}
+ module probe {
+	q=if(c) a;
+}

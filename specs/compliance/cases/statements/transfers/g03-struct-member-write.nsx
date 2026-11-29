@@ -1,0 +1,39 @@
+// SPEC: NSX-3.1-022
+// TOP: Host
+// EXPECT: accept
+// DRIVE: a=0 en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=149 en=0
+// SAMPLE: tag data q
+// CHECK: tag=1 data=37 q=101
+// TICK:
+// DRIVE: a=106 en=1
+// SAMPLE: tag data q
+// CHECK: tag=2 data=26 q=154
+// TICK:
+// DRIVE: a=195 en=0
+// SAMPLE: tag data q
+// CHECK: tag=3 data=48 q=240
+// TICK:
+
+struct F {
+	tag[2];
+	data[6];
+};
+declare Host {
+	input a[8],en;
+	 output q[8],rout[8],tag[2],data[6];
+}
+ module Host {
+	 F wire dec;
+	 F reg frame=0;
+	dec.tag=a[1:0];
+	dec.data=a[7:2];
+	q=dec;
+	tag=dec.tag;
+	data=dec.data;
+	 if(en) frame:=dec;
+	 rout=frame;
+ }

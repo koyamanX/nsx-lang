@@ -1,0 +1,15 @@
+// SPEC: NSX-5.3-009, NSX-5.3-028
+// TOP: probe
+// EXPECT: reject
+
+declare probe {
+	 input a,b;
+	 output q;
+ }
+module probe {
+	 state_name S;
+	state S {
+		 goto missing;
+	 }
+	 q=a;
+ }

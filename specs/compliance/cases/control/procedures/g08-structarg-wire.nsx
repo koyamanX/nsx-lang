@@ -1,0 +1,21 @@
+// SPEC: NSX-1.4-012, NSX-5.3-027
+// TOP: DUT
+// EXPECT: reject
+
+struct Word {
+	hi[2];
+	lo[2];
+};
+declare DUT {
+	input go,v[4];
+	output q[4];
+}
+module DUT {
+	Word wire w;
+	proc_name Q(w);
+	 q=w;
+	 if(go) Q(v);
+	proc Q {
+		finish();
+	}
+}

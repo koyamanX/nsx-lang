@@ -1,0 +1,12 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 q = d;
+ }
+
+// SPEC: NSX-1.2-016
+// EXPECT: accept
+// TOP: Probe
+// CHECK-PORTS: {"m_clock":["input",1],"p_reset":["input",1],"d":["input",1],"q":["output",1]}

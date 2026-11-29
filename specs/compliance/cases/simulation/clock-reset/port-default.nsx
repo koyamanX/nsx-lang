@@ -1,0 +1,14 @@
+// SPEC: NSX-0.1-003, NSX-0.1-004, NSX-6.1-002, NSX-6.4-013
+// TOP: sample
+// EXPECT: accept
+// CHECK-PORTS: {"en":["input",1],"d":["input",8],"q":["output",8],"m_clock":["input",1],"p_reset":["input",1]}
+
+declare sample  {
+	 input en,d[8];
+	 output q[8];
+ }
+module sample {
+	 reg r[8]=3;
+	 if(en) r:=d;
+	 q=r;
+}

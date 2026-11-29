@@ -1,0 +1,30 @@
+declare Address {
+	input addr[2],write,data[4];
+	output q[4];
+}
+module Address {
+	mem m[3][4]={1,2,4};
+	q=m[addr];
+	if(write)m[addr]:=data;
+}
+
+// SPEC: NSX-1.4-022
+// EXPECT: accept
+// TOP: Address
+// DRIVE: addr=2 write=0 data=9
+// SAMPLE: q
+// CHECK: q=4
+// DRIVE: addr=3
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: write=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: addr=2 write=0
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: write=1 data=7
+// TICK:
+// SAMPLE: q
+// CHECK: q=7

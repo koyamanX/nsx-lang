@@ -1,0 +1,9 @@
+declare M {
+	 output a,b;
+	 input r;
+	 func_out f[2]();
+ }
+ module M { }
+
+// SPEC: NSX-1.3-011
+// EXPECT: reject

@@ -1,0 +1,25 @@
+declare Param {
+	param_int N=0;
+	 output neg, bits[32];
+}
+module Param {
+	 neg=(N<0);
+	 bits=N;
+ }
+declare Host {
+	output neg_lo,neg_hi,lo[32],hi[32];
+}
+module Host {
+	 Param low(N=-2147483648);
+	 Param high(N=2147483647);
+	  neg_lo=low.neg;
+	 neg_hi=high.neg;
+	 lo=low.bits;
+	 hi=high.bits;
+ }
+
+// SPEC: NSX-1.5-009
+// EXPECT: accept
+// TOP: Host
+// SAMPLE: neg_lo neg_hi lo hi
+// CHECK: neg_lo=1 neg_hi=0 lo=2147483648 hi=2147483647

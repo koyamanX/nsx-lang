@@ -1,0 +1,23 @@
+// SPEC: NSX-5.1-021
+// TOP: P
+// EXPECT: accept
+// DRIVE: c=1 a=14 b=5
+// SAMPLE: q
+// CHECK: q=5
+// DRIVE: c=0
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: c=1 b=9
+// SAMPLE: q
+// CHECK: q=9
+
+declare P {
+	 input c,a[4],b[4];
+	 output q[4];
+ }
+module P {
+    variable t[4];
+    t=a;
+    if(c) t=b;
+    q=t;
+}

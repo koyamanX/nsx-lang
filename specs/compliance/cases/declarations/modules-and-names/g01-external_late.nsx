@@ -1,0 +1,17 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 Child unit(Width=7);
+	 unit.d=d;
+	 q=unit.q;
+ }
+declare Child interface {
+	 param_int Width;
+	 input d;
+	 output q;
+ }
+
+// SPEC: NSX-1.2-006
+// EXPECT: reject

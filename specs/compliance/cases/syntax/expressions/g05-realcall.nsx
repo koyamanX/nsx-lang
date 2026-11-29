@@ -1,0 +1,10 @@
+// SPEC: EBNF-074
+// EXPECT: accept
+
+declare DUT {
+	input a[4],b[4],sm[3],c;
+	 output q[20];
+}
+ module DUT {
+	q = _int(_real(3));
+}

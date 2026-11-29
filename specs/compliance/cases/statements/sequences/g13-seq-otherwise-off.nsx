@@ -1,0 +1,51 @@
+// SPEC: NSX-3.3-012, NSX-3.3-013, NSX-3.3-014, NSX-3.3-015, NSX-6.4-045, NSX-6.4-046, NSX-6.4-047
+// TOP: sample
+// EXPECT: accept
+// DRIVE: go=0 enable=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 enable=0
+// SAMPLE: aa bb cc dd
+// CHECK: aa=0 bb=1 cc=0 dd=0
+// TICK:
+// DRIVE: go=0 enable=1
+// SAMPLE: aa bb cc dd
+// CHECK: aa=0 bb=0 cc=1 dd=1
+// TICK:
+// DRIVE: go=0 enable=1
+// SAMPLE: aa bb cc dd
+// CHECK: aa=0 bb=0 cc=0 dd=0
+// TICK:
+// DRIVE: go=0 enable=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 enable=1
+// SAMPLE: aa bb cc dd
+// CHECK: aa=1 bb=0 cc=0 dd=0
+// TICK:
+// DRIVE: go=0 enable=0
+// SAMPLE: aa bb cc dd
+// CHECK: aa=0 bb=0 cc=0 dd=1
+// TICK:
+// DRIVE: go=0 enable=0
+// SAMPLE: aa bb cc dd
+// CHECK: aa=0 bb=0 cc=0 dd=0
+// TICK:
+
+declare sample {
+	 input enable;
+	 func_in go;
+	 func_out aa, bb, cc, dd;
+ }
+module sample {
+	 func go seq {
+		 if (enable) aa();
+		 else seq {
+			 bb();
+			 cc();
+		 }
+		 dd();
+	 }
+ }

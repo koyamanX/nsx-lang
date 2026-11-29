@@ -1,0 +1,21 @@
+// SPEC: EBNF-020
+// EXPECT: accept
+
+declare probe {
+	 func_in go;
+	 input leave;
+	 func_out visit,done;
+	 output val[2];
+ }
+module probe {
+	 reg i[2]=0;
+	 val=i;
+	 func go seq {
+		 label_name L;
+		 for (i := 0; ; i++) {
+			 visit();
+			 if (leave) goto L;
+		 }
+		 L: done();
+	 }
+ }

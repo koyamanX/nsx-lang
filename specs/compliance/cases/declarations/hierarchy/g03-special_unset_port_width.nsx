@@ -1,0 +1,17 @@
+declare Other {
+	param_int Depth;
+	output q[Depth];
+}
+ module Other {
+	q=1;
+}
+ declare Host {
+	output q[32];
+}
+ module Host {
+	Other u;
+	 q=u.q;
+}
+
+// SPEC: NSX-1.5-015
+// EXPECT: reject

@@ -1,0 +1,20 @@
+// SPEC: NSX-6.4-090
+// TOP: probe
+// EXPECT: accept
+// DRIVE: adr=0 en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: adr=2
+// SAMPLE: q
+// CHECK: q=4
+
+declare probe {
+	 input adr[2],en;
+	 output q[4];
+ }
+module probe {
+	 mem m[3][4]={1,2,4};
+	 q=m[adr];
+	 if(en) m[adr]:=9;
+ }

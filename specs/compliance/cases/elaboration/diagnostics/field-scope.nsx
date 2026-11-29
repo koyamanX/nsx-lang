@@ -1,0 +1,21 @@
+// SPEC: NSX-5.3-008
+// TOP: P
+// EXPECT: reject
+
+struct X {
+	a;
+};
+ struct Y {
+	b;
+};
+declare P {
+	input a,b;
+	output q;
+}
+module P {
+	X wire x;
+	Y wire y;
+	x.a=a;
+	y.b=b;
+	q=x.b|y.b;
+}

@@ -1,0 +1,25 @@
+// SPEC: NSX-3.1-004, NSX-3.1-016, NSX-3.1-017
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: en=0 d=0 pad=z
+// SAMPLE: q
+// CHECK: q=z
+// DRIVE: pad=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: en=1 d=0 pad=z
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: en=0 pad=z
+// SAMPLE: q
+// CHECK: q=z
+
+declare DUT {
+	input en,d;
+	inout pad;
+	 output q;
+}
+ module DUT {
+	pad=if(en) d else 0bz;
+	 q=pad;
+}

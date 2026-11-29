@@ -1,0 +1,18 @@
+declare probe {
+	input a[4],b[8],c;
+	output q[20];
+}
+ module probe {
+	integer k;
+	wire xx[8];
+	 func_self F(xx);
+	 if(c) F(a);
+	 q=xx;
+}
+
+// SPEC: NSX-2.2-018
+// EXPECT: accept
+// TOP: probe
+// DRIVE: a=13 b=166 c=1
+// SAMPLE: q
+// CHECK: q=13

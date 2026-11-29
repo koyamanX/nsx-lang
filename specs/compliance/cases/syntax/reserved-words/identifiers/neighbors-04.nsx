@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Event;
+    wire event0;
+    wire Eventually;
+    wire eventually0;
+    wire Expect;
+    wire expect0;
+    wire Export;
+    wire export0;
+    wire Extends;
+    wire extends0;
+    wire Extern;
+    wire extern0;
+    wire Final;
+    wire final0;
+    wire Finish;
+    wire finish0;
+    wire First_match;
+    wire first_match0;
+    wire First_state;
+    wire first_state0;
+    wire For;
+    wire for0;
+    wire Force;
+    wire force0;
+    wire Foreach;
+    wire foreach0;
+    wire Forever;
+    wire forever0;
+    wire Fork;
+    wire fork0;
+    wire Forkjoin;
+    wire forkjoin0;
+    wire Func;
+    wire func0;
+    wire Func_in;
+    wire func_in0;
+    wire Func_out;
+    wire func_out0;
+    wire Func_self;
+    wire func_self0;
+    wire Function;
+    wire function0;
+    wire Generate;
+    wire generate0;
+    wire Genvar;
+    wire genvar0;
+    wire Global;
+    wire global0;
+    q = d;
+}

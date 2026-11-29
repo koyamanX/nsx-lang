@@ -1,0 +1,45 @@
+// SPEC: NSX-4.2-001, NSX-4.2-002, NSX-4.2-005, NSX-4.2-006, NSX-4.2-007, NSX-4.2-008, NSX-4.2-009, NSX-4.2-012, NSX-4.2-018, NSX-4.2-019, NSX-4.2-029, NSX-3.4-002
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: go=0 off=0 a=0 b=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 off=0 a=3 b=9
+// TICK:
+// SAMPLE: watched active count
+// CHECK: watched=57 active=1 count=0
+// SAMPLE: seen
+// CHECK: seen=57
+// DRIVE: go=0 off=0 a=12 b=2
+// TICK:
+// SAMPLE: watched active count
+// CHECK: watched=57 active=1 count=1
+// SAMPLE: seen
+// CHECK: seen=57
+// DRIVE: go=0 off=1 a=12 b=2
+// TICK:
+// SAMPLE: watched active count
+// CHECK: watched=57 active=0 count=2
+// DRIVE: go=0 off=0 a=0 b=0
+// TICK:
+// SAMPLE: watched active count
+// CHECK: watched=57 active=0 count=2
+
+declare DUT {
+	input go,off,a[4],b[4];
+	 output watched[8],count[4],active,seen[8];
+}
+module DUT {
+	reg x[4]=0,y[4]=0,c[4]=0;
+	 proc_name Q(x,y);
+	watched={x,y};
+	count=c;
+	active=Q;
+	if(go) Q(a,b);
+	proc Q {
+		seen={x,y};
+		c++;
+		if(off) finish();
+	}
+}

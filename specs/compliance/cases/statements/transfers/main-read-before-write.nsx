@@ -1,0 +1,36 @@
+// SPEC: NSX-3.1-009, NSX-3.1-010, NSX-3.1-011, NSX-3.1-014, NSX-6.4-087, NSX-6.4-088, NSX-6.4-089, NSX-6.4-095, NSX-6.4-096
+// TOP: probe
+// EXPECT: accept
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1
+// SAMPLE: q s
+// CHECK: q=3 s=0
+// TICK:
+// SAMPLE: q s
+// CHECK: q=9 s=3
+// DRIVE: en=0
+// SAMPLE: q
+// CHECK: q=9
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: q
+// CHECK: q=*
+
+declare probe {
+	 input en;
+	 output q[4],s[4];
+ }
+module probe {
+	 mem m[2][4]={3,0};
+	 reg rr[4]=0;
+	 q=m[0];
+	 s=rr;
+	 if (en) {
+		m[0]:=9;
+		 rr:=m[0];
+	}
+ }

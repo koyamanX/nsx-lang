@@ -1,0 +1,10 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 q = /* outer /* inner */ outer */ d;
+ }
+
+// SPEC: NSX-1.1-010, NSX-1.1-011
+// EXPECT: reject

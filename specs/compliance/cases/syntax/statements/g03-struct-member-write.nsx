@@ -1,0 +1,22 @@
+// SPEC: EBNF-057
+// EXPECT: accept
+
+struct F {
+	tag[2];
+	data[6];
+};
+declare Host {
+	input a[8],en;
+	 output q[8],rout[8],tag[2],data[6];
+}
+ module Host {
+	 F wire dec;
+	 F reg frame=0;
+	dec.tag=a[1:0];
+	dec.data=a[7:2];
+	q=dec;
+	tag=dec.tag;
+	data=dec.data;
+	 if(en) frame:=dec;
+	 rout=frame;
+ }

@@ -1,0 +1,16 @@
+declare M {
+	input x;
+	output q;
+}
+ module M {
+	 reg a;
+	proc_name P(a);
+	 if (x) P(1);
+	 proc P {
+		q=a;
+		finish();
+	}
+}
+
+// SPEC: NSX-1.4-011, NSX-1.4-012
+// EXPECT: accept

@@ -1,0 +1,12 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 wire a9_B;
+	 a9_B=d;
+	 q=a9_B;
+ }
+
+// SPEC: NSX-1.1-002
+// EXPECT: accept

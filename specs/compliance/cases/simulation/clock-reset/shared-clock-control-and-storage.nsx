@@ -1,0 +1,63 @@
+// SPEC: NSX-6.1-001, NSX-6.2-003
+// TOP: SharedClock
+// EXPECT: accept
+// DRIVE: launch=0 endwork=0 go=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: phases saved word
+// CHECK: phases=4 saved=0 word=1
+// DRIVE: launch=1 go=1 d=9
+// SAMPLE: phases saved word
+// CHECK: phases=20 saved=0 word=1
+// TICK:
+// DRIVE: launch=0 go=0 d=3
+// SAMPLE: phases saved word
+// CHECK: phases=11 saved=9 word=9
+// TICK:
+// SAMPLE: phases saved word
+// CHECK: phases=3 saved=9 word=9
+// DRIVE: endwork=1
+// SAMPLE: phases saved word
+// CHECK: phases=3 saved=9 word=9
+// TICK:
+// SAMPLE: phases saved word
+// CHECK: phases=4 saved=9 word=9
+
+declare SharedClock {
+    input launch, endwork, d[4];
+    func_in go;
+    func_out first, second, idleFlag, busyFlag, running;
+    output phases[5], saved[4], word[4];
+}
+module SharedClock {
+    reg r[4] = 0;
+    mem cells[2][4] = {1,2};
+    state_name Idle, Busy;
+    proc_name Work();
+    saved = r;
+    word = cells[0];
+    phases = {first, second, idleFlag, busyFlag, running};
+
+    func go seq {
+        {
+			 first();
+			 r := d;
+			 cells[0] := d;
+		 }
+        second();
+    }
+    if (launch) Work();
+    proc Work {
+		 running();
+		 if (endwork) finish();
+	 }
+    state Idle {
+		 idleFlag();
+		 if (launch) goto Busy;
+	 }
+    state Busy {
+		 busyFlag();
+		 if (endwork) goto Idle;
+	 }
+}

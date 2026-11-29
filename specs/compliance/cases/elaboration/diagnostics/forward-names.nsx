@@ -1,0 +1,28 @@
+// SPEC: NSX-5.3-007
+// TOP: P
+// EXPECT: accept
+
+declare P {
+	input a,b;
+	output q;
+	func_out mark;
+}
+module P {
+	proc_name Work();
+	func_self F();
+	state_name S,T;
+	if(a) F();
+	if(b) Work();
+	state S {
+		if(a) goto T;
+	}
+	state T {
+		q=b;
+	}
+	func F {
+		mark();
+	}
+	proc Work {
+		finish();
+	}
+}

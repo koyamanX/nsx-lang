@@ -1,0 +1,5 @@
+// SPEC: EBNF-001, EBNF-032
+// EXPECT: accept
+
+declare Probe {}
+module Probe {}

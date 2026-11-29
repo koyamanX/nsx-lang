@@ -1,0 +1,14 @@
+// SPEC: NSX-5.1-007, NSX-5.3-012
+// TOP: P
+// EXPECT: reject
+// DIAG: E3015
+
+declare P {
+	 input a;
+	 output q;
+ }
+module P {
+    integer i;
+	 i=a;
+	 q=i;
+}

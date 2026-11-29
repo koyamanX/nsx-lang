@@ -1,0 +1,37 @@
+// SPEC: NSX-1.4-007, NSX-1.4-009, NSX-1.4-010, NSX-6.2-007, NSX-6.2-008, NSX-6.2-009
+// TOP: WordAccess
+// EXPECT: accept
+// RESET: positive
+// DRIVE: wr=0 idx=0 data=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: wr=1 idx=0 data=3
+// TICK:
+// SAMPLE: q
+// CHECK: q=3
+// DRIVE: wr=1 idx=1 data=14
+// TICK:
+// SAMPLE: q
+// CHECK: q=14
+// DRIVE: wr=1 idx=0 data=9
+// SAMPLE: q
+// CHECK: q=3
+// TICK:
+// SAMPLE: q
+// CHECK: q=9
+// DRIVE: wr=0 idx=1 data=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=14
+
+declare WordAccess {
+    input wr, idx;
+    input data[4];
+    output q[4];
+}
+module WordAccess {
+    mem cells[2][4];
+    q = cells[idx];
+    if (wr) cells[idx] := data;
+}

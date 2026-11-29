@@ -1,0 +1,19 @@
+// SPEC: NSX-1.2-018, NSX-6.4-015
+// TOP: ImplicitResetName
+// EXPECT: accept
+// DRIVE: p_reset=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: p_reset=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: p_reset=0
+// SAMPLE: q
+// CHECK: q=0
+
+declare ImplicitResetName {
+    output q;
+}
+module ImplicitResetName {
+    q = p_reset;
+}

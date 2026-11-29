@@ -1,0 +1,23 @@
+// SPEC: NSX-6.3-006
+// TOP: P
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":2,"kind":"monitor","text":"v=0\n"},{"tick":3,"kind":"monitor","text":"v=1\n"},{"tick":5,"kind":"monitor","text":"v=0\n"}]
+// DRIVE: en=0 d=0
+// TICK:
+// DRIVE: en=1
+// TICK:
+// DRIVE: en=0
+// TICK:
+// DRIVE: d=1
+// TICK:
+// TICK:
+// DRIVE: d=0
+
+declare P {
+	 input en,d;
+	 output q;
+ }
+module P {
+    q=d;
+	 if(en) _monitor("v=%b",d);
+}

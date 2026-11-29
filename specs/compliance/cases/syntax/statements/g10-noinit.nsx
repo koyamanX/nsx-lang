@@ -1,0 +1,15 @@
+// SPEC: EBNF-073, EBNF-088
+// EXPECT: reject
+
+declare EmptyField {
+	 output q;
+ }
+module EmptyField {
+    integer i;
+    if (0) {
+		 generate (;0;i++) {
+			 ;
+		 }
+	 }
+    q=0;
+}

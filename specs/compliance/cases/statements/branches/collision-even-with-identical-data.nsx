@@ -1,0 +1,27 @@
+// SPEC: NSX-3.2-018, NSX-3.2-019
+// TOP: Same
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":2,"kind":"hazard","text":""}]
+// DRIVE: a=0 b=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=1 b=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=x
+// DRIVE: b=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=3
+
+declare Same {
+	input a,b;
+	output q[3];
+}
+module Same {
+	reg r[3]=0;
+	 q=r;
+	 if(a) r:=3;
+	 if(b) r:=3;
+}

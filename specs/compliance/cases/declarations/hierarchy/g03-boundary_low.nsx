@@ -1,0 +1,21 @@
+declare Child {
+	input a;
+	output p;
+}
+ module Child {
+	reg r=0;
+	 r:=a;
+	 p=r;
+}
+declare Host {
+	input a[3],sel[2];
+	output q[3];
+}
+ module Host {
+	 Child u[3];
+	u[0].a=a[0];
+	 q=3'(u[-1].p);
+ }
+
+// SPEC: NSX-1.5-006
+// EXPECT: reject

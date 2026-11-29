@@ -1,0 +1,38 @@
+// SPEC: NSX-3.1-001, NSX-3.1-002, NSX-3.1-005, NSX-3.1-008, NSX-3.1-009, NSX-3.1-010, NSX-3.1-011, NSX-3.4-002
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: a=0 en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=2 en=1
+// SAMPLE: q wq
+// CHECK: q=3 wq=3
+// TICK:
+// SAMPLE: q
+// CHECK: q=8
+// DRIVE: a=3 en=0
+// SAMPLE: q wq
+// CHECK: q=8 wq=4
+// TICK:
+// SAMPLE: q
+// CHECK: q=8
+// DRIVE: a=4 en=1
+// SAMPLE: q wq
+// CHECK: q=8 wq=5
+// TICK:
+// SAMPLE: q
+// CHECK: q=1
+
+declare DUT {
+	input a[4],en;
+	output q[4],wq[4];
+}
+ module DUT {
+	reg r[4]=3;
+	wire w[4];
+	w=a+1;
+	q=r;
+	wq=w;
+	if(en) r:=r+w+a;
+}

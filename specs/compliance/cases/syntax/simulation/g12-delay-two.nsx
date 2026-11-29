@@ -1,0 +1,14 @@
+// SPEC: EBNF-078
+// EXPECT: reject
+
+declare sample simulation {
+	 input en,d[8];
+	 output q[8];
+ }
+module sample {
+	 reg r[8]=3;
+	 _init {
+		_delay(2,3);
+	}
+	 q=r;
+}

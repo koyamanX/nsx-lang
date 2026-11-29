@@ -1,0 +1,12 @@
+// SPEC: EBNF-059
+// EXPECT: accept
+
+declare DUT {
+	input en;
+	output q[5],saved[4];
+}
+ module DUT {
+	 reg r[4]=3;
+	 saved=r;
+	 q={1'b1,(++r)};
+}

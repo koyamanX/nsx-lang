@@ -1,0 +1,40 @@
+// SPEC: NSX-3.4-010
+// TOP: T
+// EXPECT: accept
+// DRIVE: go=0 c=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 c=1
+// SAMPLE: stateB landed
+// CHECK: stateB=0 landed=0
+// TICK:
+// DRIVE: go=0 c=0
+// SAMPLE: stateB landed v
+// CHECK: stateB=1 landed=1 v=0
+// TICK:
+// SAMPLE: stateB landed v
+// CHECK: stateB=1 landed=0 v=0
+
+declare T {
+	input c, go;
+	 output v[3];
+	func_out stateB, landed;
+}
+module T {
+	 reg r[3]=0;
+	 state_name A,B;
+	 func_self F();
+	 v=r;
+	 state A {
+		if(c) goto B;
+	}
+	 state B stateB();
+	 if(go) F();
+	 func F seq {
+		label_name L;
+		 goto L;
+		 r:=7;
+		 L: landed();
+	}
+}

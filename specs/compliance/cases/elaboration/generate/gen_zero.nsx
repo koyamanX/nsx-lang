@@ -1,0 +1,17 @@
+// SPEC: NSX-5.2-005
+// TOP: probe
+// EXPECT: accept
+// SAMPLE: trace idx
+// CHECK: trace=1 idx=3
+
+declare probe {
+	output trace[32],idx[32];
+}
+ module probe {
+	integer i;
+	integer k;
+	k=1;
+	generate(i=3;i<3;i++) k=k+5;
+	trace=k;
+	idx=i;
+}

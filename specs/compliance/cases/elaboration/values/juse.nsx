@@ -1,0 +1,16 @@
+// SPEC: NSX-5.1-002, NSX-5.1-006
+// TOP: probe
+// EXPECT: accept
+// SAMPLE: a b
+// CHECK: a=2 b=5
+
+declare probe {
+	output a[32],b[32];
+}
+ module probe {
+	integer i;
+	i=2;
+	a=i;
+	i=5;
+	b=i;
+}

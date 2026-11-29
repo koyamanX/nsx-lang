@@ -1,0 +1,10 @@
+// SPEC: EBNF-040
+// EXPECT: reject
+
+declare NoRhs {
+	 input a[4];
+	 output q[4];
+ }
+module NoRhs {
+	 q=a &&;
+ }

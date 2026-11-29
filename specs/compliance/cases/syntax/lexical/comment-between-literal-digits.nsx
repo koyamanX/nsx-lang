@@ -1,0 +1,13 @@
+// SPEC: NSX-1.1-010, NSX-A.2-014, EBNF-098, EBNF-099
+// TOP: LiteralComment
+// EXPECT: accept
+// SAMPLE: q prefix
+// CHECK: q=3 prefix=11
+
+declare LiteralComment {
+    output q[4], prefix[4];
+}
+module LiteralComment {
+    q = 4'b00/*区切り*/11;
+    prefix = 4'b10/*区切り*/11;
+}

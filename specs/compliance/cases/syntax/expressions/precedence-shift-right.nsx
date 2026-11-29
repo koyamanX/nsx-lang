@@ -1,0 +1,710 @@
+// SPEC: EBNF-045, NSX-A.2-026, NSX-A.2-027
+// EXPECT: accept
+// TOP: Grouping
+// DRIVE: a=0 b=0 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=0 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=0 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=0 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=0 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=0 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=1 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=1 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=1 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=1 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=1 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=1 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=3 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=3 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=3 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=3 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=3 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=3 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=6 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=6 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=6 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=6 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=6 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=6 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=9 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=9 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=9 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=9 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=9 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=9 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=15 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=15 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=15 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=15 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=15 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=0 b=15 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=0 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=0 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=0 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=0 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=0 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=0 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=1 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=1 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=1 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=1 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=1 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=1 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=3 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=3 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=3 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=3 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=3 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=3 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=6 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=6 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=6 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=6 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=6 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=6 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=9 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=9 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=9 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=9 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=9 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=9 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=15 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=15 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=15 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=15 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=15 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=1 b=15 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=0 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=0 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=0 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=0 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=0 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=0 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=1 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=1 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=1 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=1 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=1 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=1 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=3 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=3 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=3 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=3 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=3 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=3 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=6 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=6 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=6 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=6 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=6 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=6 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=9 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=9 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=9 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=9 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=9 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=9 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=15 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=15 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=15 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=15 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=15 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=3 b=15 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=0 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=0 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=0 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=0 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=0 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=0 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=1 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=1 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=1 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=1 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=1 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=1 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=3 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=3 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=3 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=3 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=3 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=3 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=6 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=6 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=6 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=6 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=6 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=6 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=9 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=9 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=9 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=9 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=9 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=9 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=15 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=15 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=15 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=15 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=15 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=6 b=15 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=0 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=0 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=0 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=0 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=0 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=0 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=1 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=1 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=1 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=1 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=1 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=1 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=3 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=3 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=3 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=3 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=3 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=3 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=6 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=6 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=6 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=6 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=6 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=6 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=9 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=9 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=9 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=9 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=9 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=9 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=15 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=15 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=15 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=15 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=15 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=9 b=15 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=0 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=0 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=0 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=0 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=0 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=0 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=1 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=1 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=1 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=1 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=1 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=1 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=3 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=3 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=3 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=3 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=3 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=3 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=6 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=6 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=6 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=6 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=6 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=6 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=9 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=9 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=9 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=9 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=9 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=9 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=15 c=0
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=15 c=1
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=15 c=3
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=15 c=6
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=15 c=9
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// DRIVE: a=15 b=15 c=15
+// SAMPLE: comparisons
+// CHECK: comparisons=65535
+// 各ビットは括弧のない式と、文法から結合順を明示した式の一致を検査する。
+
+declare Grouping {
+	 input a[4],b[4],c[4];
+	 output comparisons[16];
+ }
+module Grouping {
+    wire u0[8], p0[8];
+    wire u1[8], p1[8];
+    wire u2[8], p2[8];
+    wire u3[8], p3[8];
+    wire u4[8], p4[8];
+    wire u5[8], p5[8];
+    wire u6[8], p6[8];
+    wire u7[8], p7[8];
+    wire u8[8], p8[8];
+    wire u9[8], p9[8];
+    wire u10[8], p10[8];
+    wire u11[8], p11[8];
+    wire u12[8], p12[8];
+    wire u13[8], p13[8];
+    wire u14[8], p14[8];
+    wire u15[8], p15[8];
+    u0=a >> b || c;
+    p0=(a >> b) || c;
+    u1=a >> b && c;
+    p1=(a >> b) && c;
+    u2=a >> b | c;
+    p2=(a >> b) | c;
+    u3=a >> b & c;
+    p3=(a >> b) & c;
+    u4=a >> b ^ c;
+    p4=(a >> b) ^ c;
+    u5=a >> b == c;
+    p5=(a >> b) == c;
+    u6=a >> b != c;
+    p6=(a >> b) != c;
+    u7=a >> b < c;
+    p7=(a >> b) < c;
+    u8=a >> b <= c;
+    p8=(a >> b) <= c;
+    u9=a >> b > c;
+    p9=(a >> b) > c;
+    u10=a >> b >= c;
+    p10=(a >> b) >= c;
+    u11=a >> b << c;
+    p11=(a >> b) << c;
+    u12=a >> b >> c;
+    p12=(a >> b) >> c;
+    u13=a >> b + c;
+    p13=a >> (b + c);
+    u14=a >> b - c;
+    p14=a >> (b - c);
+    u15=a >> b * c;
+    p15=a >> (b * c);
+    comparisons={(u0==p0), (u1==p1), (u2==p2), (u3==p3), (u4==p4), (u5==p5),
+		 (u6==p6), (u7==p7), (u8==p8), (u9==p9), (u10==p10), (u11==p11), (u12==p12),
+		 (u13==p13), (u14==p14), (u15==p15)};
+}

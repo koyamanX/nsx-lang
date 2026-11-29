@@ -1,0 +1,10 @@
+// SPEC: EBNF-053
+// EXPECT: reject
+
+declare MissingSemicolon {
+    param_str FileName
+    output q;
+}
+module MissingSemicolon {
+	 q=1;
+ }

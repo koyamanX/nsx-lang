@@ -1,0 +1,14 @@
+// SPEC: NSX-3.2-009
+// TOP: DUT
+// EXPECT: accept
+
+declare DUT {
+	input a[2],b[2];
+	func_out aa(),bb(),cc();
+}
+ module DUT {
+	any{
+		a:aa();
+		 b:bb();
+	}
+}

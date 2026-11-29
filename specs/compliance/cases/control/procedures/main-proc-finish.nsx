@@ -1,0 +1,47 @@
+// SPEC: NSX-4.2-010, NSX-4.2-011, NSX-4.2-020, NSX-4.2-021, NSX-6.4-083, NSX-6.4-084, NSX-6.4-085, NSX-6.4-086
+// TOP: probe
+// EXPECT: accept
+// DRIVE: go=0 leave=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 leave=0
+// TICK:
+// SAMPLE: q resumed
+// CHECK: q=0 resumed=0
+// DRIVE: go=0 leave=0
+// TICK:
+// SAMPLE: q resumed
+// CHECK: q=1 resumed=0
+// DRIVE: go=0 leave=0
+// TICK:
+// SAMPLE: q resumed
+// CHECK: q=1 resumed=0
+// DRIVE: go=0 leave=1
+// TICK:
+// SAMPLE: q resumed
+// CHECK: q=1 resumed=1
+// DRIVE: go=0 leave=0
+// TICK:
+// SAMPLE: q resumed
+// CHECK: q=1 resumed=1
+
+declare probe {
+	 func_in go;
+	input leave;
+	output q[3],resumed;
+ }
+module probe {
+	 reg r[3]=0,f=0;
+	proc_name Q();
+	 q=r;
+	 resumed=f;
+	 func go seq {
+		Q();
+		 f:=1;
+	}
+	 proc Q seq {
+		r++;
+	}
+	 if(leave)Q.finish();
+ }

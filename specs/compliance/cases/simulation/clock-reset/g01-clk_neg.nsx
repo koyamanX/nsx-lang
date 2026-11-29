@@ -1,0 +1,43 @@
+declare Child {
+	 input d;
+	 output q[2];
+ }
+module Child {
+	 reg a=0,b=0;
+	 a:=d;
+	 b:=a;
+	 q={a,b};
+ }
+declare Probe  {
+	 input a,b;
+	 output q[4];
+ }
+module Probe {
+	 Child x,y;
+	 x.d=a;
+	 y.d=b;
+	 q={x.q,y.q};
+ }
+
+// SPEC: NSX-1.2-017, NSX-1.2-023
+// EXPECT: accept
+// TOP: Probe
+// RESET: negative
+// DRIVE: a=0 b=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: a=1 b=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=8
+// DRIVE: a=0 b=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=6
+// RESET-ON:
+// TICK:
+// SAMPLE: q
+// CHECK: q=0

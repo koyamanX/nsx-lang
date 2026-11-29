@@ -1,0 +1,18 @@
+// SPEC: EBNF-086
+// TOP: DUT
+// EXPECT: reject
+
+// 手続きの仮引数のコンマの直後に閉じ括弧がある。
+declare DUT {
+	input go;
+	output q;
+}
+module DUT {
+	reg x[4]=0,y[4]=0,z[4]=0;
+	proc_name Q(x,);
+	q=Q;
+	if(go) Q(1);
+	proc Q {
+		finish;
+	}
+}

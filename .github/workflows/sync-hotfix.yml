@@ -1,0 +1,59 @@
+name: Sync hotfix to develop
+
+on:
+  pull_request_target:
+    branches: [master]
+    types: [closed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  sync:
+    if: github.event.pull_request.merged && startsWith(github.event.pull_request.head.ref, 'fix/')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: nsx-master-to-develop
+      cancel-in-progress: false
+    steps:
+      - name: Open or reuse the master to develop pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIX_PR: ${{ github.event.pull_request.number }}
+          FIX_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+
+          skip_if_open_or_synced() {
+            local url ahead
+            url=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" \
+              -f state=open -f base=develop -f head="$GITHUB_REPOSITORY_OWNER:master" \
+              --jq '.[0].html_url // empty')
+            if [[ -n "$url" ]]; then
+              echo "Using existing PR: $url"
+              exit 0
+            fi
+            ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/develop...master" --jq '.ahead_by')
+            if [[ "$ahead" == 0 ]]; then
+              echo "develop already contains master."
+              exit 0
+            fi
+          }
+
+          skip_if_open_or_synced
+          body="$RUNNER_TEMP/sync-hotfix.md"
+          {
+            printf 'master に取り込まれた緊急修正を develop に反映します。起点の修正PRは #%s です。\n' "$FIX_PR"
+            if [[ "$FIX_BRANCH" =~ ^fix/([0-9]+)- ]]; then
+              printf '\n関連Issue #%s\n' "${BASH_REMATCH[1]}"
+            fi
+          } > "$body"
+
+          if ! gh pr create --repo "$GITHUB_REPOSITORY" --base develop --head master \
+            --title 'master の緊急修正を develop に反映' --body-file "$body"; then
+            # Another actor may have opened or merged the PR since the first check.
+            skip_if_open_or_synced
+            exit 1
+          fi

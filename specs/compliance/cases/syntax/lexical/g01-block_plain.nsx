@@ -1,0 +1,11 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 q = /* garbage ; @ ** / 
+ two lines */ d;
+ }
+
+// SPEC: NSX-1.1-010
+// EXPECT: accept

@@ -1,0 +1,10 @@
+// SPEC: EBNF-001, EBNF-003
+// EXPECT: accept
+
+declare Probe interface {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 q = d;
+ }

@@ -1,0 +1,9 @@
+// SPEC: EBNF-063
+// EXPECT: reject
+
+declare NoBody {
+	 func_in f;
+ }
+module NoBody {
+	 func f
+ }

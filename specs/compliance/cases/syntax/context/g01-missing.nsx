@@ -1,0 +1,11 @@
+// SPEC: NSX-A.2-019
+// EXPECT: reject
+// DIAG: E4021
+
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 q=absent;
+ }

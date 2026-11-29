@@ -1,0 +1,12 @@
+// SPEC: NSX-6.1-004, NSX-6.4-018, NSX-6.4-019
+// TOP: probe
+// EXPECT: accept
+// CHECK-PORTS: {"p_reset":["input",1],"q":["output",1]}
+
+declare probe interface {
+	 input p_reset;
+	 output q;
+}
+ module probe {
+	q=p_reset;
+}

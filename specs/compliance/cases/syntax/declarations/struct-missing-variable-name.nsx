@@ -1,0 +1,17 @@
+// SPEC: EBNF-080
+// TOP: Host
+// EXPECT: reject
+
+// 構造体型と記憶種別に続く変数名がない。
+struct F {
+	tag[2];
+	data[6];
+};
+declare Host {
+	input a[8],en;
+	 output q[8],rout[8],tag[2],data[6];
+}
+ module Host {
+	 F reg ;
+	q=0;
+ }

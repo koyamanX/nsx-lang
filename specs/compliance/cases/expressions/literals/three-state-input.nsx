@@ -1,0 +1,23 @@
+// SPEC: NSX-2.1-004
+// TOP: DataPortStates
+// EXPECT: accept
+// DRIVE: d=0
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: d=1
+// SAMPLE: q
+// CHECK: q=1
+// DRIVE: d=z
+// SAMPLE: q
+// CHECK: q=z
+// DRIVE: d=0
+// SAMPLE: q
+// CHECK: q=0
+
+declare DataPortStates {
+    input d;
+    output q;
+}
+module DataPortStates {
+    q = d;
+}

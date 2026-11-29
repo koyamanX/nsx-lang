@@ -1,0 +1,41 @@
+// SPEC: NSX-4.1-008
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: en=0 cond=1 x=0 z=0
+// SAMPLE: used
+// CHECK: used=0
+// DRIVE: en=1 x=3 z=9
+// SAMPLE: used da db q
+// CHECK: used=1 da=3 db=9 q=57
+// DRIVE: en=1 x=12 z=2
+// SAMPLE: used da db q
+// CHECK: used=1 da=12 db=2 q=194
+// DRIVE: en=0
+// SAMPLE: used
+// CHECK: used=0
+
+declare Child {
+	input a[4],b[4],cond;
+	 output y[8],act,xa[4],xb[4];
+	 func_in f(a,b):y;
+}
+module Child {
+	xa=a;
+	xb=b;
+	act=f;
+	 func f {
+		if(cond) return {a,b};
+	}
+}
+declare DUT {
+	input x[4],z[4],cond,en;
+	output q[8],used,da[4],db[4];
+}
+module DUT {
+	Child u;
+	u.cond=cond;
+	 used=u.act;
+	 da=u.xa;
+	db=u.xb;
+	 if(en) q = u.f(b=z,a=x);
+}

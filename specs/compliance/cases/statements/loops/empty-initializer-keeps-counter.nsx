@@ -1,0 +1,47 @@
+// SPEC: NSX-3.3-031
+// TOP: EmptyInit
+// EXPECT: accept
+// DRIVE: go=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1
+// SAMPLE: v visit done
+// CHECK: v=1 visit=0 done=0
+// TICK:
+// SAMPLE: v
+// CHECK: v=1
+// DRIVE: go=0
+// SAMPLE: v visit done
+// CHECK: v=1 visit=1 done=0
+// TICK:
+// SAMPLE: v
+// CHECK: v=2
+// DRIVE: go=0
+// SAMPLE: v visit done
+// CHECK: v=2 visit=1 done=0
+// TICK:
+// SAMPLE: v
+// CHECK: v=3
+// DRIVE: go=0
+// SAMPLE: v visit done
+// CHECK: v=3 visit=0 done=1
+// TICK:
+// SAMPLE: v
+// CHECK: v=3
+
+declare EmptyInit {
+	func_in go;
+	func_out visit,done;
+	output v[4];
+}
+ module EmptyInit {
+	reg i[4]=1;
+	v=i;
+	func go seq {
+		for (; i<3; i++) {
+			visit();
+		}
+		 done();
+	}
+}

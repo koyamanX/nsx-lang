@@ -1,0 +1,19 @@
+// SPEC: NSX-6.3-008, NSX-6.3-030, NSX-6.3-009
+// TOP: P
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":2,"kind":"finish","text":"END"}]
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1
+// TICK:
+
+declare P {
+	 input en;
+	 output q;
+ }
+module P {
+    q=en;
+	 if(en) _finish("END");
+}

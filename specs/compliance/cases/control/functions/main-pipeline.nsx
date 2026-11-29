@@ -1,0 +1,33 @@
+// SPEC: NSX-4.1-014, NSX-4.1-015, NSX-6.4-068
+// TOP: probe
+// EXPECT: accept
+// DRIVE: go=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 d=165
+// TICK:
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: go=1 d=60
+// TICK:
+// SAMPLE: q
+// CHECK: q=165
+// DRIVE: go=0 d=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=60
+
+declare probe {
+	 input d[8];
+	func_in go;
+	output q[8];
+ }
+module probe {
+	 reg a[8]=0,b[8]=0;
+	 q=b;
+	func go seq {
+		a:=d;
+		b:=a;
+	}
+ }

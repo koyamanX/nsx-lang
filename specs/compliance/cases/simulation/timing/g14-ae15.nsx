@@ -1,0 +1,22 @@
+// SPEC: NSX-6.4-106, NSX-6.4-107
+// TOP: Disp
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":2,"kind":"display","text":"A\n"},{"tick":2,"kind":"finish","text":"END"}]
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1
+// TICK:
+// TICK:
+// TICK:
+
+declare Disp {
+	input en;
+}
+ module Disp {
+	 if (en) {
+		 _display("A");
+		 _finish("END");
+	 }
+ }

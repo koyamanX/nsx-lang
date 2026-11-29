@@ -1,0 +1,10 @@
+// SPEC: NSX-3.4-007
+// TOP: MissingTerm
+// EXPECT: reject
+
+declare MissingTerm {
+	output q;
+}
+module MissingTerm {
+	q=0b1
+}

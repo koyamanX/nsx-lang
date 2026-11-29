@@ -1,0 +1,9 @@
+declare C {
+	 input a[4];
+	 input r[4];
+	 func_in f(a):r;
+ }
+module C { }
+
+// SPEC: NSX-1.3-014
+// EXPECT: reject

@@ -1,0 +1,17 @@
+declare probe {
+	input a[4],b[8],c;
+	output q[20];
+}
+ module probe {
+	q={1'b1,5'o12};
+}
+
+// SPEC: NSX-2.1-011, NSX-2.2-003
+// EXPECT: accept
+// TOP: probe
+// DRIVE: a=13 b=166 c=0
+// SAMPLE: q
+// CHECK: q=42
+// DRIVE: a=13 b=166 c=1
+// SAMPLE: q
+// CHECK: q=42

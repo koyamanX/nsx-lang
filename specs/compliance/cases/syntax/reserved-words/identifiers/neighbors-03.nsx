@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Dist;
+    wire dist0;
+    wire Do;
+    wire do0;
+    wire Edge;
+    wire edge0;
+    wire Else;
+    wire else0;
+    wire End;
+    wire end0;
+    wire Endcase;
+    wire endcase0;
+    wire Endchecker;
+    wire endchecker0;
+    wire Endclass;
+    wire endclass0;
+    wire Endclocking;
+    wire endclocking0;
+    wire Endconfig;
+    wire endconfig0;
+    wire Endfunction;
+    wire endfunction0;
+    wire Endgenerate;
+    wire endgenerate0;
+    wire Endgroup;
+    wire endgroup0;
+    wire Endinterface;
+    wire endinterface0;
+    wire Endmodule;
+    wire endmodule0;
+    wire Endpackage;
+    wire endpackage0;
+    wire Endprimitive;
+    wire endprimitive0;
+    wire Endprogram;
+    wire endprogram0;
+    wire Endproperty;
+    wire endproperty0;
+    wire Endsequence;
+    wire endsequence0;
+    wire Endspecify;
+    wire endspecify0;
+    wire Endtable;
+    wire endtable0;
+    wire Endtask;
+    wire endtask0;
+    wire Enum;
+    wire enum0;
+    q = d;
+}

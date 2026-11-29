@@ -1,0 +1,11 @@
+declare DUT {
+	output q[4];
+}
+ module DUT {
+	mem a[2][4];
+	a[0][1]=1;
+	q=a[0];
+}
+
+// SPEC: NSX-2.4-018
+// EXPECT: reject

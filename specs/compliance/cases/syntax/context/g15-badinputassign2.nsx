@@ -1,0 +1,11 @@
+// SPEC: NSX-A.2-022, NSX-A.2-023
+// EXPECT: reject
+
+declare D {
+	input a;
+	output q;
+}
+ module D {
+	a:=0;
+	q=a;
+}

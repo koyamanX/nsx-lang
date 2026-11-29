@@ -1,0 +1,11 @@
+// SPEC: NSX-A.2-024
+// EXPECT: reject
+
+declare Partial {
+	 output q[4];
+ }
+module Partial {
+    wire a[4];
+    a[1]=1;
+    q=a;
+}

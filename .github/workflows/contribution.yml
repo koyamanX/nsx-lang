@@ -1,0 +1,61 @@
+name: Contribution policy
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nsx-contribution-${{ github.event.pull_request.number }}-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  contribution:
+    name: NSX contribution policy
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check sign-offs and AI declarations on every commit
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
+          endpoint = f"repos/{repo}/compare/{base}...{head}?per_page=100"
+          pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint]))
+          commits = {c["sha"]: c["commit"]["message"] for page in pages for c in page["commits"]}
+          if not pages or len(commits) != pages[0]["total_commits"] or head not in commits:
+              sys.exit("Could not verify the full set of commits in the pull request.")
+
+          signer = re.compile(r"Signed-off-by: [^<>\s][^<>]* <[^<>\s@]+@[^<>\s@]+>", re.IGNORECASE)
+          failed = False
+          for sha, message in commits.items():
+              trailers = subprocess.check_output(
+                  ["git", "interpret-trailers", "--parse"], input=message, text=True
+              )
+              if not any(signer.fullmatch(line) and "[bot]" not in line.casefold() for line in trailers.splitlines()):
+                  print(f"::error::{sha[:12]} needs a Signed-off-by trailer. Use git commit -s.")
+                  failed = True
+
+              subject = message.partition("\n")[0]
+              tags = re.findall(r"\[AI:\s*([^\[\]]*)\]", subject, re.IGNORECASE)
+              models = [name.strip().casefold() for name in tags[0].split(",")] if len(tags) == 1 else []
+              if models == ["none"]:
+                  continue
+              if not models or any(
+                  name in {"none", "unknown", "n/a"} or "<" in name or ">" in name
+                  or not any(char.isalnum() for char in name) for name in models
+              ):
+                  print(f"::error::{sha[:12]} needs [AI: model name] or [AI: none] in its subject.")
+                  failed = True
+          sys.exit(int(failed))

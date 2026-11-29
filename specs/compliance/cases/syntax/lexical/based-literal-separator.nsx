@@ -1,0 +1,12 @@
+// SPEC: EBNF-085, NSX-A.2-009
+// TOP: probe
+// EXPECT: accept
+
+// 明示幅の十六進値の数字の間にアンダースコアを挿入できる。
+declare probe {
+	input a[4],b[8],c;
+	output q[20];
+}
+ module probe {
+	q={1'b1,12'h0_03};
+}

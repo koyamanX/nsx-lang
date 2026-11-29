@@ -1,0 +1,19 @@
+// SPEC: EBNF-033, EBNF-034, EBNF-036, EBNF-037, EBNF-094
+// TOP: D
+// EXPECT: accept
+
+// 端子・配線・レジスタをそれぞれ列挙する。レジスタのリストに初期値省略、十進値、幅付き値の三つを含む。
+declare D {
+	input a,b,c[4];
+	output q,x,y[4];
+}
+ module D {
+	wire u,v,w[4];
+	reg r,s=1,t[4]=4'ha;
+	u=a;
+	v=b;
+	w=c;
+	q=u;
+	x=v;
+	y=w;
+}

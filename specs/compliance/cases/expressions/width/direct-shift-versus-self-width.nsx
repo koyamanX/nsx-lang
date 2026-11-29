@@ -1,0 +1,21 @@
+declare Shift {
+	input a[4],bits[3];
+	output wide[8],marked[8];
+}
+module Shift {
+	wide=a<<bits;
+	marked={1'b1,(a<<bits)};
+}
+
+// SPEC: NSX-2.3-014, NSX-2.3-015
+// EXPECT: accept
+// TOP: Shift
+// DRIVE: a=9 bits=2
+// SAMPLE: wide marked
+// CHECK: wide=36 marked=20
+// DRIVE: a=3 bits=1
+// SAMPLE: wide marked
+// CHECK: wide=6 marked=22
+// DRIVE: a=8 bits=5
+// SAMPLE: wide marked
+// CHECK: wide=0 marked=16

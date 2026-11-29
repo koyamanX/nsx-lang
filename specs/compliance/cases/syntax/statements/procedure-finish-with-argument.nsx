@@ -1,0 +1,19 @@
+// SPEC: EBNF-068
+// TOP: DUT
+// EXPECT: reject
+
+// 名前を指定した手続き終了に実引数を渡すことはできない。
+declare DUT {
+	func_in go;
+	output q;
+}
+module DUT {
+	proc_name P();
+	 proc P {
+		finish;
+	}
+	q=P;
+	func go {
+		P.finish(1);
+	}
+}

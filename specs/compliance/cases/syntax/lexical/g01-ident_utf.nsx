@@ -1,0 +1,12 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 wire 日本語;
+	 日本語=d;
+	 q=日本語;
+ }
+
+// SPEC: NSX-1.1-001
+// EXPECT: reject

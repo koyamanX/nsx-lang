@@ -1,0 +1,10 @@
+declare M {
+	 input p[-1];
+	 output q[-1];
+ }
+module M {
+	 q=p;
+ }
+
+// SPEC: NSX-1.3-003
+// EXPECT: reject

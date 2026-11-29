@@ -1,0 +1,12 @@
+// SPEC: NSX-5.3-002
+// EXPECT: reject
+// TOP: P
+// CHECK-DETAIL: {"file":"missing-child-port-control.nsx","line":11,"has_reason":true}
+
+declare C { output v; }
+module C { v=1; }
+declare P { output q; }
+module P {
+    C u[1];
+    q=u[0].missing;
+}

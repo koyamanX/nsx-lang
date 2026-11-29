@@ -1,0 +1,12 @@
+// SPEC: NSX-3.1-020
+// TOP: DUT
+// EXPECT: reject
+
+declare DUT {
+	output q[4];
+}
+ module DUT {
+	reg r[4]=0;
+	r[1]:=1;
+	q=r;
+}

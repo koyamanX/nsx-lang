@@ -1,0 +1,26 @@
+// SPEC: NSX-3.1-004, NSX-3.1-005, NSX-3.1-015
+// TOP: M
+// EXPECT: accept
+// DRIVE: a=3
+// SAMPLE: q
+// CHECK: q=3
+// DRIVE: a=9
+// SAMPLE: q
+// CHECK: q=9
+
+declare C {
+	 input p[4];
+	 output v[4];
+ }
+ module C {
+	 v=p;
+ }
+declare M {
+	 input a[4];
+	 output q[4];
+ }
+module M {
+	 C u;
+	 u.p=a;
+	 q=u.v;
+ }

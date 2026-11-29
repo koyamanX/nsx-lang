@@ -1,0 +1,27 @@
+// SPEC: NSX-5.2-010, NSX-5.2-011
+// TOP: P
+// EXPECT: accept
+// DRIVE: a=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=19
+// TICK:
+// SAMPLE: q kept
+// CHECK: q=19 kept=7
+// DRIVE: a=211
+// TICK:
+// SAMPLE: q kept
+// CHECK: q=211 kept=7
+
+declare P {
+	 input a[8];
+	 output q[8],kept[4];
+ }
+module P {
+    reg r[4]=7;
+	 if(0) r:=3;
+	 kept=r;
+	 if(0) q=1;
+	 else q=a;
+}

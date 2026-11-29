@@ -1,0 +1,34 @@
+// SPEC: NSX-3.1-012, NSX-3.1-013, NSX-3.1-014, NSX-3.1-028, NSX-3.1-029
+// TOP: DUT
+// EXPECT: accept
+// DRIVE: smallv=0 bigv=0 en=0 addr=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: smallv=2 bigv=57 en=1 addr=0
+// SAMPLE: qs qb
+// CHECK: qs=5 qb=12
+// TICK:
+// SAMPLE: qs qb
+// CHECK: qs=2 qb=9
+// DRIVE: addr=1 en=0
+// SAMPLE: qs qb
+// CHECK: qs=7 qb=6
+// DRIVE: addr=0
+// SAMPLE: qs qb
+// CHECK: qs=2 qb=9
+
+declare DUT {
+	input addr,en;
+	 input smallv[2],bigv[6];
+	output qs[4],qb[4];
+}
+ module DUT {
+	mem sm[2][4]={5,7},bg[2][4]={12,6};
+	qs=sm[addr];
+	qb=bg[addr];
+	if(en){
+		sm[addr]:=smallv;
+		bg[addr]:=bigv;
+	}
+}

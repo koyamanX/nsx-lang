@@ -1,0 +1,12 @@
+declare M {
+	 input a;
+	 func_in f(a):r;
+ }
+ module M {
+	 func f {
+		 return a;
+	 }
+ }
+
+// SPEC: NSX-1.3-006
+// EXPECT: reject

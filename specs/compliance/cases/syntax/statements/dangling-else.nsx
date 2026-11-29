@@ -1,0 +1,21 @@
+// SPEC: NSX-3.4-008
+// TOP: ElseBinding
+// EXPECT: accept
+// DRIVE: a=0 b=0
+// SAMPLE: t f
+// CHECK: t=0 f=0
+// DRIVE: a=1 b=0
+// SAMPLE: t f
+// CHECK: t=0 f=1
+// DRIVE: a=1 b=1
+// SAMPLE: t f
+// CHECK: t=1 f=0
+
+declare ElseBinding {
+	input a,b;
+	func_out t,f;
+}
+module ElseBinding {
+	if(a) if(b) t();
+	 else f();
+}

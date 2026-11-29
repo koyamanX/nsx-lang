@@ -1,0 +1,25 @@
+// SPEC: EBNF-062
+// EXPECT: reject
+
+declare Child {
+	input a[4],b[4],cond;
+	 output y[8],act,xa[4],xb[4];
+	 func_in f(a,b):y;
+}
+module Child {
+	xa=a;
+	xb=b;
+	act=f;
+	 func f {
+		if(cond) return {a,b};
+	}
+}
+declare DUT {
+	input en,x[4],z[4];
+	output q[8];
+}
+module DUT {
+	Child u;
+	u.cond=1;
+	if(en) q=u.f(x z);
+}

@@ -1,0 +1,22 @@
+// SPEC: EBNF-062
+// EXPECT: accept
+
+declare Child {
+	output ans[4];
+	input a0[4];
+	input a1[4];
+	input a2[4];
+	func_in f(a0,a1,a2):ans;
+}
+ module Child {
+	func f {
+		return a2;
+	}
+}
+declare DUT {
+	output q[4];
+}
+module DUT {
+	Child u;
+	q=u.f(1,2,3);
+}

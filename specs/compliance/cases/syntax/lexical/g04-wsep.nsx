@@ -1,0 +1,10 @@
+// SPEC: EBNF-084, NSX-A.2-009
+// EXPECT: reject
+
+declare probe {
+	input a[4],b[8],c;
+	output q[20];
+}
+ module probe {
+	q={1'b1,1_2'h1};
+}

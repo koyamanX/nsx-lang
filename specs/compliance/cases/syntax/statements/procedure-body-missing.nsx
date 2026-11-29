@@ -1,0 +1,8 @@
+// SPEC: EBNF-066
+// EXPECT: reject
+
+declare NoBody {}
+module NoBody {
+	 proc_name P();
+	 proc P
+ }

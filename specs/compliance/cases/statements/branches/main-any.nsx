@@ -1,0 +1,27 @@
+// SPEC: NSX-3.2-007, NSX-3.2-009, NSX-3.2-014, NSX-6.4-037
+// TOP: probe
+// EXPECT: accept
+// DRIVE: a=0 b=0 go=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=1 b=1 go=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=3
+
+declare probe {
+	 input a,b;
+	func_in go;
+	 output q[2];
+ }
+module probe {
+	 reg r=0,s=0;
+	q={r,s};
+	func go {
+		any {
+			a:r:=1;
+			b:s:=1;
+		}
+	}
+ }

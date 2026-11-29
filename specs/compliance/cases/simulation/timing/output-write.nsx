@@ -1,0 +1,22 @@
+// SPEC: NSX-6.2-010, NSX-6.3-004, NSX-6.3-035
+// TOP: P
+// EXPECT: accept
+// CHECK-EVENTS: [{"tick":2,"kind":"write","text":"A"},{"tick":3,"kind":"write","text":"A"}]
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1
+// TICK:
+// TICK:
+// DRIVE: en=0
+// TICK:
+
+declare P {
+	 input en;
+	 output q;
+ }
+module P {
+    q=en;
+    if(en) _write("A");
+}

@@ -1,0 +1,21 @@
+// SPEC: EBNF-090
+// EXPECT: reject
+
+declare probe {
+	input go,adv,stop,choose;
+	 func_out a,b,c;
+}
+ module probe {
+	state_name S,T,U;
+	 first_state ;
+	  state S {
+		a();
+		 if(adv) goto T;
+	}
+	 state T {
+		b();
+	}
+	 state U {
+		c();
+	}
+}

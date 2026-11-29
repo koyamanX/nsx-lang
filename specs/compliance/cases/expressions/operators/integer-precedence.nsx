@@ -1,0 +1,16 @@
+// SPEC: NSX-2.1-002, NSX-2.3-029, NSX-5.1-008, NSX-A.2-028
+// TOP: IntegerPrecedence
+// EXPECT: accept
+// SAMPLE: precedence grouped
+// CHECK: precedence=23 grouped=35
+
+declare IntegerPrecedence {
+    output precedence[6], grouped[6];
+}
+module IntegerPrecedence {
+    integer first, second;
+    first = 3 + 4 * 5;
+    second = (3 + 4) * 5;
+    precedence = first;
+    grouped = second;
+}

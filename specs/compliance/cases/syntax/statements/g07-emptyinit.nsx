@@ -1,0 +1,19 @@
+// SPEC: EBNF-020, EBNF-092
+// EXPECT: accept
+
+declare probe {
+	func_in go;
+	 input gate,other;
+	 func_out aa,bb,cc,dd;
+	 output val[4];
+}
+module probe {
+	reg i[4]=7;
+	val=i;
+	func go seq {
+		for(;gate;i++){
+			aa();
+		}
+		 cc();
+	}
+}

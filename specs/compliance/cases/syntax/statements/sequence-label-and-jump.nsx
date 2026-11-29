@@ -1,0 +1,22 @@
+// SPEC: EBNF-017, EBNF-071, EBNF-089, NSX-3.3-019
+// TOP: probe
+// EXPECT: accept
+
+// 同じ逐次ブロックで位置ラベルを宣言し、その位置を前方へのジャンプ先に指定する。
+declare probe {
+	func_in go;
+	 input gate,other;
+	 func_out aa,bb,cc,dd;
+	 output val[4];
+}
+module probe {
+	reg i[4]=7;
+	val=i;
+	func go seq {
+		label_name L;
+		 aa();
+		 goto L;
+		 bb();
+		 L: cc();
+	}
+}

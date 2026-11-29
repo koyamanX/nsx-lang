@@ -1,0 +1,43 @@
+declare Child {
+	input a;
+	output p;
+}
+ module Child {
+	reg r=0;
+	 r:=a;
+	 p=r;
+}
+declare Host {
+	input a[3],sel[2];
+	output q[3];
+}
+ module Host {
+	 Child u[3];
+	integer k;
+	generate (k=0;k<3;k++){
+		u[k].a=a[k];
+	}
+	q={u[2].p,u[1].p,u[0].p};
+ }
+
+// SPEC: NSX-1.2-017, NSX-1.5-002, NSX-1.5-004, NSX-1.5-005, NSX-1.5-006, NSX-1.5-007, EBNF-094
+// EXPECT: accept
+// TOP: Host
+// DRIVE: a=0 sel=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: a=5
+// SAMPLE: q
+// CHECK: q=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=5
+// DRIVE: a=2
+// SAMPLE: q
+// CHECK: q=5
+// TICK:
+// SAMPLE: q
+// CHECK: q=2

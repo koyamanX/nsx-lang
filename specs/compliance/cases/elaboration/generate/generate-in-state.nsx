@@ -1,0 +1,57 @@
+// SPEC: NSX-5.1-004, NSX-5.2-008, NSX-5.2-009
+// TOP: probe
+// EXPECT: accept
+// DRIVE: go=0 adv=0 a=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=0 adv=0 a=3
+// TICK:
+// SAMPLE: q
+// CHECK: q=0
+// DRIVE: go=1 adv=1 a=5
+// TICK:
+// SAMPLE: q
+// CHECK: q=5
+// DRIVE: go=1 adv=0 a=2
+// TICK:
+// SAMPLE: q
+// CHECK: q=5
+// DRIVE: go=1 adv=1 a=3
+// TICK:
+// SAMPLE: q
+// CHECK: q=5
+// DRIVE: go=0 adv=0 a=4
+// TICK:
+// SAMPLE: q
+// CHECK: q=5
+// DRIVE: go=1 adv=0 a=6
+// TICK:
+// SAMPLE: q
+// CHECK: q=6
+
+declare probe {
+	input a[3],go,adv;
+	output q[3];
+}
+ module probe {
+	integer i;
+	 reg r0=0,r1=0,r2=0;
+	 func_self F();
+	 if (go) F();
+	func F {
+		state_name T,U;
+		state T {
+			generate(i=0;i<3;i++) {
+				if(i==0) r0:=a[i];
+				 if(i==1) r1:=a[i];
+				 if(i==2) r2:=a[i];
+			}
+			 if(adv) goto U;
+		}
+		 state U {
+			if(adv) goto T;
+		}
+	}
+	 q={r2,r1,r0};
+}

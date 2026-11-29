@@ -1,0 +1,30 @@
+// SPEC: NSX-6.4-090, NSX-6.4-091, NSX-6.4-092, NSX-6.4-093, NSX-6.4-094
+// TOP: probe
+// EXPECT: accept
+// DRIVE: adr=0 en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: adr=2
+// SAMPLE: q
+// CHECK: q=4
+// DRIVE: adr=3
+// SAMPLE: q
+// CHECK: q=*
+// DRIVE: en=1
+// TICK:
+// SAMPLE: w0 w1 w2
+// CHECK: w0=* w1=* w2=*
+
+declare probe {
+	 input adr[2],en;
+	 output q[4],w0[4],w1[4],w2[4];
+ }
+module probe {
+	 mem m[3][4]={1,2,4};
+	 q=m[adr];
+	 w0=m[0];
+	 w1=m[1];
+	 w2=m[2];
+	 if(en) m[adr]:=9;
+ }

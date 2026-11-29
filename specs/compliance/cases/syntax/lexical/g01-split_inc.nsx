@@ -1,0 +1,12 @@
+declare Probe  {
+	 input d;
+	 output q[3];
+ }
+module Probe {
+	 reg r[3]=0;
+	 if(d) r+ +;
+	 q=r;
+ }
+
+// SPEC: NSX-1.1-019
+// EXPECT: reject

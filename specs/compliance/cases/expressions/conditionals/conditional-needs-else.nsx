@@ -1,0 +1,11 @@
+// SPEC: NSX-2.2-013
+// TOP: MissingValueBranch
+// EXPECT: reject
+
+declare MissingValueBranch {
+    input sel;
+    output q[4];
+}
+module MissingValueBranch {
+    q = if (sel) 5;
+}

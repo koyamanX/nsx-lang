@@ -1,0 +1,61 @@
+// SPEC: NSX-4.2-022, NSX-4.2-023, NSX-4.2-024, NSX-6.4-072, NSX-6.4-073, NSX-6.4-074, NSX-6.4-075, NSX-6.4-076
+// TOP: proc_check
+// EXPECT: accept
+// DRIVE: start=0 data=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: start=1 data=3
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=1 second=0 third=0 fourth=0 seen=3
+// DRIVE: start=0 data=0
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=1 third=0 fourth=0 seen=3
+// DRIVE: start=1 data=11
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=1 second=0 third=1 fourth=0 seen=11
+// DRIVE: start=0 data=0
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=1 third=0 fourth=1 seen=11
+// DRIVE: start=0 data=0
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=1 fourth=0 seen=11
+// DRIVE: start=0 data=0
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=0 fourth=1 seen=11
+// DRIVE: start=0 data=0
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=0 fourth=0 seen=11
+// DRIVE: start=0 data=0
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=0 fourth=0 seen=11
+// DRIVE: start=0 data=0
+// TICK:
+// SAMPLE: first second third fourth seen
+// CHECK: first=0 second=0 third=0 fourth=0 seen=11
+
+declare proc_check {
+	  input start, data[4];
+	  output seen[4];
+	  func_out first, second, third, fourth;
+}
+module proc_check {
+	  reg arg[4] = 0;
+	  proc_name Q(arg);
+	  seen = arg;
+	  if (start) Q(data);
+	  proc Q seq {
+		 first();
+		 second();
+		 third();
+		 fourth();
+	 }
+}

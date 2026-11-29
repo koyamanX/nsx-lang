@@ -1,0 +1,31 @@
+// SPEC: NSX-6.2-012, NSX-6.3-017, NSX-6.3-026
+// TOP: D
+// EXPECT: accept
+// CLOCK-PERIOD-NS: 10
+// FIRST-EDGE-NS: 5
+// CHECK-EVENTS: [{"tick":3,"time_ns":25,"kind":"display","text":"A\n"},{"tick":7,"time_ns":65,"kind":"display","text":"B\n"}]
+// SAMPLE: q
+// CHECK: q=0
+// TICK:
+// TICK:
+// TICK:
+// SAMPLE: q
+// CHECK: q=3
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// SAMPLE: q
+// CHECK: q=7
+
+declare D simulation {
+	output q[64];
+}
+module D {
+	q=_time;
+	 _init {
+		_display("A");
+		 _delay(3);
+		 _display("B");
+	}
+}

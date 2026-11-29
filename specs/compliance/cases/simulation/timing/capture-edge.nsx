@@ -1,0 +1,40 @@
+// SPEC: NSX-0.1-005, NSX-6.2-001, NSX-6.2-005, NSX-6.2-006, NSX-6.2-009
+// TOP: Capture
+// EXPECT: accept
+// DRIVE: load=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: load=1 d=3
+// SAMPLE: live saved
+// CHECK: live=12 saved=0
+// TICK:
+// SAMPLE: saved
+// CHECK: saved=12
+// DRIVE: load=0 d=4
+// SAMPLE: live saved
+// CHECK: live=2 saved=12
+// TICK:
+// SAMPLE: saved
+// CHECK: saved=12
+// DRIVE: load=1 d=5
+// SAMPLE: live saved
+// CHECK: live=10 saved=12
+// TICK:
+// SAMPLE: saved
+// CHECK: saved=10
+
+declare Capture {
+    input d[4];
+    func_in load(d);
+    output live[4], saved[4];
+}
+module Capture {
+    reg held[4] = 0;
+    wire rev[4];
+    rev = d[0:3];
+    live = rev;
+    if (load) held := rev;
+    saved = held;
+}
+

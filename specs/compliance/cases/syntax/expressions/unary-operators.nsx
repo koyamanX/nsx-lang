@@ -1,0 +1,61 @@
+// SPEC: EBNF-048
+// EXPECT: accept
+// TOP: Unary
+// DRIVE: a=0
+// SAMPLE: bits inverted nested
+// CHECK: bits=142 inverted=15 nested=0
+// DRIVE: a=1
+// SAMPLE: bits inverted nested
+// CHECK: bits=57 inverted=14 nested=1
+// DRIVE: a=2
+// SAMPLE: bits inverted nested
+// CHECK: bits=57 inverted=13 nested=2
+// DRIVE: a=3
+// SAMPLE: bits inverted nested
+// CHECK: bits=29 inverted=12 nested=3
+// DRIVE: a=4
+// SAMPLE: bits inverted nested
+// CHECK: bits=57 inverted=11 nested=4
+// DRIVE: a=5
+// SAMPLE: bits inverted nested
+// CHECK: bits=29 inverted=10 nested=5
+// DRIVE: a=6
+// SAMPLE: bits inverted nested
+// CHECK: bits=29 inverted=9 nested=6
+// DRIVE: a=7
+// SAMPLE: bits inverted nested
+// CHECK: bits=57 inverted=8 nested=7
+// DRIVE: a=8
+// SAMPLE: bits inverted nested
+// CHECK: bits=57 inverted=7 nested=8
+// DRIVE: a=9
+// SAMPLE: bits inverted nested
+// CHECK: bits=29 inverted=6 nested=9
+// DRIVE: a=10
+// SAMPLE: bits inverted nested
+// CHECK: bits=29 inverted=5 nested=10
+// DRIVE: a=11
+// SAMPLE: bits inverted nested
+// CHECK: bits=57 inverted=4 nested=11
+// DRIVE: a=12
+// SAMPLE: bits inverted nested
+// CHECK: bits=29 inverted=3 nested=12
+// DRIVE: a=13
+// SAMPLE: bits inverted nested
+// CHECK: bits=57 inverted=2 nested=13
+// DRIVE: a=14
+// SAMPLE: bits inverted nested
+// CHECK: bits=57 inverted=1 nested=14
+// DRIVE: a=15
+// SAMPLE: bits inverted nested
+// CHECK: bits=85 inverted=0 nested=15
+
+declare Unary {
+	 input a[4];
+	 output bits[8], inverted[4], nested[4];
+ }
+module Unary {
+    bits={(!a),(&a),(^a),(|a),(~&a),(~^a),(~|a),(!(!a))};
+    inverted=~a;
+    nested=~(~a);
+}

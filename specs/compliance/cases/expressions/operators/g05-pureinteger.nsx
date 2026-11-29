@@ -1,0 +1,15 @@
+declare DUT {
+	input a[4],b[4],sm[3],c;
+	output q[20];
+}
+module DUT {
+	integer n;
+	n=2+3*4;
+	q=n;
+}
+
+// SPEC: NSX-2.1-001, NSX-2.1-002, NSX-2.1-009, NSX-2.2-009, NSX-2.3-029
+// EXPECT: accept
+// TOP: DUT
+// SAMPLE: q
+// CHECK: q=14

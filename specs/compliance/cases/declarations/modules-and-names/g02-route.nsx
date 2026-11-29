@@ -1,0 +1,36 @@
+declare C {
+	 input a[4],b[4];
+	 output r[8],active;
+	 func_in f(a,b):r;
+ }
+ module C {
+	active=f;
+	 func f {
+		return {a,b};
+	}
+}
+declare M {
+	 input en,x[4],y[4];
+	output q[8],trig;
+ }
+module M {
+	 C u;
+	 if(en) q=u.f(y,x);
+	 trig=u.active;
+ }
+
+// SPEC: NSX-1.2-001, NSX-1.2-002, NSX-1.2-003, NSX-1.2-006, NSX-1.3-004, NSX-1.3-005, NSX-1.3-006, NSX-1.3-010, NSX-1.3-012, NSX-1.3-013, NSX-1.3-014, NSX-1.3-020, NSX-1.3-021, NSX-1.3-022, NSX-1.3-023, NSX-2.1-005
+// EXPECT: accept
+// TOP: M
+// DRIVE: en=0 x=3 y=12
+// SAMPLE: trig
+// CHECK: trig=0
+// DRIVE: en=1
+// SAMPLE: q trig
+// CHECK: q=195 trig=1
+// DRIVE: x=1 y=7
+// SAMPLE: q trig
+// CHECK: q=113 trig=1
+// DRIVE: en=0
+// SAMPLE: trig
+// CHECK: trig=0

@@ -1,0 +1,30 @@
+// SPEC: NSX-5.3-022, NSX-5.3-034
+// TOP: P
+// EXPECT: accept
+// DRIVE: en=0 a=0 b=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=0 a=0 b=1
+// DRIVE: en=1
+// TICK:
+// SAMPLE: q0 q1
+// CHECK: q0=3 q1=9
+// DRIVE: a=1 b=0
+// TICK:
+// SAMPLE: q0 q1
+// CHECK: q0=9 q1=3
+
+declare P {
+	 input en,a,b;
+	 output q0[4],q1[4];
+ }
+module P {
+    mem m[2][4];
+    if(en) {
+		m[a]:=3;
+		 m[b]:=9;
+	}
+    q0=m[0];
+	 q1=m[1];
+}

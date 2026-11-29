@@ -1,0 +1,21 @@
+// SPEC: NSX-6.3-013, NSX-6.3-002, NSX-6.3-004
+// TOP: sample
+// EXPECT: accept
+// MEMORY-FILE: data.mem 00001010 00001110
+// DRIVE: a=0
+// TICK:
+// SAMPLE: q
+// CHECK: q=10
+// DRIVE: a=1
+// SAMPLE: q
+// CHECK: q=14
+
+declare sample  {
+	 input a;
+	output q[8];
+ }
+module sample {
+	 mem m[2][8];
+	 _readmemb("data.mem",m);
+	 q=m[a];
+}

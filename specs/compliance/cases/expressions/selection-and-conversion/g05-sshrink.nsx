@@ -1,0 +1,17 @@
+declare DUT {
+	input a[4],b[4],sm[3],c;
+	 output q[20];
+}
+ module DUT {
+	q = {1'b1, (2#(a))};
+}
+
+// SPEC: NSX-2.4-017
+// EXPECT: accept
+// TOP: DUT
+// DRIVE: a=13 b=0 sm=0 c=0
+// SAMPLE: q
+// CHECK: q=5
+// DRIVE: a=10
+// SAMPLE: q
+// CHECK: q=6

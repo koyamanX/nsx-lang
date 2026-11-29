@@ -1,0 +1,10 @@
+declare DUT {
+	input a[4];
+	output q[8];
+}
+module DUT {
+	q=_int(_pow(a,2.0));
+}
+
+// SPEC: NSX-2.5-009
+// EXPECT: reject

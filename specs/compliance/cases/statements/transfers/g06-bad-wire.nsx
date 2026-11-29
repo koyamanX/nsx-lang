@@ -1,0 +1,12 @@
+// SPEC: NSX-3.1-008
+// TOP: DUT
+// EXPECT: reject
+
+declare DUT {
+	output q[4];
+}
+ module DUT {
+	wire w[4];
+	w:=3;
+	q=w;
+}

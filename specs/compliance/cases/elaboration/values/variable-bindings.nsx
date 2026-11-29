@@ -1,0 +1,28 @@
+// SPEC: NSX-5.1-002, NSX-5.1-011, NSX-5.1-012, NSX-5.1-013, NSX-5.1-014, NSX-5.1-015, NSX-5.1-016, NSX-5.1-017
+// TOP: probe
+// EXPECT: accept
+// DRIVE: a=209 b=11
+// SAMPLE: iz one snapshot part sum
+// CHECK: iz=0 one=1 snapshot=209 part=227 sum=238
+// DRIVE: a=46 b=4
+// SAMPLE: iz one snapshot part sum
+// CHECK: iz=0 one=0 snapshot=46 part=28 sum=32
+
+declare probe {
+	input a[8],b[8];
+	output iz[8],one[8],snapshot[8],part[8],sum[8];
+}
+ module probe {
+	variable t[8];
+	 variable bitv;
+	 iz=t;
+	 bitv=a;
+	 one=bitv;
+	t=a;
+	 snapshot=t;
+	 t[1]=b[0];
+	 t[5:4]=b[3:2];
+	 part=t;
+	 t=t+b;
+	 sum=t;
+}

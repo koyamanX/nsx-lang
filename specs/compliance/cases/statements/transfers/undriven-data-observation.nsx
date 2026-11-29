@@ -1,0 +1,32 @@
+// SPEC: NSX-3.1-007
+// TOP: ConditionalDrive
+// EXPECT: accept
+// DRIVE: en=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: en=1 d=3
+// SAMPLE: q wireEcho
+// CHECK: q=3 wireEcho=3
+// DRIVE: en=0 d=12
+// SAMPLE: q wireEcho
+// CHECK: q=* wireEcho=*
+// TICK:
+// SAMPLE: q wireEcho
+// CHECK: q=* wireEcho=*
+// DRIVE: en=1
+// SAMPLE: q wireEcho
+// CHECK: q=12 wireEcho=12
+
+declare ConditionalDrive {
+    input en, d[4];
+    output q[4], wireEcho[4];
+}
+module ConditionalDrive {
+    wire w[4];
+    if (en) {
+		 q = d;
+		 w = d;
+	 }
+    wireEcho = w;
+}

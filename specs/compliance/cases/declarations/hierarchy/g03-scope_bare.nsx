@@ -1,0 +1,6 @@
+param_int X;
+ declare Host {}
+ module Host {}
+
+// SPEC: NSX-1.5-013
+// EXPECT: accept

@@ -1,0 +1,46 @@
+// SPEC: NSX-3.3-012, NSX-3.3-013, NSX-3.3-014, NSX-3.3-015, NSX-6.4-042, NSX-6.4-043, NSX-6.4-044
+// TOP: regprobe
+// EXPECT: accept
+// DRIVE: go=0 c=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 c=0
+// TICK:
+// SAMPLE: qa qb qs
+// CHECK: qa=0 qb=0 qs=0
+// DRIVE: go=0 c=1
+// TICK:
+// SAMPLE: qa qb qs
+// CHECK: qa=0 qb=0 qs=1
+// DRIVE: go=0 c=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 c=1
+// TICK:
+// SAMPLE: qa qb qs
+// CHECK: qa=1 qb=0 qs=0
+// DRIVE: go=0 c=0
+// TICK:
+// SAMPLE: qa qb qs
+// CHECK: qa=1 qb=1 qs=1
+
+declare regprobe {
+	 input c;
+	 func_in go;
+	 output qa,qb,qs;
+ }
+module regprobe {
+    reg a=0,b=0,s=0;
+    qa=a;
+	 qb=b;
+	 qs=s;
+    func go seq {
+		 if (c) seq {
+			 a := 1;
+			 b := 1;
+		 }
+		 s := 1;
+	 }
+}

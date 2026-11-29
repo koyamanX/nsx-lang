@@ -1,0 +1,17 @@
+// SPEC: EBNF-013, EBNF-014
+// TOP: DUT
+// EXPECT: accept
+
+// 比較式を条件とする枝に並列ブロックを置き、その後に既定の枝を置く。
+declare DUT {
+	input a[2],b[2];
+	func_out aa(),bb(),cc();
+}
+ module DUT {
+	alt{
+		(a==1):{
+			aa();
+			bb();
+		} else:cc();
+	}
+}

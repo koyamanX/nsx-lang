@@ -1,0 +1,11 @@
+// SPEC: EBNF-083, NSX-A.2-006
+// EXPECT: reject
+
+declare NameSyntax {
+	 input d;
+	 output q;
+ }
+module NameSyntax {
+    wire _display;
+    q=d;
+}

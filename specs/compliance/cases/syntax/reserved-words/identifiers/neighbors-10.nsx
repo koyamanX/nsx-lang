@@ -1,0 +1,58 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004, NSX-1.1-003
+// EXPECT: accept
+
+declare Neighbors {
+	input d;
+	 output q;
+}
+module Neighbors {
+    wire Strong0;
+    wire strong00;
+    wire Strong1;
+    wire strong10;
+    wire Struct;
+    wire struct0;
+    wire Super;
+    wire super0;
+    wire Supply0;
+    wire supply00;
+    wire Supply1;
+    wire supply10;
+    wire Sync_accept_on;
+    wire sync_accept_on0;
+    wire Sync_reject_on;
+    wire sync_reject_on0;
+    wire Table;
+    wire table0;
+    wire Tagged;
+    wire tagged0;
+    wire Task;
+    wire task0;
+    wire This;
+    wire this0;
+    wire Throughout;
+    wire throughout0;
+    wire Time;
+    wire time0;
+    wire Timeprecision;
+    wire timeprecision0;
+    wire Timeunit;
+    wire timeunit0;
+    wire Tran;
+    wire tran0;
+    wire Tranif0;
+    wire tranif00;
+    wire Tranif1;
+    wire tranif10;
+    wire Tri;
+    wire tri9;
+    wire Tri0;
+    wire tri00;
+    wire Tri1;
+    wire tri10;
+    wire Triand;
+    wire triand0;
+    wire Trior;
+    wire trior0;
+    q = d;
+}

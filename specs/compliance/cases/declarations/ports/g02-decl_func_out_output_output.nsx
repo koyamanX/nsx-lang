@@ -1,0 +1,9 @@
+declare C {
+	 output a[4];
+	 output r[4];
+	 func_out f(a):r;
+ }
+module C { }
+
+// SPEC: NSX-1.3-017
+// EXPECT: reject

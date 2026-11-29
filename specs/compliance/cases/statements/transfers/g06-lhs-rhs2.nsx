@@ -1,0 +1,11 @@
+// SPEC: NSX-3.1-024, NSX-3.1-027
+// TOP: DUT
+// EXPECT: reject
+
+declare DUT {
+	input a[2];
+	output hi[2],lo[2];
+}
+ module DUT {
+	{hi,lo}=a;
+}

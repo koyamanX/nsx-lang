@@ -1,0 +1,22 @@
+// SPEC: EBNF-073, EBNF-088
+// EXPECT: accept
+
+declare probe {
+	output trace[32],idx[32],acc[32];
+}
+ module probe {
+	integer i;
+	 integer k;
+	 variable t[16];
+	 k=1;
+	 t=0;
+	 generate(i=1;
+	i<6;
+	i=i+2) {
+		t=t+i;
+		k=k+i;
+	}
+	trace=t;
+	idx=i;
+	acc=k;
+}

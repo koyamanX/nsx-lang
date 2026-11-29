@@ -1,0 +1,13 @@
+// SPEC: NSX-5.3-002
+// EXPECT: reject
+// TOP: P
+// CHECK-DETAIL: {"file":"unresolved-child-after-failed-expansion.nsx","line":11,"has_reason":true}
+// NO-DIAGNOSTIC-AT: 12
+
+declare C { output v; }
+module C { v=1; }
+declare P { output q; }
+module P {
+    C u[0];
+    q=u[0].missing;
+}

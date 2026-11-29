@@ -1,0 +1,9 @@
+// SPEC: NSX-1.1-006, NSX-1.1-020, NSX-A.2-004
+// EXPECT: reject
+
+declare class {
+	 output q;
+ }
+module class {
+	 q=0;
+ }

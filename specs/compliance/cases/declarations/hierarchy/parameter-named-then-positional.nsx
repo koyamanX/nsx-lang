@@ -1,0 +1,18 @@
+declare Child {
+	param_int A=2;
+	param_int B=4;
+	 output q[8];
+}
+module Child {
+	q=A+B;
+}
+declare Host {
+	output q[8];
+}
+module Host {
+	 Child c(A=3,6);
+	q=c.q;
+}
+
+// SPEC: NSX-1.5-016
+// EXPECT: reject

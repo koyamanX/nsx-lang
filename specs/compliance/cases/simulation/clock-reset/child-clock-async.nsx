@@ -1,0 +1,52 @@
+// SPEC: NSX-6.1-005, NSX-6.1-016
+// TOP: DifferentClocks
+// EXPECT: accept
+// RESET-MODE: async
+// DRIVE: child_clock=0 child_reset=1 d=0
+// DRIVE: child_clock=1
+// SAMPLE: q
+// CHECK: q=3
+// DRIVE: child_clock=0 child_reset=0 d=10
+// TICK:
+// SAMPLE: q
+// CHECK: q=3
+// DRIVE: child_clock=1
+// SAMPLE: q
+// CHECK: q=10
+// DRIVE: child_clock=0 d=20
+// TICK:
+// SAMPLE: q
+// CHECK: q=10
+// DRIVE: child_clock=1
+// SAMPLE: q
+// CHECK: q=20
+// DRIVE: child_clock=0 child_reset=1
+// SAMPLE: q
+// CHECK: q=3
+// TICK:
+// SAMPLE: q
+// CHECK: q=3
+// DRIVE: child_clock=1
+// SAMPLE: q
+// CHECK: q=3
+
+declare ChildClock interface {
+	 input m_clock, p_reset, d[8];
+	 output q[8];
+ }
+module ChildClock {
+	 reg held[8] = 3;
+	 held := d;
+	 q = held;
+ }
+declare DifferentClocks {
+	 input child_clock, child_reset, d[8];
+	 output q[8];
+ }
+module DifferentClocks {
+    ChildClock u;
+    u.m_clock = child_clock;
+    u.p_reset = child_reset;
+    u.d = d;
+    q = u.q;
+}

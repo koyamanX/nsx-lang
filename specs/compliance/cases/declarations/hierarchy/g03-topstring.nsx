@@ -1,0 +1,10 @@
+param_str Label="tag";
+declare Host {
+	output q;
+}
+ module Host {
+	 q=1;
+}
+
+// SPEC: NSX-1.5-013
+// EXPECT: accept

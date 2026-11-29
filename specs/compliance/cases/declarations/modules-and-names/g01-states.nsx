@@ -1,0 +1,16 @@
+declare Probe  {
+	 input d;
+	 output q;
+ }
+module Probe {
+	 state_name Idle,Busy;
+	 state Idle {
+		 if(d) goto Busy;
+	 }
+	 state Busy {
+		 q=1;
+	 }
+ }
+
+// SPEC: NSX-1.2-009
+// EXPECT: accept

@@ -1,0 +1,16 @@
+// SPEC: NSX-6.3-019
+// TOP: P
+// EXPECT: accept
+// TICK:
+// SAMPLE: q
+// CHECK: q=msb(32)
+// TICK:
+// SAMPLE: q
+// CHECK: q=msb(32)
+
+declare P simulation {
+	output q[33];
+}
+ module P {
+	q={0b1,_random};
+}

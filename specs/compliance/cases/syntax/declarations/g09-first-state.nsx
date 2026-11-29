@@ -1,0 +1,28 @@
+// SPEC: EBNF-090
+// EXPECT: accept
+// TOP: probe
+// DRIVE: go=0 adv=0 stop=0 choose=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: a b c
+// CHECK: a=0 b=1 c=0
+
+declare probe {
+	input go,adv,stop,choose;
+	 func_out a,b,c;
+}
+ module probe {
+	state_name S,T,U;
+	 first_state T;
+	  state S {
+		a();
+		 if(adv) goto T;
+	}
+	 state T {
+		b();
+	}
+	 state U {
+		c();
+	}
+}

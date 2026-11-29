@@ -1,0 +1,10 @@
+// SPEC: EBNF-053
+// EXPECT: reject
+
+declare Host {
+	param_int ;
+	output q;
+}
+module Host {
+	q=1;
+}

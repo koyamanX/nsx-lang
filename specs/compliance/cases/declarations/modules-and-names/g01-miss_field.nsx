@@ -1,0 +1,20 @@
+struct F {
+	 tag[2];
+	 data[2];
+ };
+struct G {
+	 tag[3];
+	 low;
+ };
+declare Probe  {
+	 input d[4];
+	 output q;
+ }
+module Probe {
+	 F wire f;
+	 f=d;
+	 q=f.low;
+ }
+
+// SPEC: NSX-1.2-012
+// EXPECT: reject

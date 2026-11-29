@@ -1,0 +1,77 @@
+// SPEC: NSX-3.3-038, NSX-3.3-039, NSX-3.3-044, NSX-6.4-065, NSX-6.4-066, NSX-6.4-067
+// TOP: ForOmittedCondition
+// EXPECT: accept
+// RESET: positive
+// DRIVE: go=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: visits completions visits_at_done arg_history index_value
+// CHECK: visits=0 completions=0 visits_at_done=0 arg_history=0 index_value=3
+// DRIVE: go=1
+// TICK:
+// DRIVE: go=0
+
+// 起動から24端まで進め、保持した集計値を読む。途中のクロックへの割り付けは照合しない。
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// TICK:
+// SAMPLE: visits completions visits_at_done arg_history index_value
+// CHECK: visits=5 completions=1 visits_at_done=5 arg_history=108 index_value=0
+
+declare ForOmittedCondition {
+    func_in go;
+    output arg[2];
+    func_out visit(arg), done;
+    output visits[6], completions[6], visits_at_done[6];
+    output arg_history[10], index_value[2];
+}
+module ForOmittedCondition {
+    reg i[2] = 3;
+    reg seen[6] = 0, finished[6] = 0, seen_at_done[6] = 0;
+    reg captured[10] = 0;
+    visits = seen;
+    completions = finished;
+    visits_at_done = seen_at_done;
+    arg_history = captured;
+    index_value = i;
+
+    // 引数を2ビットずつ順に連結する。0,1,2,3,0 の10ビット値は十進108。
+    if (visit) {
+        seen := seen + 1;
+        captured := {captured[7:0], arg};
+    }
+    if (done) {
+        finished := finished + 1;
+        seen_at_done := seen;
+    }
+
+    func go seq {
+        label_name Exit;
+        for (i := 0; ; i++) {
+            visit(i);
+            if (seen == 5) goto Exit;
+        }
+        Exit: done();
+    }
+}

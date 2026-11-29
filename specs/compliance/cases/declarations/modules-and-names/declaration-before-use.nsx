@@ -1,0 +1,17 @@
+// SPEC: NSX-1.2-008, NSX-5.3-006, NSX-6.4-011
+// TOP: DeclarationOrder
+// EXPECT: accept
+// RESET: positive
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: q
+// CHECK: q=1
+
+declare DeclarationOrder {
+    output q;
+}
+module DeclarationOrder {
+    reg r = 1;
+    q = r;
+}

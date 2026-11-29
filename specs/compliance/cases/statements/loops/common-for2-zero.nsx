@@ -1,0 +1,73 @@
+// SPEC: NSX-3.3-034, NSX-6.4-060, NSX-6.4-061
+// TOP: probe
+// EXPECT: accept
+// DRIVE: go=0 limit=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 limit=0
+// SAMPLE: first last done value
+// CHECK: first=0 last=0 done=0 value=7
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+// DRIVE: go=0 limit=0
+// SAMPLE: first last done value
+// CHECK: first=0 last=0 done=0 value=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+// DRIVE: go=0 limit=0
+// SAMPLE: first last done value
+// CHECK: first=0 last=0 done=1 value=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+// DRIVE: go=0 limit=0
+// SAMPLE: first last done value
+// CHECK: first=0 last=0 done=0 value=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+// DRIVE: go=0 limit=0
+// SAMPLE: first last done value
+// CHECK: first=0 last=0 done=0 value=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+// DRIVE: go=0 limit=0
+// SAMPLE: first last done value
+// CHECK: first=0 last=0 done=0 value=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+// DRIVE: go=0 limit=0
+// SAMPLE: first last done value
+// CHECK: first=0 last=0 done=0 value=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+// DRIVE: go=0 limit=0
+// SAMPLE: first last done value
+// CHECK: first=0 last=0 done=0 value=0
+// TICK:
+// SAMPLE: value
+// CHECK: value=0
+
+declare probe {
+	 func_in go;
+	 input limit[4];
+	 func_out first, last, done;
+	 output value[4];
+ }
+module probe {
+    reg i[4] = 7;
+    value = i;
+    func go seq {
+		 for (i := 0; i < limit; i++) {
+			 first();
+			 last();
+		 }
+		 done();
+	 }
+}

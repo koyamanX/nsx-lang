@@ -1,0 +1,18 @@
+// SPEC: NSX-5.1-005, NSX-5.1-009, NSX-5.1-010
+// TOP: probe
+// EXPECT: accept
+// DIAG: none
+// SAMPLE: q neg
+// CHECK: q=2147483648 neg=1
+
+declare probe {
+	output q[32],neg[32];
+}
+ module probe {
+	integer i;
+	i=2147483647;
+	 i=i+1;
+	 q=i;
+	 if(i<0) neg=1;
+	 else neg=0;
+}

@@ -1,0 +1,10 @@
+// SPEC: EBNF-090
+// EXPECT: reject
+
+declare InitName {}
+module InitName {
+	 state_name S,T;
+	 first_state S,T;
+	 state S {}
+	 state T {}
+ }

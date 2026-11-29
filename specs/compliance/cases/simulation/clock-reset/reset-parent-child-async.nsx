@@ -1,0 +1,44 @@
+// SPEC: NSX-6.1-006
+// TOP: sample
+// EXPECT: accept
+// RESET: positive
+// RESET-MODE: async
+// DRIVE: en=0 d=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: q
+// CHECK: q=6
+// DRIVE: en=1 d=9
+// TICK:
+// SAMPLE: q
+// CHECK: q=18
+// DRIVE: en=0
+// RESET-ON:
+// SAMPLE: q
+// CHECK: q=6
+// TICK:
+// SAMPLE: q
+// CHECK: q=6
+
+declare kid {
+	 input en,d[8];
+	output s[8];
+}
+ module kid {
+	reg r[8]=3;
+	if(en)r:=d;
+	s=r;
+}
+declare sample {
+	input en,d[8];
+	output q[8];
+}
+ module sample {
+	kid u;
+	reg r[8]=3;
+	u.en=en;
+	u.d=d;
+	if(en)r:=d;
+	q=u.s+r;
+}

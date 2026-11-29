@@ -1,0 +1,16 @@
+// SPEC: EBNF-078
+// EXPECT: accept
+
+declare sample simulation {
+	 input en,d[8];
+	 output q[8];
+ }
+module sample {
+	 reg r[8]=3;
+	 _init {
+		_display("START %d",_time);
+		_delay(1);
+		_display("END %d",_time);
+	}
+	 q=r;
+}

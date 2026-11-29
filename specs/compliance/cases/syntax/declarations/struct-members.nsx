@@ -1,0 +1,22 @@
+// SPEC: EBNF-054, NSX-1.5-017
+// TOP: Host
+// EXPECT: accept
+
+// 外部で構造体を定義し、幅省略と二つの異なる明示幅のメンバを並べる。
+struct F {
+	first;
+	mid[2];
+	last[5];
+};
+declare Host {
+	input a[8],en;
+	 output q[8],rout[8],tag[2],data[6];
+}
+ module Host {
+	 F wire d;
+	d=a;
+	q=d;
+	rout=0;
+	tag=0;
+	data=0;
+ }
