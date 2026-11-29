@@ -3,9 +3,12 @@ name: Contribution policy
 on:
   pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: nsx-contribution-${{ github.event.pull_request.number }}-${{ github.sha }}
@@ -59,3 +62,33 @@ jobs:
                   print(f"::error::{sha[:12]} needs [AI: model name] or [AI: none] in its subject.")
                   failed = True
           sys.exit(int(failed))
+      - name: Check approval for pull requests by other authors
+        shell: python
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+        run: |
+          import json
+          import os
+          import subprocess
+          import sys
+
+          # イベントを起こした人ではなく、PRを作成したGitHubアカウントを判定する。
+          owner_id = 36282396  # koyamanX
+          if int(os.environ["PR_AUTHOR_ID"]) == owner_id:
+              sys.exit(0)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          number = os.environ["PR_NUMBER"]
+          endpoint = f"repos/{repo}/pulls/{number}/reviews?per_page=100"
+          pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint]))
+
+          # APIは古いレビューから返す。コメントだけのレビューは直前の承認を取り消さない。
+          decision = None
+          for page in pages:
+              for review in page:
+                  if (review["user"]["id"] == owner_id
+                          and review["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}):
+                      decision = review
+          if not decision or decision["state"] != "APPROVED" or decision["commit_id"] != os.environ["HEAD_SHA"]:
+              sys.exit("The latest commit needs an approving review from @koyamanX.")
