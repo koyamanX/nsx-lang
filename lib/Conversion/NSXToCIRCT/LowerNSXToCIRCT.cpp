@@ -35,12 +35,6 @@ static Value createZeroExtend(OpBuilder &builder, Location loc, Value val,
   return circt::comb::ConcatOp::create(builder, loc, ValueRange{zeros, val});
 }
 
-// @req NSX-2.2-014
-// @req NSX-2.2-017
-// @req NSX-2.4-014
-// @req NSX-2.4-015
-// @req NSX-2.4-016
-// @req NSX-2.4-017
 struct ResizeOpLowering : public OpConversionPattern<nsx::ResizeOp> {
   using OpConversionPattern::OpConversionPattern;
 
@@ -57,10 +51,14 @@ struct ResizeOpLowering : public OpConversionPattern<nsx::ResizeOp> {
       return success();
     }
     if (outW < inW) {
+      // @req NSX-2.2-014
+      // @req NSX-2.4-017
       rewriter.replaceOpWithNewOp<circt::comb::ExtractOp>(op, input, 0, outW);
       return success();
     }
     if (op.getIsSigned()) {
+      // @req NSX-2.2-017
+      // @req NSX-2.4-016
       Value signBit =
           circt::comb::ExtractOp::create(rewriter, loc, input, inW - 1, 1);
       unsigned padW = outW - inW;
@@ -73,6 +71,8 @@ struct ResizeOpLowering : public OpConversionPattern<nsx::ResizeOp> {
           op, ValueRange{signExt, input});
       return success();
     }
+    // @req NSX-2.4-014
+    // @req NSX-2.4-015
     rewriter.replaceOp(op, createZeroExtend(rewriter, loc, input, outW));
     return success();
   }
@@ -239,11 +239,6 @@ struct MuxOpLowering : public OpConversionPattern<nsx::MuxOp> {
   }
 };
 
-// @req NSX-3.1-009
-// @req NSX-3.1-010
-// @req NSX-3.1-011
-// @req NSX-6.1-009
-// @req NSX-6.1-010
 struct RegOpLowering : public OpConversionPattern<nsx::RegOp> {
   using OpConversionPattern::OpConversionPattern;
 
@@ -257,6 +252,7 @@ struct RegOpLowering : public OpConversionPattern<nsx::RegOp> {
     StringRef regName = op.getName().value_or("reg");
 
     if (!adaptor.getReset() && op.getPowerOnZero()) {
+      // Power-on-zero simulation register without reset
       auto svReg = circt::sv::RegOp::create(
           rewriter, loc, op.getResult().getType(),
           rewriter.getStringAttr(regName));
@@ -285,6 +281,7 @@ struct RegOpLowering : public OpConversionPattern<nsx::RegOp> {
     Value clk = circt::seq::ToClockOp::create(rewriter, loc, rawClk);
 
     if (!adaptor.getReset()) {
+      // @req NSX-3.1-011
       rewriter.replaceOpWithNewOp<circt::seq::CompRegClockEnabledOp>(
           op, adaptor.getInput(), clk, adaptor.getCe(), regName);
       return success();
@@ -300,12 +297,16 @@ struct RegOpLowering : public OpConversionPattern<nsx::RegOp> {
     }
 
     if (!op.getIsAsync()) {
+      // @req NSX-3.1-009
+      // @req NSX-6.1-010
       rewriter.replaceOpWithNewOp<circt::seq::CompRegClockEnabledOp>(
           op, adaptor.getInput(), clk, adaptor.getCe(), rawRst,
           adaptor.getResetValue(), regName);
       return success();
     }
 
+    // @req NSX-3.1-010
+    // @req NSX-6.1-009
     Value dummy = circt::hw::ConstantOp::create(rewriter, loc,
                                                 op.getResult().getType(), 0);
     auto nameAttr = rewriter.getStringAttr(regName);

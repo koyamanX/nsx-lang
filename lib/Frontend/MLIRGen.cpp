@@ -26,32 +26,40 @@ namespace {
 
 class ModuleMLIRBuilder {
 public:
-  ModuleMLIRBuilder(mlir::OpBuilder &builder, const CoreModule &mod)
-      : b_(builder), mod_(mod) {}
+  ModuleMLIRBuilder(mlir::OpBuilder &builder, const CoreModule &mod,
+                    std::vector<std::string> *codegenReqs = nullptr)
+      : b_(builder), mod_(mod), codegenReqs_(codegenReqs) {}
 
   void emit(mlir::ModuleOp top, std::set<std::string> &emittedExterns,
             std::unordered_map<std::string, mlir::Operation *> &externOps) {
+    std::string modFile;
+    auto pickFile = [&](const auto &vec) {
+      if (!modFile.empty())
+        return;
+      for (const auto &item : vec) {
+        if (!item.loc.file.empty()) {
+          modFile = item.loc.file;
+          return;
+        }
+      }
+    };
+    pickFile(mod_.ports);
+    pickFile(mod_.registers);
+    pickFile(mod_.wires);
+    pickFile(mod_.outputs);
+    pickFile(mod_.memories);
+    pickFile(mod_.externalInstances);
+    if (modFile.empty())
+      modFile = mod_.name;
     mlir::Location modLoc =
-        mlir::FileLineColLoc::get(b_.getStringAttr(mod_.name), 1, 1);
+        mlir::FileLineColLoc::get(b_.getStringAttr(modFile), 1, 1);
 
     // Emit external module declarations referenced by this module
     for (const auto &ext : mod_.externalInstances) {
       if (emittedExterns.insert(ext.moduleName).second) {
         llvm::SmallVector<circt::hw::PortInfo> extPorts;
-        for (const auto &ep : ext.ports) {
-          circt::hw::PortInfo pi;
-          pi.name = b_.getStringAttr(ep.name);
-          if (ep.dir == CorePort::Dir::Inout) {
-            pi.dir = circt::hw::ModulePort::Direction::Input;
-            pi.type = circt::hw::InOutType::get(b_.getIntegerType(ep.width));
-          } else {
-            pi.dir = (ep.dir == CorePort::Dir::Input)
-                         ? circt::hw::ModulePort::Direction::Input
-                         : circt::hw::ModulePort::Direction::Output;
-            pi.type = b_.getIntegerType(ep.width);
-          }
-          extPorts.push_back(pi);
-        }
+        llvm::SmallVector<mlir::Location> extPortLocs;
+        buildHWPortList(ext.ports, extPorts, extPortLocs);
         llvm::SmallVector<mlir::Attribute> pDecls;
         for (const auto &p : ext.params) {
           mlir::Type pty =
@@ -65,28 +73,26 @@ public:
         auto extOp = circt::hw::HWModuleExternOp::create(
             b_, modLoc, b_.getStringAttr(ext.moduleName), extPorts,
             llvm::StringRef(), b_.getArrayAttr(pDecls));
+        if (!extPortLocs.empty())
+          extOp.setAllPortLocs(extPortLocs);
         externOps[ext.moduleName] = extOp.getOperation();
       }
     }
 
     llvm::SmallVector<circt::hw::PortInfo> ports;
-    for (const auto &p : mod_.ports) {
-      circt::hw::PortInfo pi;
-      pi.name = b_.getStringAttr(p.name);
-      if (p.dir == CorePort::Dir::Inout) {
-        pi.dir = circt::hw::ModulePort::Direction::Input;
-        pi.type = circt::hw::InOutType::get(b_.getIntegerType(p.width));
-      } else {
-        pi.dir = (p.dir == CorePort::Dir::Input)
-                     ? circt::hw::ModulePort::Direction::Input
-                     : circt::hw::ModulePort::Direction::Output;
-        pi.type = b_.getIntegerType(p.width);
-      }
-      ports.push_back(pi);
+    llvm::SmallVector<mlir::Location> portLocs;
+    if (!mod_.ports.empty()) {
+      // @req NSX-0.1-003
+      // @req NSX-0.1-004
+      addCodegenReq("NSX-0.1-003");
+      addCodegenReq("NSX-0.1-004");
     }
+    buildHWPortList(mod_.ports, ports, portLocs);
 
     auto hwMod = circt::hw::HWModuleOp::create(
         b_, modLoc, b_.getStringAttr(mod_.name), ports);
+    if (!portLocs.empty())
+      hwMod.setAllPortLocs(portLocs);
 
     mlir::Block *body = hwMod.getBodyBlock();
     mlir::OpBuilder::InsertionGuard guard(b_);
@@ -114,23 +120,12 @@ public:
     };
     std::vector<RegOps> emittedRegs;
 
-    // @req NSX-6.1-001
-    // @req NSX-6.1-007
-    // @req NSX-6.1-008
-    // @req NSX-6.1-009
-    // @req NSX-6.1-010
-    // @req NSX-6.1-011
-    // @req NSX-6.1-012
-    // @req NSX-6.1-014
-    // @req NSX-6.2-001
-    // @req NSX-6.2-002
-    // @req NSX-6.2-003
-    // @req NSX-6.2-004
-    // @req NSX-6.2-005
-    // @req NSX-6.2-006
-    // @req NSX-6.2-007
-    // @req NSX-6.2-008
-    // @req NSX-6.2-009
+    if (!mod_.registers.empty()) {
+      // @req NSX-6.1-001
+      addCodegenReq("NSX-6.1-001");
+      // @req NSX-6.2-008
+      addCodegenReq("NSX-6.2-008");
+    }
     for (const auto &r : mod_.registers) {
       mlir::Location rLoc = toLoc(r.loc, r.reqIds);
       auto ty = b_.getIntegerType(r.width);
@@ -142,10 +137,33 @@ public:
       mlir::Value dummyRst = {};
       mlir::Value initV = {};
       if (r.hasInit && r.hasReset) {
+        // @req NSX-6.2-002
+        addCodegenReq("NSX-6.2-002");
+        if (mod_.config.resetMode == ResetMode::Async) {
+          // @req NSX-6.1-009
+          addCodegenReq("NSX-6.1-009");
+        } else {
+          // @req NSX-6.1-010
+          addCodegenReq("NSX-6.1-010");
+        }
         dummyRst =
             circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0);
         initV = emitConstBits(r.width, r.initHexVal, r.initZMaskHex, r.initHasZ,
                               "0", false, rLoc);
+      } else if (!r.hasInit) {
+        // @req NSX-2.1-006
+        // @req NSX-6.1-014
+        addCodegenReq("NSX-2.1-006");
+        addCodegenReq("NSX-6.1-014");
+      }
+      if (r.hasReset) {
+        if (mod_.config.resetPolarity == ResetPolarity::ActiveHigh) {
+          // @req NSX-6.1-007
+          addCodegenReq("NSX-6.1-007");
+        } else {
+          // @req NSX-6.1-008
+          addCodegenReq("NSX-6.1-008");
+        }
       }
       auto regOp = nsx::RegOp::create(
           b_, rLoc, ty, dummyIn, dummyClk, dummyCe, dummyRst, initV,
@@ -187,14 +205,17 @@ public:
       }
       llvm::SmallVector<mlir::Attribute> pArgs;
       for (const auto &p : ext.params) {
+        // @req NSX-1.5-011
+        addCodegenReq("NSX-1.5-011");
         mlir::Type pty =
             p.isString
                 ? mlir::Type(circt::hw::StringType::get(b_.getContext()))
                 : mlir::Type(b_.getI32Type());
         mlir::Attribute pval =
             p.isString
-                ? mlir::Attribute(b_.getStringAttr(p.strVal))
-                : mlir::Attribute(b_.getI32IntegerAttr(static_cast<int32_t>(p.intVal)));
+                ? mlir::Attribute(mlir::StringAttr::get(p.strVal, pty))
+                : mlir::Attribute(
+                      b_.getI32IntegerAttr(static_cast<int32_t>(p.intVal)));
         pArgs.push_back(circt::hw::ParamDeclAttr::get(
             b_.getContext(), b_.getStringAttr(p.name), pty, pval));
       }
@@ -240,6 +261,12 @@ public:
     // Lower topologically ordered wires (and top-level inout ports)
     // @req NSX-5.3-035
     // @req NSX-5.3-036
+    if (!mod_.wires.empty()) {
+      // @req NSX-6.2-003
+      // @req NSX-6.2-004
+      addCodegenReq("NSX-6.2-003");
+      addCodegenReq("NSX-6.2-004");
+    }
     for (const auto &w : mod_.wires) {
       mlir::Location wLoc = toLoc(w.loc, w.reqIds);
       const std::string resolvedSuffix = "__resolved";
@@ -303,12 +330,26 @@ public:
       mlir::Value ce = {};
       mlir::Value data = {};
       if (r.writes.empty()) {
+        // @req NSX-6.1-012
+        addCodegenReq("NSX-6.1-012");
         ce = circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0);
         data = circt::hw::ConstantOp::create(b_, rLoc, ty, 0);
       } else if (r.writes.size() == 1) {
+        // @req NSX-6.1-011
+        // @req NSX-6.1-012
+        // @req NSX-6.2-006
+        // @req NSX-6.2-007
+        addCodegenReq("NSX-6.1-011");
+        addCodegenReq("NSX-6.1-012");
+        addCodegenReq("NSX-6.2-006");
+        addCodegenReq("NSX-6.2-007");
         ce = emitExpr(*r.writes[0].guard);
         data = emitExpr(*r.writes[0].value);
       } else {
+        addCodegenReq("NSX-6.1-011");
+        addCodegenReq("NSX-6.1-012");
+        addCodegenReq("NSX-6.2-006");
+        addCodegenReq("NSX-6.2-007");
         std::vector<mlir::Value> guards, vals;
         guards.reserve(r.writes.size());
         vals.reserve(r.writes.size());
@@ -338,6 +379,7 @@ public:
           }
         }
         if (conflictCond) {
+          addCodegenReq("NSX-2.1-006");
           mlir::Value xConst = circt::sv::ConstantXOp::create(b_, rLoc, ty);
           data = nsx::MuxOp::create(b_, rLoc, conflictCond, xConst, data);
           if (mod_.config.target == CompileTarget::Sim) {
@@ -367,16 +409,21 @@ public:
                        : circt::sv::EventControl::AtNegEdge;
     if (mod_.config.target == CompileTarget::Sim &&
         !emittedRegWarnings.empty()) {
-      // @req NSX-3.2-018
-      // @req NSX-4.3-015
-      // @req NSX-5.3-021
       for (const auto &rw : emittedRegWarnings) {
-        std::string msg =
-            rw.isFsmState
-                ? ("NSX runtime warning [NSX-4.3-015]: simultaneous transitions to distinct states in FSM '" +
-                   rw.label + "'")
-                : ("NSX runtime warning [NSX-3.2-018]: simultaneous writes to register '" +
-                   rw.label + "'");
+        std::string msg;
+        if (rw.isFsmState) {
+          // @req NSX-4.3-015
+          addCodegenReq("NSX-4.3-015");
+          msg = "NSX runtime warning [NSX-4.3-015]: simultaneous transitions to distinct states in FSM '" +
+                rw.label + "'";
+        } else {
+          // @req NSX-3.2-018
+          // @req NSX-5.3-021
+          addCodegenReq("NSX-3.2-018");
+          addCodegenReq("NSX-5.3-021");
+          msg = "NSX runtime warning [NSX-3.2-018]: simultaneous writes to register '" +
+                rw.label + "'";
+        }
         circt::sv::AlwaysFFOp::create(b_, rw.loc, modEdge, rw.clk, [&]() {
           circt::sv::IfOp::create(b_, rw.loc, rw.cond, [&]() {
             circt::sv::WarningProceduralOp::create(b_, rw.loc,
@@ -456,7 +503,7 @@ public:
       mlir::Value memHazardCond = {};
       if (mod_.config.target == CompileTarget::Sim && emWrites.size() >= 2) {
         // @req NSX-5.3-032
-        // @req NSX-5.3-033
+        addCodegenReq("NSX-5.3-032");
         for (size_t ii = 0; ii < emWrites.size(); ++ii) {
           for (size_t jj = ii + 1; jj < emWrites.size(); ++jj) {
             unsigned cmpW = std::max(
@@ -492,12 +539,14 @@ public:
       }
       circt::sv::AlwaysFFOp::create(b_, mLoc, modEdge, mClkVal, [&]() {
         if (memHazardCond) {
+          addCodegenReq("NSX-5.3-033");
           circt::sv::IfOp::create(b_, mLoc, memHazardCond, [&]() {
             circt::sv::ErrorProceduralOp::create(
                 b_, mLoc,
                 b_.getStringAttr(
                     "NSX runtime error [NSX-5.3-032]: memory write hazard on '" +
                     m.name + "'"));
+            // @req NSX-5.3-033
             circt::sv::FatalProceduralOp::create(b_, mLoc, 1);
           });
         }
@@ -514,23 +563,47 @@ public:
     // Emit simulation tasks ($display/$write/$monitor/$finish/$stop) for --target sim
     if (mod_.config.target == CompileTarget::Sim && !mod_.simTasks.empty()) {
       // @req NSX-6.3-002
-      // @req NSX-6.3-005
-      // @req NSX-6.3-006
-      // @req NSX-6.3-007
-      // @req NSX-6.3-008
-      // @req NSX-6.3-009
-      // @req NSX-6.3-011
-      // @req NSX-6.3-035
-      // @req NSX-6.3-037
+      addCodegenReq("NSX-6.3-002");
+      if (!mod_.registers.empty()) {
+        // @req NSX-6.3-037
+        addCodegenReq("NSX-6.3-037");
+      }
       if (mlir::Value simClk = resolveModuleClock()) {
         struct EmittedSimTask {
           const CoreSimTask *task;
           mlir::Value guard;
           llvm::SmallVector<mlir::Value> args;
           mlir::Location loc;
+          int monitorIdx = -1;
+          mlir::Value monitorPack;
         };
+        auto hasFmtSpec = [](const std::string &f) {
+          return f.find("%b") != std::string::npos ||
+                 f.find("%o") != std::string::npos ||
+                 f.find("%d") != std::string::npos ||
+                 f.find("%x") != std::string::npos ||
+                 f.find("%c") != std::string::npos;
+        };
+        auto buildDisplayCall = [&](const EmittedSimTask &et,
+                                    llvm::StringRef svName) {
+          const auto &st = *et.task;
+          if (st.hasFormat && hasFmtSpec(st.formatStr)) {
+            // @req NSX-6.3-007
+            addCodegenReq("NSX-6.3-007");
+          }
+          std::string fmt = "$" + svName.str() + "(";
+          if (st.hasFormat) {
+            fmt += "\"" + escapeVerbatimSVString(st.formatStr) + "\"";
+            for (size_t ai = 0; ai < et.args.size(); ++ai)
+              fmt += ", {{" + std::to_string(ai) + "}}";
+          }
+          fmt += ");";
+          return fmt;
+        };
+
         std::vector<EmittedSimTask> emTasks;
         emTasks.reserve(mod_.simTasks.size());
+        int nextMonitorIdx = 0;
         for (const auto &st : mod_.simTasks) {
           mlir::Location tLoc = toLoc(st.loc, st.reqIds);
           mlir::Value tGuard = emitExpr(*st.guard);
@@ -538,34 +611,88 @@ public:
           tArgs.reserve(st.args.size());
           for (const auto &arg : st.args)
             tArgs.push_back(emitExpr(*arg));
-          emTasks.push_back({&st, tGuard, std::move(tArgs), tLoc});
+          int monIdx = -1;
+          mlir::Value monPack = {};
+          if (st.kind == "monitor" && !tArgs.empty()) {
+            monIdx = nextMonitorIdx++;
+            if (tArgs.size() == 1) {
+              monPack = tArgs[0];
+            } else {
+              unsigned totalW = 0;
+              for (mlir::Value v : tArgs)
+                totalW += llvm::cast<mlir::IntegerType>(v.getType()).getWidth();
+              monPack = nsx::ConcatOp::create(b_, tLoc,
+                                              b_.getIntegerType(totalW), tArgs)
+                            .getResult();
+            }
+            unsigned monW =
+                llvm::cast<mlir::IntegerType>(monPack.getType()).getWidth();
+            std::string idxS = std::to_string(monIdx);
+            std::string rangeS =
+                "[" + std::to_string(monW > 0 ? monW - 1 : 0) + ":0]";
+            std::string declStr =
+                "wire " + rangeS + " __nsx_mon_cur_" + idxS + " = {{0}};\n"
+                "reg __nsx_mon_armed_" + idxS + ";\n"
+                "reg " + rangeS + " __nsx_mon_init_" + idxS + ";\n"
+                "reg __nsx_mon_seeded_" + idxS + ";\n"
+                "reg " + rangeS + " __nsx_mon_prev_" + idxS + ";\n"
+                "initial begin\n"
+                "  __nsx_mon_armed_" + idxS + " = 1'b0;\n"
+                "  __nsx_mon_seeded_" + idxS + " = 1'b0;\n"
+                "end";
+            circt::sv::VerbatimOp::create(b_, tLoc, b_.getStringAttr(declStr),
+                                          mlir::ValueRange{monPack});
+          }
+          emTasks.push_back(
+              {&st, tGuard, std::move(tArgs), tLoc, monIdx, monPack});
         }
         circt::sv::AlwaysFFOp::create(b_, modLoc, modEdge, simClk, [&]() {
           for (const auto &et : emTasks) {
             const auto &st = *et.task;
             circt::sv::IfOp::create(b_, et.loc, et.guard, [&]() {
               auto emitFormatCall = [&](llvm::StringRef svName) {
-                std::string fmt = "$" + svName.str() + "(";
-                if (st.hasFormat) {
-                  fmt += "\"" + escapeVerbatimSVString(st.formatStr) + "\"";
-                  for (size_t ai = 0; ai < et.args.size(); ++ai)
-                    fmt += ", {{" + std::to_string(ai) + "}}";
-                }
-                fmt += ");";
+                std::string fmt = buildDisplayCall(et, svName);
                 circt::sv::VerbatimOp::create(b_, et.loc,
                                               b_.getStringAttr(fmt), et.args);
               };
               if (st.kind == "display") {
+                // @req NSX-6.3-005
+                addCodegenReq("NSX-6.3-005");
                 emitFormatCall("display");
               } else if (st.kind == "write") {
+                // @req NSX-6.3-035
+                addCodegenReq("NSX-6.3-035");
                 emitFormatCall("write");
               } else if (st.kind == "monitor") {
-                emitFormatCall("monitor");
+                // @req NSX-6.3-006
+                addCodegenReq("NSX-6.3-006");
+                if (et.monitorIdx >= 0) {
+                  std::string idxS = std::to_string(et.monitorIdx);
+                  std::string disp = buildDisplayCall(et, "display");
+                  std::string armStr =
+                      "if (!__nsx_mon_armed_" + idxS + ") begin\n"
+                      "  __nsx_mon_armed_" + idxS + " <= 1'b1;\n"
+                      "  __nsx_mon_init_" + idxS + " <= __nsx_mon_cur_" + idxS +
+                      ";\n"
+                      "  " + disp + "\n"
+                      "end";
+                  circt::sv::VerbatimOp::create(
+                      b_, et.loc, b_.getStringAttr(armStr), et.args);
+                } else {
+                  emitFormatCall("monitor");
+                }
               } else if (st.kind == "finish") {
-                if (st.hasFormat)
+                // @req NSX-6.3-008
+                addCodegenReq("NSX-6.3-008");
+                if (st.hasFormat) {
+                  // @req NSX-6.3-009
+                  addCodegenReq("NSX-6.3-009");
                   emitFormatCall("display");
+                }
                 circt::sv::FinishOp::create(b_, et.loc, 1);
               } else if (st.kind == "stop") {
+                // @req NSX-6.3-011
+                addCodegenReq("NSX-6.3-011");
                 if (st.hasFormat)
                   emitFormatCall("display");
                 circt::sv::StopOp::create(b_, et.loc, 1);
@@ -573,24 +700,70 @@ public:
             });
           }
         });
+        for (const auto &et : emTasks) {
+          if (et.monitorIdx < 0)
+            continue;
+          std::string idxS = std::to_string(et.monitorIdx);
+          std::string disp = buildDisplayCall(et, "display");
+          std::string watchStr =
+              "always @(__nsx_mon_armed_" + idxS + " or __nsx_mon_cur_" +
+              idxS + ") begin\n"
+              "  if (__nsx_mon_armed_" + idxS + ") begin\n"
+              "    if (!__nsx_mon_seeded_" + idxS + ") begin\n"
+              "      __nsx_mon_seeded_" + idxS + " = 1'b1;\n"
+              "      __nsx_mon_prev_" + idxS + " = __nsx_mon_init_" + idxS +
+              ";\n"
+              "    end\n"
+              "    if (__nsx_mon_cur_" + idxS + " !== __nsx_mon_prev_" +
+              idxS + ") begin\n"
+              "      __nsx_mon_prev_" + idxS + " = __nsx_mon_cur_" + idxS +
+              ";\n"
+              "      " + disp + "\n"
+              "    end\n"
+              "  end\n"
+              "end";
+          circt::sv::VerbatimOp::create(b_, et.loc, b_.getStringAttr(watchStr),
+                                        et.args);
+        }
       }
     }
 
     // Lower outputs and update hw.output
+    if (!mod_.ports.empty() || !mod_.outputs.empty()) {
+      // @req NSX-6.2-001
+      // @req NSX-6.2-005
+      // @req NSX-6.2-009
+      addCodegenReq("NSX-6.2-001");
+      addCodegenReq("NSX-6.2-005");
+      addCodegenReq("NSX-6.2-009");
+    }
+    if (!mod_.outputs.empty()) {
+      // @req NSX-0.1-005
+      addCodegenReq("NSX-0.1-005");
+    }
     llvm::SmallVector<mlir::Value> outVals;
+    llvm::SmallVector<mlir::Location> outLocs;
     for (const auto &o : mod_.outputs) {
       mlir::Location oLoc = toLoc(o.loc, o.reqIds);
+      outLocs.push_back(oLoc);
       mlir::Value ov = emitGuardedList(o.drives, o.width, oLoc);
       env_[o.name] = ov;
       outVals.push_back(ov);
     }
     auto *term = body->getTerminator();
     term->setOperands(outVals);
+    if (!outLocs.empty())
+      term->setLoc(outLocs.size() == 1 ? outLocs[0] : b_.getFusedLoc(outLocs));
   }
 
 private:
   mlir::OpBuilder &b_;
   const CoreModule &mod_;
+  std::vector<std::string> *codegenReqs_ = nullptr;
+  void addCodegenReq(const char *id) {
+    if (codegenReqs_)
+      codegenReqs_->push_back(id);
+  }
   std::unordered_map<std::string, mlir::Value> env_;
   std::unordered_map<std::string, mlir::Value> inoutArgs_;
   std::unordered_map<std::string, const CoreOutput *> inoutMap_;
@@ -647,6 +820,28 @@ private:
       }
     }
     return mlir::Value{};
+  }
+
+  void buildHWPortList(const std::vector<CorePort> &corePorts,
+                       llvm::SmallVectorImpl<circt::hw::PortInfo> &hwPorts,
+                       llvm::SmallVectorImpl<mlir::Location> &portLocs) {
+    for (const auto &p : corePorts) {
+      circt::hw::PortInfo pi;
+      pi.name = b_.getStringAttr(p.name);
+      mlir::Location pLoc = toLoc(p.loc, p.reqIds);
+      pi.loc = pLoc;
+      if (p.dir == CorePort::Dir::Inout) {
+        pi.dir = circt::hw::ModulePort::Direction::Input;
+        pi.type = circt::hw::InOutType::get(b_.getIntegerType(p.width));
+      } else {
+        pi.dir = (p.dir == CorePort::Dir::Input)
+                     ? circt::hw::ModulePort::Direction::Input
+                     : circt::hw::ModulePort::Direction::Output;
+        pi.type = b_.getIntegerType(p.width);
+      }
+      hwPorts.push_back(pi);
+      portLocs.push_back(pLoc);
+    }
   }
 
   mlir::Location toLoc(const SourceLoc &sl,
@@ -848,18 +1043,20 @@ private:
 
 } // namespace
 
-mlir::OwningOpRef<mlir::ModuleOp> generateNSXMLIR(mlir::MLIRContext &ctx,
-                                                  const CoreProgram &prog) {
+mlir::OwningOpRef<mlir::ModuleOp>
+generateNSXMLIR(mlir::MLIRContext &ctx, const CoreProgram &prog,
+                std::vector<std::string> *codegenReqs) {
   ctx.loadDialect<nsx::NSXDialect, circt::hw::HWDialect,
                   circt::comb::CombDialect, circt::seq::SeqDialect,
                   circt::sv::SVDialect>();
   mlir::OpBuilder b(&ctx);
-  auto top = mlir::ModuleOp::create(b.getUnknownLoc());
+  auto top = mlir::ModuleOp::create(
+      mlir::FileLineColLoc::get(b.getStringAttr("<nsx>"), 1, 1));
   std::set<std::string> emittedExterns;
   std::unordered_map<std::string, mlir::Operation *> externOps;
   for (const auto &mod : prog.modules) {
     b.setInsertionPointToEnd(top.getBody());
-    ModuleMLIRBuilder mb(b, mod);
+    ModuleMLIRBuilder mb(b, mod, codegenReqs);
     mb.emit(top, emittedExterns, externOps);
   }
   return top;

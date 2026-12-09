@@ -43,7 +43,6 @@ enum class TokKind {
   KwSimulation,
 
   // Phase 3 & 4 control / elaboration keywords
-  // @req NSX-3.4-009
   KwSeq,
   KwWhile,
   KwFor,

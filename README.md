@@ -7,17 +7,19 @@ nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）
 
 | 場所 | 内容 |
 | --- | --- |
-| [include/](include/)・[lib/](lib/)・[tools/](tools/) | C++フロントエンド（`nsxc`）、MLIR `nsx` 方言、CIRCT変換パス、および `nsx-opt` |
-| [specs/](specs/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[要求タグの表記](specs/RFC_2119.md)、[コマンドライン仕様案（nsx・nsxc）](specs/cli.md) |
+| [include/](include/)・[lib/](lib/)・[tools/](tools/) | C++プロジェクトCLI（`nsx`）、フロントエンド（`nsxc`）、MLIR `nsx` 方言、CIRCT変換パス、および `nsx-opt` |
+| [specs/](specs/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[要求タグの表記](specs/RFC_2119.md)、[CLI仕様（nsx・nsxc）](specs/cli.md) |
 | [specs/quint/](specs/quint/) | Quint ゴールデンモデルと仕様不変条件・ITFトレース検証（`specs/quint/items.txt`） |
 | [specs/lean/](specs/lean/) | Lean 4 ライブラリ（`NSX.*`）・仕様項目普遍証明（`Items.*`）・`nsx-itf-check`・翻訳検証器 `nsx-tv` |
-| [specs/traceability/](specs/traceability/) | 仕様・EBNF 798項目の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)） |
-| [specs/compliance/](specs/compliance/README.md) | 適合試験の手引き、[試験回路](specs/compliance/cases/)、[Phase 1試験一覧](specs/compliance/phase1_cases.txt)、[仕様番号と試験の対応表](specs/compliance/coverage.csv) |
+| [specs/traceability/](specs/traceability/) | 仕様・EBNF・CLI 全849項目（`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 32件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)） |
+| [specs/compliance/](specs/compliance/README.md) | 適合試験の手引き、[試験回路 1,376件](specs/compliance/cases/)、[CLI適合試験](specs/tools/check_cli.py)、[Phase 1試験一覧](specs/compliance/phase1_cases.txt)、[仕様番号と試験の対応表](specs/compliance/coverage.csv) |
 | [specs/tools/](specs/tools/) | 仕様・適合試験・RTMの検査（`check.py`・`rtm.py`）、デュアルアダプタ（`nsx_sv_adapter.py`・`nsx_quint_adapter.py`）、ヘッダー同期（`sync_spec_headers.py`・`sync_lean_headers.py`） |
 | [scripts/env.sh](scripts/env.sh) | ローカル導入済みの CIRCT SDK（`firtool` / `circt-verilog`）・Lean 4・Quint・Python 仮想環境のパス設定 |
+| [scripts/test_submodules.sh](scripts/test_submodules.sh) | `nsxc` ビルドからサブモジュール（`turboV`・`rv32x_dev`）の回帰試験までを一括実行するスクリプト |
 | [.skills/](.skills/) | 仕様書のレビュー・編集と適合試験の文書レビューに使うスキル |
 | [.github/workflows/](.github/workflows/) | 仕様の自動検査、貢献ルールの確認、緊急修正の開発ブランチへの反映 |
 | [thrid_party/circt](thrid_party/circt) | CIRCTのGitサブモジュール |
+| [thrid_party/turboV](thrid_party/turboV)・[thrid_party/rv32x_dev](thrid_party/rv32x_dev) | 回帰検証対象の NSL RISC-V 実装サブモジュール |
 
 ## コンパイラとSystemVerilog生成
 
@@ -72,8 +74,20 @@ mapfile -t P1_CASES < <(grep -v '^\s*#' specs/compliance/phase1_cases.txt | sed 
 python3 specs/tools/check.py "${P1_CASES[@]}" --timeout 30 --adapter python3 specs/tools/nsx_sv_adapter.py
 python3 specs/tools/check.py "${P1_CASES[@]}" --timeout 30 --adapter python3 specs/tools/nsx_quint_adapter.py
 
-# 4. 798項目 要件トレーサビリティマトリクス（RTM）検査
-python3 specs/tools/rtm.py --check --require-phase 1
+# 4. 849項目 要件トレーサビリティマトリクス（RTM）検査
+python3 specs/tools/rtm.py --check --require-phase 5
+```
+
+## サブモジュール回帰テスト（turboV・rv32x_dev）
+
+[scripts/test_submodules.sh](scripts/test_submodules.sh) を使うと、`nsxc` のビルドから `turboV`・`rv32x_dev` の SystemVerilog 生成・Verilator ビルド・実テスト実行までを一括で確認できます。
+
+```sh
+# nsxc のビルドから turboV (53 CTest) / rv32x_dev (riscv-tests 131件) の生成・検証まで一括実行
+./scripts/test_submodules.sh
+
+# Linux 5.11 + BusyBox UART 起動・対話シェル検証も含める場合
+./scripts/test_submodules.sh --with-linux
 ```
 
 ## 貢献

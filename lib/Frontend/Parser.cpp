@@ -19,6 +19,7 @@ public:
     // @req EBNF-093
     // @req NSX-A.1-001
     addReq("EBNF-031");
+    addReq("EBNF-093");
     addReq("NSX-A.1-001");
 
     while (!atEnd()) {
@@ -54,8 +55,18 @@ private:
   DiagnosticEngine &diag_;
   std::vector<std::string> &reqIds_;
   size_t idx_ = 0;
+  bool seenStmtSemicolon_ = false;
+  bool seenSimpleStmt_ = false;
+  bool seenActionStmt_ = false;
+  bool seenBinaryOp_ = false;
 
   void addReq(const char *id) { reqIds_.push_back(id); }
+  void addReqOnce(bool &flag, const char *id) {
+    if (!flag) {
+      flag = true;
+      reqIds_.push_back(id);
+    }
+  }
 
   const Token &peek(size_t offset = 0) const {
     if (idx_ + offset >= tokens_.size())
@@ -96,6 +107,16 @@ private:
     }
     errorAtCurrent("E2001", msg);
     return false;
+  }
+
+  bool expectStmtSemicolon(const std::string &msg) {
+    // @req NSX-1.1-013
+    // @req NSX-1.1-014
+    // @req NSX-3.4-007
+    addReqOnce(seenStmtSemicolon_, "NSX-1.1-013");
+    addReqOnce(seenStmtSemicolon_, "NSX-1.1-014");
+    addReqOnce(seenStmtSemicolon_, "NSX-3.4-007");
+    return expect(TokKind::Semicolon, msg);
   }
 
   static bool isKeywordToken(TokKind k) {
@@ -233,6 +254,10 @@ private:
   std::vector<ParamDeclAST> parseParamDecls() {
     addReq("EBNF-053");
     bool isStr = check(TokKind::KwParamStr);
+    if (isStr) {
+      // @req NSX-1.5-010
+      addReq("NSX-1.5-010");
+    }
     advance();
     std::vector<ParamDeclAST> out;
     auto parseOne = [&]() {
@@ -315,7 +340,9 @@ private:
         synchronizeStmt();
       }
     }
-    expect(TokKind::RBrace, "expected '}' to close 'declare'");
+    // @req NSX-1.1-015
+    if (expect(TokKind::RBrace, "expected '}' to close 'declare'"))
+      addReq("NSX-1.1-015");
     return d;
   }
 
@@ -376,9 +403,8 @@ private:
 
   // @req EBNF-002
   // @req EBNF-035
-  // @req EBNF-094
-  // @req NSX-1.1-015
   ModuleAST parseModule() {
+    addReq("EBNF-002");
     addReq("EBNF-035");
     ModuleAST m;
     m.loc = peek().loc;
@@ -395,7 +421,9 @@ private:
       if (st)
         m.stmts.push_back(std::move(st));
     }
-    expect(TokKind::RBrace, "expected '}' to close 'module'");
+    // @req NSX-1.1-015
+    if (expect(TokKind::RBrace, "expected '}' to close 'module'"))
+      addReq("NSX-1.1-015");
     return m;
   }
 
@@ -428,9 +456,11 @@ private:
           advance();
         }
       }
+      // @req NSX-1.3-008
       if (match(TokKind::LParen)) {
-        // @req NSX-1.3-008
-        if (!check(TokKind::RParen)) {
+        if (check(TokKind::RParen)) {
+          addReq("NSX-1.3-008");
+        } else {
           SourceLoc pLoc = peek().loc;
           cp.paramNames.push_back(parseIdent("expected parameter name"));
           cp.paramLocs.push_back(pLoc);
@@ -441,6 +471,8 @@ private:
           }
         }
         expect(TokKind::RParen, "expected ')' after control port parameter list");
+      } else {
+        addReq("NSX-1.3-008");
       }
       items.push_back(std::move(cp));
     };
@@ -449,14 +481,16 @@ private:
     while (match(TokKind::Comma))
       parseOneItem();
 
+    // @req NSX-1.3-009
     if (match(TokKind::Colon)) {
-      // @req NSX-1.3-009
       SourceLoc rLoc = peek().loc;
       std::string rName = parseIdent("expected return signal name after ':'");
       if (!items.empty()) {
         items.back().returnName = std::move(rName);
         items.back().returnLoc = rLoc;
       }
+    } else {
+      addReq("NSX-1.3-009");
     }
     expect(TokKind::Semicolon, "expected ';' after control port declaration");
     return items;
@@ -629,6 +663,7 @@ private:
     }
     if (check(TokKind::Ident) &&
         (peek(1).kind == TokKind::KwWire || peek(1).kind == TokKind::KwReg)) {
+      // @req EBNF-080
       addReq("EBNF-080");
       d.kind = DeclItemAST::Kind::StructVar;
       d.structVar.typeLoc = peek().loc;
@@ -799,41 +834,8 @@ private:
     return false;
   }
 
-  // @req EBNF-011
-  // @req EBNF-012
-  // @req EBNF-013
-  // @req EBNF-014
-  // @req EBNF-015
-  // @req EBNF-016
-  // @req EBNF-017
-  // @req EBNF-018
   // @req EBNF-019
-  // @req EBNF-020
-  // @req EBNF-021
-  // @req EBNF-022
-  // @req EBNF-063
-  // @req EBNF-064
-  // @req EBNF-066
-  // @req EBNF-067
-  // @req EBNF-068
-  // @req EBNF-070
-  // @req EBNF-071
-  // @req EBNF-079
-  // @req EBNF-080
-  // @req EBNF-091
-  // @req EBNF-092
-  // @req EBNF-095
-  // @req NSX-1.1-013
-  // @req NSX-1.1-014
-  // @req NSX-3.4-001
-  // @req NSX-3.4-002
-  // @req NSX-3.4-003
-  // @req NSX-3.4-004
   // @req NSX-3.4-005
-  // @req NSX-3.4-007
-  // @req NSX-3.4-008
-  // @req NSX-3.4-010
-  // @req NSX-A.2-025
   std::vector<std::unique_ptr<StmtAST>> parseLoopBody(const SourceLoc &loc) {
     addReq("EBNF-019");
     addReq("NSX-3.4-005");
@@ -858,6 +860,7 @@ private:
     return body;
   }
 
+  // @req NSX-3.4-003
   std::unique_ptr<StmtAST> parseForUpdate(bool isSync = true) {
     // @req EBNF-088
     // @req EBNF-092
@@ -922,10 +925,14 @@ private:
     return nullptr;
   }
 
+  // @req EBNF-011
+  // @req NSX-3.4-001
   std::unique_ptr<StmtAST> parseStmt() {
     // @req EBNF-038
     addReq("EBNF-038");
     if (match(TokKind::Semicolon)) {
+      addReqOnce(seenActionStmt_, "EBNF-011");
+      addReq("NSX-3.4-009");
       auto emptySt = std::make_unique<StmtAST>();
       emptySt->kind = StmtAST::Kind::EmptyStep;
       emptySt->loc = tokens_[idx_ - 1].loc;
@@ -938,8 +945,13 @@ private:
       st->declItem = parseDecl();
       return st;
     }
+    addReqOnce(seenActionStmt_, "EBNF-011");
+    addReqOnce(seenActionStmt_, "NSX-3.4-001");
     if (match(TokKind::KwSeq)) {
+      // @req EBNF-016
+      // @req NSX-3.4-009
       addReq("EBNF-016");
+      addReq("NSX-3.4-009");
       auto seqSt = std::make_unique<StmtAST>();
       seqSt->kind = StmtAST::Kind::Seq;
       seqSt->loc = tokens_[idx_ - 1].loc;
@@ -957,6 +969,7 @@ private:
         }
         seenItem = true;
         if (check(TokKind::Ident) && peek(1).kind == TokKind::Colon) {
+          // @req EBNF-017
           addReq("EBNF-017");
           Token lbl = advance();
           advance(); // ':'
@@ -976,6 +989,7 @@ private:
       return seqSt;
     }
     if (match(TokKind::KwWhile)) {
+      // @req EBNF-018
       addReq("EBNF-018");
       auto wSt = std::make_unique<StmtAST>();
       wSt->kind = StmtAST::Kind::While;
@@ -987,6 +1001,9 @@ private:
       return wSt;
     }
     if (match(TokKind::KwFor)) {
+      // @req EBNF-020
+      // @req EBNF-021
+      // @req EBNF-022
       addReq("EBNF-018");
       addReq("EBNF-020");
       addReq("EBNF-021");
@@ -1030,6 +1047,7 @@ private:
       return fSt;
     }
     if (match(TokKind::KwProc)) {
+      // @req EBNF-066
       addReq("EBNF-066");
       auto pSt = std::make_unique<StmtAST>();
       pSt->kind = StmtAST::Kind::ProcBody;
@@ -1040,6 +1058,8 @@ private:
       return pSt;
     }
     if (match(TokKind::KwState)) {
+      // @req EBNF-070
+      // @req EBNF-091
       addReq("EBNF-070");
       addReq("EBNF-091");
       auto sSt = std::make_unique<StmtAST>();
@@ -1051,17 +1071,22 @@ private:
       return sSt;
     }
     if (match(TokKind::KwGoto)) {
+      // @req EBNF-071
+      // @req NSX-3.4-010
       addReq("EBNF-071");
+      addReq("NSX-3.4-010");
       auto gSt = std::make_unique<StmtAST>();
       gSt->kind = StmtAST::Kind::Goto;
       gSt->loc = tokens_[idx_ - 1].loc;
       gSt->lhsLoc = peek().loc;
       gSt->lhsName = parseIdent("expected state or label name after 'goto'");
-      expect(TokKind::Semicolon, "expected ';' after 'goto' target");
+      expectStmtSemicolon("expected ';' after 'goto' target");
       return gSt;
     }
     if (match(TokKind::KwFinish)) {
+      // @req EBNF-068
       addReq("EBNF-068");
+      addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
       auto finSt = std::make_unique<StmtAST>();
       finSt->kind = StmtAST::Kind::Finish;
       finSt->loc = tokens_[idx_ - 1].loc;
@@ -1076,10 +1101,11 @@ private:
         finSt->lhsLoc = peek().loc;
         finSt->lhsName = parseIdent("expected procedure name or ';' after 'finish'");
       }
-      expect(TokKind::Semicolon, "expected ';' after 'finish'");
+      expectStmtSemicolon("expected ';' after 'finish'");
       return finSt;
     }
     if (check(TokKind::KwAlt) || check(TokKind::KwAny)) {
+      // @req EBNF-013
       addReq("EBNF-013");
       bool isAlt = check(TokKind::KwAlt);
       Token kw = advance();
@@ -1094,7 +1120,6 @@ private:
       while (!atEnd() && !check(TokKind::RBrace)) {
         if (match(TokKind::KwElse)) {
           // @req NSX-3.2-008
-          // @req NSX-3.2-009
           // @req NSX-3.2-011
           SourceLoc elseLoc = tokens_[idx_ - 1].loc;
           if (selSt->branches.empty()) {
@@ -1119,6 +1144,7 @@ private:
             errorAtCurrent("E2001", "'else:' must be the last branch in selection statement");
           }
         } else {
+          // @req EBNF-014
           addReq("EBNF-014");
           SourceLoc brLoc = peek().loc;
           auto condExpr = parseExpr();
@@ -1135,6 +1161,10 @@ private:
         }
       }
       expect(TokKind::RBrace, "expected '}' to close selection statement");
+      if (!hasElse && !selSt->branches.empty()) {
+        // @req NSX-3.2-009
+        addReq("NSX-3.2-009");
+      }
       if (selSt->branches.empty() && !hasElse) {
         addReq("NSX-3.2-011");
         diag_.error("E2001", "parse", kw.loc,
@@ -1143,6 +1173,7 @@ private:
       return selSt;
     }
     if (match(TokKind::KwFunc)) {
+      // @req EBNF-063
       addReq("EBNF-063");
       auto fnSt = std::make_unique<StmtAST>();
       fnSt->kind = StmtAST::Kind::FuncBody;
@@ -1230,6 +1261,7 @@ private:
           bt.text == "_finish" || bt.text == "_stop") {
         // @req EBNF-075
         addReq("EBNF-075");
+        addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
         advance();
         auto simSt = std::make_unique<StmtAST>();
         simSt->kind = StmtAST::Kind::SimTask;
@@ -1247,7 +1279,7 @@ private:
         } else if (!isTerm) {
           errorAtCurrent("E2001", "expected '(' after '" + bt.text + "'");
         }
-        expect(TokKind::Semicolon, "expected ';' after '" + bt.text + "'");
+        expectStmtSemicolon("expected ';' after '" + bt.text + "'");
         if ((bt.text == "_display" || bt.text == "_write") &&
             simSt->simArgs.empty() && !diag_.hasError) {
           errorAt(bt, "E2001", "'" + bt.text + "' requires a format string");
@@ -1260,6 +1292,7 @@ private:
       if (bt.text == "_readmemb" || bt.text == "_readmemh") {
         // @req EBNF-076
         addReq("EBNF-076");
+        addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
         advance();
         auto rmSt = std::make_unique<StmtAST>();
         rmSt->kind = StmtAST::Kind::ReadMem;
@@ -1275,7 +1308,7 @@ private:
             rmSt->simArgs.push_back(parseExpr());
         }
         expect(TokKind::RParen, "expected ')' after '" + bt.text + "' arguments");
-        expect(TokKind::Semicolon, "expected ';' after '" + bt.text + "'");
+        expectStmtSemicolon("expected ';' after '" + bt.text + "'");
         if ((rmSt->simArgs.size() < 2 || rmSt->simArgs.size() > 4) &&
             !diag_.hasError) {
           errorAt(bt, "E2001",
@@ -1285,12 +1318,14 @@ private:
       }
     }
     if (match(TokKind::KwReturn)) {
+      // @req EBNF-064
       addReq("EBNF-064");
+      addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
       auto retSt = std::make_unique<StmtAST>();
       retSt->kind = StmtAST::Kind::Return;
       retSt->loc = tokens_[idx_ - 1].loc;
       retSt->rhs = parseExpr();
-      expect(TokKind::Semicolon, "expected ';' after return expression");
+      expectStmtSemicolon("expected ';' after return expression");
       return retSt;
     }
     if (check(TokKind::Dot) && peek(1).kind == TokKind::LBrace) {
@@ -1359,6 +1394,7 @@ private:
         // @req NSX-3.1-024
         // @req NSX-3.1-026
         // @req NSX-3.1-027
+        addReq("NSX-2.2-019");
         addReq("NSX-3.1-024");
         addReq("NSX-3.1-026");
         addReq("NSX-3.1-027");
@@ -1366,6 +1402,10 @@ private:
         synchronizeStmt();
         return nullptr;
       }
+      // @req EBNF-012
+      // @req NSX-3.4-004
+      addReq("EBNF-012");
+      addReq("NSX-3.4-004");
       Token lbrace = advance();
       auto blk = std::make_unique<StmtAST>();
       blk->kind = StmtAST::Kind::Block;
@@ -1379,6 +1419,9 @@ private:
       return blk;
     }
     if (match(TokKind::KwIf)) {
+      // @req EBNF-015
+      // @req NSX-A.2-025
+      addReq("EBNF-015");
       addReq("NSX-A.2-025");
       auto ifSt = std::make_unique<StmtAST>();
       ifSt->kind = StmtAST::Kind::If;
@@ -1388,6 +1431,8 @@ private:
       expect(TokKind::RParen, "expected ')' after condition");
       ifSt->thenBranch = parseStmt();
       if (match(TokKind::KwElse)) {
+        // @req NSX-3.4-008
+        addReq("NSX-3.4-008");
         ifSt->elseBranch = parseStmt();
       }
       return ifSt;
@@ -1396,11 +1441,13 @@ private:
       // @req EBNF-059
       // @req NSX-3.1-030
       // @req NSX-3.1-031
+      addReq("EBNF-059");
       addReq("NSX-3.1-030");
       addReq("NSX-3.1-031");
+      addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
       Token opTok = advance();
       std::string regName = parseIdent("expected register name after increment/decrement");
-      expect(TokKind::Semicolon, "expected ';' after increment/decrement statement");
+      expectStmtSemicolon("expected ';' after increment/decrement statement");
       auto expr = std::make_unique<ExprAST>();
       expr->kind = ExprAST::Kind::IncDec;
       expr->loc = opTok.loc;
@@ -1427,10 +1474,11 @@ private:
       return nullptr;
     }
     if (lhs->kind == ExprAST::Kind::IncDec) {
+      addReq("EBNF-059");
       addReq("NSX-3.1-030");
       addReq("NSX-3.1-031");
-      expect(TokKind::Semicolon,
-             "expected ';' after increment/decrement statement");
+      addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
+      expectStmtSemicolon("expected ';' after increment/decrement statement");
       auto incSt = std::make_unique<StmtAST>();
       incSt->kind = StmtAST::Kind::IncDec;
       incSt->loc = stmtLoc;
@@ -1438,11 +1486,14 @@ private:
       return incSt;
     }
     if (lhs->kind == ExprAST::Kind::Call) {
+      // @req EBNF-067
+      // @req EBNF-095
       addReq("EBNF-062");
       addReq("EBNF-067");
       addReq("EBNF-068");
       addReq("EBNF-095");
       addReq("NSX-4.1-005");
+      addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
       if (lhs->callee && lhs->callee->kind == ExprAST::Kind::MemberAccess &&
           lhs->callee->name == "finish") {
         if (!lhs->callArgs.empty()) {
@@ -1451,7 +1502,7 @@ private:
         }
         if (!lhs->callee->children.empty() &&
             lhs->callee->children[0]->kind == ExprAST::Kind::Ident) {
-          expect(TokKind::Semicolon, "expected ';' after '.finish()'");
+          expectStmtSemicolon("expected ';' after '.finish()'");
           auto finSt = std::make_unique<StmtAST>();
           finSt->kind = StmtAST::Kind::Finish;
           finSt->loc = stmtLoc;
@@ -1460,7 +1511,7 @@ private:
           return finSt;
         }
       }
-      expect(TokKind::Semicolon, "expected ';' after call statement");
+      expectStmtSemicolon("expected ';' after call statement");
       auto callSt = std::make_unique<StmtAST>();
       callSt->kind = StmtAST::Kind::Call;
       callSt->loc = stmtLoc;
@@ -1493,12 +1544,16 @@ private:
     }
     st->lhsExpr = std::move(lhs);
 
+    // @req NSX-3.4-002
+    addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
     if (check(TokKind::Assign)) {
       // @req EBNF-057
+      addReq("EBNF-057");
       st->isSync = false;
       st->opLoc = advance().loc;
     } else if (check(TokKind::SyncAssign)) {
       // @req EBNF-056
+      addReq("EBNF-056");
       st->isSync = true;
       st->opLoc = advance().loc;
     } else {
@@ -1507,17 +1562,11 @@ private:
       return nullptr;
     }
     st->rhs = parseExpr();
-    expect(TokKind::Semicolon, "expected ';' after assignment");
+    expectStmtSemicolon("expected ';' after assignment");
     return st;
   }
 
-  // Expressions: EBNF-039..049, EBNF-058, EBNF-096, plus conditional expression if (c) a else b
   // @req EBNF-039
-  // @req EBNF-058
-  // @req EBNF-096
-  // @req NSX-2.3-028
-  // @req NSX-2.3-030
-  // @req NSX-2.3-031
   // @req NSX-A.2-026
   // @req NSX-A.2-027
   std::unique_ptr<ExprAST> parseExpr() {
@@ -1525,7 +1574,11 @@ private:
     addReq("NSX-A.2-026");
     addReq("NSX-A.2-027");
     if (match(TokKind::KwIf)) {
+      // @req EBNF-058
       // @req NSX-2.2-013
+      // @req NSX-2.3-031
+      addReq("EBNF-058");
+      addReq("NSX-2.2-013");
       auto condExpr = std::make_unique<ExprAST>();
       condExpr->kind = ExprAST::Kind::Cond;
       condExpr->loc = tokens_[idx_ - 1].loc;
@@ -1538,6 +1591,9 @@ private:
         return condExpr;
       }
       auto f = parseExpr();
+      if ((t && t->kind == ExprAST::Kind::Cond) ||
+          (f && f->kind == ExprAST::Kind::Cond))
+        addReq("NSX-2.3-031");
       condExpr->children.push_back(std::move(c));
       condExpr->children.push_back(std::move(t));
       condExpr->children.push_back(std::move(f));
@@ -1553,9 +1609,15 @@ private:
     return lhs;
   }
 
+  // @req EBNF-096
+  // @req NSX-2.3-028
+  // @req NSX-2.3-030
   std::unique_ptr<ExprAST> makeBinary(BinaryOpKind op, SourceLoc loc,
                                       std::unique_ptr<ExprAST> l,
                                       std::unique_ptr<ExprAST> r) {
+    addReqOnce(seenBinaryOp_, "EBNF-096");
+    addReqOnce(seenBinaryOp_, "NSX-2.3-028");
+    addReqOnce(seenBinaryOp_, "NSX-2.3-030");
     auto node = std::make_unique<ExprAST>();
     node->kind = ExprAST::Kind::Binary;
     node->binaryOp = op;
@@ -1678,6 +1740,7 @@ private:
     addReq("EBNF-048");
     if (check(TokKind::PlusPlus) || check(TokKind::MinusMinus)) {
       // @req EBNF-059
+      addReq("EBNF-059");
       addReq("NSX-2.5-001");
       addReq("NSX-2.5-002");
       addReq("NSX-2.5-005");
@@ -1759,8 +1822,10 @@ private:
           bt.text == "_pow" || bt.text == "_log10" || bt.text == "_time" ||
           bt.text == "_random") {
         if (bt.text == "_int" || bt.text == "_real" || bt.text == "_sqrt" ||
-            bt.text == "_pow" || bt.text == "_log10")
+            bt.text == "_pow" || bt.text == "_log10") {
+          // @req EBNF-074
           addReq("EBNF-074");
+        }
         base = std::make_unique<ExprAST>();
         base->kind = ExprAST::Kind::Ident;
         base->loc = bt.loc;
@@ -1822,6 +1887,7 @@ private:
     } else if (check(TokKind::WidthCastUnsigned) ||
                check(TokKind::WidthCastSigned)) {
       // @req EBNF-060
+      addReq("EBNF-060");
       Token ct = advance();
       base = std::make_unique<ExprAST>();
       base->kind = ExprAST::Kind::WidthCast;
@@ -1834,6 +1900,9 @@ private:
       // @req EBNF-049
       // @req EBNF-082
       // @req NSX-3.4-006
+      addReq("EBNF-049");
+      addReq("EBNF-082");
+      addReq("NSX-3.4-006");
       SourceLoc loc = tokens_[idx_ - 1].loc;
       base = std::make_unique<ExprAST>();
       base->kind = ExprAST::Kind::Concat;
@@ -1858,6 +1927,7 @@ private:
         base->kind == ExprAST::Kind::Ident || base->parenthesized) {
       if ((check(TokKind::Apostrophe) || check(TokKind::Hash)) &&
           peek(1).kind == TokKind::LParen) {
+        addReq("EBNF-060");
         Token opTok = advance();
         advance(); // '('
         auto valExpr = parseExpr();
@@ -1872,6 +1942,7 @@ private:
       } else if (match(TokKind::LBrace)) {
         // @req EBNF-061
         // @req NSX-2.4-011
+        addReq("EBNF-061");
         addReq("NSX-2.4-011");
         SourceLoc rloc = tokens_[idx_ - 1].loc;
         auto elemExpr = parseExpr();
@@ -1922,6 +1993,8 @@ private:
         expect(TokKind::RParen, "expected ')' after call arguments");
         base = std::move(callNode);
       } else if (match(TokKind::LBracket)) {
+        // @req EBNF-079
+        addReq("EBNF-079");
         SourceLoc bLoc = tokens_[idx_ - 1].loc;
         SourceLoc i1Loc = peek().loc;
         auto idx1Expr = parseExpr();
@@ -1954,7 +2027,8 @@ private:
         // @req NSX-2.5-003
         // @req NSX-2.5-005
         // @req EBNF-059
-      addReq("NSX-2.5-001");
+        addReq("EBNF-059");
+        addReq("NSX-2.5-001");
         addReq("NSX-2.5-003");
         addReq("NSX-2.5-005");
         Token op = advance();

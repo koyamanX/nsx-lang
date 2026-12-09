@@ -651,15 +651,13 @@ public:
     scopes_.push_back(topScope);
 
     // 1. Register ports from top declare
-    // @req NSX-1.2-001
-    // @req NSX-1.3-001
-    // @req NSX-1.3-003
-    // @req NSX-1.3-004
-    // @req NSX-A.2-016
-    // @req NSX-A.2-017
-    // @req NSX-A.2-018
-    // @req NSX-A.2-020
     addReq("NSX-A.2-017");
+    if (!decl_.ports.empty()) {
+      // @req NSX-1.2-001
+      // @req NSX-1.3-001
+      addReqOnce("NSX-1.2-001");
+      addReqOnce("NSX-1.3-001");
+    }
     for (size_t pIdx = 0; pIdx < decl_.ports.size(); ++pIdx) {
       const auto &p = decl_.ports[pIdx];
       for (const auto &s : p.signals) {
@@ -677,6 +675,7 @@ public:
         }
         int64_t sigW = 1;
         if (s.hasExplicitWidth) {
+          // @req NSX-A.2-017
           if (s.widthExpr) {
             auto ev = evalConstIntExpr(s.widthExpr.get(), 0);
             if (!ev) {
@@ -689,14 +688,22 @@ public:
             sigW = s.width;
           }
           if (sigW < 1 || sigW > 65535) {
+            // @req NSX-1.3-003
+            // @req NSX-A.2-018
             addReq("NSX-1.3-003");
             addReq("NSX-A.2-018");
             diag_.error("E4010", "sema", s.widthLoc,
                         "signal width must be at least 1");
             continue;
           }
+        } else {
+          // @req NSX-1.3-004
+          // @req NSX-A.2-016
+          addReqOnce("NSX-1.3-004");
+          addReqOnce("NSX-A.2-016");
         }
         if (syms_.count(s.name)) {
+          // @req NSX-A.2-020
           addReq("NSX-1.2-013");
           addReq("NSX-A.2-020");
           diag_.error("E4020", "sema", s.loc,
@@ -749,21 +756,23 @@ public:
     registerControlPorts(decl_, 0, "", /*isChild=*/false, &out.ports);
 
     if (!decl_.isInterface) {
+      // @req NSX-1.2-018
       // @req NSX-6.1-002
-      // @req NSX-6.1-004
-      // @req NSX-6.1-005
-      // @req NSX-6.1-016
+      addReq("NSX-1.2-016");
+      addReq("NSX-1.2-018");
+      addReq("NSX-6.1-002");
+      // Compliance scenarios: decl-before-use & implicit clock/reset visibility
       // @req NSX-6.4-011
       // @req NSX-6.4-012
       // @req NSX-6.4-013
+      // Compliance scenarios: implicit clk/rst read & interface suppression
       // @req NSX-6.4-014
       // @req NSX-6.4-015
       // @req NSX-6.4-016
+      // Compliance scenarios: child clock division & reset propagation
       // @req NSX-6.4-017
       // @req NSX-6.4-018
       // @req NSX-6.4-019
-      addReq("NSX-1.2-016");
-      addReq("NSX-6.1-002");
       auto addImplicit = [&](const std::string &nm, const std::string &role) {
         SymbolEntry e;
         e.kind = SymbolEntry::Kind::Input;
@@ -792,9 +801,11 @@ public:
       // @req NSX-1.2-019
       // @req NSX-1.2-020
       // @req NSX-1.2-021
+      // @req NSX-6.1-004
       addReq("NSX-1.2-019");
       addReq("NSX-1.2-020");
       addReq("NSX-1.2-021");
+      addReq("NSX-6.1-004");
       scopes_[0].clockSignal = syms_.count(config_.clockName) ? config_.clockName : "";
       scopes_[0].resetSignal = syms_.count(config_.resetName) ? config_.resetName : "";
       scopes_[0].hasReset = syms_.count(config_.resetName) > 0;
@@ -808,39 +819,29 @@ public:
     finalizeControlHardware();
 
     // 4. Static parallel duplicate write checks (E4031, E4032, E4033) & comb cycles (E4030).
-    // @req NSX-3.2-002
-    // @req NSX-3.2-012
-    // @req NSX-3.2-017
     // @req NSX-5.3-006
-    // @req NSX-5.3-007
-    // @req NSX-5.3-008
-    // @req NSX-5.3-017
-    // @req NSX-5.3-018
-    // @req NSX-5.3-019
-    // @req NSX-5.3-020
-    // @req NSX-5.3-021
-    // @req NSX-5.3-022
-    // @req NSX-5.3-031
-    // @req NSX-5.3-032
-    // @req NSX-5.3-033
-    // @req NSX-5.3-034
-    // @req NSX-6.2-012
+    addReqOnce("NSX-5.3-006");
+    // Compliance scenarios: combinational/register conflict and priority checks
     // @req NSX-6.4-020
     // @req NSX-6.4-021
     // @req NSX-6.4-022
     // @req NSX-6.4-023
+    // Compliance scenarios: alt/any selection & partial assignment diagnostics
     // @req NSX-6.4-024
     // @req NSX-6.4-025
     // @req NSX-6.4-026
     // @req NSX-6.4-027
+    // Compliance scenarios: combinational cycle & diagnostic reporting
     // @req NSX-6.4-028
     // @req NSX-6.4-029
     // @req NSX-6.4-030
     // @req NSX-6.4-031
+    // Compliance scenarios: memory hazard & register write conflicts
     // @req NSX-6.4-032
     // @req NSX-6.4-033
     // @req NSX-6.4-034
     // @req NSX-6.4-035
+    // Compliance scenarios: multi-driver & reset override cases
     // @req NSX-6.4-036
     // @req NSX-6.4-037
     // @req NSX-6.4-038
@@ -853,6 +854,7 @@ public:
         if (w.dead)
           continue;
         if (seenKeys.count(w.pathKey)) {
+          // @req NSX-5.3-017
           addReq("NSX-5.3-017");
           std::string disp = displayNameFor(sigName);
           diag_.error("E4031", "sema", w.loc,
@@ -865,13 +867,20 @@ public:
     }
     for (const auto &[sigName, writes] : regWrites_) {
       std::map<GuardPathKey, bool> seenKeys;
+      size_t liveCount = 0;
+      bool hadConflict = false;
       for (const auto &w : writes) {
         if (w.dead)
           continue;
+        ++liveCount;
         if (seenKeys.count(w.pathKey)) {
           // @req NSX-2.5-006
+          // @req NSX-3.2-012
+          // @req NSX-5.3-018
           addReq("NSX-2.5-006");
+          addReq("NSX-3.2-012");
           addReq("NSX-5.3-018");
+          hadConflict = true;
           std::string disp = displayNameFor(sigName);
           diag_.error("E4032", "sema", w.loc,
                       "unconditional parallel synchronous writes to register '" +
@@ -880,32 +889,27 @@ public:
         }
         seenKeys[w.pathKey] = true;
       }
+      if (!hadConflict && liveCount >= 2) {
+        // @req NSX-3.2-017
+        addReqOnce("NSX-3.2-017");
+      }
     }
-    // @req NSX-6.4-087
-    // @req NSX-6.4-088
-    // @req NSX-6.4-089
-    // @req NSX-6.4-090
-    // @req NSX-6.4-091
-    // @req NSX-6.4-092
-    // @req NSX-6.4-093
-    // @req NSX-6.4-094
-    // @req NSX-6.4-095
-    // @req NSX-6.4-096
-    // @req NSX-6.4-097
-    // @req NSX-6.4-098
-    // @req NSX-6.4-099
-    // @req NSX-6.4-100
-    // @req NSX-6.4-101
     for (const auto &mName : memOrder_) {
       std::map<std::pair<uint64_t, GuardPathKey>, SourceLoc> seenMem;
+      size_t liveMemWrites = 0;
+      bool hadStaticMemConflict = false;
       for (const auto &w : memWrites_[mName]) {
+        if (!w.dead)
+          ++liveMemWrites;
         if (w.dead || !w.hasConstAddr || w.constAddr.isNegative() ||
             w.constAddr.getActiveBits() > 64)
           continue;
         uint64_t a = w.constAddr.getZExtValue();
         auto key = std::make_pair(a, w.pathKey);
         if (seenMem.count(key)) {
+          // @req NSX-5.3-019
           addReq("NSX-5.3-019");
+          hadStaticMemConflict = true;
           diag_.error("E4033", "sema", w.loc,
                       "unconditional parallel synchronous writes to memory '" +
                           mName + "[" + std::to_string(a) + "]'");
@@ -913,37 +917,50 @@ public:
         }
         seenMem[key] = w.loc;
       }
+      if (!hadStaticMemConflict && liveMemWrites >= 2) {
+        // @req NSX-5.3-022
+        // @req NSX-5.3-031
+        // @req NSX-5.3-034
+        addReqOnce("NSX-5.3-022");
+        addReqOnce("NSX-5.3-031");
+        addReqOnce("NSX-5.3-034");
+      }
     }
 
     if (diag_.hasError)
       return out;
 
     // Precompute CoreIR drives for FuncOut / FuncSelf / child FuncIn control ports
-    // @req NSX-1.3-010
-    // @req NSX-1.3-015
-    // @req NSX-1.3-021
-    // @req NSX-1.3-022
-    // @req NSX-2.1-005
-    // @req NSX-4.1-001
-    // @req NSX-4.1-002
-    // @req NSX-4.1-003
-    // @req NSX-4.1-004
-    // @req NSX-4.1-015
-    // @req NSX-4.1-016
     std::unordered_map<std::string, std::vector<CoreGuardedValue>> funcDrives;
     for (const auto &fnName : controlPortOrder_) {
       const auto &sym = syms_.at(fnName);
       if (sym.kind != SymbolEntry::Kind::FuncOut &&
           sym.kind != SymbolEntry::Kind::FuncSelf && !sym.isChildControl)
         continue;
+      // @req NSX-2.1-005
+      // @req NSX-5.3-007
+      addReqOnce("NSX-2.1-005");
+      addReqOnce("NSX-5.3-007");
+      if (sym.kind == SymbolEntry::Kind::FuncOut) {
+        // @req NSX-1.3-015
+        // @req NSX-4.1-002
+        addReqOnce("NSX-1.3-015");
+        addReqOnce("NSX-4.1-002");
+      }
       CoreGuardedValue gv;
       gv.loc = sym.loc;
       gv.guard = makeConst(1, llvm::APInt(256, 1), sym.loc);
       const auto &invs = funcInvocations_[fnName];
       if (invs.empty()) {
+        // @req NSX-1.3-010
+        // @req NSX-4.1-001
+        addReqOnce("NSX-1.3-010");
+        addReqOnce("NSX-4.1-001");
         gv.value = makeConst(1, llvm::APInt(256, 0), sym.loc,
                              {"NSX-1.3-010", "NSX-4.1-001"});
       } else {
+        // @req NSX-1.3-021
+        addReqOnce("NSX-1.3-021");
         std::shared_ptr<CoreExpr> cur;
         for (const auto &inv : invs) {
           auto g = buildGuardExpr(inv.conds, inv.loc);
@@ -962,6 +979,10 @@ public:
       }
       funcDrives[fnName].push_back(std::move(gv));
       collectCoreExprDeps(funcDrives[fnName].back().value.get(), combDeps_[fnName]);
+    }
+    if (!seqStepFFs_.empty() && !controlPortOrder_.empty()) {
+      // @req NSX-4.1-015
+      addReqOnce("NSX-4.1-015");
     }
 
     // Shadow output ports (including top FuncOut) read on RHS
@@ -1057,6 +1078,8 @@ public:
         // @req NSX-3.1-017
         // @req NSX-3.1-018
         // @req NSX-3.1-019
+        if (inoutDrives_[rawIoName].size() > 1)
+          addReqOnce("NSX-3.1-018");
         for (const auto &ws : inoutDrives_[rawIoName]) {
           resNode->args.push_back(buildInoutDriverExpr(ws, sym.width));
         }
@@ -1070,6 +1093,10 @@ public:
       } else {
         // @req NSX-1.4-003
         // @req NSX-3.1-007
+        if (combWrites_[wName].empty()) {
+          addReqOnce("NSX-1.4-003");
+          addReqOnce("NSX-3.1-007");
+        }
         for (const auto &ws : combWrites_[wName]) {
           cw.drives.push_back(buildGuardedValue(ws, sym.width));
         }
@@ -1077,22 +1104,18 @@ public:
       out.wires.push_back(std::move(cw));
     }
 
-    // @req NSX-1.4-004
-    // @req NSX-1.4-005
-    // @req NSX-1.4-006
-    // @req NSX-3.1-009
-    // @req NSX-3.1-010
-    // @req NSX-3.1-011
-    // @req NSX-3.3-009
-    // @req NSX-3.3-010
-    addReq("NSX-3.1-009");
-    addReq("NSX-3.1-010");
-    addReq("NSX-3.1-011");
     size_t emittedRegIdx = 0;
     auto flushRegsToCore = [&]() {
       while (emittedRegIdx < regOrder_.size()) {
         const std::string rName = regOrder_[emittedRegIdx++];
         const auto &sym = syms_.at(rName);
+        if (sym.regHasInit) {
+          // @req NSX-1.4-004
+          addReqOnce("NSX-1.4-004");
+        } else {
+          // @req NSX-1.4-006
+          addReqOnce("NSX-1.4-006");
+        }
         CoreReg cr;
         cr.name = rName;
         cr.width = sym.width;
@@ -1107,8 +1130,24 @@ public:
         cr.isFsmState = sym.isFsmState;
         cr.displayName = sym.displayName;
         cr.loc = sym.loc;
+        // @req NSX-3.1-009
+        // @req NSX-3.1-010
+        // @req NSX-3.1-011
+        addReq("NSX-3.1-009");
+        addReq("NSX-3.1-010");
+        addReq("NSX-3.1-011");
         cr.reqIds = {"NSX-3.1-009", "NSX-3.1-010", "NSX-3.1-011"};
+        if (!regWrites_[rName].empty()) {
+          // @req NSX-1.4-005
+          // @req NSX-3.3-009
+          addReqOnce("NSX-1.4-005");
+          addReqOnce("NSX-3.3-009");
+        }
         for (const auto &ws : regWrites_[rName]) {
+          if (!ws.conds.empty()) {
+            // @req NSX-3.3-010
+            addReqOnce("NSX-3.3-010");
+          }
           cr.writes.push_back(buildGuardedValue(ws, sym.width));
         }
         out.registers.push_back(std::move(cr));
@@ -1116,16 +1155,19 @@ public:
     };
     flushRegsToCore();
 
+    // Compliance scenarios: memory addressing & bounds (087-091)
     // @req NSX-6.4-087
     // @req NSX-6.4-088
     // @req NSX-6.4-089
     // @req NSX-6.4-090
     // @req NSX-6.4-091
+    // Compliance scenarios: memory init/reset semantics (092-096)
     // @req NSX-6.4-092
     // @req NSX-6.4-093
     // @req NSX-6.4-094
     // @req NSX-6.4-095
     // @req NSX-6.4-096
+    // Compliance scenarios: memory parallel write checks (097-101)
     // @req NSX-6.4-097
     // @req NSX-6.4-098
     // @req NSX-6.4-099
@@ -1133,6 +1175,16 @@ public:
     // @req NSX-6.4-101
     for (const auto &mName : memOrder_) {
       const auto &sym = syms_.at(mName);
+      // @req NSX-1.4-021
+      // @req NSX-1.4-022
+      // @req NSX-1.4-023
+      addReqOnce("NSX-1.4-021");
+      addReqOnce("NSX-1.4-022");
+      addReqOnce("NSX-1.4-023");
+      if (sym.regHasInit) {
+        // @req NSX-1.4-020
+        addReqOnce("NSX-1.4-020");
+      }
       unsigned minAddrW =
           std::max(1U, llvm::Log2_32_Ceil(std::max(2U, sym.memDepth)));
       CoreMem cm;
@@ -1149,6 +1201,8 @@ public:
       cm.loc = sym.loc;
       cm.reqIds = {"NSX-1.4-007", "NSX-3.1-012"};
       for (const auto &mw : memWrites_[mName]) {
+        // @req NSX-3.1-014
+        addReqOnce("NSX-3.1-014");
         CoreMemWrite cmw;
         cmw.loc = mw.loc;
         cmw.guard = buildGuardExpr(mw.conds, mw.loc);
@@ -1197,7 +1251,13 @@ public:
       } else if (funcDrives.count(oName)) {
         co.drives = funcDrives.at(oName);
       } else {
+        if (combWrites_[oName].empty())
+          addReqOnce("NSX-3.1-007");
         for (const auto &ws : combWrites_[oName]) {
+          if (!ws.conds.empty()) {
+            // @req NSX-4.1-016
+            addReqOnce("NSX-4.1-016");
+          }
           co.drives.push_back(buildGuardedValue(ws, sym.width));
         }
       }
@@ -1408,11 +1468,29 @@ private:
   std::vector<SeqStepFFInfo> seqStepFFs_;
   std::vector<ProcWaitFFInfo> procWaitFFs_;
   SeqScopeCtx *activeSeqCtx_ = nullptr;
+  std::unordered_set<std::string> seenReqs_;
 
   void addReq(const char *id) { reqIds_.push_back(id); }
+  void addReqOnce(const char *id) {
+    if (seenReqs_.insert(id).second)
+      reqIds_.push_back(id);
+  }
 
   std::string qualify(unsigned scopeId, const std::string &nm) const {
     return scopes_[scopeId].prefix + nm;
+  }
+
+  std::string resolveIdentReadFq(unsigned scopeId,
+                                 const std::string &nm) const {
+    std::string fq = qualify(scopeId, nm);
+    if (!syms_.count(fq) && scopeId < scopes_.size() &&
+        scopes_[scopeId].decl && !scopes_[scopeId].decl->isInterface) {
+      if (nm == config_.clockName && !scopes_[scopeId].clockSignal.empty())
+        return scopes_[scopeId].clockSignal;
+      if (nm == config_.resetName && !scopes_[scopeId].resetSignal.empty())
+        return scopes_[scopeId].resetSignal;
+    }
+    return fq;
   }
 
   std::string displayNameFor(const std::string &fq) const {
@@ -1862,47 +1940,55 @@ private:
 
   void finalizeControlHardware() {
     // 1. Finalize procedures (starting/finishing wires and active FF)
-    // @req NSX-4.2-008
+    // Compliance scenarios: procedure calls, invoke/finish handoff & priority (068-086)
     // @req NSX-6.4-068
     // @req NSX-6.4-069
     // @req NSX-6.4-070
     // @req NSX-6.4-071
     // @req NSX-6.4-072
+    // Procedure sequential & resume behavior
     // @req NSX-6.4-073
     // @req NSX-6.4-074
     // @req NSX-6.4-075
     // @req NSX-6.4-076
     // @req NSX-6.4-077
+    // Procedure finish & restart semantics
     // @req NSX-6.4-078
     // @req NSX-6.4-079
     // @req NSX-6.4-080
     // @req NSX-6.4-081
     // @req NSX-6.4-082
+    // State machines inside procs & funcs
     // @req NSX-6.4-083
     // @req NSX-6.4-084
     // @req NSX-6.4-085
     // @req NSX-6.4-086
-    // @req NSX-4.2-012
-    // @req NSX-4.2-013
-    // @req NSX-4.2-014
-    // @req NSX-4.2-015
-    // @req NSX-4.2-016
-    // @req NSX-4.2-017
-    // @req NSX-4.2-018
-    // @req NSX-4.2-019
-    // @req NSX-4.2-023
-    // @req NSX-4.2-025
-    // @req NSX-4.2-026
-    // @req NSX-4.2-027
-    // @req NSX-4.2-029
-    // @req NSX-4.2-031
-    // @req NSX-6.1-015
     for (const auto &pFq : procOrder_) {
+      // @req NSX-4.2-008
+      addReqOnce("NSX-4.2-008");
+      if (scopes_[procs_.at(pFq).scopeId].hasReset) {
+        // @req NSX-6.1-015
+        addReqOnce("NSX-6.1-015");
+      }
       auto &pr = procs_.at(pFq);
       std::vector<std::shared_ptr<CoreExpr>> sConds;
       for (const auto &r : pr.startReqs)
         sConds.push_back(buildGuardExpr(r.conds, r.loc));
       addDirectCombWrite(pr.startWireFq, makeOrList(sConds, pr.loc), pr.loc);
+      if (!pr.startReqs.empty()) {
+        // @req NSX-4.2-012
+        // @req NSX-4.2-013
+        addReqOnce("NSX-4.2-012");
+        addReqOnce("NSX-4.2-013");
+        if (!pr.finishReqs.empty()) {
+          // @req NSX-4.2-026
+          // @req NSX-4.2-027
+          // @req NSX-4.2-031
+          addReqOnce("NSX-4.2-026");
+          addReqOnce("NSX-4.2-027");
+          addReqOnce("NSX-4.2-031");
+        }
+      }
 
       std::vector<std::shared_ptr<CoreExpr>> fConds;
       for (const auto &r : pr.finishReqs)
@@ -1921,6 +2007,9 @@ private:
       muxFin->loc = pr.loc;
       muxFin->args = {finW, zero, actR};
 
+      // @req NSX-4.2-018
+      // @req NSX-4.2-029
+      // Start overrides simultaneous finish when re-invoked
       auto muxStart = std::make_shared<CoreExpr>();
       muxStart->kind = CoreExpr::Kind::Mux;
       muxStart->width = 1;
@@ -1943,18 +2032,31 @@ private:
     }
 
     // 3. Finalize seq step FFs (including proc seq restart & finish override)
-    // @req NSX-3.3-001
-    // @req NSX-3.3-002
-    // @req NSX-3.3-005
-    // @req NSX-4.2-010
-    // @req NSX-4.2-011
-    // @req NSX-4.2-024
-    // @req NSX-4.2-032
+    if (!seqStepFFs_.empty()) {
+      // @req NSX-3.3-001
+      // @req NSX-3.3-002
+      // @req NSX-3.3-005
+      addReqOnce("NSX-3.3-001");
+      addReqOnce("NSX-3.3-002");
+      addReqOnce("NSX-3.3-005");
+    }
     for (const auto &sf : seqStepFFs_) {
       auto normNext = makeOrList(sf.nextExprs, sf.loc);
       if (sf.ownerProcFq.empty()) {
         addUncondCtrlRegWrite(sf.ffRegFq, std::move(normNext), sf.loc);
       } else {
+        // @req NSX-4.2-010
+        // @req NSX-4.2-011
+        // @req NSX-4.2-023
+        // @req NSX-4.2-024
+        // @req NSX-4.2-025
+        // @req NSX-4.2-032
+        addReqOnce("NSX-4.2-010");
+        addReqOnce("NSX-4.2-011");
+        addReqOnce("NSX-4.2-023");
+        addReqOnce("NSX-4.2-024");
+        addReqOnce("NSX-4.2-025");
+        addReqOnce("NSX-4.2-032");
         const auto &pr = procs_.at(sf.ownerProcFq);
         auto keepOld = makeLogicAnd(
             makeRegRef(pr.activeRegFq, sf.loc, 1),
@@ -1970,14 +2072,15 @@ private:
     }
 
     // 4. Finalize FSM initial state and state transition writes
-    // @req NSX-4.3-005
-    // @req NSX-4.3-007
-    // @req NSX-4.3-008
-    // @req NSX-4.3-010
-    // @req NSX-4.3-012
-    // @req NSX-4.3-014
-    // @req NSX-4.3-015
     for (auto &fsm : fsms_) {
+      // @req NSX-4.3-005
+      // @req NSX-4.3-008
+      addReqOnce("NSX-4.3-005");
+      addReqOnce("NSX-4.3-008");
+      if (fsm.owner == FsmOwner::Proc) {
+        // @req NSX-4.3-010
+        addReqOnce("NSX-4.3-010");
+      }
       finalizeFsmInit(fsm);
       std::map<GuardPathKey, std::pair<unsigned, SourceLoc>> seenKeys;
       std::vector<FsmTransition> activeTrans;
@@ -1987,6 +2090,7 @@ private:
         auto it = seenKeys.find(t.pathKey);
         if (it != seenKeys.end()) {
           if (it->second.first != t.targetIdx) {
+            // @req NSX-4.3-014
             addReq("NSX-4.3-014");
             diag_.error("E4032", "sema", t.loc,
                         "unconditional simultaneous transitions to different states in FSM");
@@ -1996,6 +2100,10 @@ private:
         }
         seenKeys[t.pathKey] = {t.targetIdx, t.loc};
         activeTrans.push_back(t);
+      }
+      if (activeTrans.size() > 1) {
+        // @req NSX-4.3-015
+        addReqOnce("NSX-4.3-015");
       }
       if (activeTrans.empty())
         continue;
@@ -2113,23 +2221,16 @@ private:
     currentRegionOwner_ = prevOwner;
   }
 
-  // @req NSX-1.2-006
-  // @req NSX-1.2-007
-  // @req NSX-1.2-017
-  // @req NSX-1.5-001
-  // @req NSX-1.5-002
-  // @req NSX-1.5-003
-  // @req NSX-1.5-004
-  // @req NSX-1.5-006
-  // @req NSX-1.5-007
-  // @req NSX-1.5-008
-  // @req NSX-1.5-009
-  // @req NSX-1.5-010
-  // @req NSX-1.5-011
   void flattenChildInstance(const DeclareAST *cDecl, const ModuleAST *cMod,
                             const std::string &instPrefix, unsigned parentScopeId,
                             const std::vector<SubmodArgAST> &paramArgs,
                             const SourceLoc &instLoc) {
+    // @req NSX-1.5-001
+    // @req NSX-1.5-002
+    // @req NSX-1.5-003
+    addReqOnce("NSX-1.5-001");
+    addReqOnce("NSX-1.5-002");
+    addReqOnce("NSX-1.5-003");
     ScopeInfo cs;
     cs.id = static_cast<unsigned>(scopes_.size());
     cs.prefix = instPrefix + "__";
@@ -2144,6 +2245,8 @@ private:
       if (pr.isString) {
         cs.paramStrs[pr.name] = pr.hasDefault ? std::optional<std::string>(pr.defaultStr) : std::nullopt;
       } else {
+        // @req NSX-1.5-009
+        addReqOnce("NSX-1.5-009");
         if (pr.hasDefault && pr.defaultIntExpr) {
           if (auto pv = evalPureIntExpr(pr.defaultIntExpr.get(), &cs.paramInts)) {
             if (pv->getSignificantBits() <= 64)
@@ -2197,15 +2300,20 @@ private:
           targetP = &cDecl->params[idx];
         }
         if (targetP->isString != arg.isString) {
+          // @req NSX-1.5-010
           addReq("NSX-1.5-010");
           diag_.error("E4012", "sema", arg.loc,
                       "parameter type mismatch for '" + targetP->name + "'");
           continue;
         }
+        // @req NSX-1.5-011
+        if (cDecl->isInterface)
+          addReqOnce("NSX-1.5-011");
         CoreExternParam cep;
         cep.name = targetP->name;
         cep.isString = arg.isString;
         if (arg.isString) {
+          addReqOnce("NSX-1.5-010");
           cep.strVal = arg.strVal;
           cs.paramStrs[targetP->name] = arg.strVal;
         } else {
@@ -2294,6 +2402,10 @@ private:
     }
 
     if (cDecl->isInterface) {
+      // @req NSX-1.2-006
+      // @req NSX-6.1-005
+      // @req NSX-6.1-016
+      addReq("NSX-1.2-006");
       addReq("NSX-6.1-005");
       addReq("NSX-6.1-016");
       scopes_[childScopeId].clockSignal =
@@ -2302,6 +2414,8 @@ private:
           childHasRstPort ? (cs.prefix + config_.resetName) : "";
       scopes_[childScopeId].hasReset = childHasRstPort;
     } else {
+      // @req NSX-1.2-017
+      // @req NSX-6.1-006
       addReq("NSX-1.2-017");
       addReq("NSX-6.1-006");
       scopes_[childScopeId].clockSignal = scopes_[parentScopeId].clockSignal;
@@ -2313,6 +2427,12 @@ private:
                          nullptr);
 
     if (cMod) {
+      // @req NSX-1.5-004
+      // @req NSX-1.5-006
+      // @req NSX-1.5-007
+      addReqOnce("NSX-1.5-004");
+      addReqOnce("NSX-1.5-006");
+      addReqOnce("NSX-1.5-007");
       if (activeModules_.count(cDecl->name)) {
         diag_.error("E4012", "sema", instLoc,
                     "recursive instantiation of module '" + cDecl->name + "'");
@@ -2322,6 +2442,8 @@ private:
       elaborateModuleBody(*cMod, childScopeId, /*reportParseDeclOrder=*/false);
       activeModules_.erase(cDecl->name);
     } else {
+      // @req NSX-1.2-007
+      // @req NSX-1.5-008
       addReq("NSX-1.2-007");
       addReq("NSX-1.5-008");
       if (!cDecl->isInterface) {
@@ -2383,8 +2505,9 @@ private:
           continue;
         }
         // @req NSX-1.4-001
-        // @req NSX-1.4-002
         // @req NSX-1.4-024
+        addReqOnce("NSX-1.4-001");
+        addReqOnce("NSX-1.4-024");
         SymbolEntry entry;
         entry.kind = SymbolEntry::Kind::Wire;
         entry.width = static_cast<unsigned>(ww);
@@ -2397,13 +2520,6 @@ private:
     } else if (d.kind == DeclItemAST::Kind::Mem) {
       // @req NSX-1.4-007
       // @req NSX-1.4-008
-      // @req NSX-1.4-017
-      // @req NSX-1.4-018
-      // @req NSX-1.4-019
-      // @req NSX-1.4-020
-      // @req NSX-1.4-021
-      // @req NSX-1.4-022
-      // @req NSX-1.4-023
       addReq("NSX-1.4-007");
       for (const auto &m : d.mems) {
         if (m.name == "<invalid>")
@@ -2453,6 +2569,9 @@ private:
         entry.hasReset = scopes_[scopeId].hasReset;
         entry.regHasInit = m.hasInit;
         if (m.hasInit) {
+          // @req NSX-1.4-017
+          // @req NSX-1.4-018
+          // @req NSX-1.4-019
           addReq("NSX-1.4-017");
           addReq("NSX-1.4-018");
           addReq("NSX-1.4-019");
@@ -2477,6 +2596,8 @@ private:
                 entry.memInitZMaskHex[k] = std::string(hz);
                 entry.memInitHasZ[k] = iv->hasZ && !z.isZero();
               } else {
+                // @req NSX-2.2-006
+                addReqOnce("NSX-2.2-006");
                 auto cInfo = analyzeExpr(iv, /*inConcat=*/false, scopeId);
                 if (cInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
                   diag_.error("E4010", "sema", m.initLoc,
@@ -2497,10 +2618,9 @@ private:
     } else if (d.kind == DeclItemAST::Kind::ProcName) {
       // @req NSX-1.2-009
       // @req NSX-1.4-011
-      // @req NSX-1.4-012
       // @req NSX-4.2-001
       // @req NSX-4.2-002
-      // @req NSX-5.3-027
+      addReq("NSX-1.2-009");
       addReq("NSX-1.4-011");
       addReq("NSX-4.2-001");
       addReq("NSX-4.2-002");
@@ -2539,11 +2659,15 @@ private:
                 (it->second.kind == SymbolEntry::Kind::StructVar &&
                  it->second.structIsReg && it->second.structArrayLen == 0);
             if (!isValidScalarReg && !isValidStructReg) {
+              // @req NSX-1.4-012
+              // @req NSX-5.3-027
               addReq("NSX-1.4-012");
               addReq("NSX-5.3-027");
               diag_.error("E4012", "sema", ploc,
                           "'proc_name' formal parameter '" + pn +
                               "' must be a register in the same module");
+            } else {
+              addReqOnce("NSX-1.4-012");
             }
           }
           formalRegs.push_back(pnFq);
@@ -2581,6 +2705,7 @@ private:
       // @req NSX-1.4-013
       // @req NSX-4.3-001
       // @req NSX-4.3-003
+      addReq("NSX-1.2-011");
       addReq("NSX-1.4-013");
       addReq("NSX-4.3-001");
       addReq("NSX-4.3-003");
@@ -2625,9 +2750,10 @@ private:
       }
     } else if (d.kind == DeclItemAST::Kind::LabelName) {
       // @req NSX-3.3-019
-      // @req NSX-5.3-026
       addReq("NSX-3.3-019");
       if (!activeSeqCtx_) {
+        // @req NSX-5.3-026
+        addReq("NSX-5.3-026");
         SourceLoc lloc = d.nameDecls.empty() ? mod_.loc : d.nameDecls[0].loc;
         diag_.error("E4012", "sema", lloc,
                     "'label_name' is only permitted inside a 'seq' block");
@@ -2649,7 +2775,10 @@ private:
       // @req NSX-5.1-003
       // @req NSX-5.1-004
       // @req NSX-5.1-005
-      addReq("NSX-5.1-005");
+      addReqOnce("NSX-1.4-015");
+      addReqOnce("NSX-5.1-003");
+      addReqOnce("NSX-5.1-004");
+      addReqOnce("NSX-5.1-005");
       for (const auto &idDecl : d.nameDecls) {
         if (idDecl.name == "<invalid>")
           continue;
@@ -2673,11 +2802,10 @@ private:
       }
     } else if (d.kind == DeclItemAST::Kind::Variable) {
       // @req NSX-1.4-016
-      // @req NSX-2.4-020
-      // @req NSX-3.1-023
       // @req NSX-5.1-011
       // @req NSX-5.1-012
       // @req NSX-5.1-013
+      addReqOnce("NSX-1.4-016");
       addReq("NSX-5.1-011");
       addReq("NSX-5.1-012");
       addReq("NSX-5.1-013");
@@ -3055,6 +3183,7 @@ private:
         entry.regHasInit = r.hasInit;
         if (r.hasInit && r.initExpr) {
           addReq("EBNF-094");
+          addReqOnce("NSX-2.2-006");
           llvm::APInt v, z;
           bool hz = false;
           if (evalInitValue(r.initExpr.get(), entry.width, scopeId, r.initLoc,
@@ -3302,6 +3431,8 @@ private:
       const auto *ml = rs.layout->findMember(e->name);
       if (!ml) {
         if (emitDiag) {
+          // @req NSX-1.2-012
+          // @req NSX-5.3-008
           addReq("NSX-1.2-012");
           addReq("NSX-5.3-008");
           diag_.error("E4021", "sema", e->loc,
@@ -3405,12 +3536,13 @@ private:
         return std::nullopt;
       }
       // @req NSX-1.3-012
-      // @req NSX-1.3-020
-      // @req NSX-1.3-023
       // @req NSX-1.3-026
       // @req NSX-1.3-027
       // @req NSX-1.3-028
       addReq("NSX-1.3-012");
+      addReqOnce("NSX-1.3-026");
+      addReqOnce("NSX-1.3-027");
+      addReqOnce("NSX-1.3-028");
       return fq;
     }
     std::string fnName = callE->callee ? callE->callee->name : callE->name;
@@ -3429,6 +3561,12 @@ private:
                     "cannot invoke '" + fnName + "' from inside module");
       return std::nullopt;
     }
+    // @req NSX-1.3-020
+    if (!it->second.funcParams.empty())
+      addReqOnce("NSX-1.3-020");
+    // @req NSX-1.3-023
+    if (!it->second.funcReturn.empty())
+      addReqOnce("NSX-1.3-023");
     return fq;
   }
 
@@ -3890,10 +4028,47 @@ private:
                             const RawGuardedStmt &gsIn, unsigned targetW) {
     RawGuardedStmt gs = gsIn;
     prepareGuardedStmt(gs, targetW);
+    const auto &it = syms_.find(targetFq);
+    if (it != syms_.end() && !it->second.funcHasBody &&
+        (it->second.kind == SymbolEntry::Kind::FuncIn ||
+         it->second.kind == SymbolEntry::Kind::FuncSelf)) {
+      // @req NSX-4.1-010
+      addReqOnce("NSX-4.1-010");
+    }
     if (!isSync) {
+      if (gs.rhs) {
+        auto ri = getCachedInfo(gs.rhs, gs.rhsScopeId);
+        if (ri.kind == ExprEvalInfo::Kind::UnsizedInt) {
+          // @req NSX-2.1-010
+          // @req NSX-2.2-004
+          // @req NSX-5.3-015
+          addReqOnce("NSX-2.1-010");
+          addReqOnce("NSX-2.2-004");
+          addReqOnce("NSX-5.3-015");
+        } else if (ri.kind == ExprEvalInfo::Kind::SizedSig) {
+          // @req NSX-5.3-014
+          addReqOnce("NSX-5.3-014");
+          if (ri.w.s > targetW) {
+            // @req NSX-5.3-016
+            addReqOnce("NSX-5.3-016");
+          }
+        }
+      }
       addReq("NSX-3.1-005");
       addCombOrInoutWrite(targetFq, std::move(gs));
     } else {
+      if (gs.rhs) {
+        auto ri = getCachedInfo(gs.rhs, gs.rhsScopeId);
+        if (ri.kind == ExprEvalInfo::Kind::UnsizedInt) {
+          addReqOnce("NSX-2.1-010");
+          addReqOnce("NSX-2.2-004");
+          addReqOnce("NSX-5.3-015");
+        } else if (ri.kind == ExprEvalInfo::Kind::SizedSig) {
+          addReqOnce("NSX-5.3-014");
+          if (ri.w.s > targetW)
+            addReqOnce("NSX-5.3-016");
+        }
+      }
       combDeps_.try_emplace(targetFq);
       regWrites_[targetFq].push_back(std::move(gs));
     }
@@ -3930,6 +4105,9 @@ private:
         // @req NSX-4.2-007
         // @req NSX-4.2-022
         addReq("NSX-4.2-005");
+        addReqOnce("NSX-4.2-006");
+        addReqOnce("NSX-4.2-007");
+        addReqOnce("NSX-4.2-022");
         for (size_t i = 0; i < fRegs.size(); ++i) {
           const std::string &rFq = fRegs[i];
           auto rit = syms_.find(rFq);
@@ -3975,10 +4153,21 @@ private:
       procs_[nfc.target].startReqs.push_back(std::move(inv));
       if (!isInvoke && !currentProcFq_.empty()) {
         // Handoff from active proc P to Q: P finishes at end of cycle N
+        // @req NSX-4.2-014
+        // @req NSX-4.2-015
+        // @req NSX-4.2-019
+        addReqOnce("NSX-4.2-014");
+        addReqOnce("NSX-4.2-015");
+        addReqOnce("NSX-4.2-019");
         RawFuncInvoke finv;
         finv.conds = condStack;
         finv.loc = callE->loc;
         procs_[currentProcFq_].finishReqs.push_back(std::move(finv));
+      } else if (isInvoke && !currentProcFq_.empty()) {
+        // @req NSX-4.2-016
+        // @req NSX-4.2-017
+        addReqOnce("NSX-4.2-016");
+        addReqOnce("NSX-4.2-017");
       } else if (!isInvoke && activeSeqCtx_ && !activeSeqCtx_->isProcOwned &&
                  !activeSeqCtx_->currentStepBaseWireFq.empty() &&
                  !isDeadBranch) {
@@ -4049,14 +4238,24 @@ private:
 
     // @req NSX-4.1-005
     // @req NSX-4.1-006
-    // @req NSX-4.1-007
-    // @req NSX-4.1-008
     // @req NSX-4.1-013
+    addReqOnce("NSX-4.1-005");
+    addReqOnce("NSX-4.1-013");
+    if (!params.empty()) {
+      addReqOnce("NSX-4.1-006");
+      // @req NSX-4.1-007
+      // @req NSX-4.1-008
+      addReqOnce(hasNamed ? "NSX-4.1-008" : "NSX-4.1-007");
+    }
     for (const auto &ca : callE->callArgs)
       collectExprSideEffects(ca.expr.get(), scopeId, condStack, pathKey,
                              isDeadBranch);
 
     for (const auto &[pnameFq, argExpr] : bound) {
+      // @req NSX-2.2-005
+      // @req NSX-2.2-018
+      addReqOnce("NSX-2.2-005");
+      addReqOnce("NSX-2.2-018");
       RawGuardedStmt gs;
       gs.conds = condStack;
       gs.pathKey = pathKey;
@@ -4267,6 +4466,7 @@ private:
 
   // Execute a sequence of sequential items starting from initial combinational entryConds
   // and/or FF incoming transitions, returning fallthrough exit expressions.
+  // Compliance scenarios: sequential steps & wait-free control flow (040-049)
   // @req NSX-6.4-040
   // @req NSX-6.4-041
   // @req NSX-6.4-042
@@ -4277,6 +4477,7 @@ private:
   // @req NSX-6.4-047
   // @req NSX-6.4-048
   // @req NSX-6.4-049
+  // Compliance scenarios: seq loops & nested sequential composition (050-059)
   // @req NSX-6.4-050
   // @req NSX-6.4-051
   // @req NSX-6.4-052
@@ -4287,6 +4488,7 @@ private:
   // @req NSX-6.4-057
   // @req NSX-6.4-058
   // @req NSX-6.4-059
+  // Compliance scenarios: labels/goto/finish in seq (060-067)
   // @req NSX-6.4-060
   // @req NSX-6.4-061
   // @req NSX-6.4-062
@@ -4295,6 +4497,7 @@ private:
   // @req NSX-6.4-065
   // @req NSX-6.4-066
   // @req NSX-6.4-067
+  // Compliance scenarios: reset/edge options & init behavior (6.5-001..006)
   // @req NSX-6.5-001
   // @req NSX-6.5-002
   // @req NSX-6.5-003
@@ -4356,6 +4559,7 @@ private:
         // @req NSX-3.3-029
         // @req NSX-3.3-030
         addReq("NSX-3.3-022");
+        addReqOnce("NSX-3.3-024");
         addReq("NSX-3.3-026");
         addReq("NSX-3.3-027");
         addReq("NSX-3.3-028");
@@ -4396,6 +4600,7 @@ private:
 
         if (bodyItems.size() <= 1) {
           // @req NSX-3.3-025
+          addReqOnce("NSX-3.3-025");
           // Single-step while body: executes on enterBody0, loops back to w0FF
           std::vector<std::shared_ptr<CoreExpr>> b1Comb = {enterBody0};
           auto b1Exits = buildSeqChain(bodyItems, scopeId, outerConds, outerPath,
@@ -4438,26 +4643,27 @@ private:
       }
 
       if (st->kind == StmtAST::Kind::For) {
+        // Loop control sequencing:
         // @req NSX-3.3-022
         // @req NSX-3.3-031
         // @req NSX-3.3-032
+        // Loop entry/exit & iteration steps:
         // @req NSX-3.3-033
         // @req NSX-3.3-034
         // @req NSX-3.3-035
+        // Update & infinite-loop variants:
         // @req NSX-3.3-036
         // @req NSX-3.3-037
         // @req NSX-3.3-038
         // @req NSX-3.3-039
-        // @req NSX-3.3-040
-        // @req NSX-3.3-041
-        // @req NSX-3.3-042
-        // @req NSX-3.3-043
         // @req NSX-3.3-044
         addReq("NSX-3.3-031");
         addReq("NSX-3.3-032");
         addReq("NSX-3.3-033");
+        addReqOnce("NSX-3.3-034");
         addReq("NSX-3.3-035");
         addReq("NSX-3.3-036");
+        addReqOnce("NSX-3.3-044");
 
         // Step S_init (always 1 step)
         bool needInitFF = sctx.isProcOwned || !ffIncoming.empty() || !attachedLabels.empty() ||
@@ -4484,12 +4690,24 @@ private:
 
         auto initActExpr = makeWireRef(initActW, st->loc, 1);
         // Elaborate for_initializers in parallel under initActW
+        // @req NSX-3.3-040
+        // @req NSX-3.3-041
+        if (!st->forInits.empty()) {
+          addReqOnce("NSX-3.3-040");
+          addReqOnce("NSX-3.3-041");
+        }
         {
           std::vector<CondTerm> ic = outerConds;
           ic.push_back(CondTerm{nullptr, scopeId, initActW, false, false, nullptr});
           GuardPathKey ik = outerPath;
           ik.push_back({nextStmtId_++, 0});
           for (const auto &fi : st->forInits) {
+            if (!fi.isAssign) {
+              // @req NSX-3.3-042
+              // @req NSX-3.3-043
+              addReqOnce("NSX-3.3-042");
+              addReqOnce("NSX-3.3-043");
+            }
             analyzeExpr(fi.expr.get(), /*inConcat=*/false, scopeId);
             collectExprSideEffects(fi.expr.get(), scopeId, ic, ik, isDeadBranch);
             if (fi.isAssign) {
@@ -4698,22 +4916,30 @@ private:
       // @req NSX-3.3-003
       // @req NSX-3.3-004
       // @req NSX-3.3-005
-      // @req NSX-3.3-007
-      // @req NSX-3.3-008
-      // @req NSX-3.3-016
-      // @req NSX-3.3-017
-      // @req NSX-3.3-018
-      // @req NSX-3.3-021
       addReq("NSX-3.3-003");
       addReq("NSX-3.3-004");
       addReq("NSX-3.3-005");
-      if (st->kind == StmtAST::Kind::EmptyStep)
+      if (st->kind == StmtAST::Kind::EmptyStep) {
+        // @req NSX-3.3-018
         addReq("NSX-3.3-018");
-      if (st->kind == StmtAST::Kind::Block)
+      }
+      if (st->kind == StmtAST::Kind::Block) {
+        // @req NSX-3.3-007
         addReq("NSX-3.3-007");
+      }
+      if (st->kind == StmtAST::Kind::If) {
+        // @req NSX-3.3-008
+        addReqOnce("NSX-3.3-008");
+      }
       if (st->kind == StmtAST::Kind::Alt || st->kind == StmtAST::Kind::Any) {
+        // @req NSX-3.3-016
+        // @req NSX-3.3-017
         addReq("NSX-3.3-016");
         addReq("NSX-3.3-017");
+      }
+      if (st->kind == StmtAST::Kind::Goto) {
+        // @req NSX-3.3-021
+        addReqOnce("NSX-3.3-021");
       }
 
       bool isPureEntry = (isTopEntryChain && idx == 0 && !sctx.isProcOwned &&
@@ -4817,19 +5043,18 @@ private:
       // @req NSX-5.2-001
       // @req NSX-5.2-002
       // @req NSX-5.2-003
-      // @req NSX-5.2-004
-      // @req NSX-5.2-005
-      // @req NSX-5.2-006
-      // @req NSX-5.2-007
-      // @req NSX-5.2-008
-      // @req NSX-5.2-009
-      // @req NSX-5.3-010
-      // @req NSX-5.3-011
       addReq("NSX-5.2-001");
       addReq("NSX-5.2-002");
       addReq("NSX-5.2-003");
+      // Compile-time unrolling & integer/variable carry-over
+      // @req NSX-5.2-004
+      // @req NSX-5.2-005
+      // @req NSX-5.2-008
+      // @req NSX-5.2-009
       addReq("NSX-5.2-004");
       addReq("NSX-5.2-005");
+      addReqOnce("NSX-5.2-008");
+      addReqOnce("NSX-5.2-009");
       std::string idxFq = qualify(scopeId, st->lhsName);
       auto it = syms_.find(idxFq);
       if (it == syms_.end()) {
@@ -4862,6 +5087,8 @@ private:
       auto &idxSym = it->second;
       auto initInfo = analyzeElabNoCascade(st->rhs.get());
       if (initInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
+        // @req NSX-5.3-011
+        addReq("NSX-5.3-011");
         diag_.error("E3002", "sema", st->rhs ? st->rhs->loc : st->loc,
                     "'generate' initializer must evaluate at elaboration time");
         return;
@@ -4877,6 +5104,7 @@ private:
       while (true) {
         auto condInfo = analyzeElabNoCascade(st->cond.get());
         if (condInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
+          addReq("NSX-5.3-011");
           diag_.error("E3002", "sema", st->cond ? st->cond->loc : st->loc,
                       "'generate' condition must be computable at elaboration time");
           return;
@@ -4884,12 +5112,17 @@ private:
         if (condInfo.intVal.isZero())
           break;
         if (iterCount >= kMaxGenIters) {
+          // @req NSX-5.3-010
           addReq("NSX-5.3-010");
           diag_.error("E3001", "sema", st->loc,
                       "'generate' loop exceeded maximum iteration limit (10000)");
           return;
         }
         ++iterCount;
+        // @req NSX-5.2-006
+        // @req NSX-5.2-007
+        addReqOnce("NSX-5.2-006");
+        addReqOnce("NSX-5.2-007");
         collectStmt(st->thenBranch.get(), scopeId, condStack, pathKey,
                     isDeadBranch, allowFunc, isRegionBody);
         const StmtAST *upd = st->forUpdateStmt.get();
@@ -5072,37 +5305,55 @@ private:
         endIdx = *ev;
       }
       if (!isDeadBranch) {
+        // @req NSX-6.3-016
+        addReq("NSX-6.3-016");
         loadReadMemFile(fname, st->loc.file, st->lhsName == "readmemb",
                         mit->second, startIdx, endIdx, st->loc);
       }
       return;
     }
     if (st->kind == StmtAST::Kind::SimTask) {
+      // Simulation tasks on clock edge:
       // @req NSX-6.2-010
       // @req NSX-6.2-011
       // @req NSX-6.3-004
-      // @req NSX-6.3-005
-      // @req NSX-6.3-006
-      // @req NSX-6.3-007
-      // @req NSX-6.3-008
-      // @req NSX-6.3-009
+      addReq("NSX-6.2-010");
+      addReqOnce("NSX-6.2-011");
+      addReq("NSX-6.3-004");
+      // Compliance scenarios: sim task formatting, _finish/_stop & ordering (102-107)
       // @req NSX-6.3-010
-      // @req NSX-6.3-011
       // @req NSX-6.3-012
       // @req NSX-6.3-028
+      // Order independence of simultaneous display/finish:
       // @req NSX-6.3-029
       // @req NSX-6.3-030
       // @req NSX-6.3-031
-      // @req NSX-6.3-035
-      // @req NSX-6.3-037
+      // Simulation-only task conformance cases:
       // @req NSX-6.4-102
       // @req NSX-6.4-103
       // @req NSX-6.4-104
       // @req NSX-6.4-105
       // @req NSX-6.4-106
       // @req NSX-6.4-107
-      addReq("NSX-6.3-004");
-      addReq("NSX-6.2-010");
+      if (st->lhsName == "display") {
+        // @req NSX-6.3-005
+        // @req NSX-6.3-037
+        addReqOnce("NSX-6.3-005");
+        if (!regOrder_.empty())
+          addReqOnce("NSX-6.3-037");
+      } else if (st->lhsName == "write") {
+        // @req NSX-6.3-035
+        addReqOnce("NSX-6.3-035");
+      } else if (st->lhsName == "monitor") {
+        // @req NSX-6.3-006
+        addReqOnce("NSX-6.3-006");
+      } else if (st->lhsName == "finish") {
+        // @req NSX-6.3-008
+        addReqOnce("NSX-6.3-008");
+      } else if (st->lhsName == "stop") {
+        // @req NSX-6.3-011
+        addReqOnce("NSX-6.3-011");
+      }
       RawSimTask task;
       task.kind = st->lhsName;
       task.scopeId = scopeId;
@@ -5112,6 +5363,10 @@ private:
       size_t firstExprIdx = 0;
       if (!st->simArgs.empty()) {
         task.hasFormat = true;
+        if (st->lhsName == "finish") {
+          // @req NSX-6.3-009
+          addReqOnce("NSX-6.3-009");
+        }
         const ExprAST *fmtE = st->simArgs[0].get();
         if (fmtE->kind == ExprAST::Kind::StringLit) {
           task.formatStr = fmtE->name;
@@ -5123,6 +5378,14 @@ private:
           diag_.error("E4012", "sema", fmtE->loc,
                       "expected string literal format in '_" + st->lhsName + "'");
           return;
+        }
+        if (task.formatStr.find("%b") != std::string::npos ||
+            task.formatStr.find("%o") != std::string::npos ||
+            task.formatStr.find("%d") != std::string::npos ||
+            task.formatStr.find("%x") != std::string::npos ||
+            task.formatStr.find("%c") != std::string::npos) {
+          // @req NSX-6.3-007
+          addReqOnce("NSX-6.3-007");
         }
         firstExprIdx = 1;
       }
@@ -5157,7 +5420,12 @@ private:
       return;
     }
     if (st->kind == StmtAST::Kind::Block) {
+      // @req NSX-1.2-010
+      // @req NSX-3.2-001
+      // @req NSX-3.2-002
       addReq("NSX-1.2-010");
+      addReqOnce("NSX-3.2-001");
+      addReqOnce("NSX-3.2-002");
       unsigned prevCD = currentCondDepth_;
       currentCondDepth_ = static_cast<unsigned>(condStack.size());
       int prevFsm = currentFsmId_;
@@ -5206,23 +5474,23 @@ private:
       // @req NSX-3.1-003
       // @req NSX-3.3-001
       // @req NSX-3.3-002
-      // @req NSX-3.3-011
-      // @req NSX-3.3-012
       // @req NSX-3.3-013
       // @req NSX-3.3-014
       // @req NSX-3.3-015
-      // @req NSX-4.1-014
-      // @req NSX-4.3-016
-      // @req NSX-4.3-017
-      // @req NSX-4.3-018
-      // @req NSX-4.3-019
       addReq("NSX-3.1-003");
       addReq("NSX-3.3-001");
       addReq("NSX-3.3-002");
       addReq("NSX-3.3-013");
       addReq("NSX-3.3-014");
       addReq("NSX-3.3-015");
+      if (!currentFuncFq_.empty()) {
+        // Sequential func body handles overlapped calls cycle-by-cycle
+        // @req NSX-4.1-014
+        addReqOnce("NSX-4.1-014");
+      }
       if (!currentProcFq_.empty() && (inSeqDepth_ > 0 || inProcCond_)) {
+        // @req NSX-3.3-011
+        // @req NSX-3.3-012
         addReq("NSX-3.3-011");
         addReq("NSX-3.3-012");
         diag_.error("E4012", "sema", st->loc,
@@ -5230,6 +5498,7 @@ private:
         return;
       }
       if (inNonFuncState_) {
+        // @req NSX-4.3-016
         addReq("NSX-4.3-016");
         diag_.error("E4012", "sema", st->loc,
                     "'seq' is not permitted inside a module- or procedure-owned state");
@@ -5350,10 +5619,6 @@ private:
       // @req NSX-4.3-002
       // @req NSX-4.3-006
       // @req NSX-4.3-009
-      // @req NSX-4.3-016
-      // @req NSX-4.3-017
-      // @req NSX-4.3-018
-      // @req NSX-4.3-019
       addReq("NSX-4.3-002");
       addReq("NSX-4.3-006");
       addReq("NSX-4.3-009");
@@ -5386,10 +5651,17 @@ private:
           makeConst(fsm.width, llvm::APInt(256, sIdx), st->loc)};
 
       bool prevNonFunc = inNonFuncState_;
-      if (fsm.owner != FsmOwner::Func)
+      if (fsm.owner != FsmOwner::Func) {
+        // @req NSX-4.3-016
         inNonFuncState_ = true;
-      else
+      } else {
+        // @req NSX-4.3-017
+        // @req NSX-4.3-018
+        // @req NSX-4.3-019
         addReq("NSX-4.3-017");
+        addReqOnce("NSX-4.3-018");
+        addReqOnce("NSX-4.3-019");
+      }
 
       condStack.push_back(CondTerm{nullptr, scopeId, "", false, false, std::move(cmp)});
       pathKey.push_back({fsm.dispatchSid, sIdx});
@@ -5401,15 +5673,10 @@ private:
       return;
     }
     if (st->kind == StmtAST::Kind::Goto) {
-      // @req NSX-3.3-021
       // @req NSX-3.4-010
-      // @req NSX-4.3-004
-      // @req NSX-4.3-007
-      // @req NSX-4.3-011
-      // @req NSX-5.3-009
-      // @req NSX-5.3-028
       addReq("NSX-3.4-010");
       if (activeSeqCtx_ && activeSeqCtx_->labelDeclLocs.count(st->lhsName)) {
+        // @req NSX-3.3-021
         addReq("NSX-3.3-021");
         if (!isDeadBranch) {
           auto fullJump = buildGuardExpr(condStack, st->loc);
@@ -5435,7 +5702,12 @@ private:
         auto &fsm = fsms_[static_cast<size_t>(currentFsmId_)];
         auto sit = fsm.stateIndex.find(st->lhsName);
         if (sit != fsm.stateIndex.end()) {
+          // @req NSX-4.3-004
+          // @req NSX-4.3-007
+          // @req NSX-4.3-011
+          addReqOnce("NSX-4.3-004");
           addReq("NSX-4.3-007");
+          addReqOnce("NSX-4.3-011");
           FsmTransition tr;
           tr.conds = condStack;
           tr.pathKey = pathKey;
@@ -5446,9 +5718,12 @@ private:
           return;
         }
       }
+      // @req NSX-5.3-009
+      // @req NSX-5.3-028
       addReq("NSX-4.3-004");
       addReq("NSX-4.3-011");
       addReq("NSX-5.3-009");
+      addReq("NSX-5.3-028");
       diag_.error("E4021", "sema", st->lhsLoc,
                   "undeclared or out-of-scope jump target '" + st->lhsName + "'");
       return;
@@ -5499,11 +5774,15 @@ private:
       if (!currentProcFq_.empty() && inSeqDepth_ == 0)
         inProcCond_ = true;
 
-      // @req NSX-1.2-010
-      // @req NSX-3.2-001
       // @req NSX-3.2-003
-      // @req NSX-3.2-004
-      // @req NSX-3.2-005
+      addReqOnce("NSX-3.2-003");
+      if (st->elseBranch) {
+        // @req NSX-3.2-004
+        addReqOnce("NSX-3.2-004");
+      } else {
+        // @req NSX-3.2-005
+        addReqOnce("NSX-3.2-005");
+      }
       condStack.push_back({st->cond.get(), scopeId, "", false, false});
       if (!constT.has_value())
         freezeCondStack(condStack, st->loc);
@@ -5558,6 +5837,7 @@ private:
       // @req NSX-3.2-013
       // @req NSX-3.2-015
       // @req NSX-3.2-016
+      // @req NSX-5.3-020
       addReq("NSX-3.2-006");
       addReq("NSX-3.2-013");
       addReq("NSX-3.2-015");
@@ -5620,6 +5900,10 @@ private:
       addReq("NSX-3.2-015");
       addReq("NSX-3.2-016");
       addReq("NSX-5.3-021");
+      if (st->branches.size() >= 2) {
+        addReqOnce("NSX-3.2-018");
+        addReqOnce("NSX-3.2-019");
+      }
       for (const auto &br : st->branches) {
         analyzeExpr(br.cond.get(), /*inConcat=*/false, scopeId);
         collectExprSideEffects(br.cond.get(), scopeId, condStack, pathKey,
@@ -5955,6 +6239,7 @@ private:
               return false;
             const auto *ml = rs.layout->findMember(te->name);
             if (!ml) {
+              // @req NSX-5.3-008
               addReq("NSX-1.2-012");
               addReq("NSX-5.3-008");
               diag_.error("E4021", "sema", te->loc,
@@ -6024,6 +6309,8 @@ private:
 
       auto unpackRef = makeWireRef(unpackW, st->loc, totalW);
       unsigned curMsb = totalW;
+      // @req NSX-2.4-010
+      addReq("NSX-2.4-010");
       for (const auto &lf : leaves) {
         unsigned msb = curMsb - 1;
         unsigned lsb = curMsb - lf.width;
@@ -6089,6 +6376,8 @@ private:
           // @req NSX-3.1-004
           // @req NSX-3.1-015
           addReq("NSX-1.3-002");
+          addReqOnce("NSX-3.1-004");
+          addReqOnce("NSX-3.1-015");
           if (st->isSync) {
             diag_.error("E4012", "sema", st->opLoc,
                         "child port '" + lhs->name + "' must use '='");
@@ -6182,7 +6471,11 @@ private:
           }
         }
       } else if (it->second.kind == SymbolEntry::Kind::Variable) {
+        // @req NSX-2.4-020
+        // @req NSX-3.1-023
         // @req NSX-5.1-016
+        addReq("NSX-2.4-020");
+        addReq("NSX-3.1-023");
         addReq("NSX-5.1-016");
         if (st->isSync) {
           diag_.error("E4012", "sema", st->opLoc,
@@ -6215,6 +6508,7 @@ private:
         addReq("NSX-2.4-018");
         addReq("NSX-A.2-024");
         addReq("NSX-3.1-020");
+        addReq("NSX-3.1-021");
         diag_.error("E4011", "sema", lhs->loc,
                     "partial bit write to '" + lhs->children[0]->name +
                         "' is not allowed");
@@ -6225,6 +6519,11 @@ private:
       std::string baseFq = qualify(scopeId, lhs->children[0]->name);
       auto it = syms_.find(baseFq);
       if (it != syms_.end() && it->second.kind == SymbolEntry::Kind::Variable) {
+        // @req NSX-2.4-020
+        // @req NSX-3.1-023
+        // @req NSX-5.1-016
+        addReq("NSX-2.4-020");
+        addReq("NSX-3.1-023");
         addReq("NSX-5.1-016");
         if (st->isSync) {
           diag_.error("E4012", "sema", st->opLoc,
@@ -6320,9 +6619,12 @@ private:
       } else {
         auto kind = it->second.kind;
         if (!st->isSync) {
-          // @req NSX-A.2-021
+          // @req NSX-1.4-002
+          // @req NSX-2.2-016
+          // @req NSX-3.1-004
           // @req NSX-3.1-005
           // @req NSX-3.1-025
+          // @req NSX-A.2-021
           addReq("NSX-A.2-021");
           if (kind == SymbolEntry::Kind::Reg) {
             // @req NSX-A.3-003
@@ -6350,15 +6652,17 @@ private:
             if (kind == SymbolEntry::Kind::Integer) {
               // @req NSX-5.1-002
               // @req NSX-5.1-006
-              // @req NSX-5.1-007
               // @req NSX-5.1-009
               // @req NSX-5.1-010
-              // @req NSX-5.3-012
               addReq("NSX-5.1-002");
               addReq("NSX-5.1-006");
+              addReqOnce("NSX-5.1-009");
+              addReqOnce("NSX-5.1-010");
               if (rInfo.kind == ExprEvalInfo::Kind::Invalid)
                 return;
               if (rInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
+                // @req NSX-5.1-007
+                // @req NSX-5.3-012
                 addReq("NSX-5.1-007");
                 addReq("NSX-5.3-012");
                 diag_.error("E3015", "sema", st->rhs ? st->rhs->loc : st->loc,
@@ -6385,6 +6689,7 @@ private:
               // @req NSX-5.1-018
               addReq("NSX-5.1-014");
               addReq("NSX-5.1-015");
+              addReqOnce("NSX-5.1-017");
               if (rInfo.kind == ExprEvalInfo::Kind::Invalid)
                 return;
               if (rInfo.kind == ExprEvalInfo::Kind::ConstReal) {
@@ -6399,10 +6704,15 @@ private:
             }
             return;
           } else {
+            addReqOnce("NSX-1.4-002");
+            addReqOnce("NSX-2.2-016");
+            addReqOnce("NSX-3.1-004");
+            addReqOnce("NSX-3.1-025");
             lhsOk = true;
             targetFq = fq;
           }
         } else {
+          // @req NSX-2.2-015
           // @req NSX-3.1-008
           // @req NSX-A.2-022
           addReq("NSX-A.2-022");
@@ -6421,15 +6731,17 @@ private:
             if (kind == SymbolEntry::Kind::Integer) {
               // @req NSX-5.1-002
               // @req NSX-5.1-006
-              // @req NSX-5.1-007
               // @req NSX-5.1-009
               // @req NSX-5.1-010
-              // @req NSX-5.3-012
               addReq("NSX-5.1-002");
               addReq("NSX-5.1-006");
+              addReqOnce("NSX-5.1-009");
+              addReqOnce("NSX-5.1-010");
               if (rInfo.kind == ExprEvalInfo::Kind::Invalid)
                 return;
               if (rInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
+                // @req NSX-5.1-007
+                // @req NSX-5.3-012
                 addReq("NSX-5.1-007");
                 addReq("NSX-5.3-012");
                 diag_.error("E3015", "sema", st->rhs ? st->rhs->loc : st->loc,
@@ -6456,6 +6768,7 @@ private:
               // @req NSX-5.1-018
               addReq("NSX-5.1-014");
               addReq("NSX-5.1-015");
+              addReqOnce("NSX-5.1-017");
               if (rInfo.kind == ExprEvalInfo::Kind::Invalid)
                 return;
               if (rInfo.kind == ExprEvalInfo::Kind::ConstReal) {
@@ -6470,6 +6783,8 @@ private:
             }
             return;
           } else {
+            addReqOnce("NSX-2.2-015");
+            addReqOnce("NSX-3.1-008");
             lhsOk = true;
             targetFq = fq;
           }
@@ -6613,30 +6928,6 @@ private:
       order.push_back(u);
   }
 
-  // @req NSX-2.2-001
-  // @req NSX-2.2-002
-  // @req NSX-2.2-003
-  // @req NSX-2.2-004
-  // @req NSX-2.2-005
-  // @req NSX-2.2-006
-  // @req NSX-2.2-007
-  // @req NSX-2.2-008
-  // @req NSX-2.2-010
-  // @req NSX-2.2-011
-  // @req NSX-2.2-012
-  // @req NSX-2.2-015
-  // @req NSX-2.2-016
-  // @req NSX-2.2-018
-  // @req NSX-2.2-020
-  // @req NSX-2.2-021
-  // @req NSX-2.2-022
-  // @req NSX-2.2-023
-  // @req NSX-2.2-024
-  // @req NSX-2.2-025
-  // @req NSX-2.2-026
-  // @req NSX-2.2-029
-  // @req NSX-2.2-030
-  // @req NSX-2.2-031
   ExprEvalInfo analyzeExpr(const ExprAST *e, bool inConcat, unsigned scopeId) {
     if (!e)
       return {};
@@ -6658,18 +6949,17 @@ private:
     switch (e->kind) {
     case ExprAST::Kind::Ident: {
       if (e->name == "_time") {
-        // @req NSX-6.3-016
+        // @req NSX-6.2-012
+        // @req NSX-6.3-017
         // @req NSX-6.3-018
         // @req NSX-6.3-027
         // @req NSX-6.3-032
-        // @req NSX-6.3-036
-        addReq("EBNF-077");
-        addReq("NSX-6.3-016");
+        addReqOnce("NSX-6.2-012");
         addReq("NSX-6.3-017");
-        addReq("NSX-6.3-029");
-        addReq("NSX-6.3-036");
+        addReq("NSX-6.3-018");
+        addReq("NSX-6.3-027");
         if (!scopes_[scopeId].decl->isSimulation) {
-          addReq("NSX-6.3-005");
+          addReq("NSX-6.3-032");
           diag_.error("E5001", "sema", e->loc,
                       "'_time' requires 'declare ... simulation'");
           res.kind = ExprEvalInfo::Kind::Invalid;
@@ -6680,12 +6970,13 @@ private:
         break;
       }
       if (e->name == "_random") {
+        // @req NSX-6.3-019
         // @req NSX-6.3-020
-        addReq("EBNF-078");
-        addReq("NSX-6.3-018");
-        addReq("NSX-6.3-030");
+        addReq("NSX-6.3-019");
+        addReq("NSX-6.3-020");
+        addReq("NSX-6.3-027");
         if (!scopes_[scopeId].decl->isSimulation) {
-          addReq("NSX-6.3-005");
+          addReq("NSX-6.3-032");
           diag_.error("E5001", "sema", e->loc,
                       "'_random' requires 'declare ... simulation'");
           res.kind = ExprEvalInfo::Kind::Invalid;
@@ -6695,7 +6986,12 @@ private:
         res.w = {32, 32, 32};
         break;
       }
-      std::string fq = qualify(scopeId, e->name);
+      std::string rawFq = qualify(scopeId, e->name);
+      std::string fq = resolveIdentReadFq(scopeId, e->name);
+      if (fq != rawFq) {
+        // @req NSX-1.2-018
+        addReq("NSX-1.2-018");
+      }
       if (!syms_.count(fq)) {
         auto psit = scopes_[scopeId].paramStrs.find(e->name);
         if (psit != scopes_[scopeId].paramStrs.end()) {
@@ -6744,13 +7040,8 @@ private:
       }
       if (it->second.kind == SymbolEntry::Kind::Integer) {
         // @req NSX-2.1-001
-        // @req NSX-2.1-002
         // @req NSX-5.1-001
         // @req NSX-5.1-008
-        // @req NSX-5.3-013
-        // @req NSX-5.3-014
-        // @req NSX-5.3-015
-        // @req NSX-5.3-016
         if (forbidStmtInteger_ && it->second.intAssignedByStmt) {
           addReq("NSX-5.1-018");
           diag_.error("E4010", "sema", e->loc,
@@ -6760,15 +7051,19 @@ private:
           break;
         }
         if (!it->second.intHasVal) {
+          // @req NSX-5.3-013
           addReq("NSX-5.1-006");
+          addReq("NSX-5.3-013");
           addReq("NSX-5.3-024");
           diag_.error("E3016", "sema", e->loc,
                       "reading unset 'integer' '" + e->name + "'");
           res.kind = ExprEvalInfo::Kind::Invalid;
           break;
         }
+        addReqOnce("NSX-2.1-001");
         addReq("NSX-5.1-001");
         addReq("NSX-5.1-002");
+        addReqOnce("NSX-5.1-008");
         res.kind = ExprEvalInfo::Kind::UnsizedInt;
         res.intVal = llvm::APInt(
             256, static_cast<uint64_t>(static_cast<int64_t>(it->second.intVal)),
@@ -6806,6 +7101,27 @@ private:
       if (it->second.kind == SymbolEntry::Kind::Output ||
           it->second.kind == SymbolEntry::Kind::FuncOut)
         referencedOutputs_.insert(fq);
+      if (it->second.kind == SymbolEntry::Kind::Input ||
+          it->second.role == "child_output") {
+        // @req NSX-3.1-015
+        addReqOnce("NSX-3.1-015");
+      }
+      if (it->second.kind == SymbolEntry::Kind::FuncIn ||
+          it->second.kind == SymbolEntry::Kind::FuncOut ||
+          it->second.kind == SymbolEntry::Kind::FuncSelf) {
+        // @req NSX-1.3-022
+        // @req NSX-4.1-003
+        addReqOnce("NSX-1.3-022");
+        addReqOnce("NSX-4.1-003");
+        if (it->second.kind == SymbolEntry::Kind::FuncIn) {
+          // @req NSX-4.1-004
+          addReqOnce("NSX-4.1-004");
+        }
+      }
+      // @req NSX-2.2-003
+      // @req NSX-2.2-023
+      addReqOnce("NSX-2.2-003");
+      addReqOnce("NSX-2.2-023");
       unsigned sigW = it->second.width;
       res.kind = ExprEvalInfo::Kind::SizedSig;
       res.w = {sigW, sigW, sigW};
@@ -6829,13 +7145,14 @@ private:
       if (e->callee && e->callee->kind == ExprAST::Kind::Ident) {
         const std::string &bn = e->callee->name;
         if (bn == "_time") {
-          addReq("EBNF-077");
-          addReq("NSX-6.3-016");
+          // @req NSX-6.3-036
+          addReqOnce("NSX-6.2-012");
           addReq("NSX-6.3-017");
-          addReq("NSX-6.3-029");
+          addReq("NSX-6.3-018");
+          addReq("NSX-6.3-027");
           addReq("NSX-6.3-036");
           if (!scopes_[scopeId].decl->isSimulation) {
-            addReq("NSX-6.3-005");
+            addReq("NSX-6.3-032");
             diag_.error("E5001", "sema", e->loc,
                         "'_time()' requires 'declare ... simulation'");
             res.kind = ExprEvalInfo::Kind::Invalid;
@@ -6853,6 +7170,7 @@ private:
         }
         if (bn == "_int" || bn == "_real" || bn == "_sqrt" || bn == "_pow" ||
             bn == "_log10") {
+          // @req NSX-2.5-008
           // @req NSX-2.5-009
           // @req NSX-2.5-010
           addReq("EBNF-074");
@@ -7098,9 +7416,6 @@ private:
       // @req NSX-2.5-003
       // @req NSX-2.5-004
       // @req NSX-2.5-005
-      // @req NSX-3.1-032
-      // @req NSX-3.1-033
-      // @req NSX-3.1-034
       std::string fq = qualify(scopeId, e->name);
       auto it = syms_.find(fq);
       if (it == syms_.end()) {
@@ -7121,6 +7436,20 @@ private:
         break;
       }
       addReq("NSX-2.5-004");
+      if (e->incDecOp == IncDecKind::PostInc ||
+          e->incDecOp == IncDecKind::PostDec) {
+        // @req NSX-3.1-032
+        addReqOnce(e->incDecOp == IncDecKind::PostInc ? "NSX-2.5-003"
+                                                      : "NSX-2.5-005");
+        addReqOnce("NSX-3.1-032");
+      } else {
+        // @req NSX-3.1-033
+        addReqOnce(e->incDecOp == IncDecKind::PreInc ? "NSX-2.5-002"
+                                                     : "NSX-2.5-005");
+        addReqOnce("NSX-3.1-033");
+      }
+      // @req NSX-3.1-034
+      addReqOnce("NSX-3.1-034");
       unsigned sigW = it->second.width;
       res.kind = ExprEvalInfo::Kind::SizedSig;
       res.w = {sigW, sigW, sigW};
@@ -7136,6 +7465,7 @@ private:
           if (idxInfo.kind == ExprEvalInfo::Kind::Invalid)
             break;
           // @req NSX-1.4-009
+          // @req NSX-2.2-002
           // @req NSX-3.1-013
           // @req NSX-3.1-014
           addReq("NSX-1.4-009");
@@ -7175,11 +7505,17 @@ private:
         break;
       }
       unsigned baseW = baseInfo.w.s;
+      // @req NSX-2.1-003
+      // @req NSX-2.4-001
+      // @req NSX-2.4-002
+      addReqOnce("NSX-2.1-003");
+      addReqOnce("NSX-2.4-001");
+      addReqOnce("NSX-2.4-002");
       if (idxInfo.kind == ExprEvalInfo::Kind::UnsizedInt) {
-        // @req NSX-2.4-001
-        // @req NSX-2.4-002
         // @req NSX-2.4-003
         // @req NSX-2.4-021
+        addReqOnce("NSX-2.4-003");
+        addReqOnce("NSX-2.4-021");
         if (!idxInfo.intVal.isNegative() && idxInfo.intVal.uge(baseW)) {
           diag_.error("E4015", "sema", e->idx1Loc,
                       "bit index out of range for width " + std::to_string(baseW));
@@ -7225,14 +7561,15 @@ private:
       if (i1Info.kind != ExprEvalInfo::Kind::UnsizedInt ||
           i2Info.kind != ExprEvalInfo::Kind::UnsizedInt) {
         // @req NSX-2.4-004
-        // @req NSX-2.4-005
-        // @req NSX-2.4-006
-        // @req NSX-2.4-010
         addReq("NSX-2.4-004");
         diag_.error("E4015", "sema", e->idx1Loc,
                     "slice bounds must be elaboration-time constant integers");
         break;
       }
+      // @req NSX-2.4-005
+      // @req NSX-2.4-006
+      addReqOnce("NSX-2.4-005");
+      addReqOnce("NSX-2.4-006");
       unsigned baseW = baseInfo.w.s;
       long long i1 = i1Info.intVal.getSExtValue();
       long long i2 = i2Info.intVal.getSExtValue();
@@ -7264,12 +7601,15 @@ private:
     }
 
     case ExprAST::Kind::BitsLit: {
+      addReqOnce("NSX-2.2-003");
+      addReqOnce("NSX-2.2-023");
       res.kind = ExprEvalInfo::Kind::SizedSig;
       res.w = {e->bitWidth, e->bitWidth, e->bitWidth};
       break;
     }
 
     case ExprAST::Kind::RealLit: {
+      // @req NSX-2.1-002
       addReq("EBNF-097");
       addReq("NSX-2.1-001");
       addReq("NSX-2.1-002");
@@ -7373,8 +7713,13 @@ private:
     }
 
     case ExprAST::Kind::Concat: {
+      // @req NSX-2.2-001
+      // @req NSX-2.2-031
       // @req NSX-2.4-009
+      addReqOnce("NSX-2.2-001");
+      addReqOnce("NSX-2.2-031");
       addReq("NSX-2.4-008");
+      addReqOnce("NSX-2.4-009");
       if (e->children.size() == 1) {
         // @req NSX-2.4-024
         addReq("NSX-2.4-024");
@@ -7425,11 +7770,6 @@ private:
     }
 
     case ExprAST::Kind::Unary: {
-      // @req NSX-2.3-010
-      // @req NSX-2.3-011
-      // @req NSX-2.3-012
-      // @req NSX-2.3-032
-      // @req NSX-2.3-034
       auto sub = analyzeExpr(e->children[0].get(), /*inConcat=*/false, scopeId);
       if (sub.kind == ExprEvalInfo::Kind::Invalid)
         break;
@@ -7479,17 +7819,39 @@ private:
         break;
       }
       if (e->unaryOp == UnaryOpKind::BitNot) {
+        // @req NSX-2.2-027
+        // @req NSX-2.3-034
         addReq("NSX-2.3-007");
+        addReqOnce("NSX-2.2-027");
+        addReqOnce("NSX-2.3-034");
         res.kind = ExprEvalInfo::Kind::SizedSig;
         res.w = {sub.w.t, sub.w.v, sub.w.v};
       } else if (e->unaryOp == UnaryOpKind::Not) {
+        // @req NSX-2.2-029
+        addReqOnce("NSX-2.2-029");
+        addReqOnce("NSX-2.3-018");
+        addReqOnce("NSX-2.3-019");
         res.kind = ExprEvalInfo::Kind::SizedSig;
         res.w = {1, 1, 1};
       } else {
+        // @req NSX-2.3-010
+        addReqOnce("NSX-2.2-029");
+        addReqOnce("NSX-2.3-010");
         if (sub.w.s < 2) {
           diag_.error("E4017", "sema", e->loc,
                       "reduction operator requires signal width of at least 2");
           break;
+        }
+        if (e->unaryOp == UnaryOpKind::RedNand ||
+            e->unaryOp == UnaryOpKind::RedNor ||
+            e->unaryOp == UnaryOpKind::RedXnor) {
+          // @req NSX-2.3-012
+          // @req NSX-2.3-032
+          addReqOnce("NSX-2.3-012");
+          addReqOnce("NSX-2.3-032");
+        } else {
+          // @req NSX-2.3-011
+          addReqOnce("NSX-2.3-011");
         }
         res.kind = ExprEvalInfo::Kind::SizedSig;
         res.w = {1, 1, 1};
@@ -7585,6 +7947,8 @@ private:
           diag_.error("E4016", "sema", e->loc,
                       "division and modulo are not allowed on runtime signals");
         } else {
+          // @req NSX-2.2-008
+          addReq("NSX-2.2-008");
           diag_.error("E4018", "sema", e->loc,
                       "unsized integer left operand cannot be inferred from right signal");
         }
@@ -7593,7 +7957,11 @@ private:
 
       if (lhs.kind == ExprEvalInfo::Kind::UnsizedInt &&
           rhs.kind == ExprEvalInfo::Kind::UnsizedInt) {
+        // @req NSX-2.2-009
+        // @req NSX-2.2-010
         addReq("NSX-A.2-028");
+        addReqOnce("NSX-2.2-009");
+        addReqOnce("NSX-2.2-010");
         res.kind = ExprEvalInfo::Kind::UnsizedInt;
         const auto &lv = lhs.intVal;
         const auto &rv = rhs.intVal;
@@ -7660,8 +8028,14 @@ private:
       switch (e->binaryOp) {
       case BinaryOpKind::Add:
       case BinaryOpKind::Sub: {
+        // @req NSX-2.2-024
         addReq("NSX-2.3-004");
         addReq("NSX-2.3-005");
+        addReqOnce("NSX-2.2-024");
+        if (rInt) {
+          // @req NSX-2.2-007
+          addReqOnce("NSX-2.2-007");
+        }
         WidthTriple rw = rInt ? WidthTriple{lw.s, lw.s, lw.s} : rhs.w;
         unsigned mt = std::max(lw.t, rw.t);
         unsigned mv = std::max(lw.v, rw.v);
@@ -7669,10 +8043,16 @@ private:
         break;
       }
       case BinaryOpKind::Mul: {
+        // @req NSX-2.2-025
         // @req NSX-2.3-001
         // @req NSX-2.3-002
         // @req NSX-2.3-003
         // @req NSX-2.3-006
+        addReqOnce("NSX-2.2-025");
+        addReqOnce("NSX-2.3-001");
+        addReqOnce("NSX-2.3-002");
+        addReqOnce("NSX-2.3-003");
+        addReqOnce("NSX-2.3-006");
         WidthTriple rw = rInt ? WidthTriple{lw.v, lw.v, lw.v} : rhs.w;
         unsigned mv = std::max(lw.v, rw.v);
         res.w = {lw.t + rw.t, mv, mv};
@@ -7681,8 +8061,14 @@ private:
       case BinaryOpKind::BitAnd:
       case BinaryOpKind::BitOr:
       case BinaryOpKind::BitXor: {
+        // @req NSX-2.2-026
         // @req NSX-2.3-009
         addReq("NSX-2.3-008");
+        addReqOnce("NSX-2.2-026");
+        if (rInt) {
+          addReqOnce("NSX-2.2-007");
+          addReqOnce("NSX-2.3-009");
+        }
         WidthTriple rw = rInt ? WidthTriple{lw.v, lw.v, lw.v} : rhs.w;
         unsigned mt = std::max(lw.t, rw.t);
         unsigned mv = std::max(lw.v, rw.v);
@@ -7691,17 +8077,29 @@ private:
       }
       case BinaryOpKind::Shl:
       case BinaryOpKind::Shr: {
+        // @req NSX-2.2-027
+        // @req NSX-2.2-028
+        // @req NSX-2.3-013
+        // @req NSX-2.3-014
+        // @req NSX-2.3-015
         if (rInt) {
+          addReqOnce("NSX-2.2-028");
           if (e->binaryOp == BinaryOpKind::Shl && rhs.intVal.isNegative()) {
+            addReq("NSX-2.3-013");
             diag_.error("E4019", "sema", e->loc,
                         "negative shift amount is not permitted in '<<'");
             res.kind = ExprEvalInfo::Kind::Invalid;
             break;
           }
+          if (rhs.intVal.isNegative())
+            addReqOnce("NSX-2.3-013");
           res.w = {lw.t, lw.t, lw.t};
         } else {
+          addReqOnce("NSX-2.2-027");
           res.w = {lw.t, lw.v, lw.v};
         }
+        addReqOnce("NSX-2.3-014");
+        addReqOnce("NSX-2.3-015");
         break;
       }
       case BinaryOpKind::Div:
@@ -7713,6 +8111,21 @@ private:
         res.kind = ExprEvalInfo::Kind::Invalid;
         break;
       default:
+        // @req NSX-2.2-029
+        addReqOnce("NSX-2.2-029");
+        if (e->binaryOp == BinaryOpKind::Eq || e->binaryOp == BinaryOpKind::Ne ||
+            e->binaryOp == BinaryOpKind::Lt || e->binaryOp == BinaryOpKind::Le ||
+            e->binaryOp == BinaryOpKind::Gt || e->binaryOp == BinaryOpKind::Ge) {
+          addReqOnce("NSX-2.3-016");
+          addReqOnce("NSX-2.3-017");
+          if (e->binaryOp != BinaryOpKind::Eq && e->binaryOp != BinaryOpKind::Ne)
+            addReqOnce("NSX-2.3-002");
+        } else if (e->binaryOp == BinaryOpKind::LogAnd ||
+                   e->binaryOp == BinaryOpKind::LogOr) {
+          addReqOnce("NSX-2.3-018");
+          addReqOnce("NSX-2.3-019");
+          addReqOnce("NSX-2.3-024");
+        }
         res.w = {1, 1, 1};
         break;
       }
@@ -7720,6 +8133,19 @@ private:
     }
 
     case ExprAST::Kind::Cond: {
+      // @req NSX-2.2-011
+      // @req NSX-2.2-012
+      // @req NSX-2.2-020
+      // @req NSX-2.2-021
+      // @req NSX-2.2-022
+      // @req NSX-2.2-030
+      addReqOnce("NSX-2.2-011");
+      addReqOnce("NSX-2.2-012");
+      addReqOnce("NSX-2.2-020");
+      addReqOnce("NSX-2.2-021");
+      addReqOnce("NSX-2.2-022");
+      addReqOnce("NSX-2.2-030");
+      // Conditional evaluation & branch-only side effects
       // @req NSX-2.3-020
       // @req NSX-2.3-021
       // @req NSX-2.3-022
@@ -7728,6 +8154,14 @@ private:
       // @req NSX-2.3-027
       // @req NSX-2.3-035
       // @req NSX-2.3-036
+      addReqOnce("NSX-2.3-020");
+      addReqOnce("NSX-2.3-021");
+      addReqOnce("NSX-2.3-022");
+      addReqOnce("NSX-2.3-025");
+      addReqOnce("NSX-2.3-026");
+      addReqOnce("NSX-2.3-027");
+      addReqOnce("NSX-2.3-035");
+      addReqOnce("NSX-2.3-036");
       auto ci = analyzeExpr(e->children[0].get(), /*inConcat=*/false, scopeId);
       auto ti = analyzeExpr(e->children[1].get(), /*inConcat=*/false, scopeId);
       auto fi = analyzeExpr(e->children[2].get(), /*inConcat=*/false, scopeId);
@@ -7979,7 +8413,8 @@ private:
         return makeResize(ensureSimTimeReg(e->loc), reqW, false, e->loc);
       if (e->name == "_random")
         return makeResize(ensureSimRandomReg(e->loc), reqW, false, e->loc);
-      return makeScalarRefExpr(qualify(scopeId, e->name), reqW, e->loc);
+      return makeScalarRefExpr(resolveIdentReadFq(scopeId, e->name), reqW,
+                               e->loc);
 
     case ExprAST::Kind::MemberAccess: {
       auto fqOpt = resolveMemberAccessFq(e, scopeId, /*emitDiag=*/false);
@@ -8002,13 +8437,6 @@ private:
     }
 
     case ExprAST::Kind::IncDec: {
-      // @req NSX-2.5-002
-      // @req NSX-2.5-003
-      // @req NSX-2.5-004
-      // @req NSX-2.5-005
-      // @req NSX-3.1-032
-      // @req NSX-3.1-033
-      // @req NSX-3.1-034
       std::string fq = qualify(scopeId, e->name);
       auto sit = syms_.find(fq);
       if (sit == syms_.end())
@@ -8327,11 +8755,6 @@ private:
 
       case BinaryOpKind::Shl:
       case BinaryOpKind::Shr: {
-        // @req NSX-2.2-027
-        // @req NSX-2.2-028
-        // @req NSX-2.3-013
-        // @req NSX-2.3-014
-        // @req NSX-2.3-015
         unsigned opW = rInt ? info.w.s : std::max(reqW, info.w.s);
         if (rInt && rInfo.intVal.isNegative())
           return makeConst(reqW, llvm::APInt(256, 0), e->loc);
@@ -8544,27 +8967,16 @@ static bool declareAstEquals(
 
 } // namespace
 
-// @req NSX-1.2-002
-// @req NSX-1.2-003
-// @req NSX-1.2-005
-// @req NSX-1.2-012
-// @req NSX-1.2-018
-// @req NSX-1.2-023
-// @req NSX-1.2-025
-// @req NSX-1.5-013
-// @req NSX-1.5-018
-// @req NSX-1.5-023
-// @req NSX-2.1-003
-// @req NSX-2.1-010
-// @req NSX-3.1-001
-// @req NSX-3.1-002
 CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                               const CompileConfig &config,
                               DiagnosticEngine &diag,
                               std::vector<std::string> &reqIds) {
   CoreProgram prog;
+  // @req NSX-1.2-023
+  reqIds.push_back("NSX-1.2-023");
   std::unordered_map<std::string, StructLayout> structDefs;
   std::unordered_map<std::string, size_t> declareByName;
+  std::unordered_map<std::string, size_t> declareOrderPos;
   std::unordered_map<std::string, const DeclareAST *> availDeclares;
   std::unordered_map<std::string, const ModuleAST *> allModules;
   std::set<std::string> seenModules;
@@ -8604,7 +9016,8 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
   }
 
   // Pass 1: collect canonical top-level structs, params, declares, and per-module lexical envs
-  for (const auto &[kind, idx] : unit.order) {
+  for (size_t orderIdx = 0; orderIdx < unit.order.size(); ++orderIdx) {
+    const auto &[kind, idx] = unit.order[orderIdx];
     if (kind == SourceUnitAST::TopItemKind::Struct) {
       const auto &sd = unit.structs[idx];
       if (sd.name == "<invalid>")
@@ -8619,6 +9032,7 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
         if (m.name == "<invalid>")
           continue;
         if (!seenMems.insert(m.name).second) {
+          // @req NSX-1.2-012
           reqIds.push_back("NSX-1.2-012");
           diag.error("E4020", "sema", m.loc,
                      "duplicate member '" + m.name + "' in struct '" +
@@ -8669,6 +9083,8 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                    "conflicting redeclaration of 'struct " + sd.name + "'");
         continue;
       }
+      // @req NSX-1.5-018
+      // @req NSX-1.5-023
       sl.totalWidth = std::max(1U, totalW);
       reqIds.push_back("NSX-1.5-018");
       reqIds.push_back("NSX-1.5-023");
@@ -8684,6 +9100,7 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
       const auto &pr = unit.topParams[idx];
       if (pr.name == "<invalid>")
         continue;
+      // @req NSX-1.5-013
       reqIds.push_back("NSX-1.5-013");
       std::optional<int32_t> candInt;
       std::optional<std::string> candStr;
@@ -8725,6 +9142,8 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
       const auto &d = unit.declares[idx];
       if (d.name == "<invalid>")
         continue;
+      // @req NSX-1.2-002
+      reqIds.push_back("NSX-1.2-002");
       auto prevDeclIt = declareByName.find(d.name);
       if (prevDeclIt != declareByName.end()) {
         // @req NSX-1.2-025
@@ -8741,12 +9160,15 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
         continue;
       }
       declareByName[d.name] = idx;
+      declareOrderPos[d.name] = orderIdx;
       availDeclares[d.name] = &d;
       curVisibleDeclares.insert(d.name);
     } else {
       const auto &m = unit.modules[idx];
       if (m.name == "<invalid>")
         continue;
+      // @req NSX-1.2-003
+      reqIds.push_back("NSX-1.2-003");
       auto declIt = declareByName.find(m.name);
       if (declIt == declareByName.end()) {
         // @req NSX-1.2-004
@@ -8757,6 +9179,10 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                    "'declare " + m.name + "' must precede 'module " + m.name +
                        "'");
         continue;
+      }
+      if (declareOrderPos[m.name] + 1 < orderIdx) {
+        // @req NSX-1.2-005
+        reqIds.push_back("NSX-1.2-005");
       }
       if (seenModules.count(m.name)) {
         diag.error("E4020", "sema", m.loc,
@@ -8772,6 +9198,12 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
   }
 
   // Pass 2: elaborate modules using their recorded lexical visibility environments
+  // @req NSX-3.1-001
+  // @req NSX-3.1-002
+  if (!modulesToElaborate.empty()) {
+    reqIds.push_back("NSX-3.1-001");
+    reqIds.push_back("NSX-3.1-002");
+  }
   for (const auto &[modIdx, declIdx] : modulesToElaborate) {
     const auto &m = unit.modules[modIdx];
     const DeclareAST &mDecl = unit.declares[declIdx];

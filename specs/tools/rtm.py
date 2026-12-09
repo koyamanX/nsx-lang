@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""NSX全仕様項目（798件）の Requirement Traceability Matrix (RTM) を生成・検証する。"""
+"""NSX・CLI全仕様項目（849件：`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 32件）の Requirement Traceability Matrix (RTM) を生成・検証する。"""
 import argparse
 import json
 from pathlib import Path
@@ -12,16 +12,17 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from check import discover, read_case  # noqa: E402
+from check_cli import CLI_CASES  # noqa: E402
 from check_spec_tags import DOCUMENTS, SPECS, TAG, iter_items  # noqa: E402
 
 
 REPO_ROOT = SPECS.parent
 DEFAULT_RTM = SPECS / "traceability" / "rtm.json"
 
-ANCHOR_RE = re.compile(r'<a id="((?:nsx|ebnf)-[^"]+)"></a>')
+ANCHOR_RE = re.compile(r'<a id="((?:nsx|ebnf|cli)-[^"]+)"></a>')
 EBNF_HEADING_RE = re.compile(r"^####\s+(EBNF-\d{3})\b(.*)$")
-REQ_TAG_RE = re.compile(r"(?:@req)\s+((?:NSX-(?:[0-9]+|[A-Z])(?:\.[0-9]+)+|EBNF)-[0-9]{3})")
-SPEC_HDR_RE = re.compile(r"^\s*(?:--|//)\s+((?:NSX-(?:[0-9]+|[A-Z])(?:\.[0-9]+)+|EBNF)-[0-9]{3})\b")
+REQ_TAG_RE = re.compile(r"(?:@req)\s+((?:(?:NSX|CLI)-(?:[0-9]+|[A-Z])(?:\.[0-9]+)+|EBNF)-[0-9]{3})")
+SPEC_HDR_RE = re.compile(r"^\s*(?:--|//)\s+((?:(?:NSX|CLI)-(?:[0-9]+|[A-Z])(?:\.[0-9]+)+|EBNF)-[0-9]{3})\b")
 SORRY_RE = re.compile(r"\bsorry\b")
 
 PHASE1_EXTRA_IDS = {
@@ -72,7 +73,9 @@ PHASE4_EXTRA_IDS = {
 
 
 def classify_id(item_id):
-    """仕様番号をカテゴリ（G/S/D/T/M）と計画フェーズ（1..5）に分類する。"""
+    """仕様番号をカテゴリ（G/S/D/T/M/C）と計画フェーズ（1..5）に分類する。"""
+    if item_id.startswith("CLI-"):
+        return "C", 5
     if item_id.startswith("EBNF-"):
         num = int(item_id.split("-")[1])
         category = "G"
@@ -128,7 +131,7 @@ def classify_id(item_id):
 
 
 def collect_spec_catalog():
-    """仕様書と互換性ガイドの全798項目（NSX-* と EBNF-*）を抽出する。"""
+    """仕様書・互換性ガイド・CLI仕様の全849項目（NSX-* 731件・EBNF-* 86件・CLI-* 32件）を抽出する。"""
     catalog = {}
     anchor_order = []
     for doc in DOCUMENTS:
@@ -145,7 +148,7 @@ def collect_spec_catalog():
                 category, phase = classify_id(ident)
                 catalog[ident] = {
                     "id": ident,
-                    "kind": "EBNF" if ident.startswith("EBNF-") else "NSX",
+                    "kind": "EBNF" if ident.startswith("EBNF-") else ("CLI" if ident.startswith("CLI-") else "NSX"),
                     "category": category,
                     "phase": phase,
                     "spec": {"document": rel_doc, "line": lineno, "tag": None, "summary": ""},
@@ -271,6 +274,13 @@ def scan_compliance_cases(catalog):
                 unknown_refs.append(f"{rel}: 仕様にない SPEC 番号 {ident}")
             else:
                 catalog[ident]["compliance_cases"].append(rel)
+    for case_id, req_ids, _ in CLI_CASES:
+        ref = f"specs/tools/check_cli.py::{case_id}"
+        for ident in req_ids:
+            if ident not in catalog:
+                unknown_refs.append(f"{ref}: 仕様にない CLI 番号 {ident}")
+            else:
+                catalog[ident]["compliance_cases"].append(ref)
     return unknown_refs
 
 
@@ -336,6 +346,7 @@ def build_rtm(trace_files=(), trace_dirs=()):
         "total_ids": len(items),
         "nsx_ids": sum(1 for x in items if x["kind"] == "NSX"),
         "ebnf_ids": sum(1 for x in items if x["kind"] == "EBNF"),
+        "cli_ids": sum(1 for x in items if x["kind"] == "CLI"),
         "with_compliance_cases": sum(1 for x in items if x["compliance_cases"]),
         "with_quint": sum(1 for x in items if x["quint"]),
         "with_compiler": sum(1 for x in items if x["compiler"]),
@@ -358,6 +369,8 @@ def check_phase_requirements(rtm, required_phase):
             gaps.append(f"{ident}: Phase {required_phase} の {item['category']} 項目に Lean リンクがありません")
         if not item["compiler"]:
             gaps.append(f"{ident}: Phase {required_phase} 項目に C++ コンパイラの @req リンクがありません")
+        if item["kind"] == "CLI" and not item["compliance_cases"]:
+            gaps.append(f"{ident}: Phase {required_phase} の CLI 項目に適合ケースがありません")
     return gaps
 
 
@@ -394,7 +407,7 @@ def main():
 
     s = rtm["summary"]
     print(
-        f"RTM: total={s['total_ids']} (NSX={s['nsx_ids']}, EBNF={s['ebnf_ids']}), "
+        f"RTM: total={s['total_ids']} (NSX={s['nsx_ids']}, EBNF={s['ebnf_ids']}, CLI={s['cli_ids']}), "
         f"quint={s['with_quint']}, lean={s['with_lean']}, compiler={s['with_compiler']}, "
         f"cases={s['with_compliance_cases']}, traces={s['with_traces']}, errors={len(errors)}"
     )

@@ -13,6 +13,7 @@ struct SourceLoc {
   int column = 1;
 };
 
+// @req NSX-5.3-001
 struct Diagnostic {
   std::string code;   // e.g. "E4020", "E4021", "E4030", "E4031", "E4032", "E1001", "E2001", "E3001"
   std::string stage;  // "lex", "parse", "sema", "codegen"
@@ -20,13 +21,12 @@ struct Diagnostic {
   SourceLoc loc;
 };
 
-// @req NSX-5.3-001
-// @req NSX-5.3-003
-// @req NSX-5.3-029
 struct DiagnosticEngine {
+  // @req NSX-5.3-003
   std::vector<Diagnostic> diags;
   bool hasError = false;
 
+  // @req NSX-5.3-029
   void error(std::string code, std::string stage, SourceLoc loc,
              std::string reason) {
     hasError = true;

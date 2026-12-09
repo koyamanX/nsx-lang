@@ -15,8 +15,6 @@ namespace nsx::fe {
 namespace {
 
 // All 271 reserved words from specs/reserved-words.csv (case-sensitive, sorted).
-// @req NSX-1.1-006
-// @req NSX-1.1-020
 // @req NSX-A.2-004
 constexpr std::array<const char *, 271> kReservedWords = {
     "accept_on", "alias", "alt", "always", "always_comb", "always_ff",
@@ -147,20 +145,19 @@ public:
   Scanner(const std::string &filename, const std::string &src,
           DiagnosticEngine &diag, std::vector<std::string> &reqIds)
       : filename_(filename), src_(src), diag_(diag), reqIds_(reqIds) {
+    // @req NSX-1.1-018
     if (src_.size() >= 3 &&
         static_cast<unsigned char>(src_[0]) == 0xEF &&
         static_cast<unsigned char>(src_[1]) == 0xBB &&
         static_cast<unsigned char>(src_[2]) == 0xBF) {
       pos_ = 3;
+      addReq("NSX-1.1-018");
     }
   }
 
   std::vector<Token> run() {
     std::vector<Token> tokens;
-    addReq("EBNF-083");
-    addReq("EBNF-084");
-    addReq("EBNF-085");
-    addReq("NSX-A.2-013");
+    // @req EBNF-099
 
     while (!atEnd()) {
       skipTrivia();
@@ -170,23 +167,20 @@ public:
       SourceLoc tokLoc = loc();
       unsigned char ch = peekByte();
 
-      // ASCII identifier or keyword (longest match)
       // @req EBNF-083
-      // @req EBNF-098
-      // @req EBNF-099
       // @req NSX-1.1-001
-      // @req NSX-1.1-002
-      // @req NSX-1.1-003
-      // @req NSX-1.1-005
       // @req NSX-1.1-019
-      // @req NSX-A.2-002
-      // @req NSX-A.2-003
-      // @req NSX-A.2-004
-      // @req NSX-A.2-006
       if (isAsciiAlpha(ch)) {
+        addReqOnce(seenIdentStart_, "NSX-1.1-001");
+        addReqOnce(seenIdentStart_, "EBNF-083");
         std::string ident;
+        // @req NSX-1.1-002
         while (!atEnd() && isIdentCont(peekByte())) {
           ident.push_back(static_cast<char>(advanceByte()));
+        }
+        if (ident.size() > 1) {
+          addReqOnce(seenIdentCont_, "NSX-1.1-002");
+          addReqOnce(seenLongestMatch_, "NSX-1.1-019");
         }
         // Check adjacent non-ASCII byte (e.g. a名)
         if (!atEnd() && (peekByte() >= 0x80 || peekByte() == '$')) {
@@ -195,13 +189,17 @@ public:
           consumeInvalidTail();
           continue;
         }
+        // @req NSX-1.1-005
+        // @req NSX-A.2-003
         if (ident.find("__") != std::string::npos) {
+          addReq("NSX-1.1-005");
           addReq("NSX-A.2-003");
           diag_.error("E1003", "lex", tokLoc,
                       "identifier '" + ident + "' must not contain '__'");
           continue;
         }
-        addReq("NSX-A.2-002");
+        // @req NSX-A.2-002
+        addReqOnce(seenIdentRule_, "NSX-A.2-002");
         if (ident == "declare") {
           tokens.push_back(Token{TokKind::KwDeclare, ident, tokLoc});
         } else if (ident == "module") {
@@ -277,7 +275,11 @@ public:
         } else if (ident == "generate") {
           tokens.push_back(Token{TokKind::KwGenerate, ident, tokLoc});
         } else if (isReservedWord271(ident)) {
+          // @req NSX-1.1-006
+          // @req NSX-1.1-020
           // @req NSX-A.1-002
+          addReq("NSX-1.1-006");
+          addReq("NSX-1.1-020");
           addReq("NSX-A.2-004");
           addReq("NSX-A.1-002");
           tokens.push_back(Token{TokKind::ReservedUnsupported, ident, tokLoc});
@@ -308,34 +310,14 @@ public:
           nbt.namedDigits = digits;
           tokens.push_back(std::move(nbt));
         } else {
+          // @req NSX-1.1-003
+          addReqOnce(seenCaseSensitiveIdent_, "NSX-1.1-003");
           tokens.push_back(Token{TokKind::Ident, ident, tokLoc});
         }
         continue;
       }
 
       // Leading underscore identifier (_a, _display): built-in / reserved prefix
-      // @req NSX-1.1-004
-      // @req NSX-1.1-007
-      // @req NSX-A.2-006
-      // @req EBNF-074
-      // @req EBNF-075
-      // @req EBNF-076
-      // @req EBNF-077
-      // @req EBNF-078
-      // @req NSX-2.5-008
-      // @req NSX-6.3-001
-      // @req NSX-6.3-002
-      // @req NSX-6.3-003
-      // @req NSX-6.3-004
-      // @req NSX-6.3-006
-      // @req NSX-6.3-008
-      // @req NSX-6.3-011
-      // @req NSX-6.3-013
-      // @req NSX-6.3-014
-      // @req NSX-6.3-017
-      // @req NSX-6.3-019
-      // @req NSX-6.3-021
-      // @req NSX-6.3-024
       if (ch == '_') {
         std::string word;
         while (!atEnd() && isIdentCont(peekByte())) {
@@ -350,9 +332,14 @@ public:
         };
         if (isBuiltinUnderscore(word) &&
             (atEnd() || (peekByte() < 0x80 && peekByte() != '$'))) {
+          // @req NSX-1.1-007
+          addReq("NSX-1.1-007");
           tokens.push_back(Token{TokKind::BuiltinIdent, word, tokLoc});
           continue;
         }
+        // @req NSX-1.1-004
+        // @req NSX-A.2-006
+        addReq("NSX-1.1-004");
         addReq("NSX-A.2-006");
         diag_.error("E1004", "lex", tokLoc,
                     "identifier '" + word + "' cannot start with '_'");
@@ -360,15 +347,6 @@ public:
       }
 
       // Numbers: UINT or BITS or width casts UINT'( / UINT#(
-      // @req EBNF-084
-      // @req EBNF-085
-      // @req NSX-A.2-007
-      // @req NSX-A.2-008
-      // @req NSX-A.2-009
-      // @req NSX-A.2-010
-      // @req NSX-A.2-011
-      // @req NSX-A.2-012
-      // @req NSX-A.2-014
       if (isDigit(ch)) {
         Token numTok = scanNumber(tokLoc);
         if (!diag_.hasError || numTok.kind != TokKind::Eof) {
@@ -430,6 +408,7 @@ public:
     }
 
     // @req NSX-A.2-001
+    addReq("EBNF-099");
     addReq("NSX-A.2-001");
     tokens.push_back(Token{TokKind::Eof, "", loc()});
     return tokens;
@@ -443,6 +422,23 @@ private:
   size_t pos_ = 0;
   int line_ = 1;
   int col_ = 1;
+  bool seenWs_ = false;
+  bool seenLineComment_ = false;
+  bool seenBlockComment_ = false;
+  bool seenNestedBlockComment_ = false;
+  bool seenIdentStart_ = false;
+  bool seenIdentCont_ = false;
+  bool seenIdentRule_ = false;
+  bool seenCaseSensitiveIdent_ = false;
+  bool seenLongestMatch_ = false;
+  bool seenUInt_ = false;
+
+  void addReqOnce(bool &flag, const char *id) {
+    if (!flag) {
+      flag = true;
+      reqIds_.push_back(id);
+    }
+  }
 
   struct SavedPos {
     size_t pos;
@@ -511,11 +507,17 @@ private:
     }
   }
 
+  // @req NSX-1.1-010
+  // @req NSX-1.1-011
   bool skipBlockComment() {
     SourceLoc startLoc = loc();
+    addReqOnce(seenBlockComment_, "NSX-1.1-010");
     advanceByte(); // /
     advanceByte(); // *
     while (!atEnd()) {
+      if (peekByte() == '/' && peekByte(1) == '*') {
+        addReqOnce(seenNestedBlockComment_, "NSX-1.1-011");
+      }
       if (peekByte() == '*' && peekByte(1) == '/') {
         advanceByte();
         advanceByte();
@@ -527,19 +529,20 @@ private:
     return false;
   }
 
-  // @req NSX-1.1-008
-  // @req NSX-1.1-009
-  // @req NSX-1.1-010
-  // @req NSX-1.1-011
-  // @req NSX-A.2-013
   void skipTrivia() {
     while (!atEnd()) {
       unsigned char c = peekByte();
       if (isWs(c)) {
+        // @req NSX-1.1-008
+        // @req NSX-A.2-013
+        addReqOnce(seenWs_, "NSX-1.1-008");
+        addReqOnce(seenWs_, "NSX-A.2-013");
         advanceByte();
         continue;
       }
       if (c == '/' && peekByte(1) == '/') {
+        // @req NSX-1.1-009
+        addReqOnce(seenLineComment_, "NSX-1.1-009");
         advanceByte();
         advanceByte();
         while (!atEnd() && peekByte() != '\n' && peekByte() != '\r')
@@ -555,11 +558,6 @@ private:
     }
   }
 
-  // @req NSX-2.1-004
-  // @req NSX-2.1-006
-  // @req NSX-2.1-007
-  // @req NSX-2.1-017
-  // @req NSX-2.1-019
   static bool isValidRadixDigit(unsigned char c, int radix) {
     if (radix == 2)
       return c == '0' || c == '1' || c == 'z' || c == 'Z';
@@ -591,6 +589,8 @@ private:
         continue;
       }
       if (c == '_') {
+        // @req NSX-2.1-016
+        addReq("NSX-2.1-016");
         addReq("NSX-A.2-009");
         advanceByte();
         while (!atEnd() && peekByte() == '/' && peekByte(1) == '*') {
@@ -630,9 +630,13 @@ private:
         break;
       }
       if (isAsciiAlpha(c) || isDigit(c)) {
+        // @req NSX-2.1-017
+        addReq("NSX-2.1-017");
         addReq("NSX-A.2-010");
-        if (c == 'x' || c == 'X' || c == 'u' || c == 'U')
+        if (c == 'x' || c == 'X' || c == 'u' || c == 'U') {
+          // @req NSX-2.1-007
           addReq("NSX-2.1-007");
+        }
         diag_.error("E1006", "lex", loc(),
                     "digit not valid for literal radix");
         consumeInvalidTail();
@@ -643,27 +647,43 @@ private:
     return true;
   }
 
-  // @req NSX-2.1-009
-  // @req NSX-2.1-011
-  // @req NSX-2.1-012
-  // @req NSX-2.1-013
-  // @req NSX-2.1-014
-  // @req NSX-2.1-015
-  // @req NSX-2.1-016
-  // @req NSX-2.1-018
-  // @req NSX-2.1-020
-  // @req NSX-2.1-021
-  // @req NSX-2.1-022
+  // @req EBNF-085
   Token buildBitsToken(SourceLoc litLoc, const std::string &text, int radix,
                        unsigned explicitWidth, bool hasExplicitWidth,
                        const std::string &digits) {
+    addReq("EBNF-085");
     unsigned bitsPerDigit = (radix == 2) ? 1 : (radix == 8 ? 3 : (radix == 16 ? 4 : 0));
+    if (radix == 2 && !hasExplicitWidth) {
+      // @req NSX-2.1-013
+      addReq("NSX-2.1-013");
+      if (!digits.empty() && digits[0] == '0') {
+        // @req NSX-2.1-015
+        addReq("NSX-2.1-015");
+      }
+    } else if (radix == 8) {
+      // @req NSX-2.1-022
+      addReq("NSX-2.1-022");
+    } else if (radix == 16 && !hasExplicitWidth) {
+      // @req NSX-2.1-014
+      addReq("NSX-2.1-014");
+      if (!digits.empty() && digits[0] == '0')
+        addReq("NSX-2.1-015");
+    }
     unsigned rawWidth =
         hasExplicitWidth ? explicitWidth : static_cast<unsigned>(digits.size() * bitsPerDigit);
     if (hasExplicitWidth && explicitWidth == 0) {
+      // @req NSX-2.1-018
+      // @req NSX-A.2-018
+      addReq("NSX-2.1-018");
       addReq("NSX-A.2-018");
       diag_.error("E1007", "lex", litLoc, "literal bitwidth must be at least 1");
       return {};
+    }
+    if (hasExplicitWidth) {
+      // @req NSX-2.1-011
+      // @req NSX-2.1-012
+      addReq("NSX-2.1-011");
+      addReq("NSX-2.1-012");
     }
 
     Token tok;
@@ -676,6 +696,10 @@ private:
       llvm::APInt val(rawWidth > 64 ? rawWidth + 64 : 128, 0);
       for (char c : digits) {
         val = val * 10 + static_cast<uint64_t>(c - '0');
+      }
+      if (val.getActiveBits() > rawWidth) {
+        // @req NSX-2.1-020
+        addReq("NSX-2.1-020");
       }
       val = val.zextOrTrunc(rawWidth);
       llvm::SmallString<64> hexStr;
@@ -700,6 +724,7 @@ private:
       uint64_t dv = 0;
       uint64_t dz = 0;
       if (isZ) {
+        // @req NSX-2.1-019
         tok.hasZ = true;
         dz = (1ULL << bitsPerDigit) - 1;
       } else if (ch >= '0' && ch <= '9') {
@@ -712,10 +737,20 @@ private:
       valBits = (valBits << bitsPerDigit) | dv;
       zBits = (zBits << bitsPerDigit) | dz;
     }
+    // @req NSX-2.1-004
+    addReq("NSX-2.1-004");
+    if (tok.hasZ)
+      addReq("NSX-2.1-019");
 
-    if (rawWidth > parsedWidth && topWasZ) {
-      for (unsigned b = parsedWidth; b < rawWidth; ++b)
-        zBits.setBit(b);
+    if (rawWidth > parsedWidth) {
+      // @req NSX-2.1-021
+      addReq("NSX-2.1-021");
+      if (topWasZ) {
+        for (unsigned b = parsedWidth; b < rawWidth; ++b)
+          zBits.setBit(b);
+      }
+    } else if (hasExplicitWidth && rawWidth < parsedWidth && !tok.hasZ) {
+      addReq("NSX-2.1-020");
     }
     valBits = valBits.zextOrTrunc(rawWidth);
     zBits = zBits.zextOrTrunc(rawWidth);
@@ -801,6 +836,8 @@ private:
     }
     if (!atEnd() && (peekByte() == '_' || isAsciiAlpha(peekByte()))) {
       addReq(peekByte() == '_' ? "NSX-A.2-009" : "NSX-A.2-002");
+      if (peekByte() == '_')
+        addReq("NSX-2.1-016");
       diag_.error("E1008", "lex", loc(),
                   "invalid suffix or separator on unsigned decimal integer '" +
                       uintStr + "'");
@@ -826,8 +863,10 @@ private:
       }
       unsigned char rch = peekByte();
       if (rch == '(') {
+        // @req NSX-A.2-012
         addReq("NSX-A.2-012");
         if (widthVal == 0) {
+          addReq("NSX-2.1-018");
           addReq("NSX-A.2-018");
           diag_.error("E1007", "lex", tokLoc, "cast width must be at least 1");
           advanceByte();
@@ -854,15 +893,19 @@ private:
 
       if (radix == 0) {
         // e.g. 4' b0011 (whitespace between ' and radix) -> MUST reject per NSX-A.2-014
+        // @req NSX-A.2-014
         addReq("NSX-A.2-014");
         diag_.error("E1009", "lex", loc(),
                     "expected radix b/o/d/h or '(' immediately after '\\''");
         consumeInvalidTail();
         return {};
       }
+      // @req NSX-A.2-008
       addReq("NSX-A.2-008");
-      if (widthVal == 4 && radix == 2)
+      if (widthVal == 4 && radix == 2) {
+        // @req NSX-A.2-011
         addReq("NSX-A.2-011");
+      }
       advanceByte(); // consume radix letter
       std::string digits;
       if (!scanBasedDigits(radix, tokLoc, digits))
@@ -885,6 +928,7 @@ private:
         return {};
       }
       if (widthVal == 0) {
+        addReq("NSX-2.1-018");
         addReq("NSX-A.2-018");
         diag_.error("E1007", "lex", tokLoc, "signed cast width must be at least 1");
         advanceByte();
@@ -900,7 +944,12 @@ private:
     }
 
     restore(afterUInt);
-    addReq("NSX-A.2-007");
+    // @req EBNF-084
+    // @req NSX-2.1-009
+    // @req NSX-A.2-007
+    addReqOnce(seenUInt_, "EBNF-084");
+    addReqOnce(seenUInt_, "NSX-2.1-009");
+    addReqOnce(seenUInt_, "NSX-A.2-007");
     Token t;
     t.kind = TokKind::UInt;
     t.text = uintStr;
@@ -1001,6 +1050,7 @@ std::vector<Token> tokenize(const std::string &filename,
   if (!isValidUtf8(source, filename, diag)) {
     return {Token{TokKind::Eof, "", {filename, 1, 1}}};
   }
+  reqIds.push_back("NSX-1.1-017");
   Scanner scanner(filename, source, diag, reqIds);
   return scanner.run();
 }

@@ -140,4 +140,10 @@ if(NSX_FIRTOOL_EXE)
               --work-dir "${CMAKE_BINARY_DIR}/sim_runtime_test"
     )
   endif()
+  add_test(
+    NAME nsx_cli_compliance
+    COMMAND python3 "${CMAKE_SOURCE_DIR}/specs/tools/check_cli.py"
+            --nsx "${CMAKE_BINARY_DIR}/nsx"
+            --nsxc "${CMAKE_BINARY_DIR}/nsxc"
+  )
 endif()

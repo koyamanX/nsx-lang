@@ -501,17 +501,24 @@ private partial def parseStmt (st : PState) : Except String (SVStmt × PState) :
 private partial def parseSensList (st : PState) : Except String (List SVSens × PState) := do
   let mut s ← expectSym st "@"
   s ← expectSym s "("
+  if s.peek == .sym "*" then
+    let sEnd ← expectSym s.advance.2 ")"
+    return ([], sEnd)
   let mut sens := []
   let mut cont := true
   while cont do
-    let (edgeNm, s1) ← expectIdent s
-    let edge := if edgeNm == "negedge" then SVEdge.negedge else SVEdge.posedge
-    let (sigExpr, s2) ← parseExpr s1
-    sens := sens ++ [{ edge := edge, sig := sigExpr }]
-    if s2.peek == .ident "or" || s2.peek == .sym "," then
-      s := s2.advance.2
-    else
+    if s.peek == .ident "posedge" || s.peek == .ident "negedge" then
+      let (edgeNm, s1) ← expectIdent s
+      let edge := if edgeNm == "negedge" then SVEdge.negedge else SVEdge.posedge
+      let (sigExpr, s2) ← parseExpr s1
+      sens := sens ++ [{ edge := edge, sig := sigExpr }]
       s := s2
+    else
+      let (_, s2) ← parseExpr s
+      s := s2
+    if s.peek == .ident "or" || s.peek == .sym "," then
+      s := s.advance.2
+    else
       cont := false
   s ← expectSym s ")"
   return (sens, s)

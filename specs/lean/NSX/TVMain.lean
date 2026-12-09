@@ -177,12 +177,53 @@ private def checkTraceJson (coreMod : CoreIR.Module) (svMod : SVModule) (traceJs
   let reqs ← (← traceJson.getObjVal? "applied_requirements").getArr?
   if reqs.isEmpty then
     throw "trace applied_requirements is empty"
+  let svEls ← (← traceJson.getObjVal? "sv_elements").getArr?
+  let jsonStrEq (el : Lean.Json) (k target : String) : Bool :=
+    ((el.getObjVal? k).bind (·.getStr?)).toOption == some target
+  let findTraceElem (kind name : String) : Option Lean.Json :=
+    svEls.find? fun el =>
+      jsonStrEq el "kind" kind && jsonStrEq el "name" name
+  let requireTraceElem (kind name : String) : Except String Lean.Json := do
+    let some el := findTraceElem kind name
+      | throw s!"trace sv_elements missing {kind} '{name}'"
+    let present ← (← el.getObjVal? "present_in_sv").getBool?
+    if !present then
+      throw s!"trace sv_elements {kind} '{name}' has present_in_sv=false"
+    let svLine ← (← el.getObjVal? "sv_line").getNat?
+    if svLine == 0 then
+      throw s!"trace sv_elements {kind} '{name}' has sv_line=0"
+    return el
   for cp in coreMod.ports do
     match svMod.ports.find? (·.name == cp.name) with
     | none => throw s!"port '{cp.name}' missing in generated SV"
     | some sp =>
       if sp.dir != cp.dir || sp.width != cp.width then
         throw s!"port '{cp.name}' mismatch: CoreIR=({cp.dir}, {cp.width}), SV=({sp.dir}, {sp.width})"
+      let _ ← requireTraceElem "port" cp.name
+  let coreRegNames := coreMod.registers.map (·.name)
+  for cr in coreMod.registers do
+    let survived := svMod.regs.any fun sr =>
+      sr.name == cr.name ||
+      (!coreRegNames.contains sr.name &&
+       sr.name.startsWith (cr.name ++ "_") &&
+       !(sr.name.drop (cr.name.length + 1)).isEmpty &&
+       (sr.name.drop (cr.name.length + 1)).all Char.isDigit)
+    if survived then
+      let regEl ← requireTraceElem "reg" cr.name
+      let alwaysLine ← (← regEl.getObjVal? "always_sv_line").getNat?
+      if alwaysLine == 0 then
+        throw s!"trace sv_elements reg '{cr.name}' has always_sv_line=0"
+  if !svMod.alwaysBlocks.isEmpty then
+    let hasAlwaysTrace := svEls.any fun el =>
+      jsonStrEq el "kind" "always" &&
+      match (el.getObjVal? "sv_line").bind (·.getNat?),
+            (el.getObjVal? "sv_end_line").bind (·.getNat?) with
+      | .ok sl, .ok eln => sl > 0 && eln >= sl
+      | _, _ => false
+    if !hasAlwaysTrace then
+      throw "trace sv_elements missing 'always' block line range"
+  for co in coreMod.outputs do
+    let _ ← requireTraceElem "assign" co.name
 
 private def findSpecSVRegName (svMod : SVModule) (coreRegName : String) : Option String :=
   if svMod.regs.any (·.name == coreRegName) then some coreRegName

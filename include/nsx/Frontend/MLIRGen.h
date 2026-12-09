@@ -6,14 +6,18 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/OwningOpRef.h"
 
+#include <string>
+#include <vector>
+
 namespace mlir {
 class MLIRContext;
 } // namespace mlir
 
 namespace nsx::fe {
 
-mlir::OwningOpRef<mlir::ModuleOp> generateNSXMLIR(mlir::MLIRContext &ctx,
-                                                  const CoreProgram &prog);
+mlir::OwningOpRef<mlir::ModuleOp>
+generateNSXMLIR(mlir::MLIRContext &ctx, const CoreProgram &prog,
+                std::vector<std::string> *codegenReqs = nullptr);
 
 } // namespace nsx::fe
 

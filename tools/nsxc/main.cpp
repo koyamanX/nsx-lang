@@ -14,9 +14,11 @@
 #include "circt/Dialect/HW/HWDialect.h"
 #include "circt/Dialect/Seq/SeqDialect.h"
 
+#include "mlir/IR/AsmState.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
+#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -118,33 +120,6 @@ std::string findFirtool(const std::string &overridePath) {
 
 } // namespace
 
-// @req NSX-0.1-001
-// @req NSX-0.1-002
-// @req NSX-0.1-003
-// @req NSX-0.1-004
-// @req NSX-0.1-005
-// @req NSX-0.1-006
-// @req NSX-0.1-007
-// @req NSX-6.4-001
-// @req NSX-6.4-002
-// @req NSX-6.4-003
-// @req NSX-6.4-004
-// @req NSX-6.4-005
-// @req NSX-6.4-006
-// @req NSX-6.4-007
-// @req NSX-6.4-008
-// @req NSX-6.4-009
-// @req NSX-6.4-010
-// @req NSX-6.4-108
-// @req NSX-7.1-001
-// @req NSX-7.1-002
-// @req NSX-7.1-003
-// @req NSX-7.1-004
-// @req NSX-7.1-005
-// @req NSX-7.1-006
-// @req NSX-7.1-007
-// @req NSX-7.1-008
-// @req NSX-7.1-009
 int main(int argc, char **argv) {
   CompileConfig config;
   PreprocessorOptions ppOpts;
@@ -152,6 +127,12 @@ int main(int argc, char **argv) {
   bool hasOutputFlag = false;
   bool checkOnly = false;
   bool preprocessOnly = false;
+  bool usedClockResetFlag = false;
+  bool usedResetPolarityFlag = false;
+  bool usedCustomClkRstNames = false;
+  bool usedTargetFlag = false;
+  bool usedTopFlag = false;
+  bool usedEmitFlag = false;
   std::string topName;
   std::string emitCoreIRPath;
   std::string emitMLIRPath;
@@ -172,24 +153,31 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
     if (arg == "--help") {
+      // @req CLI-2.0-010
+      // @req CLI-3.0-003
       printHelp();
       return 0;
     }
     if (arg == "--version") {
+      // @req CLI-2.0-010
       std::cout << "nsxc 0.1.0\n";
       return 0;
     }
     if (arg == "--check") {
+      // @req CLI-2.0-003
       checkOnly = true;
     } else if (arg == "-E") {
+      // @req CLI-2.0-004
       preprocessOnly = true;
     } else if (arg == "-I") {
+      // @req CLI-2.0-005
       const char *v = needArg(i, arg);
       if (!v) return 1;
       ppOpts.includeDirs.emplace_back(v);
     } else if (arg.rfind("-I", 0) == 0 && arg.size() > 2) {
       ppOpts.includeDirs.emplace_back(arg.substr(2));
     } else if (arg == "-D") {
+      // @req CLI-2.0-005
       const char *v = needArg(i, arg);
       if (!v) return 1;
       std::string def(v);
@@ -206,20 +194,22 @@ int main(int argc, char **argv) {
       else
         ppOpts.defines.emplace_back(def.substr(0, eq), def.substr(eq + 1));
     } else if (arg == "-U") {
+      // @req CLI-2.0-005
       const char *v = needArg(i, arg);
       if (!v) return 1;
       ppOpts.undefs.emplace_back(v);
     } else if (arg.rfind("-U", 0) == 0 && arg.size() > 2) {
       ppOpts.undefs.emplace_back(arg.substr(2));
     } else if (arg == "--output") {
+      // @req CLI-2.0-002
       const char *v = needArg(i, arg);
       if (!v) return 1;
       outputPath = v;
       hasOutputFlag = true;
     } else if (arg == "--clock-edge") {
-      // @req NSX-6.1-003
-      // @req NSX-6.1-006
+      // @req CLI-2.0-008
       // @req NSX-6.1-013
+      usedClockResetFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       if (std::string(v) == "rising")
@@ -231,6 +221,10 @@ int main(int argc, char **argv) {
         return 1;
       }
     } else if (arg == "--reset-polarity") {
+      // @req CLI-2.0-008
+      // @req NSX-6.1-006
+      usedClockResetFlag = true;
+      usedResetPolarityFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       if (std::string(v) == "active-high")
@@ -242,6 +236,8 @@ int main(int argc, char **argv) {
         return 1;
       }
     } else if (arg == "--reset-mode") {
+      // @req CLI-2.0-008
+      usedClockResetFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       if (std::string(v) == "async")
@@ -253,9 +249,8 @@ int main(int argc, char **argv) {
         return 1;
       }
     } else if (arg == "--target") {
-      // @req NSX-1.2-022
-      // @req NSX-6.3-001
-      // @req NSX-6.3-003
+      // @req CLI-2.0-007
+      usedTargetFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       if (std::string(v) == "synth")
@@ -267,6 +262,10 @@ int main(int argc, char **argv) {
         return 1;
       }
     } else if (arg == "--clock-name") {
+      // @req CLI-2.0-008
+      // @req NSX-6.1-003
+      usedClockResetFlag = true;
+      usedCustomClkRstNames = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       config.clockName = v;
@@ -275,6 +274,9 @@ int main(int argc, char **argv) {
         return 1;
       }
     } else if (arg == "--reset-name") {
+      // @req CLI-2.0-008
+      usedClockResetFlag = true;
+      usedCustomClkRstNames = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       config.resetName = v;
@@ -283,34 +285,49 @@ int main(int argc, char **argv) {
         return 1;
       }
     } else if (arg == "--top") {
+      // @req CLI-2.0-006
+      usedTopFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       topName = v;
     } else if (arg == "--emit-core-ir") {
+      // @req CLI-2.0-009
+      usedEmitFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       emitCoreIRPath = v;
     } else if (arg == "--emit-mlir") {
+      // @req CLI-2.0-009
+      usedEmitFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       emitMLIRPath = v;
     } else if (arg == "--emit-hw-mlir") {
+      // @req CLI-2.0-009
+      usedEmitFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       emitHWMLIRPath = v;
     } else if (arg == "--emit-trace") {
+      // @req CLI-2.0-009
+      usedEmitFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       emitTracePath = v;
     } else if (arg == "--diagnostics-json") {
+      // @req CLI-2.0-009
+      usedEmitFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       diagJsonPath = v;
     } else if (arg == "--firtool") {
+      // @req CLI-2.0-009
+      usedEmitFlag = true;
       const char *v = needArg(i, arg);
       if (!v) return 1;
       firtoolOverride = v;
     } else if (!arg.empty() && arg[0] == '-') {
+      // @req CLI-3.0-002
       std::cerr << "nsxc: unknown option '" << arg << "'\n";
       return 1;
     } else {
@@ -341,7 +358,32 @@ int main(int argc, char **argv) {
   std::vector<Token> combinedTokens;
   std::string preprocessedBundle;
 
+  // @req CLI-2.0-001
+  // @req NSX-0.1-001
   // @req NSX-1.2-024
+  reqIds.push_back("NSX-0.1-001");
+  reqIds.push_back("CLI-2.0-001");
+  if (!ppOpts.includeDirs.empty() || !ppOpts.defines.empty() ||
+      !ppOpts.undefs.empty())
+    reqIds.push_back("CLI-2.0-005");
+  if (usedTargetFlag || config.target == CompileTarget::Synth)
+    reqIds.push_back("CLI-2.0-007");
+  if (usedClockResetFlag) {
+    reqIds.push_back("CLI-2.0-008");
+    reqIds.push_back("NSX-6.1-013");
+  }
+  if (usedResetPolarityFlag)
+    reqIds.push_back("NSX-6.1-006");
+  if (usedCustomClkRstNames)
+    reqIds.push_back("NSX-6.1-003");
+  // @req NSX-6.4-004
+  if (config.clockEdge == ClockEdge::Rising)
+    reqIds.push_back("NSX-6.4-004");
+  // @req NSX-6.4-005
+  if (config.resetPolarity == ResetPolarity::ActiveHigh)
+    reqIds.push_back("NSX-6.4-005");
+  if (usedEmitFlag)
+    reqIds.push_back("CLI-2.0-009");
   if (inputFiles.size() > 1)
     reqIds.push_back("NSX-1.2-024");
   for (const auto &inFile : inputFiles) {
@@ -408,6 +450,9 @@ int main(int argc, char **argv) {
   }
 
   if (!diag.hasError && !checkOnly && config.target == CompileTarget::Synth) {
+    // @req NSX-1.2-022
+    // @req NSX-6.3-001
+    // @req NSX-6.3-003
     bool topWasSim = false;
     bool filteredAnySim = false;
     std::vector<CoreModule> kept;
@@ -424,6 +469,7 @@ int main(int argc, char **argv) {
     if (filteredAnySim) {
       reqIds.push_back("NSX-1.2-022");
       reqIds.push_back("NSX-6.3-001");
+      reqIds.push_back("NSX-6.3-003");
     }
     prog.modules = std::move(kept);
     if (!topName.empty() && topWasSim) {
@@ -451,17 +497,22 @@ int main(int argc, char **argv) {
   }
 
   auto flushDiagnostics = [&]() {
+    // Harness compliance compilation & result collation:
+    // @req NSX-6.4-001
+    // @req NSX-6.4-002
     if (!diagJsonPath.empty()) {
       std::string err;
       if (!writeTextFile(diagJsonPath, diagnosticsToJson(diag.diags) + "\n", err))
         std::cerr << "nsxc: " << err << "\n";
     }
+    // @req CLI-3.0-001
     for (const auto &d : diag.diags) {
       std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
                 << ": error [" << d.code << "]: " << d.reason << "\n";
     }
   };
 
+  // @req CLI-3.0-004
   if (diag.hasError) {
     flushDiagnostics();
     return 1;
@@ -477,6 +528,8 @@ int main(int argc, char **argv) {
       selectedMod = &prog.modules.back();
     }
   }
+  if (usedTopFlag || selectedMod)
+    reqIds.push_back("CLI-2.0-006");
 
   if (!emitCoreIRPath.empty() && selectedMod) {
     std::string err;
@@ -486,6 +539,8 @@ int main(int argc, char **argv) {
     }
   }
 
+  if (checkOnly)
+    reqIds.push_back("CLI-2.0-003");
   if (checkOnly && emitMLIRPath.empty() && emitHWMLIRPath.empty() &&
       emitTracePath.empty()) {
     flushDiagnostics();
@@ -494,7 +549,7 @@ int main(int argc, char **argv) {
 
   // Generate MLIR and lower to CIRCT
   mlir::MLIRContext ctx;
-  auto modOp = generateNSXMLIR(ctx, prog);
+  auto modOp = generateNSXMLIR(ctx, prog, &reqIds);
   if (mlir::failed(mlir::verify(*modOp))) {
     std::cerr << "nsxc: internal error: generated NSX MLIR failed verification\n";
     return 1;
@@ -511,6 +566,8 @@ int main(int argc, char **argv) {
     }
   }
 
+  // @req NSX-0.1-007
+  reqIds.push_back("NSX-0.1-007");
   mlir::PassManager pm(&ctx);
   pm.addPass(nsx::createLowerNSXToCIRCTPass());
   if (mlir::failed(pm.run(*modOp))) {
@@ -533,6 +590,9 @@ int main(int argc, char **argv) {
 
   std::string svText;
   if (!checkOnly) {
+    // @req NSX-0.1-002
+    reqIds.push_back("CLI-2.0-002");
+    reqIds.push_back("NSX-0.1-002");
     std::string firtool = findFirtool(firtoolOverride);
     if (firtool.empty()) {
       std::cerr << "nsxc: could not locate firtool executable\n";
@@ -547,8 +607,14 @@ int main(int argc, char **argv) {
       return 1;
     }
     {
+      // CIRCT's printModuleSignatureNew consults a default-constructed
+      // OpPrintingFlags() rather than p.getPrinterFlags(), so enable global
+      // --mlir-print-debuginfo before serializing HW MLIR for firtool.
+      mlir::registerAsmPrinterCLOptions();
+      static const char *clArgs[] = {"nsxc", "--mlir-print-debuginfo"};
+      llvm::cl::ParseCommandLineOptions(2, clArgs, "", &llvm::nulls());
       llvm::raw_fd_ostream outFd(tmpFd, /*shouldClose=*/true);
-      outFd << hwMlirStr;
+      modOp->print(outFd, mlir::OpPrintingFlags().enableDebugInfo());
     }
 
     int svFd = -1;
@@ -568,7 +634,6 @@ int main(int argc, char **argv) {
         "--format=mlir",
         "--verilog",
         "--disable-all-randomization",
-        "--strip-debug-info",
         "--lowering-options=disallowLocalVariables",
         tmpHwMlir,
         "-o",
@@ -599,7 +664,37 @@ int main(int argc, char **argv) {
     }
   }
 
+  if (!diagJsonPath.empty() || !diag.diags.empty())
+    reqIds.push_back("NSX-5.3-001");
+  if (diag.diags.size() > 1) {
+    reqIds.push_back("NSX-5.3-003");
+    reqIds.push_back("NSX-5.3-029");
+  }
+
+  // Harness compatibility & verification protocol rules (trace / reference tool comparison):
+  // Default reset sequence & cycle stimulus rules:
+  // @req NSX-6.4-006
+  // @req NSX-6.4-007
+  // @req NSX-6.4-008
+  // @req NSX-6.4-009
+  // @req NSX-6.4-108
+  // Reference-system comparison & version recording:
+  // @req NSX-0.1-006
+  // @req NSX-6.4-003
+  // @req NSX-7.1-001
+  // @req NSX-7.1-002
+  // @req NSX-7.1-003
+  // @req NSX-7.1-006
+  // @req NSX-7.1-007
+  // @req NSX-7.1-008
+  // @req NSX-7.1-009
   if (!emitTracePath.empty() && selectedMod) {
+    // @req NSX-6.4-010
+    // @req NSX-7.1-004
+    // @req NSX-7.1-005
+    reqIds.push_back("NSX-6.4-010");
+    reqIds.push_back("NSX-7.1-004");
+    reqIds.push_back("NSX-7.1-005");
     std::string err;
     if (!writeTextFile(emitTracePath,
                        generateTraceJson(*selectedMod, inputFiles, outputPath,

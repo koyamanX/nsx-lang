@@ -246,6 +246,71 @@ endmodule
         raise RuntimeError(f"mem_haz did not fail/stop as expected (rc={sim_haz.returncode}):\n{out_haz}")
 
 
+def test_monitor_changes(nsxc: str, verilator: str, work: Path) -> None:
+    nsl = work / "monitor_multi.nsl"
+    nsl.write_text(
+        """declare MonMulti {
+    input en, d;
+    input w[4];
+    output q;
+}
+module MonMulti {
+    q = d;
+    if (en) _monitor("v=%b", d);
+    if (en) _monitor("w=%0d", w);
+}
+""",
+        encoding="utf-8",
+    )
+    sv = work / "monitor_multi.sv"
+    p = run_cmd([nsxc, "--target", "sim", "--top", "MonMulti", "--output", str(sv), str(nsl)])
+    if p.returncode != 0:
+        raise RuntimeError(f"nsxc --target sim failed for {nsl}:\n{p.stderr}")
+
+    tb = work / "tb_monitor_multi.sv"
+    tb.write_text(
+        """module tb;
+  logic clk = 0, rst = 1, en = 0, d = 0;
+  logic [3:0] w = 0;
+  logic q;
+  MonMulti dut(.m_clock(clk), .p_reset(rst), .en(en), .d(d), .w(w), .q(q));
+  task automatic step_clk;
+    begin
+      #5 clk = 1;
+      #5 clk = 0;
+    end
+  endtask
+  initial begin
+    step_clk(); // reset
+    rst = 0;
+    en = 0; d = 0; w = 4'd0;
+    step_clk(); // not armed yet
+    en = 1;
+    step_clk(); // arm both at d=0, w=0 -> initial prints v=0 and w=0
+    en = 0;
+    step_clk(); // unchanged -> no print
+    d = 1; #1;  // change d while en=0 -> v=1
+    step_clk();
+    w = 4'd5; #1; // change w while en=0 -> w=5
+    step_clk();
+    d = 0; #1;  // change d back -> v=0
+    step_clk();
+    $finish;
+  end
+endmodule
+""",
+        encoding="utf-8",
+    )
+    sim = verilate_and_run(verilator, sv, tb, work, "monitor_multi")
+    out = sim.stdout + sim.stderr
+    if sim.returncode != 0:
+        raise RuntimeError(f"monitor_multi exited with {sim.returncode}:\n{out}")
+    lines = [l.strip() for l in sim.stdout.splitlines() if l.strip().startswith(("v=", "w="))]
+    expected = ["v=0", "w=0", "v=1", "w=5", "v=0"]
+    if lines != expected:
+        raise RuntimeError(f"monitor_multi mismatch: got {lines}, expected {expected}\nfull output:\n{out}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--nsxc", required=True)
@@ -260,7 +325,8 @@ def main() -> int:
     test_tasks_init_time(args.nsxc, args.verilator, src_dir, work)
     test_reg_fsm_conflict(args.nsxc, args.verilator, src_dir, work)
     test_mem_hazard(args.nsxc, args.verilator, src_dir, work)
-    print("sim_runtime_check: all 3 Verilator runtime tests passed")
+    test_monitor_changes(args.nsxc, args.verilator, work)
+    print("sim_runtime_check: all 4 Verilator runtime tests passed")
     return 0
 
 
