@@ -1,4 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
+if(NOT NSX_EMBED_BUILD_PATHS)
+  foreach(_nsx_tgt IN ITEMS nsx nsxc nsx-opt)
+    if(TARGET ${_nsx_tgt})
+      set_target_properties(${_nsx_tgt} PROPERTIES
+        BUILD_RPATH ""
+        INSTALL_RPATH ""
+        BUILD_WITH_INSTALL_RPATH OFF
+      )
+    endif()
+  endforeach()
+endif()
+
 if(NSX_BUNDLE_FIRTOOL)
   if(NSX_BUNDLE_FIRTOOL_PATH)
     set(_nsx_firtool_to_bundle "${NSX_BUNDLE_FIRTOOL_PATH}")

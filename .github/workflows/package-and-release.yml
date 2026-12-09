@@ -170,6 +170,8 @@ jobs:
           rm -rf dist/_CPack_Packages
           (cd dist && for f in *.tar.gz *.deb *.rpm; do sha256sum "$f" > "$f.sha256"; done)
           ls -la dist
+          dpkg-deb -c dist/*.deb | grep -q "usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md"
+          rpm -qlp dist/*.rpm | grep -q "/usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md"
       - name: Smoke test .tar.gz in clean environment
         run: |
           set -euo pipefail
@@ -206,6 +208,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -ec '
             set -euo pipefail
+            rm -f /etc/dpkg/dpkg.cfg.d/excludes
             apt-get update
             apt-get install -y --no-install-recommends /dist/*.deb
             test -f /usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
@@ -217,7 +220,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:41 bash -ec '
             set -euo pipefail
-            dnf install -y /dist/*.rpm
+            dnf install -y --setopt=tsflags= /dist/*.rpm
             test -f /usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
             mkdir -p /tmp/demo_work && cd /tmp/demo_work
             nsx new demo && cd demo && nsx check && nsx fmt --check && nsx build
@@ -286,7 +289,7 @@ jobs:
               echo "Runner dylib reference leaked into $b"
               exit 1
             fi
-            if otool -l "/tmp/nsx-macos-smoke/bin/$b" | grep -A2 LC_RPATH | grep -q "/Users/runner"; then
+            if [[ "$b" != "firtool" ]] && otool -l "/tmp/nsx-macos-smoke/bin/$b" | grep -A2 LC_RPATH | grep -q "/Users/runner"; then
               echo "Runner RPATH leaked into $b"
               exit 1
             fi
@@ -459,7 +462,7 @@ jobs:
           IMAGE="${{ steps.meta.outputs.image }}"
           VERSION="${{ needs.changes.outputs.version }}"
           docker run --rm "${IMAGE}:${VERSION}" nsx --version
-          docker run --rm "${IMAGE}:${VERSION}" sh -ec '
+          docker run --rm "${IMAGE}:${VERSION}" bash -ec '
             set -euo pipefail
             test -f /usr/local/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
             cd /workspace

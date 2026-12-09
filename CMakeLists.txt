@@ -68,8 +68,8 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # Embed runtime RPATH so local dev builds locate SDK shared libs without LD_LIBRARY_PATH.
-set(CMAKE_BUILD_RPATH "${LLVM_LIBRARY_DIRS}")
 if(NSX_EMBED_BUILD_PATHS)
+  set(CMAKE_BUILD_RPATH "${LLVM_LIBRARY_DIRS}")
   set(CMAKE_INSTALL_RPATH "${LLVM_LIBRARY_DIRS}")
   if(NSX_FIRTOOL_EXE)
     add_compile_definitions(NSX_DEFAULT_FIRTOOL="${NSX_FIRTOOL_EXE}")
