@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# NSX CLI仕様（初版）
+# NSX CLI仕様
 
 `nsx` はプロジェクトの作成・整形・検査・ビルドを行う。`nsxc` は1個以上の `.nsl`・`.nsx` ファイルを入力とし、SystemVerilogを生成する。
 

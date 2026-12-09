@@ -26,12 +26,13 @@ description: NSX言語仕様の日本語、用語、規則間の整合性、EBNF
 
 ## 編集後の検証
 
-リポジトリのルートで次のコマンドを実行する。文法検査には Lark 1.3.1 を使う（`python3 -m pip install lark==1.3.1`）。検査用のPythonコードに判定理由をコメントする際は日本語で書く。
+`source scripts/env.sh` を読み込んだうえで、リポジトリのルートで次のコマンドを実行する。検査用のPythonコードに判定理由をコメントする際は日本語で書く。
 
 ```sh
 python3 specs/tools/check_spec_tags.py
-python3 specs/tools/sync_lean_headers.py --check
+python3 specs/tools/sync_spec_headers.py --check
 python3 specs/tools/check_syntax.py --syntax-only
+python3 specs/tools/rtm.py --check --require-phase 5
 ```
 
-タグ検査は言語仕様と互換性ガイドの番号付き仕様項目を対象とする。Leanヘッダーは `specs/lean/items.txt` にある項目を仕様原文と照合する。文法検査は仕様書からパーサーを生成し、コンパイル成功が期待される回路は構文解析できること、診断段階に `parse` を指定した回路は構文エラーになることを確かめる。GitHub Actionsでも `specs/` の変更時にこれらの検査を実行する。[仕様の検証ワークフロー](../../.github/workflows/specification.yml)
+タグ検査は言語仕様・互換性ガイド・CLI仕様の番号付き仕様項目を対象とする。`sync_spec_headers.py` は Lean と Quint の仕様原文ヘッダーを照合し、文法検査は仕様書のEBNFからパーサーを生成して全適合試験の構文を確認し、`rtm.py` は全849項目のトレーサビリティを検査する。[仕様の検証ワークフロー](../../.github/workflows/specification.yml)
