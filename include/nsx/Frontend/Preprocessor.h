@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_FRONTEND_PREPROCESSOR_H
+#define NSX_FRONTEND_PREPROCESSOR_H
+
+#include "nsx/Frontend/Diagnostic.h"
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace nsx::fe {
+
+struct PreprocessorOptions {
+  std::vector<std::string> includeDirs;
+  std::vector<std::pair<std::string, std::string>> defines;
+  std::vector<std::string> undefs;
+};
+
+struct SourceLineOrigin {
+  std::string file;
+  int line = 1;
+};
+
+struct PreprocessResult {
+  bool used = false;
+  std::string text;
+  std::vector<SourceLineOrigin> lineOrigins;
+};
+
+PreprocessResult preprocessSource(const std::string &filename,
+                                  const std::string &source,
+                                  const PreprocessorOptions &options,
+                                  DiagnosticEngine &diag,
+                                  std::vector<std::string> &reqIds);
+
+} // namespace nsx::fe
+
+#endif // NSX_FRONTEND_PREPROCESSOR_H

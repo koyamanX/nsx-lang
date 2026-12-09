@@ -1,0 +1,12 @@
+// SPEC: NSX-1.1-022
+// TOP: MissingInc
+// EXPECT: reject
+
+#include "no_such_header_xyz.h"
+
+declare MissingInc {
+    output q;
+}
+module MissingInc {
+    q = 1'b0;
+}

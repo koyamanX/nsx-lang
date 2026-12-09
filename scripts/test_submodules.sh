@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Build nsxc and run automated regression suites for turboV and rv32x_dev submodules.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+TURBOV_DIR="$REPO_ROOT/thrid_party/turboV"
+RV32X_DIR="$REPO_ROOT/thrid_party/rv32x_dev"
+
+ONLY="all"
+WITH_LINUX=0
+SKIP_NSXC_BUILD=0
+APT_ARGS=()
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/test_submodules.sh [options]
+
+Options:
+  --only <turbov|rv32x>  Run regression suite for a single submodule (default: both)
+  --with-linux           Also build and run rv32x_dev Linux + OpenSBI + BusyBox test
+  --install-apt          Pass --install-apt to submodule host tool installers
+  --skip-nsxc-build      Use existing build/nsxc (or $NSXC) without rebuilding
+  -h, --help             Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --only)
+      [[ $# -ge 2 ]] || { echo "ERROR: --only requires an argument (turbov|rv32x)" >&2; exit 2; }
+      case "$2" in
+        turbov|rv32x) ONLY="$2" ;;
+        *) echo "ERROR: invalid --only value '$2' (expected turbov or rv32x)" >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    --with-linux)
+      WITH_LINUX=1
+      shift
+      ;;
+    --install-apt)
+      APT_ARGS=(--install-apt)
+      shift
+      ;;
+    --skip-nsxc-build)
+      SKIP_NSXC_BUILD=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "ERROR: unknown option '$1'" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+source "$REPO_ROOT/scripts/env.sh"
+
+if [[ $SKIP_NSXC_BUILD -eq 0 ]]; then
+  echo "[nsxc] building compiler..."
+  if [[ ! -f "$REPO_ROOT/build/CMakeCache.txt" ]]; then
+    cmake -S "$REPO_ROOT" -B "$REPO_ROOT/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  fi
+  cmake --build "$REPO_ROOT/build" --target nsxc
+fi
+
+export NSXC="${NSXC:-$REPO_ROOT/build/nsxc}"
+if [[ ! -x "$NSXC" ]]; then
+  echo "ERROR: nsxc binary not found or not executable: $NSXC" >&2
+  exit 1
+fi
+echo "[nsxc] using $NSXC"
+
+RAN_SUITES=()
+
+if [[ "$ONLY" == "all" || "$ONLY" == "turbov" ]]; then
+  if [[ ! -f "$TURBOV_DIR/CMakeLists.txt" ]]; then
+    git -C "$REPO_ROOT" submodule update --init thrid_party/turboV
+  fi
+  echo "[turboV] checking host tools..."
+  "$TURBOV_DIR/scripts/nsx/install_host_tools.sh" ${APT_ARGS[@]+"${APT_ARGS[@]}"}
+  echo "[turboV] regenerating SystemVerilog with nsxc and running CTest suite..."
+  rm -rf "$TURBOV_DIR/build/simulator/turboVSim.sv" "$TURBOV_DIR/build/src/turboV.sv" \
+    "$TURBOV_DIR/build/simulator/turboVSim.v" "$TURBOV_DIR"/build/src/*/*.v \
+    "$TURBOV_DIR/build/simulator/obj_dir"
+  "$TURBOV_DIR/scripts/nsx/run_tests.sh"
+  RAN_SUITES+=("turboV(ctest)")
+fi
+
+if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
+  if [[ ! -f "$RV32X_DIR/simulation/Makefile" ]]; then
+    git -C "$REPO_ROOT" submodule update --init thrid_party/rv32x_dev
+  fi
+  if [[ ! -d "$RV32X_DIR/integration/mmcspi/src" ]]; then
+    git -C "$RV32X_DIR" submodule update --init integration/mmcspi
+  fi
+  if [[ ! -f "$RV32X_DIR/software/riscv-tests/isa/Makefile" ]]; then
+    git -C "$RV32X_DIR" submodule update --init --recursive software/riscv-tests
+  fi
+  if [[ $WITH_LINUX -eq 1 && ! -f "$RV32X_DIR/software/opensbi/Makefile" ]]; then
+    git -C "$RV32X_DIR" submodule update --init software/opensbi
+  fi
+  echo "[rv32x_dev] checking host tools..."
+  "$RV32X_DIR/scripts/nsx/install_host_tools.sh" ${APT_ARGS[@]+"${APT_ARGS[@]}"}
+  echo "[rv32x_dev] regenerating SystemVerilog with nsxc and running riscv-tests..."
+  rm -rf "$RV32X_DIR/simulation/out/rv32x_simulation.sv" "$RV32X_DIR/simulation/out/rv32x_simulation.v" \
+    "$RV32X_DIR/simulation/obj_dir" "$RV32X_DIR/simulation/rv32x_simulation"
+  "$RV32X_DIR/scripts/nsx/run_riscv_tests.sh"
+  RAN_SUITES+=("rv32x_dev(riscv-tests)")
+  echo "[rv32x_dev] regenerating FPGA BRAM SystemVerilog with nsxc..."
+  make -C "$RV32X_DIR/FPGA" clean synth_sv RAM=BRAM
+  RAN_SUITES+=("rv32x_dev(fpga-synth-sv)")
+  if [[ $WITH_LINUX -eq 1 ]]; then
+    echo "[rv32x_dev] building and verifying Linux + OpenSBI + BusyBox..."
+    "$RV32X_DIR/scripts/nsx/build_and_run_linux.sh"
+    RAN_SUITES+=("rv32x_dev(linux-busybox)")
+  fi
+fi
+
+echo "[PASS] Submodule regression checks passed: ${RAN_SUITES[*]}"

@@ -1,0 +1,26 @@
+// SPEC: NSX-1.3-027
+// EXPECT: accept
+// TOP: Top
+// DRIVE: in_v=40
+// SAMPLE: out
+// CHECK: out=42
+
+declare Child {
+    input x[8];
+    output req_v[8];
+    func_out notify(req_v);
+}
+module Child {
+    notify(x);
+}
+declare Top {
+    input in_v[8];
+    output out[8];
+}
+module Top {
+    Child u;
+    u.x = in_v;
+    func u.notify {
+        out = u.req_v + 8'd2;
+    }
+}

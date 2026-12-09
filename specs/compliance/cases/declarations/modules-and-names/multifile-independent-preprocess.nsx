@@ -1,0 +1,29 @@
+// SPEC: NSX-1.2-024
+// EXPECT: accept
+// TOP: Top
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: y
+// CHECK: y=170
+// EXTRA-SOURCE: child.nsl declare Child { output q[8]; }
+// EXTRA-SOURCE: child.nsl module Child {
+// EXTRA-SOURCE: child.nsl #ifdef LOCAL_ONLY
+// EXTRA-SOURCE: child.nsl     q = 8'hFF;
+// EXTRA-SOURCE: child.nsl #else
+// EXTRA-SOURCE: child.nsl     q = 8'h0F;
+// EXTRA-SOURCE: child.nsl #endif
+// EXTRA-SOURCE: child.nsl }
+
+#define LOCAL_ONLY 8'hA5
+
+declare Child {
+    output q[8];
+}
+declare Top {
+    output y[8];
+}
+module Top {
+    Child u;
+    y = LOCAL_ONLY ^ u.q;
+}

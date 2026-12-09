@@ -1,0 +1,30 @@
+// SPEC: NSX-1.1-021, NSX-1.1-022, NSX-1.1-023, NSX-1.1-024, NSX-1.1-025
+// TOP: TopPP
+// EXPECT: accept
+// DRIVE: din=10
+// SAMPLE: q
+// CHECK: q=12
+
+#include "preprocess_inc.inc"
+#include "preprocess_inc.inc"
+
+#define BIAS 0
+#ifdef UNDEF_SYM
+#undef BIAS
+#define BIAS 99
+#elif WIDTH == 8
+#undef BIAS
+#define BIAS 1
+#else
+#define BIAS 50
+#endif
+
+declare TopPP {
+    input din[WIDTH];
+    output q[WIDTH];
+}
+module TopPP {
+    inc_add_%WIDTH% u;
+    u.din = din;
+    q = ADD_ONE(u.dout) - 1 + BIAS;
+}

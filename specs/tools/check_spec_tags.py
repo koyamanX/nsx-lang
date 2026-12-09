@@ -8,9 +8,9 @@ import sys
 
 
 SPECS = Path(__file__).resolve().parents[1]
-DOCUMENTS = [SPECS / "nsx-language-specification.md", SPECS / "COMPATIBILITY_GUIDE.md"]
+DOCUMENTS = [SPECS / "nsx-language-specification.md", SPECS / "COMPATIBILITY_GUIDE.md", SPECS / "cli.md"]
 ITEM = re.compile(r'^\s*(?:[-*+]\s+)?(?:<a\s+id="[^"]+"></a>\s*)?'
-                  r'\*\*(NSX-(?:[0-9]+|[A-Z])\.\d+-\d{3})\*\*\s*(.*)')
+                  r'\*\*((?:NSX|CLI)-(?:[0-9]+|[A-Z])\.\d+-\d{3})\*\*\s*(.*)')
 TAG = re.compile(r'^`\[(SHALL NOT|SHALL|SHOULD NOT|SHOULD|MAY)\]`(?:\s|$)')
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 

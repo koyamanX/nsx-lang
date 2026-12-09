@@ -1,0 +1,41 @@
+// SPEC: NSX-1.1-026, NSX-1.1-027, NSX-1.1-028, NSX-1.1-029
+// TOP: PrepAdv
+// EXPECT: accept
+// DRIVE: x=5
+// SAMPLE: y linev va0 va1
+// CHECK: y=26 linev=28 va0=10 va1=30
+
+#define STR(s) #s
+#define STR_VA(...) #__VA_ARGS__
+#define CAT_OBJ a ## _wire
+#define ADD_VAR(n, suf) n ## _ ## suf
+#define CALL_VA(fn, base, ...) fn(base, ## __VA_ARGS__)
+
+param_str S_IDENT = STR(hello_world);
+param_str S_VA = STR_VA(alpha, beta);
+param_str S_FILE = __FILE__;
+
+declare PrepAdv {
+    input x[8];
+    output y[8], linev[8], va0[8], va1[8];
+}
+module PrepAdv {
+    wire CAT_OBJ[8], ADD_VAR(b, sig)[8];
+    wire p0[8], p1[8], p2[8], r1[8], r2[8];
+    func_self f1(p0): r1;
+    func_self f2(p1, p2): r2;
+
+    linev = __LINE__;
+    a_wire = x + 8'd20;
+    b_sig = 8'd1;
+    y = a_wire + b_sig;
+    va0 = CALL_VA(f1, 8'd10);
+    va1 = CALL_VA(f2, 8'd10, 8'd20);
+
+    func f1 {
+        return p0;
+    }
+    func f2 {
+        return p1 + p2;
+    }
+}

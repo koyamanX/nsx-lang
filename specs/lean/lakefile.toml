@@ -1,11 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
 name = "nsx-spec"
-defaultTargets = ["Items", "common"]
+defaultTargets = ["common", "NSX", "Items", "nsx-itf-check", "nsx-tv"]
 
 [[lean_lib]]
 name = "common"
 globs = ["common.+"]
 
 [[lean_lib]]
+name = "NSX"
+globs = ["NSX.+"]
+
+[[lean_lib]]
 name = "Items"
 globs = ["Items.+"]
 
+[[lean_exe]]
+name = "nsx-itf-check"
+root = "NSX.ITFCheckMain"
+
+[[lean_exe]]
+name = "nsx-tv"
+root = "NSX.TVMain"

@@ -1,0 +1,12 @@
+// SPEC: NSX-1.4-024
+// EXPECT: reject
+// DIAG: E2001 E2001
+// CHECK-DETAIL: {"stage":"parse"}
+
+declare M {
+    output y[8];
+}
+module M {
+    wire w[8] = 8'd4;
+    y = w;
+}

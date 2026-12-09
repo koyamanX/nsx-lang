@@ -1,0 +1,21 @@
+// @req NSX-3.2-018
+// @req NSX-4.3-015
+// @req NSX-5.3-021
+declare RegFsmConflict {
+    input c1, c2, s_same, go_s1, go_s2;
+    output r_out[4], st_out[4];
+}
+module RegFsmConflict {
+    reg r[4] = 4'd0;
+    state_name S0, S1, S2;
+    state S0 st_out = 4'd0;
+    state S1 st_out = 4'd1;
+    state S2 st_out = 4'd2;
+    if (s_same) goto S1;
+    if (s_same) goto S1;
+    if (c1) r := 4'd3;
+    if (c2) r := 4'd5;
+    if (go_s1) goto S1;
+    if (go_s2) goto S2;
+    r_out = r;
+}

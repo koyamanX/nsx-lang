@@ -1,0 +1,11 @@
+// SPEC: NSX-1.1-024
+// TOP: UnclosedIf
+// EXPECT: reject
+
+declare UnclosedIf {
+    output q;
+}
+module UnclosedIf {
+#if 1
+    q = 1'b0;
+}

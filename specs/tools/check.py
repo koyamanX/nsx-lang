@@ -2,6 +2,7 @@
 """Run NSL source cases against one JSON-lines adapter process per case."""
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -22,12 +23,12 @@ class CaseError(ValueError):
 # as reserved so that a misspelt assertion cannot silently become a pass.
 DIRECTIVE = re.compile(r"[ \t]*//[ \t]*([A-Z][A-Z0-9_-]*):[ \t]*(.*)")
 TAG = re.compile(r"[ \t]*//[ \t]*([A-Z][A-Z0-9_-]*)\b")
-METADATA = {"SPEC", "EXPECT", "TOP", "RESET", "RESET-MODE", "CLOCK-NAME", "RESET-NAME",
+METADATA = {"SPEC", "EXPECT", "TOP", "RESET", "RESET-MODE", "TARGET", "CLOCK-NAME", "RESET-NAME",
             "CLOCK-PERIOD-NS", "FIRST-EDGE-NS"}
 EVENTS = {"TICK", "RESET-ON", "RESET-OFF", "DRIVE", "SAMPLE"}
 DIAGNOSTIC_MODES = {"DIAG", "DIAG-SET", "DIAG-SUBSET"}
 KEYWORDS = METADATA | EVENTS | DIAGNOSTIC_MODES | {"CHECK", "CHECK-PORTS", "CHECK-EVENTS", "CHECK-DETAIL",
-                               "NO-DIAGNOSTIC-AT", "MEMORY-FILE"}
+                               "NO-DIAGNOSTIC-AT", "MEMORY-FILE", "EXTRA-SOURCE"}
 SPEC_ID = re.compile(r"(?:NSX-(?:[0-9]+|[A-Z])(?:\.[0-9]+)+|EBNF)-[0-9]{3}")
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 DIAGNOSTIC = re.compile(r"[A-Z][A-Z0-9_]*")
@@ -46,17 +47,20 @@ class Case:
     observations: dict = field(default_factory=dict)
     observation_lines: dict = field(default_factory=dict)
     memory_files: dict = field(default_factory=dict)
+    extra_sources: dict = field(default_factory=dict)
     no_diagnostic_at: list = field(default_factory=list)
     diagnostic_line: int = 1
     actions: list = field(default_factory=list)
     checks: list = field(default_factory=list)
 
     def request(self):
+        # インクルード検索のため試験ファイルのディレクトリをアダプターへ渡す。
         request = {"source": self.source, "source_name": self.path.name,
+                "source_dir": str(self.path.resolve().parent),
                 "top": self.metadata.get("TOP"), "reset": self.metadata.get("RESET", "positive"),
                 "actions": self.actions}
         config = {key.lower().replace("-", "_"): self.metadata[key]
-                  for key in ("CLOCK-NAME", "RESET-NAME", "RESET-MODE", "CLOCK-PERIOD-NS", "FIRST-EDGE-NS") if key in self.metadata}
+                  for key in ("CLOCK-NAME", "RESET-NAME", "RESET-MODE", "TARGET", "CLOCK-PERIOD-NS", "FIRST-EDGE-NS") if key in self.metadata}
         if config:
             request["config"] = config
         observe = set(self.observations)
@@ -64,8 +68,13 @@ class Case:
             observe.add("details")
         if observe:
             request["observe"] = sorted(observe)
-        if self.memory_files:
-            request["files"] = self.memory_files
+        files = dict(self.memory_files)
+        for fname, extra_lines in self.extra_sources.items():
+            files[fname] = "\n".join(extra_lines) + "\n"
+        if files:
+            request["files"] = files
+        if self.extra_sources:
+            request["extra_sources"] = list(self.extra_sources.keys())
         return request
 
 
@@ -230,6 +239,8 @@ def read_case(path):
                     raise ValueError("RESET requires positive or negative")
                 elif kind == "RESET-MODE" and value not in ("sync", "async"):
                     raise ValueError("RESET-MODE requires sync or async")
+                elif kind == "TARGET" and value not in ("synth", "sim"):
+                    raise ValueError("TARGET requires synth or sim")
                 elif kind in ("CLOCK-PERIOD-NS", "FIRST-EDGE-NS"):
                     if not re.fullmatch(r"[0-9]+", value) or (kind == "CLOCK-PERIOD-NS" and int(value) == 0):
                         raise ValueError(f"invalid time in {kind}")
@@ -264,9 +275,17 @@ def read_case(path):
                 if (len(parts) < 2 or not re.fullmatch(r"[A-Za-z0-9_-]+\.mem", parts[0])
                         or not all(re.fullmatch(r"[0-9a-fA-F]+", word) for word in parts[1:])):
                     raise ValueError("expected a local .mem basename followed by memory words")
-                if parts[0] in case.memory_files:
+                if parts[0] in case.memory_files or parts[0] in case.extra_sources:
                     raise ValueError("duplicate memory file")
                 case.memory_files[parts[0]] = "\n".join(parts[1:]) + "\n"
+            elif kind == "EXTRA-SOURCE":
+                m_es = re.match(r"([A-Za-z0-9_-]+\.(?:nsl|nsx))(?:[ \t]+(.*))?$", raw.strip())
+                if not m_es:
+                    raise ValueError("expected a local .nsl or .nsx basename followed by source line")
+                fname = m_es.group(1)
+                if fname == path.name or fname in case.memory_files:
+                    raise ValueError(f"conflicting auxiliary file name {fname!r}")
+                case.extra_sources.setdefault(fname, []).append(m_es.group(2) or "")
             elif kind == "CHECK":
                 if pending is None:
                     raise ValueError("CHECK without a preceding SAMPLE")
@@ -526,6 +545,8 @@ def discover(paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", type=Path, nargs="+", help=".nsx files or case directories")
+    parser.add_argument("-j", "--jobs", type=int, default=1, metavar="N",
+                        help="run adapter checks in parallel using N worker threads")
     parser.add_argument("--timeout", type=float, default=10.0, metavar="SECONDS")
     parser.add_argument("--report", type=Path, metavar="FILE", help="save a JSON report, including failures")
     parser.add_argument("--engine-version", metavar="TEXT", help="identify the tested implementation in the report")
@@ -536,6 +557,8 @@ def main():
     args = parser.parse_args()
     if args.adapter == []:
         parser.error("--adapter requires a command")
+    if args.jobs < 1:
+        parser.error("--jobs must be >= 1")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be a finite positive number")
     try:
@@ -555,14 +578,11 @@ def main():
         if args.report.resolve() in inputs:
             parser.error("--report must differ from input files and the runner")
 
-    count = failures = 0
-    for path in paths:
-        count += 1
+    def evaluate_one(path):
         record = None
         if args.report is not None:
             record = {"path": str(path), "mode": mode_name, "spec": [], "actions": [],
                       "expected": None, "actual": None, "verdict": None, "reason": None}
-            records.append(record)
         try:
             case = read_case(path)
             if record is not None:
@@ -575,7 +595,7 @@ def main():
                 record["reset_mode"] = case.metadata.get("RESET-MODE", "async")
                 if case.memory_files:
                     record["memory_base"] = "."
-                for key in ("config", "files", "observe"):
+                for key in ("config", "files", "extra_sources", "observe"):
                     if key in request:
                         record[key] = request[key]
             if args.adapter is not None:
@@ -585,10 +605,26 @@ def main():
                 verify(case, data, record)
             if record is not None:
                 record["verdict"] = "linted" if args.lint else "passed"
+            return record, None
         except (CaseError, OSError) as exc:
-            print(exc, file=sys.stderr)
             if record is not None:
                 record.update(verdict="failed", reason=str(exc))
+            return record, str(exc)
+
+    paths = list(paths)
+    count = len(paths)
+    failures = 0
+    if args.jobs > 1 and args.adapter is not None:
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            results = list(pool.map(evaluate_one, paths))
+    else:
+        results = [evaluate_one(path) for path in paths]
+
+    for record, err in results:
+        if record is not None:
+            records.append(record)
+        if err is not None:
+            print(err, file=sys.stderr)
             failures += 1
     if args.report is not None:
         report = {"mode": mode_name, "engine_version": args.engine_version, "adapter": args.adapter,
