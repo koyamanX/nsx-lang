@@ -20,3 +20,7 @@ target_link_libraries(nsx-opt
   MLIRSupport
   MLIRTransforms
 )
+
+install(TARGETS nsx-opt
+  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)

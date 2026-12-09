@@ -5,6 +5,8 @@ add_mlir_library(NSXDialect
   DEPENDS
   MLIRNSXIncGen
 
+  DISABLE_INSTALL
+
   LINK_LIBS PUBLIC
   MLIRIR
   MLIRSupport

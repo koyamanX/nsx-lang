@@ -24,8 +24,10 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 using namespace nsx::codegen;
@@ -61,9 +63,30 @@ void printHelp() {
       << "  --version                    Show version information\n";
 }
 
-std::string findFirtool(const std::string &overridePath) {
+#ifdef _WIN32
+constexpr const char *kFirtoolExeName = "firtool.exe";
+#else
+constexpr const char *kFirtoolExeName = "firtool";
+#endif
+
+std::string findFirtool(const char *argv0, const std::string &overridePath) {
   if (!overridePath.empty())
     return overridePath;
+  void *mainAddr = reinterpret_cast<void *>(&findFirtool);
+  std::string selfExe = llvm::sys::fs::getMainExecutable(argv0, mainAddr);
+  if (!selfExe.empty()) {
+    std::filesystem::path sibling =
+        std::filesystem::path(selfExe).parent_path() / kFirtoolExeName;
+    if (llvm::sys::fs::can_execute(sibling.string()))
+      return sibling.string();
+  }
+  std::error_code ec;
+  std::filesystem::path argvSibling =
+      std::filesystem::weakly_canonical(std::filesystem::path(argv0), ec)
+          .parent_path() /
+      kFirtoolExeName;
+  if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
+    return argvSibling.string();
   if (auto found = llvm::sys::findProgramByName("firtool"))
     return *found;
 #ifdef NSX_DEFAULT_FIRTOOL
@@ -527,7 +550,7 @@ int main(int argc, char **argv) {
     // @req NSX-0.1-002
     reqIds.push_back("CLI-2.0-002");
     reqIds.push_back("NSX-0.1-002");
-    std::string firtool = findFirtool(firtoolOverride);
+    std::string firtool = findFirtool(argv[0], firtoolOverride);
     if (firtool.empty()) {
       std::cerr << "nsxc: could not locate firtool executable\n";
       return 1;

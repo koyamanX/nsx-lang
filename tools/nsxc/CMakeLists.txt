@@ -23,3 +23,7 @@ target_link_libraries(nsxc
   MLIRTransforms
   LLVMSupport
 )
+
+install(TARGETS nsxc
+  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)

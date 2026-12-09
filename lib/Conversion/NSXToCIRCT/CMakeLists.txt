@@ -2,6 +2,8 @@
 add_mlir_library(NSXToCIRCT
   LowerNSXToCIRCT.cpp
 
+  DISABLE_INSTALL
+
   LINK_LIBS PUBLIC
   NSXDialect
   CIRCTComb

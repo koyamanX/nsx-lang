@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
 add_llvm_executable(nsx-unit-tests
   unit/FrontendDriverFormatTests.cpp
 )
@@ -15,12 +17,12 @@ target_link_libraries(nsx-unit-tests
 
 add_test(
   NAME nsx_cpp_unit_tests
-  COMMAND "${CMAKE_BINARY_DIR}/nsx-unit-tests"
+  COMMAND $<TARGET_FILE:nsx-unit-tests>
 )
 
 add_test(
   NAME nsx_opt_datapath_mlir
-  COMMAND "${CMAKE_BINARY_DIR}/nsx-opt" --lower-nsx-to-circt "${CMAKE_SOURCE_DIR}/test/datapath.mlir"
+  COMMAND $<TARGET_FILE:nsx-opt> --lower-nsx-to-circt "${CMAKE_SOURCE_DIR}/test/datapath.mlir"
           -o "${CMAKE_BINARY_DIR}/datapath.hw.mlir"
 )
 if(NSX_FIRTOOL_EXE)
@@ -32,7 +34,7 @@ if(NSX_FIRTOOL_EXE)
   set_tests_properties(firtool_datapath_sv PROPERTIES DEPENDS nsx_opt_datapath_mlir)
   add_test(
     NAME nsxc_acc_compile
-    COMMAND "${CMAKE_BINARY_DIR}/nsxc"
+    COMMAND $<TARGET_FILE:nsxc>
             --emit-core-ir "${CMAKE_BINARY_DIR}/Acc.ctest.core.json"
             --emit-trace "${CMAKE_BINARY_DIR}/Acc.ctest.trace.json"
             --output "${CMAKE_BINARY_DIR}/Acc.ctest.sv"
@@ -40,7 +42,7 @@ if(NSX_FIRTOOL_EXE)
   )
   add_test(
     NAME nsxc_multifile_compile
-    COMMAND "${CMAKE_BINARY_DIR}/nsxc"
+    COMMAND $<TARGET_FILE:nsxc>
             --top Top
             --emit-trace "${CMAKE_BINARY_DIR}/MultiFile.ctest.trace.json"
             --output "${CMAKE_BINARY_DIR}/MultiFile.ctest.sv"
@@ -49,7 +51,7 @@ if(NSX_FIRTOOL_EXE)
   )
   add_test(
     NAME nsxc_multifile_parent_first_compile
-    COMMAND "${CMAKE_BINARY_DIR}/nsxc"
+    COMMAND $<TARGET_FILE:nsxc>
             --top Top
             --output "${CMAKE_BINARY_DIR}/MultiFileParentFirst.ctest.sv"
             "${CMAKE_SOURCE_DIR}/test/multifile/top.nsx"
@@ -80,16 +82,16 @@ if(NSX_FIRTOOL_EXE)
   if(NSX_VERILATOR_EXE)
     add_test(
       NAME nsxc_sim_runtime_verilator
-      COMMAND python3 "${CMAKE_SOURCE_DIR}/test/sim_runtime/sim_runtime_check.py"
-              --nsxc "${CMAKE_BINARY_DIR}/nsxc"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/sim_runtime/sim_runtime_check.py"
+              --nsxc $<TARGET_FILE:nsxc>
               --verilator "${NSX_VERILATOR_EXE}"
               --work-dir "${CMAKE_BINARY_DIR}/sim_runtime_test"
     )
   endif()
   add_test(
     NAME nsx_cli_compliance
-    COMMAND python3 "${CMAKE_SOURCE_DIR}/specs/tools/check_cli.py"
-            --nsx "${CMAKE_BINARY_DIR}/nsx"
-            --nsxc "${CMAKE_BINARY_DIR}/nsxc"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/specs/tools/check_cli.py"
+            --nsx $<TARGET_FILE:nsx>
+            --nsxc $<TARGET_FILE:nsxc>
   )
 endif()

@@ -1,10 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.20)
-project(nsx-lang LANGUAGES C CXX)
+set(NSX_PACKAGE_VERSION "0.1.0" CACHE STRING "NSX package version string")
+if(NOT NSX_PACKAGE_VERSION)
+  set(NSX_PACKAGE_VERSION "0.1.0")
+endif()
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _nsx_num_ver "${NSX_PACKAGE_VERSION}")
+if(NOT _nsx_num_ver)
+  set(_nsx_num_ver "0.1.0")
+endif()
+project(nsx-lang VERSION "${_nsx_num_ver}" LANGUAGES C CXX)
+
+include(GNUInstallDirs)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(NSX_EMBED_BUILD_PATHS "Embed local SDK RPATH and firtool path for non-packaged dev builds" ON)
+option(NSX_BUNDLE_FIRTOOL "Bundle firtool executable in installed packages" OFF)
+set(NSX_BUNDLE_FIRTOOL_PATH "" CACHE FILEPATH "Explicit firtool executable path to bundle")
 
 # Fall back to the local user-space CIRCT SDK if CMAKE_PREFIX_PATH was not passed.
 if(NOT CMAKE_PREFIX_PATH)
@@ -46,15 +60,20 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
-# Embed runtime RPATH so build/nsx-opt and build/nsxc locate SDK shared libs without LD_LIBRARY_PATH.
-set(CMAKE_BUILD_RPATH "${LLVM_LIBRARY_DIRS}")
-set(CMAKE_INSTALL_RPATH "${LLVM_LIBRARY_DIRS}")
+if(MSVC)
+  add_compile_options(/utf-8 /bigobj)
+  add_compile_definitions(NOMINMAX)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_link_options(-Wl,--as-needed)
+endif()
 
-add_compile_definitions(
-  NSX_SOURCE_ROOT="${CMAKE_SOURCE_DIR}"
-)
-if(NSX_FIRTOOL_EXE)
-  add_compile_definitions(NSX_DEFAULT_FIRTOOL="${NSX_FIRTOOL_EXE}")
+# Embed runtime RPATH so local dev builds locate SDK shared libs without LD_LIBRARY_PATH.
+set(CMAKE_BUILD_RPATH "${LLVM_LIBRARY_DIRS}")
+if(NSX_EMBED_BUILD_PATHS)
+  set(CMAKE_INSTALL_RPATH "${LLVM_LIBRARY_DIRS}")
+  if(NSX_FIRTOOL_EXE)
+    add_compile_definitions(NSX_DEFAULT_FIRTOOL="${NSX_FIRTOOL_EXE}")
+  endif()
 endif()
 
 include_directories(
@@ -64,7 +83,7 @@ include_directories(
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_BINARY_DIR}/include
 )
-separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND ${LLVM_DEFINITIONS})
+separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 add_definitions(${LLVM_DEFINITIONS_LIST})
 
 add_subdirectory(include)
@@ -73,3 +92,5 @@ add_subdirectory(tools)
 
 enable_testing()
 add_subdirectory(test)
+
+include("${CMAKE_SOURCE_DIR}/cmake/NSXPackaging.cmake")

@@ -2,6 +2,8 @@
 add_mlir_library(NSXFormat
   Format.cpp
 
+  DISABLE_INSTALL
+
   LINK_LIBS PUBLIC
   LLVMSupport
 )
