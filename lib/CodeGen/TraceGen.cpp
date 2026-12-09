@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "nsx/Frontend/TraceGen.h"
+#include "nsx/CodeGen/TraceGen.h"
 
 #include <algorithm>
 #include <cctype>
@@ -8,7 +8,9 @@
 #include <sstream>
 #include <utility>
 
-namespace nsx::fe {
+namespace nsx::codegen {
+
+using namespace nsx::fe;
 
 namespace {
 
@@ -1115,4 +1117,4 @@ std::string generateTraceJson(const CoreModule &mod,
   return os.str();
 }
 
-} // namespace nsx::fe
+} // namespace nsx::codegen

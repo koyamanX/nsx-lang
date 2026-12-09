@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-#ifndef NSX_FRONTEND_TRACEGEN_H
-#define NSX_FRONTEND_TRACEGEN_H
+#ifndef NSX_CODEGEN_TRACEGEN_H
+#define NSX_CODEGEN_TRACEGEN_H
 
 #include "nsx/Frontend/CoreIR.h"
 
 #include <string>
 #include <vector>
 
-namespace nsx::fe {
+namespace nsx::codegen {
 
-std::string generateTraceJson(const CoreModule &mod,
+std::string generateTraceJson(const nsx::fe::CoreModule &mod,
                               const std::vector<std::string> &sourceFiles,
                               const std::string &svFile,
                               const std::string &svText,
                               const std::vector<std::string> &allReqIds);
 
-} // namespace nsx::fe
+} // namespace nsx::codegen
 
-#endif // NSX_FRONTEND_TRACEGEN_H
+#endif // NSX_CODEGEN_TRACEGEN_H

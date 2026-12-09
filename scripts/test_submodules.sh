@@ -5,8 +5,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-TURBOV_DIR="$REPO_ROOT/thrid_party/turboV"
-RV32X_DIR="$REPO_ROOT/thrid_party/rv32x_dev"
+TURBOV_DIR="$REPO_ROOT/third_party/turboV"
+RV32X_DIR="$REPO_ROOT/third_party/rv32x_dev"
 
 ONLY="all"
 WITH_LINUX=0
@@ -85,7 +85,7 @@ RAN_SUITES=()
 
 if [[ "$ONLY" == "all" || "$ONLY" == "turbov" ]]; then
   if [[ ! -f "$TURBOV_DIR/CMakeLists.txt" ]]; then
-    git -C "$REPO_ROOT" "${GIT_HTTPS_ARGS[@]}" submodule update --init thrid_party/turboV
+    git -C "$REPO_ROOT" "${GIT_HTTPS_ARGS[@]}" submodule update --init third_party/turboV
   fi
   echo "[turboV] checking host tools..."
   "$TURBOV_DIR/scripts/nsx/install_host_tools.sh" ${APT_ARGS[@]+"${APT_ARGS[@]}"}
@@ -99,7 +99,7 @@ fi
 
 if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
   if [[ ! -f "$RV32X_DIR/simulation/Makefile" ]]; then
-    git -C "$REPO_ROOT" "${GIT_HTTPS_ARGS[@]}" submodule update --init thrid_party/rv32x_dev
+    git -C "$REPO_ROOT" "${GIT_HTTPS_ARGS[@]}" submodule update --init third_party/rv32x_dev
   fi
   if [[ ! -d "$RV32X_DIR/integration/mmcspi/src" ]]; then
     git -C "$RV32X_DIR" "${GIT_HTTPS_ARGS[@]}" submodule update --init integration/mmcspi

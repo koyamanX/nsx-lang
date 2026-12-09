@@ -4,18 +4,15 @@ add_mlir_library(NSXFrontend
   Preprocessor.cpp
   Lexer.cpp
   Parser.cpp
-  Sema.cpp
   CoreIR.cpp
-  MLIRGen.cpp
-  TraceGen.cpp
+  Sema.cpp
+  SemaConstEval.cpp
+  SemaHierarchy.cpp
+  SemaWidth.cpp
+  SemaControl.cpp
+  SemaStmt.cpp
+  SemaCheck.cpp
 
   LINK_LIBS PUBLIC
-  NSXDialect
-  CIRCTHW
-  CIRCTComb
-  CIRCTSeq
-  CIRCTSV
-  MLIRIR
-  MLIRSupport
   LLVMSupport
 )

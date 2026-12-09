@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "nsx/Frontend/MLIRGen.h"
+#include "nsx/CodeGen/MLIRGen.h"
 #include "nsx/Dialect/NSX/NSXDialect.h"
 #include "nsx/Dialect/NSX/NSXOps.h"
 
@@ -20,7 +20,9 @@
 #include <set>
 #include <unordered_map>
 
-namespace nsx::fe {
+namespace nsx::codegen {
+
+using namespace nsx::fe;
 
 namespace {
 
@@ -1062,4 +1064,4 @@ generateNSXMLIR(mlir::MLIRContext &ctx, const CoreProgram &prog,
   return top;
 }
 
-} // namespace nsx::fe
+} // namespace nsx::codegen
