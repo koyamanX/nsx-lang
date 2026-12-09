@@ -1,0 +1,19 @@
+// SPEC: NSX-2.5-011, EBNF-074
+// TOP: Log10Basic
+// EXPECT: accept
+// SAMPLE: w p
+// CHECK: w=5 p=14
+
+struct Log10Struct {
+    ptr[_int(_log10(8.0) / _log10(2.0)) + 1];
+};
+
+declare Log10Basic {
+    output w[8], p[8];
+}
+module Log10Basic {
+    Log10Struct wire s;
+    s.ptr = 4'd11;
+    w = _int(_log10(32.0) / _log10(2.0));
+    p = 8'(s.ptr) + _int(_log10(1000.0));
+}

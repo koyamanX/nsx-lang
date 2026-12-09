@@ -1,0 +1,12 @@
+// SPEC: NSX-1.3-026, NSX-1.3-027, NSX-1.3-028
+// EXPECT: reject
+// DIAG: E4012
+
+declare M {
+    output v[8];
+    func_out notify(v);
+}
+module M {
+    func notify {
+    }
+}

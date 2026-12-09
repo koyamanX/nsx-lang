@@ -1,0 +1,44 @@
+// SPEC: NSX-1.2-025
+// TOP: RedeclHost
+// EXPECT: accept
+// DRIVE: x=7
+// SAMPLE: q
+// CHECK: q=15
+
+param_int SHARED_BIAS = 8;
+param_int SHARED_BIAS = 4 + 4;
+
+struct SharedPair {
+    hi[4];
+    lo[4];
+};
+struct SharedPair {
+    hi[2 + 2];
+    lo[4];
+};
+
+declare SharedLeaf {
+    input a[8];
+    output y[8];
+}
+declare SharedLeaf {
+    input a[4 + 4];
+    output y[8];
+}
+
+module SharedLeaf {
+    y = a + SHARED_BIAS;
+}
+
+declare RedeclHost {
+    input x[8];
+    output q[8];
+}
+module RedeclHost {
+    SharedLeaf u;
+    SharedPair wire sp;
+    u.a = x;
+    sp.hi = u.y[7:4];
+    sp.lo = u.y[3:0];
+    q = {sp.hi, sp.lo};
+}

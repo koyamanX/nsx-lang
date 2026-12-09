@@ -1,0 +1,28 @@
+// SPEC: NSX-6.3-002, NSX-6.3-003
+// TARGET: synth
+// TOP: Dut
+// EXPECT: accept
+// MEMORY-FILE: data.mem 0a 0e
+// DRIVE: addr=0 en=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=10
+// DRIVE: addr=1 en=1
+// TICK:
+// SAMPLE: q
+// CHECK: q=14
+
+declare Dut {
+    input en, addr;
+    output q[8];
+}
+module Dut {
+    mem rom[2][8];
+    _readmemh("data.mem", rom);
+    q = rom[addr];
+    if (en) {
+        _display("addr=%b q=%x", addr, q);
+        _stop();
+        _finish();
+    }
+}

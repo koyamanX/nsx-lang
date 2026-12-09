@@ -1,35 +1,35 @@
 # NSX言語仕様の適合試験
 
-この試験では、NSLで書いた回路を処理系が期待どおりにコンパイル・実行できるかを確かめる。`.nsx` ファイル1個が1件の試験にあたる。各ファイルには、試験する回路、対応する仕様番号、期待する結果を書く。回路の振る舞いを試す場合は、入力やクロック、リセットの操作も書き、出力値や表示内容が期待どおりかを確かめる。
+この試験では、NSX（およびNSL互換記述）の回路を処理系が期待どおりにコンパイル・実行できるかを確かめる。`.nsx` ファイル1個が1件の試験にあたる。各ファイルには、試験する回路、対応する仕様番号、期待する結果を書く。回路の振る舞いを試す場合は、入力やクロック、リセットの操作も書き、出力値や表示内容が期待どおりかを確かめる。
 
-試験を実行し、結果を判定するプログラム（試験ランナー）は `check.py` である。実行には Python 3.9 以降が必要である。
+試験を実行し、結果を判定するプログラム（試験ランナー）は [check.py](../tools/check.py) である。実行には Python 3.9 以降が必要である。
 
 ## 実行
 
 `specs/compliance` で次のコマンドを実行すると、`cases` 配下のすべての `.nsx` ファイルについて、試験用コメントの書き方を確認できる。たとえば、仕様番号（`SPEC`）や期待するコンパイル結果（`EXPECT`）の書き忘れがわかる。
 
 ```sh
-python3 check.py cases --lint
+python3 ../tools/check.py cases --lint
 ```
 
-試験ランナーとNSL処理系をつなぐコマンドを `--adapter` に指定する。このコマンドを「アダプタ」と呼ぶ。`check.py` は、アダプタが返したコンパイル結果や端子の値を、試験ファイルに書かれた期待値と比べて合否を決める。コンパイラがソース中の問題を知らせることを「診断」と呼ぶ。たとえば、宣言していない信号名を使った場合、アダプタは診断番号 `E4021` を返す。
+試験ランナーと処理系をつなぐコマンドを `--adapter` に指定する（SystemVerilog 生成系は [nsx_sv_adapter.py](../tools/nsx_sv_adapter.py)、Quint 形式モデル系は [nsx_quint_adapter.py](../tools/nsx_quint_adapter.py)）。`check.py` は、アダプタが返したコンパイル結果や端子の値を、試験ファイルに書かれた期待値と比べて合否を決める。コンパイラがソース中の問題を知らせることを「診断」（例：未宣言名エラー `E4021`）と呼ぶ。
 
-たとえば、アダプタを `./nsx-adapter` という名前で用意した場合、次のコマンドで `cases` 配下の全試験を実行できる。`--report result.json` は、各試験の仕様番号、入力値、操作手順、期待値、実際の結果、合否を `result.json` に保存する。`--engine-version dev` は、使用した処理系の版を `dev` として同じファイルに記録する。
+`--report result.json` は各試験の仕様番号・入力・期待値・実測結果・合否を保存し、`--engine-version dev` は処理系の版を記録する。
 
 ```sh
-python3 check.py cases --report result.json --engine-version dev --adapter ./nsx-adapter
+python3 ../tools/check.py cases --report result.json --engine-version dev --adapter python3 ../tools/nsx_sv_adapter.py
 ```
 
 試験を1件だけ実行するには、その `.nsx` ファイルを指定する。
 
 ```sh
-python3 check.py cases/statements/sequences/phase-positive.nsx --adapter ./nsx-adapter
+python3 ../tools/check.py cases/statements/sequences/phase-positive.nsx --adapter python3 ../tools/nsx_sv_adapter.py
 ```
 
 アダプタが返したJSONを保存してあれば、試験を再実行せずに、その結果を1個の試験ファイルの期待値と比べられる。次の例では、`actual.json` を読み、コンパイルに成功したか、出力 `q` を3回読み取った値が順に `4`、`11`、`4` だったかを確かめる。`--actual -` を指定すると、同じ内容のJSONを標準入力から読む。
 
 ```sh
-python3 check.py cases/expressions/conditionals/conditional-selection.nsx --actual actual.json
+python3 ../tools/check.py cases/expressions/conditionals/conditional-selection.nsx --actual actual.json
 ```
 
 このコマンドで使う試験ファイルの全文を示す。[conditional-selection.nsx](cases/expressions/conditionals/conditional-selection.nsx)
@@ -67,7 +67,7 @@ module ConditionalSelection {
 
 期待値と結果が異なる場合や、アダプタの応答がない場合、アダプタが異常終了した場合、制限時間を超えた場合は、`check.py` の終了コードが `0` 以外になる。コンパイルエラーを期待する試験では、アダプタが正常終了し、応答の `status` が `reject` であることを確かめる。
 
-## NSLファイルの検査項目
+## 試験ファイル（.nsx）の検査項目
 
 | 項目 | 必須？ | 意味 |
 |---|---|---|
@@ -200,5 +200,5 @@ module ConditionalSelection {
 1. 言語仕様または互換性ガイドで、確かめたい規則とその仕様番号を確認する。`cases` 配下の試験内容に合うディレクトリに、UTF-8の `.nsx` ファイルを1個作る。
 2. ファイルに回路と試験用コメントを書く。コメントは `// 項目名: 値` の形で、1行に1項目を書く。`SPEC` には仕様番号を、`EXPECT` には `accept`（コンパイル成功）または `reject`（コンパイルエラー）を、それぞれ1回書く。仕様番号が複数ある場合は、1行の `SPEC` にカンマで区切って書く。
 3. 回路の出力を確かめる場合は、操作を実行する順に書く。たとえば `// DRIVE: sel=0` で入力を設定し、`// SAMPLE: q` で出力を読み取り、続く `// CHECK: q=4` で期待値を指定する。コンパイルエラーを期待する場合は、回路を動かす操作を省く。[試験ファイルの例](cases/expressions/conditionals/conditional-selection.nsx)
-4. `specs/compliance` で `python3 check.py cases --lint` を実行し、コメントの書き方を確認する。次に、追加した `.nsx` ファイルと `--adapter` を指定して試験を実行する。
-5. `python3 -B coverage.py > coverage.csv` を実行し、仕様番号と試験ファイルの対応表を更新する。
+4. `specs/compliance` で `python3 ../tools/check.py cases --lint` を実行し、コメントの書き方を確認する。次に、追加した `.nsx` ファイルと `--adapter` を指定して試験を実行する。
+5. `python3 -B ../tools/coverage.py > coverage.csv` を実行し、仕様番号と試験ファイルの対応表を更新する。

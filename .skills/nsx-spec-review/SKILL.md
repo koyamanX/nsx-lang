@@ -20,17 +20,19 @@ description: NSX言語仕様の日本語、用語、規則間の整合性、EBNF
 
 ## 変更に応じた照合
 
-- **本文とEBNF**　構文の正本は仕様書の付録A・Bにある `ebnf` ブロック。既存の仕様番号・アンカーと参照関係を保ち、規則名には既存の英語表記を使う。EBNFを編集したら、下記の文法検査を必ず実行し、変更した規則について有効な記述と構文エラーになる記述を確認する。[文法検査ツール](../../specs/compliance/check_syntax.py)
+- **本文とEBNF**　構文の正本は仕様書の付録A・Bにある `ebnf` ブロック。既存の仕様番号・アンカーと参照関係を保ち、規則名には既存の英語表記を使う。EBNFを編集したら、下記の文法検査を必ず実行し、変更した規則について有効な記述と構文エラーになる記述を確認する。[文法検査ツール](../../specs/tools/check_syntax.py)
 - **意味と適合試験**　仕様番号から対象の `.nsx` を探し、コンパイルの成否、診断、または該当サイクルの値を本文と比べる。試験との対応が変わった場合は対応表を再生成する。構文解析、試験コメントの書式検査、コンパイラやシミュレータでの実測はそれぞれ確認した範囲を明記する。[適合試験の手引き](../../specs/compliance/README.md)・[仕様番号と試験の対応表](../../specs/compliance/coverage.csv)
 - **出典と提出**　参照資料の仕様や外部から観測した動作は、自分の言葉で記述する。完了時に変更内容をLICENSEとNOTICEに照合する。コミットを提出するときは、人間の担当者による確認・サインオフと件名のAI表記について貢献ガイドに従う。[LICENSE](../../LICENSE.md)・[NOTICE](../../NOTICE.md)・[貢献ガイド](../../CONTRIBUTION.md)
 
 ## 編集後の検証
 
-リポジトリのルートで次のコマンドを実行する。文法検査には Lark 1.3.1 を使う（`python3 -m pip install lark==1.3.1`）。検査用のPythonコードに判定理由をコメントする際は日本語で書く。
+`source scripts/env.sh` を読み込んだうえで、リポジトリのルートで次のコマンドを実行する。検査用のPythonコードに判定理由をコメントする際は日本語で書く。
 
 ```sh
-python3 specs/compliance/check_spec_tags.py
-python3 specs/compliance/check_syntax.py --syntax-only
+python3 specs/tools/check_spec_tags.py
+python3 specs/tools/sync_spec_headers.py --check
+python3 specs/tools/check_syntax.py --syntax-only
+python3 specs/tools/rtm.py --check --require-phase 5
 ```
 
-タグ検査は言語仕様と互換性ガイドの番号付き仕様項目を対象とする。文法検査は仕様書からパーサーを生成し、コンパイル成功が期待される回路は構文解析できること、診断段階に `parse` を指定した回路は構文エラーになることを確かめる。GitHub Actionsでも `specs/` の変更時に両方を実行する。[仕様の検証ワークフロー](../../.github/workflows/specification.yml)
+タグ検査は言語仕様・互換性ガイド・CLI仕様の番号付き仕様項目を対象とする。`sync_spec_headers.py` は Lean と Quint の仕様原文ヘッダーを照合し、文法検査は仕様書のEBNFからパーサーを生成して全適合試験の構文を確認し、`rtm.py` は全849項目のトレーサビリティを検査する。[仕様の検証ワークフロー](../../.github/workflows/specification.yml)

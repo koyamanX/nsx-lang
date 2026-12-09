@@ -24,9 +24,7 @@ flowchart LR
 
 ### ブランチ保護
 
-`master` と `develop` への変更には、全員がPRを使い、必須チェック `NSX contribution policy` を通します。強制pushとブランチ削除は全員に対して禁止します。[共通の保護ルール](.github/rulesets/protected-branches.json)
-
-管理者は、リポジトリの **Settings → Rules → Rulesets → New ruleset → Import a ruleset** から、共通の保護ルールと承認ルールのJSONをそれぞれ読み込み、両方を **Active** にします。`@koyamanX` が自分のPRをマージする場合は、承認ルールのバイパスを使えます。他の作成者のPRでは、必須チェックが `@koyamanX` の承認を確認します。[承認ルール](.github/rulesets/code-owner-review.json)・[必須チェック](.github/workflows/contribution.yml)
+`master` と `develop` への変更には、全員がPRを使い、必須チェック `NSX contribution policy`・`NSX specification`・`NSX build and tests` を通します。強制pushとブランチ削除は全員に対して禁止します。[共通の保護ルール](.github/rulesets/protected-branches.json)・[承認ルール](.github/rulesets/code-owner-review.json)・[貢献チェック](.github/workflows/contribution.yml)・[仕様チェック](.github/workflows/specification.yml)・[ビルド・テスト](.github/workflows/build-and-test.yml)
 
 ## AIを使う場合
 

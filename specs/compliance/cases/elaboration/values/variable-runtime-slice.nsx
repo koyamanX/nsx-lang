@@ -1,0 +1,30 @@
+// SPEC: NSX-5.1-016, NSX-5.1-022
+// TOP: VarRuntimeSlice
+// EXPECT: accept
+// DRIVE: sel=0 a=171 b=205
+// SAMPLE: q
+// CHECK: q=173
+// DRIVE: sel=1 a=171 b=205
+// SAMPLE: q
+// CHECK: q=205
+// DRIVE: sel=2 a=171 b=205
+// SAMPLE: q
+// CHECK: q=0
+
+declare VarRuntimeSlice {
+    input sel[2], a[8], b[8];
+    output q[8];
+}
+module VarRuntimeSlice {
+    variable v[8];
+    any {
+        sel == 2'd0: {
+            v[7:4] = a[7:4];
+            v[3:0] = b[3:0];
+        }
+        sel == 2'd1: {
+            v[7:0] = b;
+        }
+    }
+    q = v;
+}

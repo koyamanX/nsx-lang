@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+add_llvm_executable(nsx-unit-tests
+  unit/FrontendDriverFormatTests.cpp
+)
+
+llvm_update_compile_flags(nsx-unit-tests)
+
+target_link_libraries(nsx-unit-tests
+  PRIVATE
+  NSXDriver
+  NSXFormat
+  NSXFrontend
+  LLVMSupport
+)
+
+add_test(
+  NAME nsx_cpp_unit_tests
+  COMMAND $<TARGET_FILE:nsx-unit-tests>
+)
+
+add_test(
+  NAME nsx_opt_datapath_mlir
+  COMMAND $<TARGET_FILE:nsx-opt> --lower-nsx-to-circt "${CMAKE_SOURCE_DIR}/test/datapath.mlir"
+          -o "${CMAKE_BINARY_DIR}/datapath.hw.mlir"
+)
+if(NSX_FIRTOOL_EXE)
+  add_test(
+    NAME firtool_datapath_sv
+    COMMAND "${NSX_FIRTOOL_EXE}" --format=mlir --verilog --disable-all-randomization --strip-debug-info
+            "${CMAKE_BINARY_DIR}/datapath.hw.mlir" -o "${CMAKE_BINARY_DIR}/datapath.sv"
+  )
+  set_tests_properties(firtool_datapath_sv PROPERTIES DEPENDS nsx_opt_datapath_mlir)
+  add_test(
+    NAME nsxc_acc_compile
+    COMMAND $<TARGET_FILE:nsxc>
+            --emit-core-ir "${CMAKE_BINARY_DIR}/Acc.ctest.core.json"
+            --emit-trace "${CMAKE_BINARY_DIR}/Acc.ctest.trace.json"
+            --output "${CMAKE_BINARY_DIR}/Acc.ctest.sv"
+            "${CMAKE_SOURCE_DIR}/specs/compliance/cases/syntax/statements/main-book-Acc.nsx"
+  )
+  add_test(
+    NAME nsxc_multifile_compile
+    COMMAND $<TARGET_FILE:nsxc>
+            --top Top
+            --emit-trace "${CMAKE_BINARY_DIR}/MultiFile.ctest.trace.json"
+            --output "${CMAKE_BINARY_DIR}/MultiFile.ctest.sv"
+            "${CMAKE_SOURCE_DIR}/test/multifile/child.nsx"
+            "${CMAKE_SOURCE_DIR}/test/multifile/top.nsx"
+  )
+  add_test(
+    NAME nsxc_multifile_parent_first_compile
+    COMMAND $<TARGET_FILE:nsxc>
+            --top Top
+            --output "${CMAKE_BINARY_DIR}/MultiFileParentFirst.ctest.sv"
+            "${CMAKE_SOURCE_DIR}/test/multifile/top.nsx"
+            "${CMAKE_SOURCE_DIR}/test/multifile/child.nsx"
+  )
+  if(NSX_CIRCT_VERILOG_EXE)
+    add_test(
+      NAME circt_verilog_datapath_parse
+      COMMAND "${NSX_CIRCT_VERILOG_EXE}" --parse-only "${CMAKE_BINARY_DIR}/datapath.sv"
+    )
+    set_tests_properties(circt_verilog_datapath_parse PROPERTIES DEPENDS firtool_datapath_sv)
+    add_test(
+      NAME circt_verilog_acc_parse
+      COMMAND "${NSX_CIRCT_VERILOG_EXE}" --parse-only "${CMAKE_BINARY_DIR}/Acc.ctest.sv"
+    )
+    set_tests_properties(circt_verilog_acc_parse PROPERTIES DEPENDS nsxc_acc_compile)
+    add_test(
+      NAME circt_verilog_multifile_parse
+      COMMAND "${NSX_CIRCT_VERILOG_EXE}" --parse-only "${CMAKE_BINARY_DIR}/MultiFile.ctest.sv"
+    )
+    set_tests_properties(circt_verilog_multifile_parse PROPERTIES DEPENDS nsxc_multifile_compile)
+    add_test(
+      NAME circt_verilog_multifile_parent_first_parse
+      COMMAND "${NSX_CIRCT_VERILOG_EXE}" --parse-only "${CMAKE_BINARY_DIR}/MultiFileParentFirst.ctest.sv"
+    )
+    set_tests_properties(circt_verilog_multifile_parent_first_parse PROPERTIES DEPENDS nsxc_multifile_parent_first_compile)
+  endif()
+  if(NSX_VERILATOR_EXE)
+    add_test(
+      NAME nsxc_sim_runtime_verilator
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/sim_runtime/sim_runtime_check.py"
+              --nsxc $<TARGET_FILE:nsxc>
+              --verilator "${NSX_VERILATOR_EXE}"
+              --work-dir "${CMAKE_BINARY_DIR}/sim_runtime_test"
+    )
+  endif()
+  add_test(
+    NAME nsx_cli_compliance
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/specs/tools/check_cli.py"
+            --nsx $<TARGET_FILE:nsx>
+            --nsxc $<TARGET_FILE:nsxc>
+  )
+endif()

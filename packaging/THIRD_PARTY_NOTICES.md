@@ -1,0 +1,61 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Third-Party Notices
+
+Binary distributions of **nsx-lang** (`nsx`, `nsxc`, `nsx-opt`, and the bundled `firtool` executable) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
+
+---
+
+## 1. LLVM / MLIR / CIRCT
+
+- **Components**: LLVM Support / MLIR / CIRCT static libraries (`firtool-1.164.0` SDK) and bundled `firtool` binary from [llvm/circt](https://github.com/llvm/circt)
+- **License**: Apache License v2.0 with LLVM Exceptions (`Apache-2.0 WITH LLVM-exception`)
+- **Full Apache-2.0 License Text**: See [LICENSE.md](../LICENSE.md)
+
+```text
+---- LLVM Exceptions to the Apache 2.0 License ----
+
+As an exception, if, as a result of your compiling your source code, portions
+of this Software are embedded into an Object form of such source code, you
+may redistribute such embedded portions in such Object form without complying
+with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+In addition, if you combine or link compiled forms of this Software with
+software that is licensed under the GPLv2 ("Combined Software") and if a
+court of law determines that the patent allocation provisions of GPLv2 apply
+to the Combined Software, the copyright holders of the Software hereby agree
+to intentionally waive the application of the patent allocation provisions
+of that third party license to the extent that the waiver is necessary for
+such Combination to remain compliant with GPLv2, provided that the Combined
+Software is not itself a derivative work of the Software.
+```
+
+---
+
+## 2. mimalloc
+
+- **Component**: `microsoft/mimalloc` (statically linked into the upstream Linux `firrtl-bin` `firtool` binary)
+- **License**: MIT License
+
+```text
+MIT License
+
+Copyright (c) 2018-2025 Microsoft Research, Daan Leijen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

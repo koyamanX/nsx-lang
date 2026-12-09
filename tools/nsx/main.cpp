@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "nsx/Driver/Manifest.h"
+#include "nsx/Driver/SourceDriver.h"
+#include "nsx/Format/Format.h"
+#include "nsx/Frontend/Diagnostic.h"
+
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Program.h"
+
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace nsx::driver;
+using namespace nsx::fe;
+using namespace nsx::format;
+
+namespace {
+
+void printHelp() {
+  std::cout << "Usage: nsx <command> [options]\n\n"
+            << "Commands:\n"
+            << "  new <NAME>      Create a new NSX project directory\n"
+            << "  fmt [--check]   Format files listed in build.sources\n"
+            << "  check           Run syntax and semantic checks on project sources\n"
+            << "  build           Compile project sources to target/<package.name>.sv\n\n"
+            << "Options:\n"
+            << "  --help, -h      Show this help message\n"
+            << "  --version       Show version information\n";
+}
+
+#ifdef _WIN32
+constexpr const char *kNsxcExeName = "nsxc.exe";
+#else
+constexpr const char *kNsxcExeName = "nsxc";
+#endif
+
+std::string findNsxc(const char *argv0) {
+  if (const char *envPath = std::getenv("NSXC")) {
+    if (envPath[0] != '\0' && llvm::sys::fs::can_execute(envPath))
+      return envPath;
+  }
+  void *mainAddr = reinterpret_cast<void *>(&findNsxc);
+  std::string selfExe = llvm::sys::fs::getMainExecutable(argv0, mainAddr);
+  if (!selfExe.empty()) {
+    fs::path sibling = fs::path(selfExe).parent_path() / kNsxcExeName;
+    if (llvm::sys::fs::can_execute(sibling.string()))
+      return sibling.string();
+  }
+  if (selfExe.empty() && argv0) {
+    fs::path argvPath(argv0);
+    if (argvPath.has_parent_path()) {
+      std::error_code ec;
+      fs::path argvSibling =
+          fs::weakly_canonical(argvPath, ec).parent_path() / kNsxcExeName;
+      if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
+        return argvSibling.string();
+    }
+  }
+  if (auto found = llvm::sys::findProgramByName("nsxc"))
+    return *found;
+  return "";
+}
+
+int runNsxcWithManifest(const char *argv0, const Manifest &m, bool checkMode) {
+  std::string nsxc = findNsxc(argv0);
+  if (nsxc.empty()) {
+    std::cerr << "nsx: could not locate nsxc executable\n";
+    return 1;
+  }
+
+  std::error_code ec;
+  fs::path origCwd = fs::current_path(ec);
+  if (ec) {
+    std::cerr << "nsx: " << ec.message() << "\n";
+    return 1;
+  }
+
+  fs::path targetDir = m.rootDir / "target";
+  bool targetDirExisted = fs::exists(targetDir, ec);
+  if (!checkMode && !targetDirExisted) {
+    if (!fs::create_directories(targetDir, ec) && ec) {
+      std::cerr << "nsx: cannot create target directory: " << ec.message()
+                << "\n";
+      return 1;
+    }
+  }
+
+  // @req CLI-1.0-008
+  fs::current_path(m.rootDir, ec);
+  if (ec) {
+    std::cerr << "nsx: cannot enter project root '" << m.rootDir.string()
+              << "': " << ec.message() << "\n";
+    return 1;
+  }
+
+  std::vector<std::string> ownedArgs;
+  ownedArgs.push_back(nsxc);
+  for (const auto &opt : m.options)
+    ownedArgs.push_back(opt);
+  std::string relOut = (fs::path("target") / (m.packageName + ".sv")).string();
+  if (checkMode) {
+    ownedArgs.push_back("--check");
+  } else {
+    ownedArgs.push_back("--output");
+    ownedArgs.push_back(relOut);
+  }
+  for (const auto &src : m.sources)
+    ownedArgs.push_back(src);
+
+  llvm::SmallVector<llvm::StringRef> args;
+  args.reserve(ownedArgs.size());
+  for (const auto &s : ownedArgs)
+    args.push_back(s);
+
+  std::string execErr;
+  int rc = llvm::sys::ExecuteAndWait(nsxc, args, std::nullopt, {}, 0, 0, &execErr);
+  fs::current_path(origCwd, ec);
+
+  if (rc != 0) {
+    if (!execErr.empty())
+      std::cerr << "nsx: failed executing nsxc: " << execErr << "\n";
+    if (!checkMode && !targetDirExisted) {
+      std::error_code rmEc;
+      if (fs::is_empty(targetDir, rmEc))
+        fs::remove(targetDir, rmEc);
+    }
+    return rc < 0 ? 1 : rc;
+  }
+  return 0;
+}
+
+// ============================================================================
+// Subcommands
+// ============================================================================
+
+// @req CLI-1.0-001
+// @req CLI-3.0-003
+int cmdNew(const std::vector<std::string> &args) {
+  for (const auto &a : args) {
+    if (!a.empty() && a[0] == '-') {
+      std::cerr << "nsx new: unknown option '" << a << "'\n";
+      return 1;
+    }
+  }
+  if (args.size() != 1) {
+    std::cerr << "nsx new: expected exactly one project name\n";
+    return 1;
+  }
+  const std::string &name = args[0];
+  if (name.empty() || name.find('/') != std::string::npos ||
+      name.find('\\') != std::string::npos || name == "." || name == "..") {
+    std::cerr << "nsx new: invalid project name '" << name << "'\n";
+    return 1;
+  }
+
+  std::error_code ec;
+  fs::path projDir(name);
+  if (fs::exists(projDir, ec)) {
+    std::cerr << "nsx new: path already exists: " << name << "\n";
+    return 1;
+  }
+  fs::path srcDir = projDir / "src";
+  if (!fs::create_directories(srcDir, ec) && ec) {
+    std::cerr << "nsx new: failed creating directory '" << srcDir.string()
+              << "': " << ec.message() << "\n";
+    return 1;
+  }
+
+  std::string toml = "[package]\nname = \"" + name +
+                     "\"\n\n[build]\nsources = [\"src/main.nsl\"]\n";
+  std::string mainNsl =
+      "declare main {\n"
+      "    input a[8];\n"
+      "    output y[8];\n"
+      "}\n\n"
+      "module main {\n"
+      "    y = a;\n"
+      "}\n";
+
+  std::string err;
+  if (!writeTextFile(projDir / "nsx.toml", toml, err) ||
+      !writeTextFile(srcDir / "main.nsl", mainNsl, err)) {
+    std::cerr << "nsx new: " << err << "\n";
+    return 1;
+  }
+  return 0;
+}
+
+int cmdFmt(const std::vector<std::string> &args) {
+  bool checkOnly = false;
+  for (const auto &a : args) {
+    if (a == "--check") {
+      // @req CLI-1.0-003
+      checkOnly = true;
+    } else {
+      // @req CLI-3.0-002
+      std::cerr << "nsx fmt: unknown option '" << a << "'\n";
+      return checkOnly || a.rfind("--", 0) == 0 ? 2 : 2;
+    }
+  }
+
+  Manifest m;
+  std::string err;
+  if (!findAndLoadManifest(m, err)) {
+    std::cerr << "nsx fmt: " << err << "\n";
+    return 2;
+  }
+
+  struct FmtFile {
+    std::string relPath;
+    fs::path absPath;
+    std::string original;
+    std::string formatted;
+  };
+  std::vector<FmtFile> files;
+  files.reserve(m.sources.size());
+
+  PreprocessorOptions ppOpts;
+  ppOpts.includeDirs.push_back(m.rootDir.string());
+  DiagnosticEngine diag;
+
+  // @req CLI-1.2-003
+  // Pass 1: Read & syntax-check ALL sources before modifying anything
+  for (const auto &rel : m.sources) {
+    fs::path absP = (m.rootDir / rel).lexically_normal();
+    std::string orig;
+    if (!readTextFile(absP, orig, err)) {
+      // @req CLI-1.2-004
+      std::cerr << "nsx fmt: " << err << "\n";
+      return 2;
+    }
+
+    PreprocessorOptions filePpOpts = ppOpts;
+    filePpOpts.includeDirs.push_back(absP.parent_path().string());
+    std::vector<std::string> reqIds;
+    if (diag.hasError) {
+      (void)preprocessAndTokenizeSource(rel, orig, filePpOpts, diag, reqIds);
+    } else {
+      (void)parseSingleSourceSyntax(rel, orig, filePpOpts, diag, reqIds);
+    }
+
+    files.push_back(FmtFile{rel, std::move(absP), std::move(orig), ""});
+  }
+
+  if (diag.hasError) {
+    // @req CLI-1.2-007
+    // @req CLI-3.0-001
+    // @req CLI-3.0-004
+    for (const auto &d : diag.diags) {
+      std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
+                << ": error [" << d.code << "]: " << d.reason << "\n";
+    }
+    return 2;
+  }
+
+  // @req CLI-1.2-001
+  // @req CLI-1.2-002
+  // Pass 2: Format and verify idempotence
+  std::vector<size_t> changedIndices;
+  for (size_t i = 0; i < files.size(); ++i) {
+    files[i].formatted = formatNsxSource(files[i].original);
+    std::string second = formatNsxSource(files[i].formatted);
+    if (second != files[i].formatted) {
+      // Fall back carefully or report internal non-idempotence bug
+      std::cerr << "nsx fmt: internal error: non-idempotent format on '"
+                << files[i].relPath << "'\n";
+      return 2;
+    }
+    if (files[i].formatted != files[i].original)
+      changedIndices.push_back(i);
+  }
+
+  // Pass 3: Check or selective write-back
+  if (checkOnly) {
+    // @req CLI-1.0-004
+    for (size_t idx : changedIndices)
+      std::cout << files[idx].relPath << "\n";
+    // @req CLI-1.2-005
+    // @req CLI-1.2-006
+    return changedIndices.empty() ? 0 : 1;
+  }
+
+  // @req CLI-1.0-002
+  for (size_t idx : changedIndices) {
+    if (!writeTextFile(files[idx].absPath, files[idx].formatted, err)) {
+      std::cerr << "nsx fmt: " << err << "\n";
+      return 2;
+    }
+  }
+  // @req CLI-3.0-003
+  return 0;
+}
+
+int cmdCheckOrBuild(const char *argv0, const std::vector<std::string> &args,
+                    bool checkMode) {
+  if (!args.empty()) {
+    // @req CLI-3.0-002
+    std::cerr << "nsx " << (checkMode ? "check" : "build")
+              << ": unexpected argument '" << args.front() << "'\n";
+    return 1;
+  }
+  Manifest m;
+  std::string err;
+  if (!findAndLoadManifest(m, err)) {
+    // @req CLI-3.0-001
+    std::cerr << "nsx: " << err << "\n";
+    return 1;
+  }
+  // @req CLI-1.0-005
+  // @req CLI-1.0-006
+  // @req CLI-3.0-004
+  return runNsxcWithManifest(argv0, m, checkMode);
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  if (argc < 2) {
+    std::cerr << "nsx: missing subcommand\n";
+    printHelp();
+    return 1;
+  }
+
+  std::string cmd = argv[1];
+  if (cmd == "--help" || cmd == "-h") {
+    printHelp();
+    return 0;
+  }
+  if (cmd == "--version") {
+    std::cout << "nsx 0.1.0\n";
+    return 0;
+  }
+
+  std::vector<std::string> subArgs;
+  for (int i = 2; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "--help" || a == "-h") {
+      printHelp();
+      return 0;
+    }
+    subArgs.push_back(std::move(a));
+  }
+
+  if (cmd == "new")
+    return cmdNew(subArgs);
+  if (cmd == "fmt")
+    return cmdFmt(subArgs);
+  if (cmd == "check")
+    return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/true);
+  if (cmd == "build")
+    return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/false);
+
+  std::cerr << "nsx: unknown subcommand '" << cmd << "'\n";
+  return 1;
+}

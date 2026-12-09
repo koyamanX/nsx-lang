@@ -1,0 +1,38 @@
+// SPEC: NSX-1.5-020, NSX-1.5-024, NSX-2.5-001, EBNF-080
+// TOP: StructBraceInc
+// EXPECT: accept
+// DRIVE: en=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// SAMPLE: tag data preval postval
+// CHECK: tag=1 data=63 preval=127 postval=128
+// DRIVE: en=1
+// SAMPLE: tag data preval postval
+// CHECK: tag=1 data=63 preval=127 postval=128
+// TICK:
+// SAMPLE: tag data preval postval
+// CHECK: tag=2 data=0 preval=128 postval=129
+// TICK:
+// SAMPLE: tag data preval postval
+// CHECK: tag=2 data=1 preval=129 postval=130
+
+struct Pair {
+    tag[2];
+    data[6];
+};
+declare StructBraceInc {
+    input en;
+    output tag[2], data[6], preval[8], postval[8];
+}
+module StructBraceInc {
+    Pair reg r = {2'b01, 6'd63};
+    tag = r.tag;
+    data = r.data;
+    preval = r;
+    if (en) {
+        postval = ++r;
+    } else {
+        postval = r + 1;
+    }
+}

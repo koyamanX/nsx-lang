@@ -1,0 +1,16 @@
+// SPEC: NSX-2.4-024, EBNF-049, EBNF-082
+// TOP: ConcatSingle
+// EXPECT: accept
+// DRIVE: a=11
+// SAMPLE: q1 q2 q3
+// CHECK: q1=11 q2=11 q3=5
+
+declare ConcatSingle {
+    input a[4];
+    output q1[4], q2[4], q3[4];
+}
+module ConcatSingle {
+    q1 = {a};
+    q2 = {({a})};
+    q3 = {4'd5};
+}

@@ -1,0 +1,15 @@
+#ifdef LOCAL_ONLY
+#include "nonexistent_leak.h"
+#endif
+#include "common.h"
+
+declare Top {
+    input a[COMMON_W];
+    output q[COMMON_W];
+}
+
+module Top {
+    Child u;
+    u.x = a;
+    q = {u.y};
+}

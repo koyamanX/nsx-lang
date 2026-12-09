@@ -1,0 +1,16 @@
+// @req NSX-5.3-031
+// @req NSX-5.3-032
+// @req NSX-5.3-033
+// @req NSX-5.3-034
+declare MemHazard {
+    input we1, addr1[4], data1[8];
+    input we2, addr2[4], data2[8];
+    input raddr[2];
+    output rdata[8];
+}
+module MemHazard {
+    mem m[4][8];
+    if (we1) m[addr1] := data1;
+    if (we2) m[addr2] := data2;
+    rdata = m[raddr];
+}

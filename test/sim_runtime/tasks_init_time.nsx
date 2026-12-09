@@ -1,0 +1,29 @@
+// @req NSX-6.3-017
+// @req NSX-6.3-019
+// @req NSX-6.3-021
+// @req NSX-6.3-035
+// @req NSX-6.3-037
+declare TasksInitTime simulation {
+    output q[8];
+}
+module TasksInitTime {
+    reg cnt[8] = 8'd10;
+    reg r0[32] = 32'd0;
+    reg rdiff = 1'b0;
+    q = cnt;
+    _init {
+        seq {
+            {
+                cnt := cnt + 8'd1;
+                r0 := _random;
+                _write("init_t=%0d ", _time);
+                _display("pre_cnt=%0d", cnt);
+            }
+            {
+                if (_random != r0) rdiff := 1'b1;
+                _display("step2_t=%0d post_cnt=%0d rnd_ok=%b", _time, cnt, _random != r0);
+                _finish("INIT_DONE");
+            }
+        }
+    }
+}
