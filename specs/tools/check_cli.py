@@ -85,10 +85,12 @@ def test_manifest_options_and_equivalence(nsx: Path, nsxc: Path) -> None:
             'sources = ["src/sub.nsl", "src/main.nsl"]\n'
             'options = ["--reset-polarity", "active-low", "--reset-mode", "sync"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         (proj / "src" / "sub.nsl").write_text(
             "declare Sub { input d[4]; output q[4]; }\nmodule Sub { q = d + 4'd1; }\n",
             encoding="utf-8",
+            newline="\n",
         )
         (proj / "src" / "main.nsl").write_text(
             "declare Top { input a[4]; output y[4]; }\n"
@@ -100,6 +102,7 @@ def test_manifest_options_and_equivalence(nsx: Path, nsxc: Path) -> None:
             "    y = r;\n"
             "}\n",
             encoding="utf-8",
+            newline="\n",
         )
 
         bd = _run([str(nsx), "build"], cwd=proj, env=env)
@@ -123,10 +126,11 @@ def test_manifest_options_and_equivalence(nsx: Path, nsxc: Path) -> None:
         # Disallowed option in build.options must be rejected
         bad_opt = root / "bad_opt"
         (bad_opt / "src").mkdir(parents=True)
-        (bad_opt / "src" / "a.nsl").write_text("declare A { output y; }\nmodule A { y = 1; }\n", encoding="utf-8")
+        (bad_opt / "src" / "a.nsl").write_text("declare A { output y; }\nmodule A { y = 1; }\n", encoding="utf-8", newline="\n")
         (bad_opt / "nsx.toml").write_text(
             '[package]\nname = "bad"\n[build]\nsources = ["src/a.nsl"]\noptions = ["--check"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         res_bad = _run([str(nsx), "build"], cwd=bad_opt, env=env)
         assert res_bad.returncode != 0 and res_bad.stderr.strip()
@@ -134,10 +138,11 @@ def test_manifest_options_and_equivalence(nsx: Path, nsxc: Path) -> None:
         # Unknown key in manifest must be rejected
         bad_key = root / "bad_key"
         (bad_key / "src").mkdir(parents=True)
-        (bad_key / "src" / "a.nsl").write_text("declare A { output y; }\nmodule A { y = 1; }\n", encoding="utf-8")
+        (bad_key / "src" / "a.nsl").write_text("declare A { output y; }\nmodule A { y = 1; }\n", encoding="utf-8", newline="\n")
         (bad_key / "nsx.toml").write_text(
             '[package]\nname = "bad"\n[build]\nsources = ["src/a.nsl"]\nextra = "no"\n',
             encoding="utf-8",
+            newline="\n",
         )
         res_key = _run([str(nsx), "check"], cwd=bad_key, env=env)
         assert res_key.returncode != 0 and res_key.stderr.strip()
@@ -150,6 +155,7 @@ def test_fmt_preserve_idempotent_and_selective_write(nsx: Path, nsxc: Path) -> N
         (proj / "nsx.toml").write_text(
             '[package]\nname = "p"\n[build]\nsources = ["src/clean.nsl", "src/messy.nsl"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         clean_src = (
             "// already clean\n"
@@ -169,8 +175,8 @@ def test_fmt_preserve_idempotent_and_selective_write(nsx: Path, nsxc: Path) -> N
         )
         clean_p = proj / "src" / "clean.nsl"
         messy_p = proj / "src" / "messy.nsl"
-        clean_p.write_text(clean_src, encoding="utf-8")
-        messy_p.write_text(messy_src, encoding="utf-8")
+        clean_p.write_text(clean_src, encoding="utf-8", newline="\n")
+        messy_p.write_text(messy_src, encoding="utf-8", newline="\n")
 
         fc1 = _run([str(nsx), "fmt", "--check"], cwd=proj)
         assert fc1.returncode == 1, f"expected exit 1 for unformatted file, got {fc1.returncode} ({fc1.stderr})"
@@ -230,9 +236,10 @@ def test_fmt_corpus_idempotence(nsx: Path, nsxc: Path) -> None:
             (proj / "nsx.toml").write_text(
                 f'[package]\nname = "c_{idx}"\n[build]\nsources = ["{name}"]\n',
                 encoding="utf-8",
+                newline="\n",
             )
             src = proj / name
-            src.write_text(body, encoding="utf-8")
+            src.write_text(body, encoding="utf-8", newline="\n")
 
             r1 = _run([str(nsx), "fmt"], cwd=proj)
             assert r1.returncode == 0, f"fmt pass 1 failed on {name}: {r1.stderr}"
@@ -253,13 +260,14 @@ def test_fmt_syntax_error_atomic_rollback(nsx: Path, nsxc: Path) -> None:
         (proj / "nsx.toml").write_text(
             '[package]\nname = "errproj"\n[build]\nsources = ["src/a.nsl", "src/broken.nsl"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         a_orig = "declare A {output y;}\nmodule A {y=1;}\n"
         b_orig = "declare Broken { output y; }\nmodule Broken { y = ; }\n"
         a_p = proj / "src" / "a.nsl"
         b_p = proj / "src" / "broken.nsl"
-        a_p.write_text(a_orig, encoding="utf-8")
-        b_p.write_text(b_orig, encoding="utf-8")
+        a_p.write_text(a_orig, encoding="utf-8", newline="\n")
+        b_p.write_text(b_orig, encoding="utf-8", newline="\n")
 
         fc = _run([str(nsx), "fmt", "--check"], cwd=proj)
         assert fc.returncode == 2, f"expected exit 2 on syntax error, got {fc.returncode}"
@@ -274,16 +282,21 @@ def test_fmt_syntax_error_atomic_rollback(nsx: Path, nsxc: Path) -> None:
 
 
 def test_nsxc_cli_options_and_outputs(nsx: Path, nsxc: Path) -> None:
+    firtool_name = "firtool.exe" if os.name == "nt" else "firtool"
     firtool = shutil.which("firtool")
     if not firtool:
-        cand = REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0" / "bin" / "firtool"
+        sibling = nsxc.resolve().parent / firtool_name
+        if sibling.is_file():
+            firtool = str(sibling)
+    if not firtool:
+        cand = REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0" / "bin" / firtool_name
         if cand.is_file():
             firtool = str(cand)
     assert firtool, "firtool not found"
 
     with tempfile.TemporaryDirectory(prefix="nsx_cli_nsxc_") as tmp:
         d = Path(tmp)
-        (d / "defs.h").write_text("#define INC_VAL 8'd2\n", encoding="utf-8")
+        (d / "defs.h").write_text("#define INC_VAL 8'd2\n", encoding="utf-8", newline="\n")
         a_nsl = d / "a.nsl"
         b_nsl = d / "b.nsl"
         a_nsl.write_text(
@@ -291,6 +304,7 @@ def test_nsxc_cli_options_and_outputs(nsx: Path, nsxc: Path) -> None:
             "declare Child { input x[8]; output q[8]; }\n"
             "module Child { q = x + INC_VAL + ADD_D; }\n",
             encoding="utf-8",
+            newline="\n",
         )
         b_nsl.write_text(
             "declare Child { input x[8]; output q[8]; }\n"
@@ -311,6 +325,7 @@ def test_nsxc_cli_options_and_outputs(nsx: Path, nsxc: Path) -> None:
             '    _display("y=%d", r);\n'
             "}\n",
             encoding="utf-8",
+            newline="\n",
         )
 
         # --help & --version -> exit 0
@@ -337,7 +352,7 @@ def test_nsxc_cli_options_and_outputs(nsx: Path, nsxc: Path) -> None:
 
         # Single file omits --output -> sibling .sv
         single = d / "single.nsl"
-        single.write_text("declare Single { input a; output y; }\nmodule Single { y = a; }\n", encoding="utf-8")
+        single.write_text("declare Single { input a; output y; }\nmodule Single { y = a; }\n", encoding="utf-8", newline="\n")
         assert _run([str(nsxc), str(single)]).returncode == 0
         assert (d / "single.sv").is_file()
 
@@ -394,11 +409,38 @@ def test_nsxc_cli_options_and_outputs(nsx: Path, nsxc: Path) -> None:
 
         # Failed recompilation must preserve existing output file
         broken = d / "broken.nsl"
-        broken.write_text("declare Top { output y; }\nmodule Top { y = undef_sig; }\n", encoding="utf-8")
+        broken.write_text("declare Top { output y; }\nmodule Top { y = undef_sig; }\n", encoding="utf-8", newline="\n")
         before_sv = synth_sv.read_text(encoding="utf-8")
         fail_res = _run([str(nsxc), "--output", str(synth_sv), str(broken)])
         assert fail_res.returncode != 0 and fail_res.stderr.strip()
         assert synth_sv.read_text(encoding="utf-8") == before_sv
+
+        # Bare argv[0] resolved via PATH must never execute ./firtool from CWD
+        if os.name == "posix":
+            untrusted = d / "untrusted"
+            untrusted.mkdir()
+            dummy_firtool = untrusted / "firtool"
+            dummy_firtool.write_text(
+                '#!/bin/sh\necho "should-not-run" >&2\nexit 99\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            dummy_firtool.chmod(0o755)
+            path_env = os.environ.copy()
+            base_path = [
+                p for p in path_env.get("PATH", "").split(os.pathsep)
+                if p and p != "." and Path(p).resolve() != untrusted.resolve()
+            ]
+            path_env["PATH"] = os.pathsep.join(
+                [str(nsxc.resolve().parent), str(Path(firtool).resolve().parent), *base_path]
+            )
+            path_res = _run(
+                ["nsxc", "--output", str(d / "path_out.sv"), str(single)],
+                cwd=untrusted,
+                env=path_env,
+            )
+            assert path_res.returncode == 0, path_res.stderr
+            assert "should-not-run" not in path_res.stderr
 
 
 CLI_CASES = [

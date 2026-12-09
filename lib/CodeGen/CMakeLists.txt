@@ -3,6 +3,8 @@ add_mlir_library(NSXCodeGen
   MLIRGen.cpp
   TraceGen.cpp
 
+  DISABLE_INSTALL
+
   LINK_LIBS PUBLIC
   NSXFrontend
   NSXDialect

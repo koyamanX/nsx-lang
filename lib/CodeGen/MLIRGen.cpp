@@ -17,6 +17,8 @@
 #include "llvm/Support/MathExtras.h"
 #include "mlir/IR/Builders.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <set>
 #include <unordered_map>
 

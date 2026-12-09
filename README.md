@@ -8,6 +8,7 @@ nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）
 | 場所 | 内容 |
 | --- | --- |
 | [include/](include/)・[lib/](lib/)・[tools/](tools/) | 純フロントエンド（`NSXFrontend`）・CIRCTコード生成/トレース（`NSXCodeGen`）・整形（`NSXFormat`）・共通ドライバ/マニフェスト（`NSXDriver`）・方言/変換パス（`NSXDialect` / `NSXToCIRCT`）、およびツール（`nsx`・`nsxc`・`nsx-opt`） |
+| [cmake/](cmake/)・[packaging/](packaging/)・[Dockerfile](Dockerfile) | `install` / CPack パッケージング設定、第三者ライセンス表記（[THIRD_PARTY_NOTICES.md](packaging/THIRD_PARTY_NOTICES.md)）、OCI コンテナ定義 |
 | [specs/](specs/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[要求タグの表記](specs/RFC_2119.md)、[CLI仕様（nsx・nsxc）](specs/cli.md) |
 | [specs/quint/](specs/quint/) | Quint ゴールデンモデルと仕様不変条件・ITFトレース検証（`specs/quint/items.txt`） |
 | [specs/lean/](specs/lean/) | Lean 4 ライブラリ（`NSX.*`）・仕様項目普遍証明（`Items.*`）・`nsx-itf-check`・翻訳検証器 `nsx-tv` |
@@ -75,6 +76,22 @@ python3 specs/tools/rtm.py --check --require-phase 5
 
 # Linux 5.11 + BusyBox UART 起動・対話シェル検証も含める場合
 ./scripts/test_submodules.sh --with-linux
+```
+
+## パッケージ生成とコンテナ
+
+静的 CIRCT SDK を用いて配布用アーカイブ（`.tar.gz` / `.zip`）・Linux パッケージ（`.deb` / `.rpm`）・OCI コンテナイメージを生成できます。CI/CD では Tier 1 環境（Linux `x86_64`・macOS `arm64`・Windows `x86_64`・Docker/GHCR）向けに自動ビルドとスモークテストを実行します（[package-and-release.yml](.github/workflows/package-and-release.yml)）。
+
+```sh
+# 配布用パッケージ生成（ビルド環境のRPATHを埋め込まず firtool を同梱）
+cmake -S . -B build-pkg -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DNSX_EMBED_BUILD_PATHS=OFF -DNSX_BUNDLE_FIRTOOL=ON
+cmake --build build-pkg --target nsx nsxc nsx-opt
+cpack --config build-pkg/CPackConfig.cmake -G "TGZ;DEB" -B dist
+
+# OCI コンテナイメージビルド
+docker build -t nsx-lang:local .
+docker run --rm nsx-lang:local nsx --version
 ```
 
 ## 貢献

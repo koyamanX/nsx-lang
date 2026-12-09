@@ -12,3 +12,7 @@ target_link_libraries(nsx
   NSXFrontend
   LLVMSupport
 )
+
+install(TARGETS nsx
+  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)

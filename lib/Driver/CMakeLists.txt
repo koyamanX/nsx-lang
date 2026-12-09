@@ -3,6 +3,8 @@ add_mlir_library(NSXDriver
   Manifest.cpp
   SourceDriver.cpp
 
+  DISABLE_INSTALL
+
   LINK_LIBS PUBLIC
   NSXFrontend
   LLVMSupport

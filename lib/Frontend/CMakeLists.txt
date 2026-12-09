@@ -13,6 +13,8 @@ add_mlir_library(NSXFrontend
   SemaStmt.cpp
   SemaCheck.cpp
 
+  DISABLE_INSTALL
+
   LINK_LIBS PUBLIC
   LLVMSupport
 )

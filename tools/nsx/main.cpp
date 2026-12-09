@@ -32,6 +32,12 @@ void printHelp() {
             << "  --version       Show version information\n";
 }
 
+#ifdef _WIN32
+constexpr const char *kNsxcExeName = "nsxc.exe";
+#else
+constexpr const char *kNsxcExeName = "nsxc";
+#endif
+
 std::string findNsxc(const char *argv0) {
   if (const char *envPath = std::getenv("NSXC")) {
     if (envPath[0] != '\0' && llvm::sys::fs::can_execute(envPath))
@@ -40,14 +46,20 @@ std::string findNsxc(const char *argv0) {
   void *mainAddr = reinterpret_cast<void *>(&findNsxc);
   std::string selfExe = llvm::sys::fs::getMainExecutable(argv0, mainAddr);
   if (!selfExe.empty()) {
-    fs::path sibling = fs::path(selfExe).parent_path() / "nsxc";
+    fs::path sibling = fs::path(selfExe).parent_path() / kNsxcExeName;
     if (llvm::sys::fs::can_execute(sibling.string()))
       return sibling.string();
   }
-  std::error_code ec;
-  fs::path argvSibling = fs::weakly_canonical(fs::path(argv0), ec).parent_path() / "nsxc";
-  if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
-    return argvSibling.string();
+  if (selfExe.empty() && argv0) {
+    fs::path argvPath(argv0);
+    if (argvPath.has_parent_path()) {
+      std::error_code ec;
+      fs::path argvSibling =
+          fs::weakly_canonical(argvPath, ec).parent_path() / kNsxcExeName;
+      if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
+        return argvSibling.string();
+    }
+  }
   if (auto found = llvm::sys::findProgramByName("nsxc"))
     return *found;
   return "";

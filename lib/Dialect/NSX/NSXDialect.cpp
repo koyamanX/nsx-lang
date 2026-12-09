@@ -5,6 +5,7 @@
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/DialectImplementation.h"
 
+#include <cstdint>
 #include <cstdlib>
 
 using namespace mlir;

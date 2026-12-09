@@ -1,0 +1,9 @@
+.git
+.tools
+build*
+dist*
+_apalache-out
+tmp
+specs/lean/.lake
+specs/quint/node_modules
+third_party
