@@ -24,14 +24,25 @@ if(NSX_BUNDLE_FIRTOOL)
   endif()
   install(PROGRAMS "${_nsx_firtool_to_bundle}"
     DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    RENAME "firtool${CMAKE_EXECUTABLE_SUFFIX}"
   )
 endif()
+
+# Rewrite relative repository links for the flat installed doc directory while
+# keeping the source file browsable in the repository.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_SOURCE_DIR}/packaging/THIRD_PARTY_NOTICES.md"
+)
+file(READ "${CMAKE_SOURCE_DIR}/packaging/THIRD_PARTY_NOTICES.md" _nsx_third_party_notices)
+string(REPLACE "](../LICENSE.md)" "](LICENSE.md)" _nsx_third_party_notices "${_nsx_third_party_notices}")
+string(REPLACE "](../NOTICE.md)" "](NOTICE.md)" _nsx_third_party_notices "${_nsx_third_party_notices}")
+file(WRITE "${CMAKE_BINARY_DIR}/packaging/THIRD_PARTY_NOTICES.md" "${_nsx_third_party_notices}")
 
 install(FILES
   "${CMAKE_SOURCE_DIR}/LICENSE.md"
   "${CMAKE_SOURCE_DIR}/NOTICE.md"
   "${CMAKE_SOURCE_DIR}/README.md"
-  "${CMAKE_SOURCE_DIR}/packaging/THIRD_PARTY_NOTICES.md"
+  "${CMAKE_BINARY_DIR}/packaging/THIRD_PARTY_NOTICES.md"
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
 )
 

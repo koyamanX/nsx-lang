@@ -80,13 +80,17 @@ std::string findFirtool(const char *argv0, const std::string &overridePath) {
     if (llvm::sys::fs::can_execute(sibling.string()))
       return sibling.string();
   }
-  std::error_code ec;
-  std::filesystem::path argvSibling =
-      std::filesystem::weakly_canonical(std::filesystem::path(argv0), ec)
-          .parent_path() /
-      kFirtoolExeName;
-  if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
-    return argvSibling.string();
+  if (selfExe.empty() && argv0) {
+    std::filesystem::path argvPath(argv0);
+    if (argvPath.has_parent_path()) {
+      std::error_code ec;
+      std::filesystem::path argvSibling =
+          std::filesystem::weakly_canonical(argvPath, ec).parent_path() /
+          kFirtoolExeName;
+      if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
+        return argvSibling.string();
+    }
+  }
   if (auto found = llvm::sys::findProgramByName("firtool"))
     return *found;
 #ifdef NSX_DEFAULT_FIRTOOL

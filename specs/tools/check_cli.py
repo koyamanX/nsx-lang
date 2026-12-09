@@ -415,6 +415,33 @@ def test_nsxc_cli_options_and_outputs(nsx: Path, nsxc: Path) -> None:
         assert fail_res.returncode != 0 and fail_res.stderr.strip()
         assert synth_sv.read_text(encoding="utf-8") == before_sv
 
+        # Bare argv[0] resolved via PATH must never execute ./firtool from CWD
+        if os.name == "posix":
+            untrusted = d / "untrusted"
+            untrusted.mkdir()
+            dummy_firtool = untrusted / "firtool"
+            dummy_firtool.write_text(
+                '#!/bin/sh\necho "should-not-run" >&2\nexit 99\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            dummy_firtool.chmod(0o755)
+            path_env = os.environ.copy()
+            base_path = [
+                p for p in path_env.get("PATH", "").split(os.pathsep)
+                if p and p != "." and Path(p).resolve() != untrusted.resolve()
+            ]
+            path_env["PATH"] = os.pathsep.join(
+                [str(nsxc.resolve().parent), str(Path(firtool).resolve().parent), *base_path]
+            )
+            path_res = _run(
+                ["nsxc", "--output", str(d / "path_out.sv"), str(single)],
+                cwd=untrusted,
+                env=path_env,
+            )
+            assert path_res.returncode == 0, path_res.stderr
+            assert "should-not-run" not in path_res.stderr
+
 
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),

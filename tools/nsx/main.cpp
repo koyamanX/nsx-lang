@@ -50,10 +50,16 @@ std::string findNsxc(const char *argv0) {
     if (llvm::sys::fs::can_execute(sibling.string()))
       return sibling.string();
   }
-  std::error_code ec;
-  fs::path argvSibling = fs::weakly_canonical(fs::path(argv0), ec).parent_path() / kNsxcExeName;
-  if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
-    return argvSibling.string();
+  if (selfExe.empty() && argv0) {
+    fs::path argvPath(argv0);
+    if (argvPath.has_parent_path()) {
+      std::error_code ec;
+      fs::path argvSibling =
+          fs::weakly_canonical(argvPath, ec).parent_path() / kNsxcExeName;
+      if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
+        return argvSibling.string();
+    }
+  }
   if (auto found = llvm::sys::findProgramByName("nsxc"))
     return *found;
   return "";
