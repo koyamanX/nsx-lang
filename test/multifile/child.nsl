@@ -1,0 +1,29 @@
+#define LOCAL_ONLY 1
+#include "common.h"
+
+param_int CHILD_LOCAL_STEP = 1;
+
+struct ChildLocalPair {
+    hi[4];
+    lo[4];
+};
+
+declare ChildHelper {
+    input d[COMMON_W];
+    output q[COMMON_W];
+}
+
+module ChildHelper {
+    q = d + CHILD_LOCAL_STEP;
+}
+
+module Child {
+    CommonPair wire p;
+    ChildLocalPair wire lp;
+    ChildHelper h;
+    p.hi = x[7:4];
+    p.lo = x[3:0];
+    lp = {p.hi, p.lo};
+    h.d = lp;
+    y = h.q + COMMON_BIAS;
+}

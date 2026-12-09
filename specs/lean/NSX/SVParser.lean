@@ -16,6 +16,7 @@ private inductive SVTok where
   | eof
   | ident (s : String)
   | num (width? : Option Nat) (hexVal : String) (zMaskHex : String := "0") (xMaskHex : String := "0")
+  | strLit (s : String)
   | sym (s : String)
   deriving DecidableEq, Repr
 
@@ -108,6 +109,26 @@ private partial def tokenizeSV (src : String) : Except String (Array SVTok) := d
         pure ()
     else if skipDepth > 0 then
       i := i + 1
+    else if c == '"' then
+      i := i + 1
+      let mut s := ""
+      while i < n && chars[i]! != '"' do
+        let ch := chars[i]!
+        if ch == '\\' && i + 1 < n then
+          let esc := chars[i + 1]!
+          let mapped :=
+            if esc == 'n' then '\n'
+            else if esc == 't' then '\t'
+            else if esc == 'r' then '\r'
+            else esc
+          s := s.push mapped
+          i := i + 2
+        else
+          s := s.push ch
+          i := i + 1
+      if i < n && chars[i]! == '"' then
+        i := i + 1
+      toks := toks.push (.strLit s)
     else if isIdentStart c then
       let mut id := ""
       while i < n && isIdentCont chars[i]! do
@@ -436,7 +457,23 @@ private partial def parseStmt (st : PState) : Except String (SVStmt × PState) :
       return (.ifElse cond tStmt none, s4)
   | .ident target =>
     let s1 := st.advance.2
-    if s1.peek == .sym "[" then
+    if target.startsWith "$" then
+      if s1.peek == .sym "(" then
+        let mut cur := s1.advance.2
+        let mut depth : Nat := 1
+        while depth > 0 && cur.peek != .eof do
+          let (tok, nxt) := cur.advance
+          if tok == .sym "(" then
+            depth := depth + 1
+          else if tok == .sym ")" then
+            depth := depth - 1
+          cur := nxt
+        let sEnd ← expectSym cur ";"
+        return (.noop, sEnd)
+      else
+        let sEnd ← expectSym s1 ";"
+        return (.noop, sEnd)
+    else if s1.peek == .sym "[" then
       let (addrE, s2) ← parseExpr s1.advance.2
       let s3 ← expectSym s2 "]"
       if s3.peek == .sym "<=" then

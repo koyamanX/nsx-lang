@@ -224,6 +224,10 @@ module values4 {
   // @req NSX-2.4-009
   pure def concat4(hi: Vec4, lo: Vec4): Vec4 = lo.concat(hi)
 
+  // 単一要素連結 {a}（幅と値は要素 a に等しい）。
+  // @req NSX-2.4-024
+  pure def concatSingle4(a: Vec4): Vec4 = a
+
   // 反復連結 N{v}
   // @req NSX-2.4-011
   // @req NSX-2.4-013

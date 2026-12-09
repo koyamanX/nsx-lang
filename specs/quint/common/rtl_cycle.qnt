@@ -113,6 +113,24 @@ module rtl_cycle {
     }
   }
 
+  // 左辺結合展開 `.{hi, lo} = v;` の分配（符号なし幅合わせ後、上位 hiW ビットと下位 loW ビットへ分配）
+  // @req NSX-3.1-035
+  pure def unpackCombPair(v: Vec4, hiW: int, loW: int): { hi: Vec4, lo: Vec4 } = {
+    val resized = resizeUnsigned4(v, hiW + loW)
+    val lo = range(0, loW).foldl([], (acc, k) => acc.append(resized[k]))
+    val hi = range(0, hiW).foldl([], (acc, k) => acc.append(resized[loW + k]))
+    { hi: hi, lo: lo }
+  }
+
+  // 左辺結合展開 `.{hi, lo} = ++r;` 等で右辺の更新評価を1回だけ実行するモデル
+  // @req NSX-3.1-036
+  pure def evalUnpackOnce(rCur: int, hiW: int, loW: int): { hi: Vec4, lo: Vec4, rNext: int } = {
+    val rNext = rCur + 1
+    val v = fromNat(hiW + loW, rNext)
+    val parts = unpackCombPair(v, hiW, loW)
+    { hi: parts.hi, lo: parts.lo, rNext: rNext }
+  }
+
   // ------------------------------------------------------------
   // 3. 並列レジスタ書き込み収集と競合検出（NSX-3.1-008〜011, 3.2-001〜019）
   // ------------------------------------------------------------

@@ -254,13 +254,35 @@ struct RegOpLowering : public OpConversionPattern<nsx::RegOp> {
     Value rawClk = adaptor.getClk();
     bool risingEdge =
         op.getRisingEdgeAttr() ? op.getRisingEdgeAttr().getValue() : true;
+    StringRef regName = op.getName().value_or("reg");
+
+    if (!adaptor.getReset() && op.getPowerOnZero()) {
+      auto svReg = circt::sv::RegOp::create(
+          rewriter, loc, op.getResult().getType(),
+          rewriter.getStringAttr(regName));
+      Value zero = circt::hw::ConstantOp::create(
+          rewriter, loc, op.getResult().getType(), 0);
+      circt::sv::InitialOp::create(rewriter, loc, [&]() {
+        circt::sv::BPAssignOp::create(rewriter, loc, svReg, zero);
+      });
+      auto edge = risingEdge ? circt::sv::EventControl::AtPosEdge
+                             : circt::sv::EventControl::AtNegEdge;
+      circt::sv::AlwaysFFOp::create(rewriter, loc, edge, rawClk, [&]() {
+        circt::sv::IfOp::create(rewriter, loc, adaptor.getCe(), [&]() {
+          circt::sv::PAssignOp::create(rewriter, loc, svReg,
+                                       adaptor.getInput());
+        });
+      });
+      rewriter.replaceOpWithNewOp<circt::sv::ReadInOutOp>(op, svReg);
+      return success();
+    }
+
     if (!risingEdge) {
       Value one = circt::hw::ConstantOp::create(rewriter, loc,
                                                 rewriter.getI1Type(), 1);
       rawClk = circt::comb::XorOp::create(rewriter, loc, rawClk, one);
     }
     Value clk = circt::seq::ToClockOp::create(rewriter, loc, rawClk);
-    StringRef regName = op.getName().value_or("reg");
 
     if (!adaptor.getReset()) {
       rewriter.replaceOpWithNewOp<circt::seq::CompRegClockEnabledOp>(

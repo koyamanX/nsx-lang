@@ -19,6 +19,10 @@ std::string resetModeStr(ResetMode m) {
   return m == ResetMode::Async ? "async" : "sync";
 }
 
+std::string compileTargetStr(CompileTarget t) {
+  return t == CompileTarget::Synth ? "synth" : "sim";
+}
+
 std::string opKindStr(CoreExpr::Kind k) {
   switch (k) {
   case CoreExpr::Kind::Const: return "const";
@@ -166,11 +170,13 @@ std::string coreModuleToJson(const CoreModule &mod) {
      << "\"schema_version\":\"1.0\","
      << "\"module\":\"" << jsonEscape(mod.name) << "\","
      << "\"interface\":" << (mod.isInterface ? "true" : "false") << ","
+     << "\"is_simulation\":" << (mod.isSimulation ? "true" : "false") << ","
      << "\"config\":{"
      << "\"clock_edge\":\"" << clockEdgeStr(mod.config.clockEdge) << "\","
      << "\"reset_polarity\":\"" << resetPolarityStr(mod.config.resetPolarity)
      << "\","
      << "\"reset_mode\":\"" << resetModeStr(mod.config.resetMode) << "\","
+     << "\"target\":\"" << compileTargetStr(mod.config.target) << "\","
      << "\"clock_name\":\"" << jsonEscape(mod.config.clockName) << "\","
      << "\"reset_name\":\"" << jsonEscape(mod.config.resetName) << "\""
      << "},";

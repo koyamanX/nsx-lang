@@ -53,16 +53,28 @@ nsxc --reset-polarity active-low --reset-mode sync --output target/counter.sv sr
 nsxc [OPTIONS] FILE...
 ```
 
-入力ファイルを指定順に1つのコンパイル単位として扱う。通常のコンパイルは、入力で定義された全モジュールを1個のSystemVerilogファイルに出力する。トップモジュールの指定は不要とする。
+入力ファイルを指定順に1つのコンパイル単位として扱う。複数ファイルを指定した場合、各ファイルの前処理はファイルごとに独立して適用し、複数のファイル（共通ヘッダを含む）に同名のトップレベル `struct`・`declare`・`parameter` 宣言が完全一致の内容で現れた場合は同一宣言として受理する。通常のコンパイルは、入力で定義された全モジュールを1個のSystemVerilogファイルに出力する。トップモジュールの指定は `--top` で省略時に最終モジュールを用いる。
 
 | オプション | 動作 |
 | --- | --- |
 | `--output FILE` | 出力先を指定する。入力が1個なら、省略時は入力と同じディレクトリで拡張子を `.sv` に置き換える。複数入力からHDLを生成する場合は必須。 |
 | `--check` | 構文・意味検査だけを行う。入力数にかかわらずHDLを出力しない。`--output` との併用はエラーとする。 |
+| `-E` | 前処理のみを実行し、前処理済みソースを `--output` 指定先または標準出力へ出力する。 |
+| `-I DIR` | `#include` 探索ディレクトリを追加する。 |
+| `-D NAME[=VALUE]` | プリプロセッサマクロを定義する（`=VALUE` 省略時は `1`）。 |
+| `-U NAME` | プリプロセッサマクロの定義を解除する。 |
+| `--top NAME` | `--emit-core-ir` / `--emit-trace` 等の対象モジュール名を指定する。 |
+| `--target MODE` | 生成対象を指定する（`synth` または `sim`、既定：`synth`）。`synth` は `simulation` モジュールおよび表示・終了タスク等のシミュレーション専用記述を除外し（`_readmemb`/`_readmemh` の初期化データは保持）、`sim` はそれらを SystemVerilog として出力する。 |
+| `--emit-core-ir FILE` | 確定済み CoreIR JSON を出力する。 |
+| `--emit-mlir FILE` | 下位変換前の NSX MLIR を出力する。 |
+| `--emit-hw-mlir FILE` | CIRCT HW/Comb/Seq MLIR を出力する。 |
+| `--emit-trace FILE` | 要件トレーサビリティ JSON を出力する。 |
+| `--diagnostics-json FILE` | 診断 JSON 配列を出力する。 |
+| `--firtool PATH` | 使用する `firtool` 実行ファイルのパスを指定する。 |
 | `--help` | 使用法を表示する。 |
 | `--version` | コンパイラのバージョンを表示する。 |
 
-回路設定はコンパイル単位全体に適用する。`build.options` に指定できるのは次の5項目とする。
+回路設定はコンパイル単位全体に適用する。`build.options` に指定できるのは次の6項目とする。
 
 | オプション | 指定値 | 既定値 | 動作 |
 | --- | --- | --- | --- |
@@ -71,6 +83,7 @@ nsxc [OPTIONS] FILE...
 | `--reset-mode` | `async`、`sync` | `async` | 順に非同期リセット、同期リセットを生成する。 |
 | `--clock-name` | 端子名 | `m_clock` | 自動生成するクロック端子の名前を指定する。 |
 | `--reset-name` | 端子名 | `p_reset` | 自動生成するリセット端子の名前を指定する。 |
+| `--target` | `synth`、`sim` | `synth` | 順に論理合成向け出力（`simulation` モジュール・表示／終了タスクを除外）、シミュレーション向け出力とする。 |
 
 `interface` を指定したモジュールでは暗黙のクロック・リセット端子の自動生成を抑制し、明示した端子名を保持する。
 

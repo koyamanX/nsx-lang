@@ -1,0 +1,21 @@
+// SPEC: NSX-1.2-013, NSX-1.2-025
+// TOP: ConflictDecl
+// EXPECT: reject
+// DIAG: E4020
+
+declare ConflictSub {
+    input a[4];
+    output y[4];
+}
+declare ConflictSub {
+    input a[8];
+    output y[8];
+}
+
+declare ConflictDecl {
+    input x[4];
+    output q[4];
+}
+module ConflictDecl {
+    q = x;
+}

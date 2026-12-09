@@ -1,0 +1,15 @@
+// SPEC: NSX-1.5-025
+// TOP: StructBraceMismatch
+// EXPECT: reject
+
+struct Pair {
+    tag[2];
+    data[6];
+};
+declare StructBraceMismatch {
+    output q[8];
+}
+module StructBraceMismatch {
+    Pair reg r = {2'b10};
+    q = r;
+}

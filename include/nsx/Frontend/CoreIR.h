@@ -13,11 +13,13 @@ namespace nsx::fe {
 enum class ClockEdge { Rising, Falling };
 enum class ResetPolarity { ActiveHigh, ActiveLow };
 enum class ResetMode { Async, Sync };
+enum class CompileTarget { Synth, Sim };
 
 struct CompileConfig {
   ClockEdge clockEdge = ClockEdge::Rising;
   ResetPolarity resetPolarity = ResetPolarity::ActiveHigh;
   ResetMode resetMode = ResetMode::Async;
+  CompileTarget target = CompileTarget::Synth;
   std::string clockName = "m_clock";
   std::string resetName = "p_reset";
 };
@@ -104,6 +106,9 @@ struct CoreReg {
   std::string initHexVal;
   std::string initZMaskHex;
   bool initHasZ = false;
+  bool powerOnZero = false;
+  bool isFsmState = false;
+  std::string displayName;
   std::string clockSignal;
   std::string resetSignal;
   bool hasReset = true;
@@ -175,6 +180,7 @@ struct CoreExternInstance {
 struct CoreModule {
   std::string name;
   bool isInterface = false;
+  bool isSimulation = false;
   CompileConfig config;
   std::vector<CorePort> ports;
   std::vector<CoreWire> wires;     // Topologically ordered

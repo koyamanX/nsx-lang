@@ -1,0 +1,19 @@
+// SPEC: NSX-1.3-026, NSX-1.3-027
+// EXPECT: reject
+// TOP: Top
+// DIAG: E4021
+
+declare Child {
+    input a[8];
+    func_in run(a);
+}
+module Child {
+}
+declare Top {
+    input a[8];
+}
+module Top {
+    Child u;
+    func u.run {
+    }
+}

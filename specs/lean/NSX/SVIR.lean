@@ -36,6 +36,7 @@ inductive SVStmt where
   | regBlock (target : String) (rhs : SVExpr)
   | memNonblock (target : String) (addr : SVExpr) (rhs : SVExpr)
   | memBlock (target : String) (addr : SVExpr) (rhs : SVExpr)
+  | noop
   deriving Repr
 
 structure SVMemDecl where
@@ -330,6 +331,7 @@ partial def execSVStmt (m : SVModule) (env : CoreIR.Env4) : SVStmt → List SVUp
     let av := addr.eval4 m.widthLookup env aw m.isMem
     let rv := rhs.eval4 m.widthLookup env tw m.isMem
     [.memUpd target av rv]
+  | .noop => []
   | .ifElse cond tStmt fStmt? =>
     let cv := cond.eval4 m.widthLookup env (cond.selfWidth m.widthLookup m.isMem) m.isMem
     match Vec4.truth cv with

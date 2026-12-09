@@ -161,7 +161,9 @@ struct StructVarItemAST {
   std::unique_ptr<ExprAST> countExpr;
   SourceLoc countLoc;
   bool hasInit = false;
+  bool hasMemberInitList = false;
   std::unique_ptr<ExprAST> initExpr;
+  std::vector<std::unique_ptr<ExprAST>> initVals;
   SourceLoc initLoc;
 };
 
@@ -198,7 +200,9 @@ struct SubmodDeclAST {
 struct RegDeclAST {
   SignalDeclAST sig;
   bool hasInit = false;
+  bool hasMemberInitList = false;
   std::unique_ptr<ExprAST> initExpr;
+  std::vector<std::unique_ptr<ExprAST>> initVals;
   SourceLoc initLoc;
 };
 
@@ -308,6 +312,8 @@ struct StmtAST {
   bool lhsHasBitSelect = false;
   bool lhsHasSingleIndex = false;
   std::unique_ptr<ExprAST> lhsIndex;
+  bool isLhsUnpack = false;
+  std::vector<std::unique_ptr<ExprAST>> lhsUnpackTargets;
   bool isSync = false;
   SourceLoc opLoc;
   std::unique_ptr<ExprAST> rhs;

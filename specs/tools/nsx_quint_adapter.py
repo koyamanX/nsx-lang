@@ -864,40 +864,51 @@ def run_quint_sim(core: dict, actions: list, env: dict, need_events: bool, req_c
         if dep.exists():
             h.update(dep.read_bytes())
     key = h.hexdigest()[:16]
-    q_path = QUINT_TMP_DIR / f"sim_{key}.qnt"
+    QUINT_TMP_DIR.mkdir(parents=True, exist_ok=True)
     itf_path = QUINT_TMP_DIR / f"sim_{key}_0.itf.json"
 
     if os.environ.get("NSX_QUINT_NO_CACHE") or not itf_path.exists():
-        q_path.write_text(q_src, encoding="utf-8")
+        pid = os.getpid()
+        q_run_path = QUINT_TMP_DIR / f"sim_{key}_{pid}.qnt"
+        itf_tpl = QUINT_TMP_DIR / f"sim_{key}_{pid}_{{seq}}.itf.json"
+        itf_run_0 = QUINT_TMP_DIR / f"sim_{key}_{pid}_0.itf.json"
+        try:
+            q_run_path.write_text(q_src, encoding="utf-8")
 
-        # Note: Quint replaces `{seq}` pattern in `--out-itf`
-        itf_tpl = QUINT_TMP_DIR / f"sim_{key}_{{seq}}.itf.json"
-        proc = subprocess.run(
-            [
-                str(QUINT_BIN),
-                "test",
-                "--max-samples=1",
-                "--main",
-                "sim_case",
-                "--match",
-                "adapterSimTest",
-                f"--out-itf={itf_tpl}",
-                str(q_path),
-            ],
-            capture_output=True,
-            text=True,
-            env=env,
-            cwd=str(REPO_ROOT),
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"quint test failed for {q_path}:\n{proc.stdout}\n{proc.stderr}".strip()
+            # Note: Quint replaces `{seq}` pattern in `--out-itf`
+            proc = subprocess.run(
+                [
+                    str(QUINT_BIN),
+                    "test",
+                    "--max-samples=1",
+                    "--main",
+                    "sim_case",
+                    "--match",
+                    "adapterSimTest",
+                    f"--out-itf={itf_tpl}",
+                    str(q_run_path),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                cwd=str(REPO_ROOT),
             )
-        if not itf_path.exists():
-            candidates = sorted(QUINT_TMP_DIR.glob(f"sim_{key}_*.itf.json"))
-            if not candidates:
-                raise RuntimeError(f"Quint did not emit ITF file matching {itf_tpl}")
-            itf_path = candidates[0]
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"quint test failed for {q_run_path}:\n{proc.stdout}\n{proc.stderr}".strip()
+                )
+            if itf_run_0.exists():
+                produced = itf_run_0
+            else:
+                candidates = sorted(QUINT_TMP_DIR.glob(f"sim_{key}_{pid}_*.itf.json"))
+                if not candidates:
+                    raise RuntimeError(f"Quint did not emit ITF file matching {itf_tpl}")
+                produced = candidates[0]
+            os.replace(produced, itf_path)
+        finally:
+            q_run_path.unlink(missing_ok=True)
+            for leftover in QUINT_TMP_DIR.glob(f"sim_{key}_{pid}_*.itf.json"):
+                leftover.unlink(missing_ok=True)
 
     itf_data = json.loads(itf_path.read_text(encoding="utf-8"))
     last_state = itf_data["states"][-1]
@@ -997,6 +1008,7 @@ def main() -> int:
         cfg = req.get("config", {})
         reset_pol = "active-low" if req.get("reset") == "negative" else "active-high"
         reset_mode = cfg.get("reset_mode", "async")
+        target_mode = cfg.get("target", "sim")
         clock_name = cfg.get("clock_name", "m_clock")
         reset_name = cfg.get("reset_name", "p_reset")
 
@@ -1007,6 +1019,8 @@ def main() -> int:
             reset_pol,
             "--reset-mode",
             reset_mode,
+            "--target",
+            target_mode,
             "--clock-name",
             clock_name,
             "--reset-name",
@@ -1020,7 +1034,11 @@ def main() -> int:
             cmd.extend(["--top", req["top"]])
         if cfg.get("clock_edge"):
             cmd.extend(["--clock-edge", cfg["clock_edge"]])
+        if req.get("source_dir"):
+            cmd.extend(["-I", req["source_dir"]])
         cmd.append(str(src_path))
+        for extra_src in req.get("extra_sources", []):
+            cmd.append(str(tmp_dir / extra_src))
 
         cproc = subprocess.run(cmd, capture_output=True, text=True, env=env)
         diags = []

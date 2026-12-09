@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -103,7 +104,7 @@ def run_prove_cached(core_path: Path, sv_path: Path, trace_path: Path, tmp_dir: 
     if ok_marker.exists():
         return
 
-    lean_out = TV_CACHE_DIR / f"TV_{digest[:16]}.lean"
+    lean_out = tmp_dir / f"TV_{digest[:16]}.lean"
     proc = subprocess.run(
         [
             str(NSX_TV_BIN),
@@ -124,7 +125,9 @@ def run_prove_cached(core_path: Path, sv_path: Path, trace_path: Path, tmp_dir: 
         raise RuntimeError(
             f"nsx-tv --prove failed:\n{proc.stdout}\n{proc.stderr}".strip()
         )
-    ok_marker.write_text(proc.stdout.strip() + "\n", encoding="utf-8")
+    tmp_marker_path = TV_CACHE_DIR / f"{digest}.{os.getpid()}.tmp"
+    tmp_marker_path.write_text(proc.stdout.strip() + "\n", encoding="utf-8")
+    os.replace(tmp_marker_path, ok_marker)
 
 
 def main() -> int:
@@ -163,6 +166,7 @@ def main() -> int:
         cfg = req.get("config", {})
         reset_pol = "active-low" if req.get("reset") == "negative" else "active-high"
         reset_mode = cfg.get("reset_mode", "async")
+        target_mode = cfg.get("target", "sim")
         clock_name = cfg.get("clock_name", "m_clock")
         reset_name = cfg.get("reset_name", "p_reset")
 
@@ -172,6 +176,8 @@ def main() -> int:
             reset_pol,
             "--reset-mode",
             reset_mode,
+            "--target",
+            target_mode,
             "--clock-name",
             clock_name,
             "--reset-name",
@@ -189,7 +195,11 @@ def main() -> int:
             cmd.extend(["--top", req["top"]])
         if cfg.get("clock_edge"):
             cmd.extend(["--clock-edge", cfg["clock_edge"]])
+        if req.get("source_dir"):
+            cmd.extend(["-I", req["source_dir"]])
         cmd.append(str(src_path))
+        for extra_src in req.get("extra_sources", []):
+            cmd.append(str(tmp_dir / extra_src))
 
         cproc = subprocess.run(cmd, capture_output=True, text=True, env=env)
         diags = []
@@ -231,6 +241,18 @@ def main() -> int:
         if vproc.returncode != 0:
             sys.stderr.write(f"circt-verilog --parse-only failed:\n{vproc.stderr}\n")
             return 1
+
+        if target_mode == "synth":
+            sv_text = sv_path.read_text(encoding="utf-8")
+            m_sys = re.search(
+                r"\$(?:display|write|monitor|finish|stop|warning|error|fatal)\b",
+                sv_text,
+            )
+            if m_sys:
+                sys.stderr.write(
+                    f"synth output unexpectedly contains simulation task '{m_sys.group(0)}'\n"
+                )
+                return 1
 
         # Prove universal 1-cycle equivalence in Lean 4 (via bv_decide, zero sorryAx)
         if core_path.exists() and trace_path.exists():

@@ -6,6 +6,7 @@
 #include "nsx/Frontend/Lexer.h"
 #include "nsx/Frontend/MLIRGen.h"
 #include "nsx/Frontend/Parser.h"
+#include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/TraceGen.h"
 
@@ -39,12 +40,17 @@ void printHelp() {
       << "Options:\n"
       << "  --output FILE                Output SystemVerilog file path\n"
       << "  --check                      Run syntax and semantic checks only\n"
+      << "  -E                           Run preprocessor only and emit preprocessed source\n"
+      << "  -I DIR                       Add preprocessor include search directory\n"
+      << "  -D NAME[=VALUE]              Define preprocessor macro (default VALUE: 1)\n"
+      << "  -U NAME                      Undefine preprocessor macro\n"
       << "  --clock-edge rising|falling  Active clock edge (default: rising)\n"
       << "  --reset-polarity active-high|active-low  Reset polarity (default: active-high)\n"
       << "  --reset-mode async|sync      Reset mode (default: async)\n"
       << "  --clock-name NAME            Implicit clock port name (default: m_clock)\n"
       << "  --reset-name NAME            Implicit reset port name (default: p_reset)\n"
       << "  --top NAME                   Top module name for --emit-core-ir/--emit-trace\n"
+      << "  --target synth|sim           Compilation target mode (default: synth)\n"
       << "  --emit-core-ir FILE          Emit finalized CoreIR JSON\n"
       << "  --emit-mlir FILE             Emit pre-lowering NSX MLIR\n"
       << "  --emit-hw-mlir FILE          Emit lowered CIRCT HW/Comb/Seq MLIR\n"
@@ -141,9 +147,11 @@ std::string findFirtool(const std::string &overridePath) {
 // @req NSX-7.1-009
 int main(int argc, char **argv) {
   CompileConfig config;
+  PreprocessorOptions ppOpts;
   std::string outputPath;
   bool hasOutputFlag = false;
   bool checkOnly = false;
+  bool preprocessOnly = false;
   std::string topName;
   std::string emitCoreIRPath;
   std::string emitMLIRPath;
@@ -173,6 +181,36 @@ int main(int argc, char **argv) {
     }
     if (arg == "--check") {
       checkOnly = true;
+    } else if (arg == "-E") {
+      preprocessOnly = true;
+    } else if (arg == "-I") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      ppOpts.includeDirs.emplace_back(v);
+    } else if (arg.rfind("-I", 0) == 0 && arg.size() > 2) {
+      ppOpts.includeDirs.emplace_back(arg.substr(2));
+    } else if (arg == "-D") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      std::string def(v);
+      size_t eq = def.find('=');
+      if (eq == std::string::npos)
+        ppOpts.defines.emplace_back(def, "1");
+      else
+        ppOpts.defines.emplace_back(def.substr(0, eq), def.substr(eq + 1));
+    } else if (arg.rfind("-D", 0) == 0 && arg.size() > 2) {
+      std::string def = arg.substr(2);
+      size_t eq = def.find('=');
+      if (eq == std::string::npos)
+        ppOpts.defines.emplace_back(def, "1");
+      else
+        ppOpts.defines.emplace_back(def.substr(0, eq), def.substr(eq + 1));
+    } else if (arg == "-U") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      ppOpts.undefs.emplace_back(v);
+    } else if (arg.rfind("-U", 0) == 0 && arg.size() > 2) {
+      ppOpts.undefs.emplace_back(arg.substr(2));
     } else if (arg == "--output") {
       const char *v = needArg(i, arg);
       if (!v) return 1;
@@ -212,6 +250,20 @@ int main(int argc, char **argv) {
         config.resetMode = ResetMode::Sync;
       else {
         std::cerr << "nsxc: invalid --reset-mode '" << v << "'\n";
+        return 1;
+      }
+    } else if (arg == "--target") {
+      // @req NSX-1.2-022
+      // @req NSX-6.3-001
+      // @req NSX-6.3-003
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      if (std::string(v) == "synth")
+        config.target = CompileTarget::Synth;
+      else if (std::string(v) == "sim")
+        config.target = CompileTarget::Sim;
+      else {
+        std::cerr << "nsxc: invalid --target '" << v << "'\n";
         return 1;
       }
     } else if (arg == "--clock-name") {
@@ -274,7 +326,7 @@ int main(int argc, char **argv) {
     std::cerr << "nsxc: --check cannot be combined with --output\n";
     return 1;
   }
-  if (!checkOnly && !hasOutputFlag) {
+  if (!checkOnly && !preprocessOnly && !hasOutputFlag) {
     if (inputFiles.size() > 1) {
       std::cerr << "nsxc: --output is required when compiling multiple files\n";
       return 1;
@@ -287,16 +339,64 @@ int main(int argc, char **argv) {
   DiagnosticEngine diag;
   std::vector<std::string> reqIds;
   std::vector<Token> combinedTokens;
+  std::string preprocessedBundle;
 
+  // @req NSX-1.2-024
+  if (inputFiles.size() > 1)
+    reqIds.push_back("NSX-1.2-024");
   for (const auto &inFile : inputFiles) {
     std::string text, err;
     if (!readTextFile(inFile, text, err)) {
       std::cerr << "nsxc: " << err << "\n";
       return 1;
     }
-    auto fileToks = tokenize(inFile, text, diag, reqIds);
-    for (size_t k = 0; k + 1 < fileToks.size(); ++k)
+    auto pp = preprocessSource(inFile, text, ppOpts, diag, reqIds);
+    if (preprocessOnly) {
+      preprocessedBundle += pp.text;
+      continue;
+    }
+    size_t prevDiags = diag.diags.size();
+    auto fileToks = tokenize(inFile, pp.used ? pp.text : text, diag, reqIds);
+    auto remapLoc = [&](SourceLoc &loc) {
+      if (!pp.used || pp.lineOrigins.empty())
+        return;
+      if (loc.line >= 1 &&
+          static_cast<size_t>(loc.line) <= pp.lineOrigins.size()) {
+        const auto &orig = pp.lineOrigins[static_cast<size_t>(loc.line) - 1];
+        loc.file = orig.file;
+        loc.line = orig.line;
+      }
+    };
+    for (size_t di = prevDiags; di < diag.diags.size(); ++di)
+      remapLoc(diag.diags[di].loc);
+    for (size_t k = 0; k + 1 < fileToks.size(); ++k) {
+      remapLoc(fileToks[k].loc);
       combinedTokens.push_back(std::move(fileToks[k]));
+    }
+  }
+  if (preprocessOnly) {
+    if (diag.hasError) {
+      if (!diagJsonPath.empty()) {
+        std::string err;
+        if (!writeTextFile(diagJsonPath, diagnosticsToJson(diag.diags) + "\n", err))
+          std::cerr << "nsxc: " << err << "\n";
+      }
+      for (const auto &d : diag.diags) {
+        std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
+                  << ": error [" << d.code << "]: " << d.reason << "\n";
+      }
+      return 1;
+    }
+    if (hasOutputFlag) {
+      std::string err;
+      if (!writeTextFile(outputPath, preprocessedBundle, err)) {
+        std::cerr << "nsxc: " << err << "\n";
+        return 1;
+      }
+    } else {
+      std::cout << preprocessedBundle;
+    }
+    return 0;
   }
   combinedTokens.push_back(
       Token{TokKind::Eof, "", {inputFiles.back(), 1, 1}});
@@ -305,6 +405,35 @@ int main(int argc, char **argv) {
   CoreProgram prog;
   if (!diag.hasError) {
     prog = elaborateAndCheck(ast, config, diag, reqIds);
+  }
+
+  if (!diag.hasError && !checkOnly && config.target == CompileTarget::Synth) {
+    bool topWasSim = false;
+    bool filteredAnySim = false;
+    std::vector<CoreModule> kept;
+    kept.reserve(prog.modules.size());
+    for (auto &m : prog.modules) {
+      if (m.isSimulation) {
+        filteredAnySim = true;
+        if (!topName.empty() && m.name == topName)
+          topWasSim = true;
+        continue;
+      }
+      kept.push_back(std::move(m));
+    }
+    if (filteredAnySim) {
+      reqIds.push_back("NSX-1.2-022");
+      reqIds.push_back("NSX-6.3-001");
+    }
+    prog.modules = std::move(kept);
+    if (!topName.empty() && topWasSim) {
+      diag.error("E5001", "sema", {inputFiles.front(), 1, 1},
+                 "top module '" + topName +
+                     "' is declared 'simulation' and excluded under '--target synth' (use '--target sim')");
+    } else if (prog.modules.empty() && !ast.modules.empty()) {
+      diag.error("E5001", "sema", {inputFiles.front(), 1, 1},
+                 "no synthesizable modules to emit under '--target synth' (use '--target sim')");
+    }
   }
 
   if (!diag.hasError && !topName.empty()) {

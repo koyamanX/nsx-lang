@@ -1,0 +1,10 @@
+// SPEC: NSX-2.5-012
+// TOP: Log10Err
+// EXPECT: reject
+
+declare Log10Err {
+    output q[8];
+}
+module Log10Err {
+    q = _int(_log10(0.0));
+}

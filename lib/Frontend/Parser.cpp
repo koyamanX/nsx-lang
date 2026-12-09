@@ -655,14 +655,31 @@ private:
           if (!d.structVar.isReg) {
             errorAtCurrent("E2001", "struct 'wire' cannot have an initializer");
           }
-          if (check(TokKind::LBrace)) {
-            // Check whether `{1, 2}` vs concat `{a, b}` (or reject mem-style init on struct reg array)
+          if (match(TokKind::LBrace)) {
+            addReq("EBNF-080");
             if (item.countExpr) {
               errorAtCurrent("E2001",
                              "struct register array does not accept initializer list");
+              while (!atEnd() && !check(TokKind::RBrace))
+                advance();
+              expect(TokKind::RBrace, "expected '}'");
+            } else {
+              item.hasMemberInitList = true;
+              if (!check(TokKind::RBrace)) {
+                item.initVals.push_back(parseExpr());
+                while (match(TokKind::Comma)) {
+                  if (check(TokKind::RBrace))
+                    break;
+                  item.initVals.push_back(parseExpr());
+                }
+              } else {
+                errorAtCurrent("E2001", "empty struct initializer list");
+              }
+              expect(TokKind::RBrace, "expected '}' after struct initializer list");
             }
+          } else {
+            item.initExpr = parseExpr();
           }
-          item.initExpr = parseExpr();
         }
         d.structVar.vars.push_back(std::move(item));
       };
@@ -1276,6 +1293,47 @@ private:
       expect(TokKind::Semicolon, "expected ';' after return expression");
       return retSt;
     }
+    if (check(TokKind::Dot) && peek(1).kind == TokKind::LBrace) {
+      // @req EBNF-057
+      // @req NSX-3.1-035
+      addReq("EBNF-057");
+      addReq("NSX-3.1-035");
+      Token dotTok = advance();
+      advance(); // consume '{'
+      auto st = std::make_unique<StmtAST>();
+      st->kind = StmtAST::Kind::Assign;
+      st->loc = dotTok.loc;
+      st->lhsLoc = dotTok.loc;
+      st->isLhsUnpack = true;
+      st->isSync = false;
+      if (!check(TokKind::RBrace)) {
+        st->lhsUnpackTargets.push_back(parseAtom());
+        while (match(TokKind::Comma)) {
+          if (check(TokKind::RBrace))
+            break;
+          st->lhsUnpackTargets.push_back(parseAtom());
+        }
+      }
+      if (st->lhsUnpackTargets.size() < 2) {
+        errorAt(dotTok, "E2001",
+                "left-hand side unpacking '.{...}' requires at least two targets");
+      }
+      expect(TokKind::RBrace, "expected '}' after '.{...}' targets");
+      if (check(TokKind::Assign)) {
+        st->opLoc = advance().loc;
+      } else if (check(TokKind::SyncAssign)) {
+        errorAtCurrent("E2001",
+                       "left-hand side unpacking '.{...}' only supports '='");
+        st->opLoc = advance().loc;
+      } else {
+        errorAtCurrent("E2001", "expected '=' after '.{...}'");
+        synchronizeStmt();
+        return nullptr;
+      }
+      st->rhs = parseExpr();
+      expect(TokKind::Semicolon, "expected ';' after assignment");
+      return st;
+    }
     if (check(TokKind::LBrace)) {
       bool isLhsConcat = false;
       int depth = 0;
@@ -1698,9 +1756,10 @@ private:
     } else if (check(TokKind::BuiltinIdent)) {
       Token bt = advance();
       if (bt.text == "_int" || bt.text == "_real" || bt.text == "_sqrt" ||
-          bt.text == "_pow" || bt.text == "_time" || bt.text == "_random") {
+          bt.text == "_pow" || bt.text == "_log10" || bt.text == "_time" ||
+          bt.text == "_random") {
         if (bt.text == "_int" || bt.text == "_real" || bt.text == "_sqrt" ||
-            bt.text == "_pow")
+            bt.text == "_pow" || bt.text == "_log10")
           addReq("EBNF-074");
         base = std::make_unique<ExprAST>();
         base->kind = ExprAST::Kind::Ident;
@@ -1709,7 +1768,8 @@ private:
         if (bt.text == "_random" && check(TokKind::LParen)) {
           errorAtCurrent("E2001", "'_random' does not take arguments");
         } else if ((bt.text == "_int" || bt.text == "_real" || bt.text == "_sqrt" ||
-                    bt.text == "_pow") && !check(TokKind::LParen)) {
+                    bt.text == "_pow" || bt.text == "_log10") &&
+                   !check(TokKind::LParen)) {
           errorAtCurrent("E2001", "expected '(' after constant function '" + bt.text + "'");
         }
       } else {
@@ -1771,17 +1831,13 @@ private:
       base->children.push_back(parseExpr());
       expect(TokKind::RParen, "expected ')' after width conversion");
     } else if (match(TokKind::LBrace)) {
+      // @req EBNF-049
       // @req EBNF-082
       // @req NSX-3.4-006
       SourceLoc loc = tokens_[idx_ - 1].loc;
       base = std::make_unique<ExprAST>();
       base->kind = ExprAST::Kind::Concat;
       base->loc = loc;
-      base->children.push_back(parseExpr());
-      if (!match(TokKind::Comma)) {
-        errorAtCurrent("E2001", "concatenation requires at least two elements");
-        return base;
-      }
       base->children.push_back(parseExpr());
       while (match(TokKind::Comma))
         base->children.push_back(parseExpr());

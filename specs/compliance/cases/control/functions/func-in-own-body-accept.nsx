@@ -1,0 +1,25 @@
+// SPEC: NSX-1.3-026
+// EXPECT: accept
+// TOP: Top
+// DRIVE: in_v=41
+// SAMPLE: out
+// CHECK: out=42
+
+declare Child {
+    input a[8];
+    output y[8];
+    func_in run(a) : y;
+}
+module Child {
+    func run {
+        return a + 8'd1;
+    }
+}
+declare Top {
+    input in_v[8];
+    output out[8];
+}
+module Top {
+    Child u;
+    out = u.run(in_v);
+}

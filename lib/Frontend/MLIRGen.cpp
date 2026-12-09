@@ -153,6 +153,7 @@ public:
           (r.hasInit && r.hasReset && mod_.config.resetMode == ResetMode::Async)
               ? b_.getUnitAttr()
               : nullptr,
+          (!r.hasReset && r.powerOnZero) ? b_.getUnitAttr() : nullptr,
           b_.getBoolAttr(mod_.config.resetPolarity ==
                          ResetPolarity::ActiveHigh),
           b_.getBoolAttr(mod_.config.clockEdge == ClockEdge::Rising));
@@ -263,6 +264,14 @@ public:
     }
 
     // Patch register next-data, clock, reset, and clock-enable expressions
+    struct RegConflictWarn {
+      mlir::Value clk;
+      mlir::Value cond;
+      mlir::Location loc;
+      bool isFsmState;
+      std::string label;
+    };
+    std::vector<RegConflictWarn> emittedRegWarnings;
     for (size_t i = 0; i < mod_.registers.size(); ++i) {
       const auto &r = mod_.registers[i];
       auto &ro = emittedRegs[i];
@@ -279,9 +288,9 @@ public:
       ro.regOp.getClkMutable().set(actualClk);
       ro.dummyClk.getDefiningOp()->erase();
 
+      std::string rRstName =
+          r.resetSignal.empty() ? mod_.config.resetName : r.resetSignal;
       if (ro.dummyRst) {
-        std::string rRstName =
-            r.resetSignal.empty() ? mod_.config.resetName : r.resetSignal;
         mlir::Value actualRst =
             env_.count(rRstName)
                 ? env_.at(rRstName)
@@ -331,12 +340,50 @@ public:
         if (conflictCond) {
           mlir::Value xConst = circt::sv::ConstantXOp::create(b_, rLoc, ty);
           data = nsx::MuxOp::create(b_, rLoc, conflictCond, xConst, data);
+          if (mod_.config.target == CompileTarget::Sim) {
+            mlir::Value warnCond = conflictCond;
+            if (r.hasReset && env_.count(rRstName) > 0) {
+              mlir::Value rRstVal = env_.at(rRstName);
+              mlir::Value notReset =
+                  (mod_.config.resetPolarity == ResetPolarity::ActiveHigh)
+                      ? nsx::NotOp::create(b_, rLoc, rRstVal).getResult()
+                      : rRstVal;
+              warnCond = nsx::AndOp::create(b_, rLoc, warnCond, notReset);
+            }
+            std::string label = r.displayName.empty() ? r.name : r.displayName;
+            emittedRegWarnings.push_back(
+                {actualClk, warnCond, rLoc, r.isFsmState, std::move(label)});
+          }
         }
       }
       ro.regOp.getInputMutable().set(data);
       ro.regOp.getCeMutable().set(ce);
       ro.dummyIn.getDefiningOp()->erase();
       ro.dummyCe.getDefiningOp()->erase();
+    }
+
+    auto modEdge = (mod_.config.clockEdge == ClockEdge::Rising)
+                       ? circt::sv::EventControl::AtPosEdge
+                       : circt::sv::EventControl::AtNegEdge;
+    if (mod_.config.target == CompileTarget::Sim &&
+        !emittedRegWarnings.empty()) {
+      // @req NSX-3.2-018
+      // @req NSX-4.3-015
+      // @req NSX-5.3-021
+      for (const auto &rw : emittedRegWarnings) {
+        std::string msg =
+            rw.isFsmState
+                ? ("NSX runtime warning [NSX-4.3-015]: simultaneous transitions to distinct states in FSM '" +
+                   rw.label + "'")
+                : ("NSX runtime warning [NSX-3.2-018]: simultaneous writes to register '" +
+                   rw.label + "'");
+        circt::sv::AlwaysFFOp::create(b_, rw.loc, modEdge, rw.clk, [&]() {
+          circt::sv::IfOp::create(b_, rw.loc, rw.cond, [&]() {
+            circt::sv::WarningProceduralOp::create(b_, rw.loc,
+                                                   b_.getStringAttr(msg));
+          });
+        });
+      }
     }
 
     // Patch external instance inputs
@@ -388,7 +435,8 @@ public:
           notReset = mRstVal;
       }
       struct EmittedMemWr {
-        mlir::Value en, addr, data;
+        mlir::Value en, addr, data, origAddr;
+        unsigned origAddrW;
         mlir::Location loc;
       };
       llvm::SmallVector<EmittedMemWr> emWrites;
@@ -397,17 +445,62 @@ public:
         mlir::Value g = emitExpr(*wr.guard);
         if (notReset)
           g = nsx::AndOp::create(b_, wLoc, g, notReset);
-        mlir::Value a = emitExpr(*wr.addr);
+        mlir::Value origA = emitExpr(*wr.addr);
+        mlir::Value a = origA;
         if (wr.addr->width < addrIdxW)
           a = nsx::ResizeOp::create(b_, wLoc, b_.getIntegerType(addrIdxW), a,
                                     false);
         mlir::Value d = emitExpr(*wr.data);
-        emWrites.push_back({g, a, d, wLoc});
+        emWrites.push_back({g, a, d, origA, wr.addr->width, wLoc});
       }
-      auto edge = (mod_.config.clockEdge == ClockEdge::Rising)
-                      ? circt::sv::EventControl::AtPosEdge
-                      : circt::sv::EventControl::AtNegEdge;
-      circt::sv::AlwaysFFOp::create(b_, mLoc, edge, mClkVal, [&]() {
+      mlir::Value memHazardCond = {};
+      if (mod_.config.target == CompileTarget::Sim && emWrites.size() >= 2) {
+        // @req NSX-5.3-032
+        // @req NSX-5.3-033
+        for (size_t ii = 0; ii < emWrites.size(); ++ii) {
+          for (size_t jj = ii + 1; jj < emWrites.size(); ++jj) {
+            unsigned cmpW = std::max(
+                {emWrites[ii].origAddrW, emWrites[jj].origAddrW, addrIdxW + 1});
+            mlir::Value extAi = emWrites[ii].origAddr;
+            if (emWrites[ii].origAddrW < cmpW)
+              extAi = nsx::ResizeOp::create(b_, mLoc, b_.getIntegerType(cmpW),
+                                            extAi, false);
+            mlir::Value extAj = emWrites[jj].origAddr;
+            if (emWrites[jj].origAddrW < cmpW)
+              extAj = nsx::ResizeOp::create(b_, mLoc, b_.getIntegerType(cmpW),
+                                            extAj, false);
+            mlir::Value depthConst = circt::hw::ConstantOp::create(
+                b_, mLoc, llvm::APInt(cmpW, m.depth));
+            mlir::Value inBounds = nsx::CmpOp::create(
+                b_, mLoc, b_.getI1Type(), b_.getStringAttr("ult"), extAi,
+                depthConst);
+            mlir::Value sameAddr = nsx::CmpOp::create(
+                b_, mLoc, b_.getI1Type(), b_.getStringAttr("eq"), extAi, extAj);
+            mlir::Value bothEn =
+                nsx::AndOp::create(b_, mLoc, emWrites[ii].en, emWrites[jj].en);
+            mlir::Value addrMatch =
+                nsx::AndOp::create(b_, mLoc, sameAddr, inBounds);
+            mlir::Value pairHaz =
+                nsx::AndOp::create(b_, mLoc, bothEn, addrMatch);
+            memHazardCond =
+                memHazardCond
+                    ? nsx::OrOp::create(b_, mLoc, memHazardCond, pairHaz)
+                          .getResult()
+                    : pairHaz;
+          }
+        }
+      }
+      circt::sv::AlwaysFFOp::create(b_, mLoc, modEdge, mClkVal, [&]() {
+        if (memHazardCond) {
+          circt::sv::IfOp::create(b_, mLoc, memHazardCond, [&]() {
+            circt::sv::ErrorProceduralOp::create(
+                b_, mLoc,
+                b_.getStringAttr(
+                    "NSX runtime error [NSX-5.3-032]: memory write hazard on '" +
+                    m.name + "'"));
+            circt::sv::FatalProceduralOp::create(b_, mLoc, 1);
+          });
+        }
         for (const auto &ew : emWrites) {
           circt::sv::IfOp::create(b_, ew.loc, ew.en, [&]() {
             mlir::Value slot = circt::sv::ArrayIndexInOutOp::create(
@@ -416,6 +509,71 @@ public:
           });
         }
       });
+    }
+
+    // Emit simulation tasks ($display/$write/$monitor/$finish/$stop) for --target sim
+    if (mod_.config.target == CompileTarget::Sim && !mod_.simTasks.empty()) {
+      // @req NSX-6.3-002
+      // @req NSX-6.3-005
+      // @req NSX-6.3-006
+      // @req NSX-6.3-007
+      // @req NSX-6.3-008
+      // @req NSX-6.3-009
+      // @req NSX-6.3-011
+      // @req NSX-6.3-035
+      // @req NSX-6.3-037
+      if (mlir::Value simClk = resolveModuleClock()) {
+        struct EmittedSimTask {
+          const CoreSimTask *task;
+          mlir::Value guard;
+          llvm::SmallVector<mlir::Value> args;
+          mlir::Location loc;
+        };
+        std::vector<EmittedSimTask> emTasks;
+        emTasks.reserve(mod_.simTasks.size());
+        for (const auto &st : mod_.simTasks) {
+          mlir::Location tLoc = toLoc(st.loc, st.reqIds);
+          mlir::Value tGuard = emitExpr(*st.guard);
+          llvm::SmallVector<mlir::Value> tArgs;
+          tArgs.reserve(st.args.size());
+          for (const auto &arg : st.args)
+            tArgs.push_back(emitExpr(*arg));
+          emTasks.push_back({&st, tGuard, std::move(tArgs), tLoc});
+        }
+        circt::sv::AlwaysFFOp::create(b_, modLoc, modEdge, simClk, [&]() {
+          for (const auto &et : emTasks) {
+            const auto &st = *et.task;
+            circt::sv::IfOp::create(b_, et.loc, et.guard, [&]() {
+              auto emitFormatCall = [&](llvm::StringRef svName) {
+                std::string fmt = "$" + svName.str() + "(";
+                if (st.hasFormat) {
+                  fmt += "\"" + escapeVerbatimSVString(st.formatStr) + "\"";
+                  for (size_t ai = 0; ai < et.args.size(); ++ai)
+                    fmt += ", {{" + std::to_string(ai) + "}}";
+                }
+                fmt += ");";
+                circt::sv::VerbatimOp::create(b_, et.loc,
+                                              b_.getStringAttr(fmt), et.args);
+              };
+              if (st.kind == "display") {
+                emitFormatCall("display");
+              } else if (st.kind == "write") {
+                emitFormatCall("write");
+              } else if (st.kind == "monitor") {
+                emitFormatCall("monitor");
+              } else if (st.kind == "finish") {
+                if (st.hasFormat)
+                  emitFormatCall("display");
+                circt::sv::FinishOp::create(b_, et.loc, 1);
+              } else if (st.kind == "stop") {
+                if (st.hasFormat)
+                  emitFormatCall("display");
+                circt::sv::StopOp::create(b_, et.loc, 1);
+              }
+            });
+          }
+        });
+      }
     }
 
     // Lower outputs and update hw.output
@@ -438,6 +596,58 @@ private:
   std::unordered_map<std::string, const CoreOutput *> inoutMap_;
   std::unordered_map<std::string, circt::sv::RegOp> memOps_;
   std::unordered_map<std::string, unsigned> memDepths_;
+
+  static std::string escapeVerbatimSVString(const std::string &s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+      switch (c) {
+      case '\\':
+        out += "\\\\";
+        break;
+      case '"':
+        out += "\\\"";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      case '{':
+        out += "{{";
+        break;
+      case '}':
+        out += "}}";
+        break;
+      default:
+        out.push_back(static_cast<char>(c));
+        break;
+      }
+    }
+    return out;
+  }
+
+  mlir::Value resolveModuleClock() const {
+    if (auto it = env_.find(mod_.config.clockName); it != env_.end())
+      return it->second;
+    for (const auto &r : mod_.registers) {
+      if (!r.clockSignal.empty()) {
+        if (auto it = env_.find(r.clockSignal); it != env_.end())
+          return it->second;
+      }
+    }
+    for (const auto &m : mod_.memories) {
+      if (!m.clockSignal.empty()) {
+        if (auto it = env_.find(m.clockSignal); it != env_.end())
+          return it->second;
+      }
+    }
+    return mlir::Value{};
+  }
 
   mlir::Location toLoc(const SourceLoc &sl,
                        const std::vector<std::string> &reqs) {

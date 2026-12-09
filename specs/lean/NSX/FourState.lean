@@ -195,6 +195,42 @@ def concat (hi lo : Vec4) : Vec4 := lo ++ hi
 def concatMany (msbFirst : List Vec4) : Vec4 :=
   msbFirst.foldr (fun hi acc => concat hi acc) []
 
+/-- 単一要素の連結 `{a}` の幅と値は要素 `a` に等しい。 -/
+-- @req NSX-2.4-024
+def concatSingle (a : Vec4) : Vec4 := a
+
+@[simp] theorem concatSingle_eq (a : Vec4) : concatSingle a = a := rfl
+@[simp] theorem length_concatSingle (a : Vec4) : (concatSingle a).length = a.length := by
+  rfl
+
+/-- 左辺結合展開 `.{hi, lo} = v;` の分配（符号なし幅合わせ後、上位側と下位側に分割する）。 -/
+-- @req NSX-3.1-035
+def unpackPair (v : Vec4) (hiW loW : Nat) : Vec4 × Vec4 :=
+  let r := resizeUnsigned v (hiW + loW)
+  (r.drop loW, r.take loW)
+
+theorem length_unpackPair (v : Vec4) (hiW loW : Nat) :
+    (unpackPair v hiW loW).1.length = hiW ∧ (unpackPair v hiW loW).2.length = loW := by
+  have hlen : (resizeUnsigned v (hiW + loW)).length = hiW + loW :=
+    length_resizeUnsigned v (hiW + loW)
+  constructor <;> simp [unpackPair, hlen]
+
+theorem concat_unpackPair (v : Vec4) (hiW loW : Nat) :
+    let p := unpackPair v hiW loW
+    concat p.1 p.2 = resizeUnsigned v (hiW + loW) := by
+  simp [unpackPair, concat, List.take_append_drop]
+
+/-- 左辺結合展開 `.{hi, lo} = e;` では、副作用付き右辺評価を1回だけ実行して分配する。 -/
+-- @req NSX-3.1-036
+def evalUnpackPairOnce {σ : Type} (evalRhs : σ → Vec4 × σ) (st : σ) (hiW loW : Nat) :
+    (Vec4 × Vec4) × σ :=
+  let res := evalRhs st
+  (unpackPair res.1 hiW loW, res.2)
+
+theorem evalUnpackPairOnce_state {σ : Type} (evalRhs : σ → Vec4 × σ) (st : σ) (hiW loW : Nat) :
+    (evalUnpackPairOnce evalRhs st hiW loW).2 = (evalRhs st).2 := by
+  rfl
+
 /-- 反復連結 `N{v}`。 -/
 -- @req NSX-2.4-011
 -- @req NSX-2.4-013

@@ -1,0 +1,15 @@
+// SPEC: NSX-1.4-024
+// EXPECT: accept
+// DRIVE: a=38
+// SAMPLE: y
+// CHECK: y=42
+
+declare M {
+    input a[8];
+    output y[8];
+}
+module M {
+    wire w[8];
+    w = a + 8'd4;
+    y = w;
+}

@@ -1,0 +1,25 @@
+// SPEC: NSX-3.1-035, NSX-3.1-036, EBNF-057
+// TOP: DotUnpack
+// EXPECT: accept
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: src=183 en=1
+// SAMPLE: hi mid lo ahi alo saved
+// CHECK: hi=2 mid=3 lo=7 ahi=1 alo=2 saved=2
+// TICK:
+// DRIVE: src=66 en=0
+// SAMPLE: hi mid lo ahi alo saved
+// CHECK: hi=1 mid=0 lo=2 ahi=0 alo=1 saved=3
+
+declare DotUnpack {
+    input src[8], en;
+    output hi[2], mid[2], lo[4], ahi[2], alo[2], saved[4];
+}
+module DotUnpack {
+    reg r[4] = 2;
+    saved = r;
+    .{hi, mid, lo} = src;
+    if (en) .{ahi, alo} = (++r + 3);
+    else { ahi = 0; alo = 1; }
+}

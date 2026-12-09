@@ -165,7 +165,7 @@ private partial def extractSVRegNext (svMod : SVModule) (widths : String → Nat
       | none => fallback
     if tExpr == fallback && fExpr == fallback then fallback
     else s!"(if ({cs}) != 0#{cw} then ({tExpr}) else ({fExpr}))"
-  | .regBlock _ _ | .memNonblock _ _ _ | .memBlock _ _ _ => fallback
+  | .regBlock _ _ | .memNonblock _ _ _ | .memBlock _ _ _ | .noop => fallback
 
 private def checkTraceJson (coreMod : CoreIR.Module) (svMod : SVModule) (traceJson : Lean.Json) :
     Except String Unit := do

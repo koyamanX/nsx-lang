@@ -1,0 +1,32 @@
+// SPEC: NSX-1.2-022, NSX-6.3-001
+// TARGET: synth
+// TOP: Dut
+// EXPECT: accept
+// CHECK-PORTS: {"m_clock":["input",1],"p_reset":["input",1],"a":["input",4],"q":["output",4]}
+// DRIVE: a=9
+// TICK:
+// SAMPLE: q
+// CHECK: q=10
+
+declare Dut {
+    input a[4];
+    output q[4];
+}
+module Dut {
+    q = a + 4'd1;
+}
+
+declare Tb simulation {
+    output ok;
+}
+module Tb {
+    Dut u;
+    reg seen = 0;
+    u.a = 4'd3;
+    ok = seen;
+    _init {
+        seen := 1;
+        _display("tb tick=%d", _time);
+        _finish();
+    }
+}

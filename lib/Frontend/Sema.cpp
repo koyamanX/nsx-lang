@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace nsx::fe {
 
@@ -94,6 +95,8 @@ struct SymbolEntry {
   std::string clockSignal;
   std::string resetSignal;
   bool hasReset = true;
+  bool powerOnZero = false;
+  bool isFsmState = false;
 
   std::vector<std::string> memInitHex;
   std::vector<std::string> memInitZMaskHex;
@@ -193,13 +196,23 @@ struct RawFuncInvoke {
   SourceLoc loc;
 };
 
+struct ModuleLexicalEnv {
+  std::unordered_set<std::string> visibleStructs;
+  std::unordered_set<std::string> visibleDeclares;
+  std::unordered_map<std::string, std::optional<int32_t>> visibleTopParamInts;
+  std::unordered_map<std::string, std::optional<std::string>> visibleTopParamStrs;
+};
+
 struct ScopeInfo {
   unsigned id = 0;
   std::string prefix;
   const DeclareAST *decl = nullptr;
+  const ModuleAST *mod = nullptr;
   std::string clockSignal;
   std::string resetSignal;
   bool hasReset = true;
+  bool powerOnZero = false;
+  bool isFsmState = false;
   std::unordered_map<std::string, std::optional<int32_t>> paramInts;
   std::unordered_map<std::string, std::optional<std::string>> paramStrs;
 };
@@ -212,84 +225,209 @@ struct ResolvedChild {
   bool isExternal = false;
 };
 
+struct PureConstVal {
+  bool isReal = false;
+  llvm::APInt intVal = llvm::APInt(256, 0);
+  double realVal = 0.0;
+};
+
+static std::optional<PureConstVal>
+evalPureConstExpr(
+    const ExprAST *e,
+    const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr) {
+  if (!e)
+    return std::nullopt;
+  auto toDouble = [](const PureConstVal &v) -> double {
+    return v.isReal ? v.realVal : v.intVal.signedRoundToDouble();
+  };
+  switch (e->kind) {
+  case ExprAST::Kind::UIntLit: {
+    llvm::APInt val(256, 0);
+    for (char c : e->uintText)
+      val = val * 10 + static_cast<uint64_t>(c - '0');
+    return PureConstVal{false, val, 0.0};
+  }
+  case ExprAST::Kind::RealLit:
+    if (!std::isfinite(e->realVal))
+      return std::nullopt;
+    return PureConstVal{true, llvm::APInt(256, 0), e->realVal};
+  case ExprAST::Kind::Ident:
+    if (params) {
+      auto it = params->find(e->name);
+      if (it != params->end() && it->second.has_value()) {
+        return PureConstVal{
+            false,
+            llvm::APInt(256, static_cast<uint64_t>(static_cast<int64_t>(*it->second)),
+                        /*isSigned=*/true),
+            0.0};
+      }
+    }
+    return std::nullopt;
+  case ExprAST::Kind::Call: {
+    if (!e->callee || e->callee->kind != ExprAST::Kind::Ident)
+      return std::nullopt;
+    const std::string &bn = e->callee->name;
+    if (bn != "_int" && bn != "_real" && bn != "_sqrt" && bn != "_pow" &&
+        bn != "_log10")
+      return std::nullopt;
+    size_t expArgs = (bn == "_pow") ? 2 : 1;
+    if (e->callArgs.size() != expArgs)
+      return std::nullopt;
+    std::vector<double> args;
+    args.reserve(expArgs);
+    for (const auto &ca : e->callArgs) {
+      if (!ca.paramName.empty())
+        return std::nullopt;
+      auto av = evalPureConstExpr(ca.expr.get(), params);
+      if (!av)
+        return std::nullopt;
+      args.push_back(toDouble(*av));
+    }
+    double d0 = args[0];
+    double d1 = (args.size() > 1) ? args[1] : 0.0;
+    if (bn == "_real") {
+      if (!std::isfinite(d0))
+        return std::nullopt;
+      return PureConstVal{true, llvm::APInt(256, 0), d0};
+    }
+    if (bn == "_sqrt") {
+      double sr = std::sqrt(d0);
+      if (d0 < 0.0 || !std::isfinite(sr))
+        return std::nullopt;
+      return PureConstVal{true, llvm::APInt(256, 0), sr};
+    }
+    if (bn == "_pow") {
+      double pr = std::pow(d0, d1);
+      if (!std::isfinite(pr))
+        return std::nullopt;
+      return PureConstVal{true, llvm::APInt(256, 0), pr};
+    }
+    if (bn == "_log10") {
+      double lr = std::log10(d0);
+      if (d0 <= 0.0 || !std::isfinite(lr))
+        return std::nullopt;
+      return PureConstVal{true, llvm::APInt(256, 0), lr};
+    }
+    double tr = std::trunc(d0);
+    if (!std::isfinite(tr) || tr < -9.22e18 || tr > 9.22e18)
+      return std::nullopt;
+    return PureConstVal{
+        false,
+        llvm::APInt(256, static_cast<uint64_t>(static_cast<int64_t>(tr)),
+                    /*isSigned=*/true),
+        0.0};
+  }
+  case ExprAST::Kind::Unary: {
+    auto s = evalPureConstExpr(e->children[0].get(), params);
+    if (!s)
+      return std::nullopt;
+    if (s->isReal) {
+      if (e->unaryOp == UnaryOpKind::Negate)
+        return PureConstVal{true, llvm::APInt(256, 0), -s->realVal};
+      if (e->unaryOp == UnaryOpKind::Plus)
+        return *s;
+      return std::nullopt;
+    }
+    if (e->unaryOp == UnaryOpKind::Negate)
+      return PureConstVal{false, -(s->intVal), 0.0};
+    if (e->unaryOp == UnaryOpKind::Plus)
+      return *s;
+    if (e->unaryOp == UnaryOpKind::Not)
+      return PureConstVal{false, llvm::APInt(256, s->intVal.isZero() ? 1 : 0), 0.0};
+    return std::nullopt;
+  }
+  case ExprAST::Kind::Binary: {
+    auto l = evalPureConstExpr(e->children[0].get(), params);
+    auto r = evalPureConstExpr(e->children[1].get(), params);
+    if (!l || !r)
+      return std::nullopt;
+    if (l->isReal || r->isReal) {
+      double ld = toDouble(*l);
+      double rd = toDouble(*r);
+      switch (e->binaryOp) {
+      case BinaryOpKind::Add:
+        if (!std::isfinite(ld + rd)) return std::nullopt;
+        return PureConstVal{true, llvm::APInt(256, 0), ld + rd};
+      case BinaryOpKind::Sub:
+        if (!std::isfinite(ld - rd)) return std::nullopt;
+        return PureConstVal{true, llvm::APInt(256, 0), ld - rd};
+      case BinaryOpKind::Mul:
+        if (!std::isfinite(ld * rd)) return std::nullopt;
+        return PureConstVal{true, llvm::APInt(256, 0), ld * rd};
+      case BinaryOpKind::Div:
+        if (rd == 0.0 || !std::isfinite(ld / rd)) return std::nullopt;
+        return PureConstVal{true, llvm::APInt(256, 0), ld / rd};
+      case BinaryOpKind::Eq:
+        return PureConstVal{false, llvm::APInt(256, ld == rd ? 1 : 0), 0.0};
+      case BinaryOpKind::Ne:
+        return PureConstVal{false, llvm::APInt(256, ld != rd ? 1 : 0), 0.0};
+      case BinaryOpKind::Lt:
+        return PureConstVal{false, llvm::APInt(256, ld < rd ? 1 : 0), 0.0};
+      case BinaryOpKind::Le:
+        return PureConstVal{false, llvm::APInt(256, ld <= rd ? 1 : 0), 0.0};
+      case BinaryOpKind::Gt:
+        return PureConstVal{false, llvm::APInt(256, ld > rd ? 1 : 0), 0.0};
+      case BinaryOpKind::Ge:
+        return PureConstVal{false, llvm::APInt(256, ld >= rd ? 1 : 0), 0.0};
+      default:
+        return std::nullopt;
+      }
+    }
+    const llvm::APInt &li = l->intVal;
+    const llvm::APInt &ri = r->intVal;
+    auto intRes = [](const llvm::APInt &v) { return PureConstVal{false, v, 0.0}; };
+    switch (e->binaryOp) {
+    case BinaryOpKind::Add: return intRes(li + ri);
+    case BinaryOpKind::Sub: return intRes(li - ri);
+    case BinaryOpKind::Mul: return intRes(li * ri);
+    case BinaryOpKind::Div:
+      if (ri.isZero()) return std::nullopt;
+      return intRes(li.sdiv(ri));
+    case BinaryOpKind::Mod:
+      if (ri.isZero()) return std::nullopt;
+      return intRes(li.srem(ri));
+    case BinaryOpKind::BitAnd: return intRes(li & ri);
+    case BinaryOpKind::BitOr: return intRes(li | ri);
+    case BinaryOpKind::BitXor: return intRes(li ^ ri);
+    case BinaryOpKind::Shl:
+      if (ri.isNegative()) return std::nullopt;
+      return intRes(li.shl(ri.getActiveBits() > 16 ? 256 : static_cast<unsigned>(ri.getZExtValue())));
+    case BinaryOpKind::Shr:
+      if (ri.isNegative()) return std::nullopt;
+      return intRes(li.lshr(ri.getActiveBits() > 16 ? 256 : static_cast<unsigned>(ri.getZExtValue())));
+    case BinaryOpKind::Eq: return intRes(llvm::APInt(256, li == ri ? 1 : 0));
+    case BinaryOpKind::Ne: return intRes(llvm::APInt(256, li != ri ? 1 : 0));
+    case BinaryOpKind::Lt: return intRes(llvm::APInt(256, li.slt(ri) ? 1 : 0));
+    case BinaryOpKind::Le: return intRes(llvm::APInt(256, li.sle(ri) ? 1 : 0));
+    case BinaryOpKind::Gt: return intRes(llvm::APInt(256, li.sgt(ri) ? 1 : 0));
+    case BinaryOpKind::Ge: return intRes(llvm::APInt(256, li.sge(ri) ? 1 : 0));
+    case BinaryOpKind::LogAnd: return intRes(llvm::APInt(256, (!li.isZero() && !ri.isZero()) ? 1 : 0));
+    case BinaryOpKind::LogOr: return intRes(llvm::APInt(256, (!li.isZero() || !ri.isZero()) ? 1 : 0));
+    }
+    return std::nullopt;
+  }
+  case ExprAST::Kind::Cond: {
+    auto c = evalPureConstExpr(e->children[0].get(), params);
+    if (!c)
+      return std::nullopt;
+    bool truth = c->isReal ? (c->realVal != 0.0) : !c->intVal.isZero();
+    return evalPureConstExpr(e->children[truth ? 1 : 2].get(), params);
+  }
+  default:
+    return std::nullopt;
+  }
+}
+
 // @req NSX-2.2-009
 // @req NSX-2.3-029
 static std::optional<llvm::APInt>
 evalPureIntExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr) {
-  if (!e)
+  auto v = evalPureConstExpr(e, params);
+  if (!v || v->isReal)
     return std::nullopt;
-  switch (e->kind) {
-  case ExprAST::Kind::UIntLit: {
-    llvm::APInt val(256, 0);
-    for (char c : e->uintText)
-      val = val * 10 + static_cast<uint64_t>(c - '0');
-    return val;
-  }
-  case ExprAST::Kind::Ident:
-    if (params) {
-      auto it = params->find(e->name);
-      if (it != params->end() && it->second.has_value())
-        return llvm::APInt(256, static_cast<uint64_t>(static_cast<int64_t>(*it->second)), true);
-    }
-    return std::nullopt;
-  case ExprAST::Kind::Unary: {
-    auto s = evalPureIntExpr(e->children[0].get(), params);
-    if (!s)
-      return std::nullopt;
-    if (e->unaryOp == UnaryOpKind::Negate)
-      return -(*s);
-    if (e->unaryOp == UnaryOpKind::Plus)
-      return *s;
-    if (e->unaryOp == UnaryOpKind::Not)
-      return llvm::APInt(256, s->isZero() ? 1 : 0);
-    return std::nullopt;
-  }
-  case ExprAST::Kind::Binary: {
-    auto l = evalPureIntExpr(e->children[0].get(), params);
-    auto r = evalPureIntExpr(e->children[1].get(), params);
-    if (!l || !r)
-      return std::nullopt;
-    switch (e->binaryOp) {
-    case BinaryOpKind::Add: return *l + *r;
-    case BinaryOpKind::Sub: return *l - *r;
-    case BinaryOpKind::Mul: return *l * *r;
-    case BinaryOpKind::Div:
-      if (r->isZero()) return std::nullopt;
-      return l->sdiv(*r);
-    case BinaryOpKind::Mod:
-      if (r->isZero()) return std::nullopt;
-      return l->srem(*r);
-    case BinaryOpKind::BitAnd: return *l & *r;
-    case BinaryOpKind::BitOr: return *l | *r;
-    case BinaryOpKind::BitXor: return *l ^ *r;
-    case BinaryOpKind::Shl:
-      if (r->isNegative()) return std::nullopt;
-      return l->shl(r->getActiveBits() > 16 ? 256 : static_cast<unsigned>(r->getZExtValue()));
-    case BinaryOpKind::Shr:
-      if (r->isNegative()) return std::nullopt;
-      return l->lshr(r->getActiveBits() > 16 ? 256 : static_cast<unsigned>(r->getZExtValue()));
-    case BinaryOpKind::Eq: return llvm::APInt(256, *l == *r ? 1 : 0);
-    case BinaryOpKind::Ne: return llvm::APInt(256, *l != *r ? 1 : 0);
-    case BinaryOpKind::Lt: return llvm::APInt(256, l->slt(*r) ? 1 : 0);
-    case BinaryOpKind::Le: return llvm::APInt(256, l->sle(*r) ? 1 : 0);
-    case BinaryOpKind::Gt: return llvm::APInt(256, l->sgt(*r) ? 1 : 0);
-    case BinaryOpKind::Ge: return llvm::APInt(256, l->sge(*r) ? 1 : 0);
-    case BinaryOpKind::LogAnd: return llvm::APInt(256, (!l->isZero() && !r->isZero()) ? 1 : 0);
-    case BinaryOpKind::LogOr: return llvm::APInt(256, (!l->isZero() || !r->isZero()) ? 1 : 0);
-    }
-    return std::nullopt;
-  }
-  case ExprAST::Kind::Cond: {
-    auto c = evalPureIntExpr(e->children[0].get(), params);
-    if (!c)
-      return std::nullopt;
-    return evalPureIntExpr(e->children[!c->isZero() ? 1 : 2].get(), params);
-  }
-  default:
-    return std::nullopt;
-  }
+  return v->intVal;
 }
 
 static std::shared_ptr<CoreExpr> makeConst(unsigned width,
@@ -469,25 +607,26 @@ public:
       const std::unordered_map<std::string, StructLayout> &structDefs,
       const std::unordered_map<std::string, const DeclareAST *> &availDeclares,
       const std::unordered_map<std::string, const ModuleAST *> &allModules,
-      const std::unordered_map<std::string, std::optional<int32_t>> &topParamInts,
-      const std::unordered_map<std::string, std::optional<std::string>> &topParamStrs)
+      const std::unordered_map<const ModuleAST *, ModuleLexicalEnv> &moduleEnvs)
       : decl_(decl), mod_(mod), config_(config), diag_(diag), reqIds_(reqIds),
         structDefs_(structDefs), availDeclares_(availDeclares),
-        allModules_(allModules), topParamInts_(topParamInts),
-        topParamStrs_(topParamStrs) {}
+        allModules_(allModules), moduleEnvs_(moduleEnvs) {}
 
   CoreModule run() {
     CoreModule out;
     out.name = mod_.name;
     out.isInterface = decl_.isInterface;
+    out.isSimulation = decl_.isSimulation;
     out.config = config_;
 
     ScopeInfo topScope;
     topScope.id = 0;
     topScope.prefix = "";
     topScope.decl = &decl_;
-    topScope.paramInts = topParamInts_;
-    topScope.paramStrs = topParamStrs_;
+    topScope.mod = &mod_;
+    const auto &topEnv = envFor(&mod_);
+    topScope.paramInts = topEnv.visibleTopParamInts;
+    topScope.paramStrs = topEnv.visibleTopParamStrs;
     for (const auto &pr : decl_.params) {
       if (pr.isString) {
         if (pr.hasDefault)
@@ -964,6 +1103,9 @@ public:
         cr.clockSignal = sym.clockSignal;
         cr.resetSignal = sym.resetSignal;
         cr.hasReset = sym.hasReset;
+        cr.powerOnZero = sym.powerOnZero;
+        cr.isFsmState = sym.isFsmState;
+        cr.displayName = sym.displayName;
         cr.loc = sym.loc;
         cr.reqIds = {"NSX-3.1-009", "NSX-3.1-010", "NSX-3.1-011"};
         for (const auto &ws : regWrites_[rName]) {
@@ -1094,23 +1236,29 @@ public:
       out.externalInstances.push_back(std::move(ext));
     }
 
-    for (const auto &rst : simTasks_) {
-      CoreSimTask cst;
-      cst.kind = rst.kind;
-      cst.hasFormat = rst.hasFormat;
-      cst.formatStr = rst.formatStr;
-      cst.guard = buildGuardExpr(rst.conds, rst.loc);
-      cst.loc = rst.loc;
-      for (size_t i = 0; i < rst.argAsts.size(); ++i) {
-        if (i < rst.preLoweredArgs.size() && rst.preLoweredArgs[i]) {
-          cst.args.push_back(rst.preLoweredArgs[i]);
-        } else {
-          auto ai = getCachedInfo(rst.argAsts[i], rst.scopeId);
-          unsigned aw = (ai.kind == ExprEvalInfo::Kind::UnsizedInt) ? 32 : ai.w.s;
-          cst.args.push_back(lowerExpr(rst.argAsts[i], rst.scopeId, aw));
+    if (config_.target == CompileTarget::Sim) {
+      for (const auto &rst : simTasks_) {
+        CoreSimTask cst;
+        cst.kind = rst.kind;
+        cst.hasFormat = rst.hasFormat;
+        cst.formatStr = rst.formatStr;
+        cst.guard = buildGuardExpr(rst.conds, rst.loc);
+        cst.loc = rst.loc;
+        for (size_t i = 0; i < rst.argAsts.size(); ++i) {
+          if (i < rst.preLoweredArgs.size() && rst.preLoweredArgs[i]) {
+            cst.args.push_back(rst.preLoweredArgs[i]);
+          } else {
+            auto ai = getCachedInfo(rst.argAsts[i], rst.scopeId);
+            unsigned aw =
+                (ai.kind == ExprEvalInfo::Kind::UnsizedInt) ? 32 : ai.w.s;
+            cst.args.push_back(lowerExpr(rst.argAsts[i], rst.scopeId, aw));
+          }
         }
+        out.simTasks.push_back(std::move(cst));
       }
-      out.simTasks.push_back(std::move(cst));
+    } else if (!simTasks_.empty()) {
+      // @req NSX-6.3-003
+      addReq("NSX-6.3-003");
     }
 
     flushRegsToCore();
@@ -1133,8 +1281,20 @@ private:
   const std::unordered_map<std::string, StructLayout> &structDefs_;
   const std::unordered_map<std::string, const DeclareAST *> &availDeclares_;
   const std::unordered_map<std::string, const ModuleAST *> &allModules_;
-  const std::unordered_map<std::string, std::optional<int32_t>> &topParamInts_;
-  const std::unordered_map<std::string, std::optional<std::string>> &topParamStrs_;
+  const std::unordered_map<const ModuleAST *, ModuleLexicalEnv> &moduleEnvs_;
+  ModuleLexicalEnv emptyEnv_;
+
+  const ModuleLexicalEnv &envFor(const ModuleAST *m) const {
+    if (m) {
+      auto it = moduleEnvs_.find(m);
+      if (it != moduleEnvs_.end())
+        return it->second;
+    }
+    auto selfIt = moduleEnvs_.find(&mod_);
+    if (selfIt != moduleEnvs_.end())
+      return selfIt->second;
+    return emptyEnv_;
+  }
 
   std::vector<ScopeInfo> scopes_;
   std::unordered_map<std::string, SymbolEntry> syms_;
@@ -1523,6 +1683,7 @@ private:
     se.resetSignal = scopes_[scopeId].resetSignal;
     se.hasReset = forceNoReset ? false : scopes_[scopeId].hasReset;
     se.regHasInit = forceNoReset ? false : hasInit;
+    se.powerOnZero = forceNoReset;
     se.initHex = initHex;
     se.initZMaskHex = "0";
     se.initHasZ = false;
@@ -1677,6 +1838,7 @@ private:
     iv.toString(hx, 16, false);
     fsm.regName = allocCtrlReg("__fsm_" + std::to_string(fsm.id), fsm.loc,
                                fsm.scopeId, fsm.width, std::string(hx), true);
+    syms_[fsm.regName].isFsmState = true;
   }
 
   void addDirectCombWrite(const std::string &wireFq,
@@ -1875,15 +2037,41 @@ private:
         combDeps_.try_emplace(fsm.regName);
         regWrites_[fsm.regName].push_back(std::move(gs));
       } else {
+        std::vector<unsigned> targetOrder;
+        std::unordered_map<unsigned, std::vector<const FsmTransition *>> byTarget;
         for (const auto &t : activeTrans) {
-          RawGuardedStmt gs;
-          gs.conds = t.conds;
-          gs.pathKey = t.pathKey;
-          gs.loc = t.loc;
-          gs.preLoweredRhs =
-              makeConst(fsm.width, llvm::APInt(256, t.targetIdx), t.loc);
-          combDeps_.try_emplace(fsm.regName);
-          regWrites_[fsm.regName].push_back(std::move(gs));
+          if (!byTarget.count(t.targetIdx))
+            targetOrder.push_back(t.targetIdx);
+          byTarget[t.targetIdx].push_back(&t);
+        }
+        for (unsigned targetIdx : targetOrder) {
+          const auto &group = byTarget.at(targetIdx);
+          if (group.size() == 1) {
+            const auto &t = *group[0];
+            RawGuardedStmt gs;
+            gs.conds = t.conds;
+            gs.pathKey = t.pathKey;
+            gs.loc = t.loc;
+            gs.preLoweredRhs =
+                makeConst(fsm.width, llvm::APInt(256, targetIdx), t.loc);
+            combDeps_.try_emplace(fsm.regName);
+            regWrites_[fsm.regName].push_back(std::move(gs));
+          } else {
+            std::vector<std::shared_ptr<CoreExpr>> tGuards;
+            tGuards.reserve(group.size());
+            for (const auto *tp : group)
+              tGuards.push_back(buildGuardExpr(tp->conds, tp->loc));
+            const SourceLoc &gLoc = group[0]->loc;
+            RawGuardedStmt gs;
+            gs.loc = gLoc;
+            gs.pathKey.push_back({nextStmtId_++, targetIdx});
+            gs.conds.push_back(CondTerm{nullptr, fsm.scopeId, "", false, false,
+                                        makeOrList(tGuards, gLoc)});
+            gs.preLoweredRhs =
+                makeConst(fsm.width, llvm::APInt(256, targetIdx), gLoc);
+            combDeps_.try_emplace(fsm.regName);
+            regWrites_[fsm.regName].push_back(std::move(gs));
+          }
         }
       }
     }
@@ -1946,8 +2134,10 @@ private:
     cs.id = static_cast<unsigned>(scopes_.size());
     cs.prefix = instPrefix + "__";
     cs.decl = cDecl;
-    cs.paramInts = topParamInts_;
-    cs.paramStrs = topParamStrs_;
+    cs.mod = cMod;
+    const auto &cEnv = envFor(cMod ? cMod : scopes_[parentScopeId].mod);
+    cs.paramInts = cEnv.visibleTopParamInts;
+    cs.paramStrs = cEnv.visibleTopParamStrs;
 
     // Bind defaults from child declare params
     for (const auto &pr : cDecl->params) {
@@ -2598,8 +2788,10 @@ private:
       addReq("NSX-1.5-019");
       addReq("NSX-1.5-020");
       const auto &sv = d.structVar;
+      const auto &sEnv = envFor(scopes_[scopeId].mod);
       auto sit = structDefs_.find(sv.structName);
-      if (sit == structDefs_.end()) {
+      if (sit == structDefs_.end() ||
+          !sEnv.visibleStructs.count(sv.structName)) {
         diag_.error("E4021", "sema", sv.typeLoc,
                     "undeclared struct type '" + sv.structName + "'");
         return;
@@ -2639,24 +2831,37 @@ private:
         llvm::APInt initZ(layout.totalWidth, 0);
         bool initHasZ = false;
         if (item.hasInit) {
-          if (item.initExpr && item.initExpr->kind == ExprAST::Kind::BitsLit) {
-            initVal = llvm::APInt(
-                          std::max(item.initExpr->bitWidth, layout.totalWidth),
-                          item.initExpr->hexVal, 16)
-                          .zextOrTrunc(layout.totalWidth);
-            initZ = llvm::APInt(
-                        std::max(item.initExpr->bitWidth, layout.totalWidth),
-                        item.initExpr->zMaskHex, 16)
-                        .zextOrTrunc(layout.totalWidth);
-            initHasZ = item.initExpr->hasZ && !initZ.isZero();
-          } else {
-            auto ci = analyzeExpr(item.initExpr.get(), /*inConcat=*/false, scopeId);
-            if (ci.kind != ExprEvalInfo::Kind::UnsizedInt) {
+          if (item.hasMemberInitList) {
+            // @req NSX-1.5-024
+            // @req NSX-1.5-025
+            addReq("NSX-1.5-024");
+            if (item.initVals.size() != layout.members.size()) {
+              addReq("NSX-1.5-025");
               diag_.error("E4010", "sema", item.initLoc,
-                          "struct register initializer must be constant");
+                          "struct initializer element count does not match struct '" +
+                              sv.structName + "'");
             } else {
-              initVal = ci.intVal.sextOrTrunc(layout.totalWidth);
+              for (size_t mi = 0; mi < layout.members.size(); ++mi) {
+                const auto &ml = layout.members[mi];
+                llvm::APInt mv, mz;
+                bool mhz = false;
+                if (evalInitValue(item.initVals[mi].get(), ml.width, scopeId,
+                                  item.initVals[mi] ? item.initVals[mi]->loc
+                                                    : item.initLoc,
+                                  "struct member initializer must be constant",
+                                  mv, mz, mhz)) {
+                  initVal.insertBits(mv, ml.lsb);
+                  initZ.insertBits(mz, ml.lsb);
+                  if (mhz)
+                    initHasZ = true;
+                }
+              }
             }
+          } else {
+            evalInitValue(item.initExpr.get(), layout.totalWidth, scopeId,
+                          item.initLoc,
+                          "struct register initializer must be constant",
+                          initVal, initZ, initHasZ);
           }
         }
 
@@ -2710,8 +2915,10 @@ private:
     } else if (d.kind == DeclItemAST::Kind::Submodule) {
       addReq("NSX-1.5-001");
       const auto &sm = d.submodule;
+      const auto &sEnv = envFor(scopes_[scopeId].mod);
       auto dit = availDeclares_.find(sm.moduleName);
-      if (dit == availDeclares_.end()) {
+      if (dit == availDeclares_.end() ||
+          !sEnv.visibleDeclares.count(sm.moduleName)) {
         addReq("NSX-1.2-006");
         diag_.error("E4021", "sema", sm.typeLoc,
                     "child module '" + sm.moduleName +
@@ -2848,70 +3055,73 @@ private:
         entry.regHasInit = r.hasInit;
         if (r.hasInit && r.initExpr) {
           addReq("EBNF-094");
-          if (r.initExpr->kind == ExprAST::Kind::BitsLit) {
-            llvm::APInt v(std::max(r.initExpr->bitWidth, entry.width),
-                          r.initExpr->hexVal, 16);
-            llvm::APInt z(std::max(r.initExpr->bitWidth, entry.width),
-                          r.initExpr->zMaskHex, 16);
-            v = v.zextOrTrunc(entry.width);
-            z = z.zextOrTrunc(entry.width);
-            llvm::SmallString<64> hv, hz;
-            v.toString(hv, 16, false);
-            z.toString(hz, 16, false);
-            entry.initHex = std::string(hv);
-            entry.initZMaskHex = std::string(hz);
-            entry.initHasZ = r.initExpr->hasZ && !z.isZero();
-          } else if (r.initExpr->kind == ExprAST::Kind::NamedBitsLit) {
-            auto ci = analyzeExpr(r.initExpr.get(), /*inConcat=*/false, scopeId);
-            if (ci.kind != ExprEvalInfo::Kind::Invalid) {
-              std::string hexVal, zMaskHex;
-              bool hasZ = false;
-              decodeNamedBitsDigits(ci.w.s, r.initExpr->namedRadix,
-                                    r.initExpr->uintText, hexVal, zMaskHex,
-                                    hasZ);
-              llvm::APInt v(std::max(ci.w.s, entry.width), hexVal, 16);
-              llvm::APInt z(std::max(ci.w.s, entry.width), zMaskHex, 16);
-              v = v.zextOrTrunc(entry.width);
-              z = z.zextOrTrunc(entry.width);
-              llvm::SmallString<64> hv, hz;
-              v.toString(hv, 16, false);
-              z.toString(hz, 16, false);
-              entry.initHex = std::string(hv);
-              entry.initZMaskHex = std::string(hz);
-              entry.initHasZ = hasZ && !z.isZero();
-            }
-          } else if (r.initExpr->kind == ExprAST::Kind::UIntLit) {
-            llvm::APInt initAp(std::max(entry.width + 64, 256U), 0);
-            for (char ch : r.initExpr->uintText)
-              initAp = initAp * 10 + static_cast<uint64_t>(ch - '0');
-            initAp = initAp.zextOrTrunc(entry.width);
-            llvm::SmallString<64> h;
-            initAp.toString(h, 16, /*Signed=*/false);
-            entry.initHex = std::string(h);
-            entry.initZMaskHex = "0";
-            entry.initHasZ = false;
-          } else {
-            auto ci = analyzeExpr(r.initExpr.get(), /*inConcat=*/false, scopeId);
-            if (ci.kind != ExprEvalInfo::Kind::Invalid) {
-              if (ci.kind != ExprEvalInfo::Kind::UnsizedInt) {
-                diag_.error("E4010", "sema", r.initLoc,
+          llvm::APInt v, z;
+          bool hz = false;
+          if (evalInitValue(r.initExpr.get(), entry.width, scopeId, r.initLoc,
                             "register initializer must be an integer "
-                            "expression or bit-string literal");
-              } else {
-                llvm::APInt initAp = ci.intVal.sextOrTrunc(entry.width);
-                llvm::SmallString<64> h;
-                initAp.toString(h, 16, /*Signed=*/false);
-                entry.initHex = std::string(h);
-                entry.initZMaskHex = "0";
-                entry.initHasZ = false;
-              }
-            }
+                            "expression or bit-string literal",
+                            v, z, hz)) {
+            llvm::SmallString<64> hv, hzStr;
+            v.toString(hv, 16, /*Signed=*/false);
+            z.toString(hzStr, 16, /*Signed=*/false);
+            entry.initHex = std::string(hv);
+            entry.initZMaskHex = std::string(hzStr);
+            entry.initHasZ = hz;
           }
         }
         syms_[fq] = entry;
         regOrder_.push_back(fq);
       }
     }
+  }
+
+  bool evalInitValue(const ExprAST *e, unsigned targetWidth, unsigned scopeId,
+                     const SourceLoc &errLoc, const char *errMsg,
+                     llvm::APInt &valOut, llvm::APInt &zOut, bool &hasZOut) {
+    valOut = llvm::APInt(targetWidth, 0);
+    zOut = llvm::APInt(targetWidth, 0);
+    hasZOut = false;
+    if (!e)
+      return false;
+    if (e->kind == ExprAST::Kind::BitsLit) {
+      llvm::APInt v(std::max(e->bitWidth, targetWidth), e->hexVal, 16);
+      llvm::APInt z(std::max(e->bitWidth, targetWidth), e->zMaskHex, 16);
+      valOut = v.zextOrTrunc(targetWidth);
+      zOut = z.zextOrTrunc(targetWidth);
+      hasZOut = e->hasZ && !zOut.isZero();
+      return true;
+    }
+    if (e->kind == ExprAST::Kind::NamedBitsLit) {
+      auto ci = analyzeExpr(e, /*inConcat=*/false, scopeId);
+      if (ci.kind == ExprEvalInfo::Kind::Invalid)
+        return false;
+      std::string hexVal, zMaskHex;
+      bool hasZ = false;
+      decodeNamedBitsDigits(ci.w.s, e->namedRadix, e->uintText, hexVal,
+                            zMaskHex, hasZ);
+      llvm::APInt v(std::max(ci.w.s, targetWidth), hexVal, 16);
+      llvm::APInt z(std::max(ci.w.s, targetWidth), zMaskHex, 16);
+      valOut = v.zextOrTrunc(targetWidth);
+      zOut = z.zextOrTrunc(targetWidth);
+      hasZOut = hasZ && !zOut.isZero();
+      return true;
+    }
+    if (e->kind == ExprAST::Kind::UIntLit) {
+      llvm::APInt initAp(std::max(targetWidth + 64, 256U), 0);
+      for (char ch : e->uintText)
+        initAp = initAp * 10 + static_cast<uint64_t>(ch - '0');
+      valOut = initAp.zextOrTrunc(targetWidth);
+      return true;
+    }
+    auto ci = analyzeExpr(e, /*inConcat=*/false, scopeId);
+    if (ci.kind == ExprEvalInfo::Kind::Invalid)
+      return false;
+    if (ci.kind != ExprEvalInfo::Kind::UnsizedInt) {
+      diag_.error("E4010", "sema", errLoc, errMsg);
+      return false;
+    }
+    valOut = ci.intVal.sextOrTrunc(targetWidth);
+    return true;
   }
 
   // Resolve a child instance expression (`u` or `u[k]`)
@@ -3238,6 +3448,9 @@ private:
             for (const auto &ml : layout.members)
               deps.insert(fq + "__m__" + ml.name);
           }
+        } else if (it->second.kind == SymbolEntry::Kind::Variable) {
+          if (it->second.varBinding)
+            collectCoreExprDeps(it->second.varBinding.get(), deps);
         } else if (it->second.kind == SymbolEntry::Kind::Wire ||
                    it->second.kind == SymbolEntry::Kind::Output ||
                    it->second.kind == SymbolEntry::Kind::FuncOut ||
@@ -3513,6 +3726,62 @@ private:
     } else {
       sym.varBinding = valExpr;
     }
+    ++elabEpoch_;
+  }
+
+  // @req NSX-5.1-022
+  void bindVariableSlice(const std::string &fq, unsigned hi, unsigned lo,
+                         const std::shared_ptr<CoreExpr> &partV,
+                         const std::vector<CondTerm> &condStack,
+                         unsigned scopeId, const SourceLoc &loc) {
+    auto &sym = syms_.at(fq);
+    auto oldV = sym.varBinding
+                    ? sym.varBinding
+                    : makeConst(sym.width, llvm::APInt(256, 0), loc);
+    if (!condStackHasRuntimeBranch(condStack, sym.varDeclCondDepth)) {
+      sym.varBinding =
+          makeVarSliceSplice(oldV, sym.width, hi, lo, partV, loc);
+      ++elabEpoch_;
+      return;
+    }
+    addReq("NSX-5.1-022");
+    std::vector<CondTerm> branchConds;
+    for (size_t i = sym.varDeclCondDepth; i < condStack.size(); ++i) {
+      const auto &ct = condStack[i];
+      if (!ct.preLoweredCond && ct.directWireFq.empty() && ct.expr) {
+        auto cv = evalConstCondTruth(ct.expr, ct.scopeId, ct.useLsb0);
+        if (cv.has_value() && *cv)
+          continue;
+      }
+      branchConds.push_back(ct);
+    }
+    auto guardExpr = buildGuardExpr(branchConds, loc);
+    unsigned sliceW = hi - lo + 1;
+    std::shared_ptr<CoreExpr> oldSlice;
+    if (hi + 1 == sym.width && lo == 0) {
+      oldSlice = oldV;
+    } else {
+      auto sl = std::make_shared<CoreExpr>();
+      sl->kind = CoreExpr::Kind::Slice;
+      sl->width = sliceW;
+      sl->msbIdx = hi;
+      sl->lsbIdx = lo;
+      sl->loc = loc;
+      sl->args.push_back(oldV);
+      oldSlice = std::move(sl);
+    }
+    auto mux = std::make_shared<CoreExpr>();
+    mux->kind = CoreExpr::Kind::Mux;
+    mux->width = sliceW;
+    mux->loc = loc;
+    mux->args = {std::move(guardExpr), makeResize(partV, sliceW, false, loc),
+                 std::move(oldSlice)};
+    auto nextV = makeVarSliceSplice(oldV, sym.width, hi, lo, mux, loc);
+    std::string vw =
+        allocCtrlWire("__varslice_" + sym.displayName, loc, scopeId, sym.width);
+    addDirectCombWrite(vw, nextV, loc);
+    collectCoreExprDeps(nextV.get(), combDeps_[vw]);
+    sym.varBinding = makeWireRef(vw, loc, sym.width);
     ++elabEpoch_;
   }
 
@@ -3845,6 +4114,8 @@ private:
         addReq("NSX-2.5-005");
         RawGuardedStmt gs;
         gs.conds = condStack;
+        if (elabEpoch_ > 0 || inSimInit_)
+          freezeCondStack(gs.conds, e->loc);
         gs.pathKey = pathKey;
         gs.dead = isDeadBranch;
         gs.loc = e->loc;
@@ -3855,6 +4126,46 @@ private:
         gs.incDecTarget = fq;
         gs.incDecWidth = it->second.width;
         regWrites_[fq].push_back(std::move(gs));
+      } else if (it != syms_.end() &&
+                 it->second.kind == SymbolEntry::Kind::StructVar &&
+                 it->second.structIsReg && it->second.structArrayLen == 0) {
+        addReq("NSX-1.5-020");
+        addReq("NSX-2.5-001");
+        addReq("NSX-2.5-005");
+        const auto &layout = structDefs_.at(it->second.structName);
+        auto regRef = makeScalarRefExpr(fq, layout.totalWidth, e->loc);
+        auto wholeNext = std::make_shared<CoreExpr>();
+        wholeNext->kind = (e->incDecOp == IncDecKind::PreInc ||
+                           e->incDecOp == IncDecKind::PostInc)
+                              ? CoreExpr::Kind::Add
+                              : CoreExpr::Kind::Sub;
+        wholeNext->width = layout.totalWidth;
+        wholeNext->loc = e->loc;
+        wholeNext->reqIds = {(wholeNext->kind == CoreExpr::Kind::Add)
+                                 ? "NSX-2.5-001"
+                                 : "NSX-2.5-005"};
+        wholeNext->args = {
+            std::move(regRef),
+            makeConst(layout.totalWidth, llvm::APInt(256, 1), e->loc)};
+        for (const auto &ml : layout.members) {
+          std::string mFq = fq + "__m__" + ml.name;
+          RawGuardedStmt gs;
+          gs.conds = condStack;
+          if (elabEpoch_ > 0 || inSimInit_)
+            freezeCondStack(gs.conds, e->loc);
+          gs.pathKey = pathKey;
+          gs.dead = isDeadBranch;
+          gs.loc = e->loc;
+          auto sl = std::make_shared<CoreExpr>();
+          sl->kind = CoreExpr::Kind::Slice;
+          sl->width = ml.width;
+          sl->msbIdx = ml.msb;
+          sl->lsbIdx = ml.lsb;
+          sl->loc = e->loc;
+          sl->args.push_back(wholeNext);
+          gs.preLoweredRhs = std::move(sl);
+          regWrites_[mFq].push_back(std::move(gs));
+        }
       }
       return;
     }
@@ -3899,8 +4210,15 @@ private:
     if (e->kind == ExprAST::Kind::Ident) {
       std::string fq = qualify(scopeId, e->name);
       auto it = syms_.find(fq);
-      if (it != syms_.end() && it->second.kind == SymbolEntry::Kind::Reg)
-        regsOut.insert(fq);
+      if (it != syms_.end()) {
+        if (it->second.kind == SymbolEntry::Kind::Reg)
+          regsOut.insert(fq);
+        else if (it->second.kind == SymbolEntry::Kind::StructVar &&
+                 it->second.structIsReg && it->second.structArrayLen == 0) {
+          for (const auto &ml : structDefs_.at(it->second.structName).members)
+            regsOut.insert(fq + "__m__" + ml.name);
+        }
+      }
       return;
     }
     for (const auto &ch : e->children)
@@ -3915,8 +4233,18 @@ private:
       return false;
     switch (st->kind) {
     case StmtAST::Kind::Assign:
-      if (st->isSync && !st->lhsName.empty())
-        return regs.count(qualify(scopeId, st->lhsName)) > 0;
+      if (st->isSync && !st->lhsName.empty()) {
+        std::string fq = qualify(scopeId, st->lhsName);
+        if (regs.count(fq) > 0)
+          return true;
+        auto it = syms_.find(fq);
+        if (it != syms_.end() && it->second.kind == SymbolEntry::Kind::StructVar &&
+            it->second.structIsReg && it->second.structArrayLen == 0) {
+          for (const auto &ml : structDefs_.at(it->second.structName).members)
+            if (regs.count(fq + "__m__" + ml.name) > 0)
+              return true;
+        }
+      }
       return false;
     case StmtAST::Kind::Block:
       for (const auto &s : st->stmts)
@@ -4913,6 +5241,7 @@ private:
       sctx.scopeId = scopeId;
       sctx.isProcOwned = isProcSeq;
       sctx.ownerProcFq = ownerProcFq;
+      sctx.isSimInit = inSimInit_;
       SeqScopeCtx *prevSeqCtx = activeSeqCtx_;
       activeSeqCtx_ = &sctx;
       ++inSeqDepth_;
@@ -5509,6 +5838,225 @@ private:
     }
 
     // Assign
+    if (st->isLhsUnpack) {
+      // @req NSX-3.1-035
+      // @req NSX-3.1-036
+      addReq("NSX-3.1-035");
+      addReq("NSX-3.1-036");
+      struct UnpackLeafTarget {
+        bool isVariable = false;
+        std::string fq;
+        unsigned width = 1;
+        SourceLoc loc;
+      };
+      std::vector<UnpackLeafTarget> leaves;
+      bool targetsOk = true;
+      auto appendTargetExpr = [&](const ExprAST *te) -> bool {
+        if (!te)
+          return false;
+        if (te->kind == ExprAST::Kind::Ident) {
+          std::string fq = qualify(scopeId, te->name);
+          auto it = syms_.find(fq);
+          if (it == syms_.end()) {
+            addReq("NSX-A.2-019");
+            diag_.error("E4021", "sema", te->loc,
+                        "undeclared target identifier '" + te->name + "'");
+            return false;
+          }
+          if (it->second.kind == SymbolEntry::Kind::Mem) {
+            addReq("NSX-3.1-020");
+            diag_.error("E4011", "sema", te->loc,
+                        "unindexed write to memory '" + te->name +
+                            "' is not allowed");
+            return false;
+          }
+          if (it->second.kind == SymbolEntry::Kind::StructVar) {
+            if (it->second.structArrayLen > 0) {
+              diag_.error("E4016", "sema", te->loc,
+                          "struct array '" + te->name + "' requires an index");
+              return false;
+            }
+            if (it->second.structIsReg) {
+              diag_.error("E4012", "sema", st->opLoc,
+                          "cannot use combinational '=' on struct reg '" +
+                              te->name + "'");
+              return false;
+            }
+            addReq("NSX-1.5-021");
+            const auto &layout = structDefs_.at(it->second.structName);
+            for (const auto &ml : layout.members)
+              leaves.push_back({false, fq + "__m__" + ml.name, ml.width, te->loc});
+            return true;
+          }
+          auto k = it->second.kind;
+          if (k == SymbolEntry::Kind::Reg) {
+            diag_.error("E4012", "sema", st->opLoc,
+                        "cannot use combinational '=' on register '" +
+                            te->name + "'");
+            return false;
+          }
+          if (k == SymbolEntry::Kind::Input || k == SymbolEntry::Kind::FuncIn) {
+            addReq("NSX-1.3-001");
+            addReq("NSX-A.2-023");
+            diag_.error("E4013", "sema", st->opLoc,
+                        "cannot assign to input port '" + te->name + "'");
+            return false;
+          }
+          if (k == SymbolEntry::Kind::FuncOut ||
+              k == SymbolEntry::Kind::FuncSelf ||
+              k == SymbolEntry::Kind::Integer) {
+            diag_.error("E4012", "sema", te->loc,
+                        "cannot use target '" + te->name + "' in '.{...} ='");
+            return false;
+          }
+          if (k == SymbolEntry::Kind::Variable) {
+            leaves.push_back({true, fq, it->second.width, te->loc});
+            return true;
+          }
+          if (k == SymbolEntry::Kind::Wire || k == SymbolEntry::Kind::Output ||
+              k == SymbolEntry::Kind::Inout) {
+            leaves.push_back({false, fq, it->second.width, te->loc});
+            return true;
+          }
+          diag_.error("E4012", "sema", te->loc,
+                      "invalid target '" + te->name + "' in '.{...} ='");
+          return false;
+        }
+        if (te->kind == ExprAST::Kind::MemberAccess && !te->children.empty()) {
+          auto rc =
+              tryResolveChildExpr(te->children[0].get(), scopeId, /*emitDiag=*/true);
+          if (rc.poisoned)
+            return false;
+          if (rc.valid) {
+            std::string childFq = rc.instPrefix + "__" + te->name;
+            auto mit = syms_.find(childFq);
+            if (mit == syms_.end()) {
+              addReq("NSX-5.3-002");
+              diag_.error("E4021", "sema", te->loc,
+                          "child module '" + rc.decl->name + "' has no port '" +
+                              te->name + "'");
+              return false;
+            }
+            if (mit->second.role == "child_input" ||
+                mit->second.role == "child_inout") {
+              addReq("NSX-1.3-002");
+              leaves.push_back({false, childFq, mit->second.width, te->loc});
+              return true;
+            }
+            addReq("NSX-1.3-002");
+            diag_.error("E4013", "sema", te->loc,
+                        "cannot drive child module port '" + te->name + "'");
+            return false;
+          }
+          auto rs = tryResolveStructElem(te->children[0].get(), scopeId,
+                                         /*emitDiag=*/true);
+          if (rs.matched) {
+            if (!rs.valid)
+              return false;
+            const auto *ml = rs.layout->findMember(te->name);
+            if (!ml) {
+              addReq("NSX-1.2-012");
+              addReq("NSX-5.3-008");
+              diag_.error("E4021", "sema", te->loc,
+                          "struct '" + rs.layout->name + "' has no member '" +
+                              te->name + "'");
+              return false;
+            }
+            if (rs.isReg) {
+              diag_.error("E4012", "sema", st->opLoc,
+                          "cannot use combinational '=' on struct reg member '" +
+                              te->name + "'");
+              return false;
+            }
+            addReq("NSX-1.5-022");
+            addReq("NSX-2.4-019");
+            addReq("NSX-3.1-022");
+            leaves.push_back(
+                {false, rs.elemFq + "__m__" + ml->name, ml->width, te->loc});
+            return true;
+          }
+          diag_.error("E4016", "sema", te->loc,
+                      "invalid member assignment target");
+          return false;
+        }
+        addReq("NSX-2.4-018");
+        addReq("NSX-A.2-024");
+        addReq("NSX-3.1-020");
+        diag_.error("E4011", "sema", te->loc,
+                    "invalid target in '.{...} ='");
+        return false;
+      };
+
+      for (const auto &te : st->lhsUnpackTargets) {
+        if (!appendTargetExpr(te.get()))
+          targetsOk = false;
+      }
+
+      auto rhsInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+      collectExprSideEffects(st->rhs.get(), scopeId, condStack, pathKey,
+                             isDeadBranch);
+      if (rhsInfo.kind == ExprEvalInfo::Kind::ConstReal) {
+        diag_.error("E4012", "sema", st->rhs ? st->rhs->loc : st->loc,
+                    "real expression must be converted with '_int(...)' before assignment");
+        return;
+      }
+      if (!targetsOk || leaves.empty() || rhsInfo.kind == ExprEvalInfo::Kind::Invalid)
+        return;
+
+      unsigned totalW = 0;
+      for (const auto &lf : leaves)
+        totalW += lf.width;
+      if (totalW == 0)
+        return;
+
+      std::string unpackW = allocCtrlWire("__unpack", st->loc, scopeId, totalW);
+      {
+        RawGuardedStmt ugs;
+        ugs.conds = condStack;
+        ugs.pathKey = pathKey;
+        ugs.dead = isDeadBranch;
+        ugs.rhs = st->rhs.get();
+        ugs.rhsScopeId = scopeId;
+        ugs.loc = st->loc;
+        prepareGuardedStmt(ugs, totalW);
+        addCombOrInoutWrite(unpackW, std::move(ugs));
+      }
+
+      auto unpackRef = makeWireRef(unpackW, st->loc, totalW);
+      unsigned curMsb = totalW;
+      for (const auto &lf : leaves) {
+        unsigned msb = curMsb - 1;
+        unsigned lsb = curMsb - lf.width;
+        curMsb -= lf.width;
+        auto sl = std::make_shared<CoreExpr>();
+        sl->kind = CoreExpr::Kind::Slice;
+        sl->width = lf.width;
+        sl->msbIdx = msb;
+        sl->lsbIdx = lsb;
+        sl->loc = lf.loc;
+        sl->args.push_back(unpackRef);
+
+        if (lf.isVariable) {
+          if (!isDeadBranch)
+            bindVariableValue(lf.fq, sl, condStack, pathKey, scopeId, lf.loc);
+        } else {
+          addReq("NSX-3.1-005");
+          addReq("NSX-3.1-025");
+          addReq("NSX-A.2-021");
+          RawGuardedStmt lgs;
+          lgs.conds = condStack;
+          lgs.pathKey = pathKey;
+          lgs.dead = isDeadBranch;
+          lgs.preLoweredRhs = sl;
+          lgs.loc = lf.loc;
+          if (elabEpoch_ > 0 || inSimInit_)
+            freezeCondStack(lgs.conds, lf.loc);
+          addCombOrInoutWrite(lf.fq, std::move(lgs));
+        }
+      }
+      return;
+    }
+
     const ExprAST *lhs = st->lhsExpr.get();
     bool lhsOk = false;
     bool isMemTarget = false;
@@ -5651,14 +6199,12 @@ private:
         }
         if (!isDeadBranch && rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
             rhsInfo.kind != ExprEvalInfo::Kind::ConstReal) {
+          collectExprSideEffects(st->rhs.get(), scopeId, condStack, pathKey,
+                                 isDeadBranch);
           unsigned bitIdx = static_cast<unsigned>(*idxOpt);
-          auto oldV = it->second.varBinding
-                          ? it->second.varBinding
-                          : makeConst(it->second.width, llvm::APInt(256, 0), st->loc);
           auto partV = lowerExpr(st->rhs.get(), scopeId, 1);
-          auto nextV = makeVarSliceSplice(oldV, it->second.width, bitIdx, bitIdx,
-                                          partV, st->loc);
-          bindVariableValue(baseFq, nextV, condStack, pathKey, scopeId, st->loc);
+          bindVariableSlice(baseFq, bitIdx, bitIdx, partV, condStack, scopeId,
+                            st->loc);
         }
         return;
       } else {
@@ -5697,14 +6243,13 @@ private:
         }
         if (!isDeadBranch && rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
             rhsInfo.kind != ExprEvalInfo::Kind::ConstReal) {
+          collectExprSideEffects(st->rhs.get(), scopeId, condStack, pathKey,
+                                 isDeadBranch);
           unsigned b1 = static_cast<unsigned>(*i1Opt);
           unsigned b2 = static_cast<unsigned>(*i2Opt);
           unsigned hi = std::max(b1, b2);
           unsigned lo = std::min(b1, b2);
           unsigned sliceW = hi - lo + 1;
-          auto oldV = it->second.varBinding
-                          ? it->second.varBinding
-                          : makeConst(it->second.width, llvm::APInt(256, 0), st->loc);
           auto partV = lowerExpr(st->rhs.get(), scopeId, sliceW);
           if (b1 < b2 && sliceW > 1) {
             auto rev = std::make_shared<CoreExpr>();
@@ -5723,8 +6268,7 @@ private:
             }
             partV = std::move(rev);
           }
-          auto nextV = makeVarSliceSplice(oldV, it->second.width, hi, lo, partV, st->loc);
-          bindVariableValue(baseFq, nextV, condStack, pathKey, scopeId, st->loc);
+          bindVariableSlice(baseFq, hi, lo, partV, condStack, scopeId, st->loc);
         }
         return;
       }
@@ -6307,7 +6851,8 @@ private:
           res.w = {64, 64, 64};
           break;
         }
-        if (bn == "_int" || bn == "_real" || bn == "_sqrt" || bn == "_pow") {
+        if (bn == "_int" || bn == "_real" || bn == "_sqrt" || bn == "_pow" ||
+            bn == "_log10") {
           // @req NSX-2.5-009
           // @req NSX-2.5-010
           addReq("EBNF-074");
@@ -6400,6 +6945,19 @@ private:
             }
             res.kind = ExprEvalInfo::Kind::ConstReal;
             res.realVal = pr;
+          } else if (bn == "_log10") {
+            // @req NSX-2.5-011
+            // @req NSX-2.5-012
+            addReq("NSX-2.5-011");
+            if (d0 <= 0.0 || !std::isfinite(std::log10(d0))) {
+              addReq("NSX-2.5-012");
+              diag_.error("E4019", "sema", e->loc,
+                          "invalid domain argument to '_log10'");
+              res.kind = ExprEvalInfo::Kind::Invalid;
+              break;
+            }
+            res.kind = ExprEvalInfo::Kind::ConstReal;
+            res.realVal = std::log10(d0);
           } else {
             double tr = std::trunc(d0);
             if (!std::isfinite(tr) || tr < -9.22e18 || tr > 9.22e18) {
@@ -6552,7 +7110,10 @@ private:
         res.kind = ExprEvalInfo::Kind::Invalid;
         break;
       }
-      if (it->second.kind != SymbolEntry::Kind::Reg) {
+      bool isStructReg =
+          (it->second.kind == SymbolEntry::Kind::StructVar &&
+           it->second.structIsReg && it->second.structArrayLen == 0);
+      if (it->second.kind != SymbolEntry::Kind::Reg && !isStructReg) {
         diag_.error("E4012", "sema", e->loc,
                     "increment/decrement target '" + e->name +
                         "' must be a register");
@@ -6814,6 +7375,10 @@ private:
     case ExprAST::Kind::Concat: {
       // @req NSX-2.4-009
       addReq("NSX-2.4-008");
+      if (e->children.size() == 1) {
+        // @req NSX-2.4-024
+        addReq("NSX-2.4-024");
+      }
       unsigned sumT = 0, sumS = 0;
       bool bad = false;
       for (const auto &ch : e->children) {
@@ -7445,12 +8010,11 @@ private:
       // @req NSX-3.1-033
       // @req NSX-3.1-034
       std::string fq = qualify(scopeId, e->name);
-      const auto &sym = syms_.at(fq);
-      auto regRef = std::make_shared<CoreExpr>();
-      regRef->kind = CoreExpr::Kind::Reg;
-      regRef->width = sym.width;
-      regRef->name = fq;
-      regRef->loc = e->loc;
+      auto sit = syms_.find(fq);
+      if (sit == syms_.end())
+        return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+      const auto &sym = sit->second;
+      auto regRef = makeScalarRefExpr(fq, sym.width, e->loc);
       if (e->incDecOp == IncDecKind::PostInc ||
           e->incDecOp == IncDecKind::PostDec) {
         return makeResize(regRef, reqW, false, e->loc,
@@ -7619,6 +8183,12 @@ private:
     }
 
     case ExprAST::Kind::Concat: {
+      if (e->children.size() == 1) {
+        const ExprEvalInfo ci = getCachedInfo(e->children[0].get(), scopeId);
+        auto elem = lowerExpr(e->children[0].get(), scopeId, ci.w.s);
+        elem->reqIds.push_back("NSX-2.4-024");
+        return makeResize(elem, reqW, false, e->loc);
+      }
       auto cat = std::make_shared<CoreExpr>();
       cat->kind = CoreExpr::Kind::Concat;
       cat->width = info.w.s;
@@ -7854,6 +8424,124 @@ private:
   }
 };
 
+static bool exprStructurallyEqual(const ExprAST *a, const ExprAST *b) {
+  if (a == b)
+    return true;
+  if (!a || !b)
+    return false;
+  if (a->kind != b->kind || a->name != b->name || a->uintText != b->uintText ||
+      a->realVal != b->realVal || a->namedRadix != b->namedRadix ||
+      a->bitWidth != b->bitWidth || a->hexVal != b->hexVal ||
+      a->zMaskHex != b->zMaskHex || a->hasZ != b->hasZ ||
+      a->castWidth != b->castWidth || a->isSignedCast != b->isSignedCast ||
+      a->unaryOp != b->unaryOp || a->binaryOp != b->binaryOp ||
+      a->incDecOp != b->incDecOp || a->children.size() != b->children.size() ||
+      a->callArgs.size() != b->callArgs.size())
+    return false;
+  if (!exprStructurallyEqual(a->callee.get(), b->callee.get()))
+    return false;
+  for (size_t i = 0; i < a->children.size(); ++i) {
+    if (!exprStructurallyEqual(a->children[i].get(), b->children[i].get()))
+      return false;
+  }
+  for (size_t i = 0; i < a->callArgs.size(); ++i) {
+    if (a->callArgs[i].paramName != b->callArgs[i].paramName ||
+        !exprStructurallyEqual(a->callArgs[i].expr.get(),
+                               b->callArgs[i].expr.get()))
+      return false;
+  }
+  return true;
+}
+
+static bool exprEquiv(
+    const ExprAST *a, const ExprAST *b,
+    const std::unordered_map<std::string, std::optional<int32_t>> &params) {
+  if (!a && !b)
+    return true;
+  if (!a || !b)
+    return false;
+  auto va = evalPureIntExpr(a, &params);
+  auto vb = evalPureIntExpr(b, &params);
+  if (va && vb)
+    return *va == *vb;
+  if (va || vb)
+    return false;
+  return exprStructurallyEqual(a, b);
+}
+
+static bool signalEquiv(
+    const SignalDeclAST &a, const SignalDeclAST &b,
+    const std::unordered_map<std::string, std::optional<int32_t>> &params) {
+  if (a.name != b.name)
+    return false;
+  if (!a.hasExplicitWidth && !b.hasExplicitWidth)
+    return true;
+  if (!a.hasExplicitWidth || !b.hasExplicitWidth)
+    return false;
+  auto getW = [&](const SignalDeclAST &s) -> std::optional<llvm::APInt> {
+    if (s.widthExpr)
+      return evalPureIntExpr(s.widthExpr.get(), &params);
+    return llvm::APInt(256, static_cast<uint64_t>(s.width), /*isSigned=*/true);
+  };
+  auto wa = getW(a);
+  auto wb = getW(b);
+  if (wa && wb)
+    return *wa == *wb;
+  if (wa || wb)
+    return false;
+  if (a.width != b.width)
+    return false;
+  return exprStructurallyEqual(a.widthExpr.get(), b.widthExpr.get());
+}
+
+static bool declareAstEquals(
+    const DeclareAST &a, const DeclareAST &b,
+    const std::unordered_map<std::string, std::optional<int32_t>> &params) {
+  if (a.isInterface != b.isInterface || a.isSimulation != b.isSimulation ||
+      a.params.size() != b.params.size() ||
+      a.controlPorts.size() != b.controlPorts.size())
+    return false;
+  for (size_t i = 0; i < a.params.size(); ++i) {
+    const auto &pa = a.params[i];
+    const auto &pb = b.params[i];
+    if (pa.name != pb.name || pa.isString != pb.isString ||
+        pa.hasDefault != pb.hasDefault)
+      return false;
+    if (pa.hasDefault) {
+      if (pa.isString ? (pa.defaultStr != pb.defaultStr)
+                      : !exprEquiv(pa.defaultIntExpr.get(),
+                                   pb.defaultIntExpr.get(), params))
+        return false;
+    }
+  }
+  struct FlatPort {
+    PortDeclAST::Dir dir;
+    const SignalDeclAST *sig;
+  };
+  std::vector<FlatPort> pa, pb;
+  for (const auto &pd : a.ports)
+    for (const auto &s : pd.signals)
+      pa.push_back({pd.dir, &s});
+  for (const auto &pd : b.ports)
+    for (const auto &s : pd.signals)
+      pb.push_back({pd.dir, &s});
+  if (pa.size() != pb.size())
+    return false;
+  for (size_t i = 0; i < pa.size(); ++i) {
+    if (pa[i].dir != pb[i].dir || !signalEquiv(*pa[i].sig, *pb[i].sig, params))
+      return false;
+  }
+  for (size_t i = 0; i < a.controlPorts.size(); ++i) {
+    const auto &ca = a.controlPorts[i];
+    const auto &cb = b.controlPorts[i];
+    if (ca.kind != cb.kind || ca.name != cb.name ||
+        ca.portsCountBefore != cb.portsCountBefore ||
+        ca.paramNames != cb.paramNames || ca.returnName != cb.returnName)
+      return false;
+  }
+  return true;
+}
+
 } // namespace
 
 // @req NSX-1.2-002
@@ -7862,6 +8550,7 @@ private:
 // @req NSX-1.2-012
 // @req NSX-1.2-018
 // @req NSX-1.2-023
+// @req NSX-1.2-025
 // @req NSX-1.5-013
 // @req NSX-1.5-018
 // @req NSX-1.5-023
@@ -7880,11 +8569,17 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
   std::unordered_map<std::string, const ModuleAST *> allModules;
   std::set<std::string> seenModules;
   std::set<std::string> seenTopParams;
+  std::unordered_map<std::string, bool> topParamIsString;
+  std::unordered_map<std::string, bool> topParamHasDefault;
   std::unordered_map<std::string, std::optional<int32_t>> topParamInts;
   std::unordered_map<std::string, std::optional<std::string>> topParamStrs;
   std::set<std::string> instantiatedModules;
+  std::unordered_set<std::string> curVisibleStructs;
+  std::unordered_set<std::string> curVisibleDeclares;
+  std::unordered_map<const ModuleAST *, ModuleLexicalEnv> moduleEnvs;
+  std::vector<std::pair<size_t, size_t>> modulesToElaborate;
 
-  // Map all implemented modules and collect modules instantiated as children
+  // Collect modules instantiated as children across the compilation unit
   std::function<void(const StmtAST *)> scanSubmodsInStmt =
       [&](const StmtAST *st) {
         if (!st)
@@ -7900,8 +8595,6 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
           scanSubmodsInStmt(ch.get());
       };
   for (const auto &m : unit.modules) {
-    if (m.name != "<invalid>" && !allModules.count(m.name))
-      allModules[m.name] = &m;
     for (const auto &d : m.decls) {
       if (d.kind == DeclItemAST::Kind::Submodule)
         instantiatedModules.insert(d.submodule.moduleName);
@@ -7910,22 +8603,18 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
       scanSubmodsInStmt(st.get());
   }
 
+  // Pass 1: collect canonical top-level structs, params, declares, and per-module lexical envs
   for (const auto &[kind, idx] : unit.order) {
     if (kind == SourceUnitAST::TopItemKind::Struct) {
       const auto &sd = unit.structs[idx];
       if (sd.name == "<invalid>")
         continue;
-      if (structDefs.count(sd.name)) {
-        reqIds.push_back("NSX-1.2-013");
-        diag.error("E4020", "sema", sd.loc,
-                   "duplicate 'struct " + sd.name + "'");
-        continue;
-      }
       StructLayout sl;
       sl.name = sd.name;
       sl.loc = sd.loc;
       std::set<std::string> seenMems;
       unsigned totalW = 0;
+      bool structErr = false;
       for (const auto &m : sd.members) {
         if (m.name == "<invalid>")
           continue;
@@ -7934,6 +8623,7 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
           diag.error("E4020", "sema", m.loc,
                      "duplicate member '" + m.name + "' in struct '" +
                          sd.name + "'");
+          structErr = true;
           continue;
         }
         unsigned mw = 1;
@@ -7942,6 +8632,7 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
           if (!ev || ev->sle(0) || ev->uge(65536)) {
             diag.error("E4010", "sema", m.widthLoc,
                         "struct member width must be a positive integer");
+            structErr = true;
             continue;
           }
           mw = static_cast<unsigned>(ev->getZExtValue());
@@ -7953,6 +8644,31 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
         sl.members.push_back(std::move(ml));
         totalW += mw;
       }
+      auto prevStructIt = structDefs.find(sd.name);
+      if (prevStructIt != structDefs.end()) {
+        // @req NSX-1.2-025
+        reqIds.push_back("NSX-1.2-025");
+        bool sameStruct =
+            !structErr &&
+            sl.members.size() == prevStructIt->second.members.size();
+        if (sameStruct) {
+          for (size_t mi = 0; mi < sl.members.size(); ++mi) {
+            if (sl.members[mi].name != prevStructIt->second.members[mi].name ||
+                sl.members[mi].width != prevStructIt->second.members[mi].width) {
+              sameStruct = false;
+              break;
+            }
+          }
+        }
+        if (sameStruct) {
+          curVisibleStructs.insert(sd.name);
+          continue;
+        }
+        reqIds.push_back("NSX-1.2-013");
+        diag.error("E4020", "sema", sd.loc,
+                   "conflicting redeclaration of 'struct " + sd.name + "'");
+        continue;
+      }
       sl.totalWidth = std::max(1U, totalW);
       reqIds.push_back("NSX-1.5-018");
       reqIds.push_back("NSX-1.5-023");
@@ -7963,49 +8679,70 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
         curMsb -= ml.width;
       }
       structDefs[sd.name] = std::move(sl);
+      curVisibleStructs.insert(sd.name);
     } else if (kind == SourceUnitAST::TopItemKind::Param) {
       const auto &pr = unit.topParams[idx];
       if (pr.name == "<invalid>")
         continue;
+      reqIds.push_back("NSX-1.5-013");
+      std::optional<int32_t> candInt;
+      std::optional<std::string> candStr;
+      if (pr.isString) {
+        candStr = pr.hasDefault ? std::optional<std::string>(pr.defaultStr)
+                                : std::nullopt;
+      } else if (pr.hasDefault && pr.defaultIntExpr) {
+        if (auto pv =
+                evalPureIntExpr(pr.defaultIntExpr.get(), &topParamInts)) {
+          if (pv->getSignificantBits() <= 64)
+            candInt = static_cast<int32_t>(pv->getSExtValue());
+        }
+      }
       if (!seenTopParams.insert(pr.name).second) {
+        // @req NSX-1.2-025
+        reqIds.push_back("NSX-1.2-025");
+        bool sameParam = (topParamIsString[pr.name] == pr.isString &&
+                          topParamHasDefault[pr.name] == pr.hasDefault);
+        if (sameParam && pr.hasDefault) {
+          sameParam = pr.isString ? (topParamStrs[pr.name] == candStr)
+                                  : (topParamInts[pr.name] == candInt);
+        }
+        if (sameParam)
+          continue;
+        reqIds.push_back("NSX-1.2-013");
         diag.error("E4020", "sema", pr.loc,
-                   "duplicate top-level parameter '" + pr.name + "'");
+                   "conflicting redeclaration of top-level parameter '" +
+                       pr.name + "'");
         continue;
       }
-      reqIds.push_back("NSX-1.5-013");
+      topParamIsString[pr.name] = pr.isString;
+      topParamHasDefault[pr.name] = pr.hasDefault;
       if (pr.isString) {
-        topParamStrs[pr.name] = pr.hasDefault
-                                    ? std::optional<std::string>(pr.defaultStr)
-                                    : std::nullopt;
+        topParamStrs[pr.name] = candStr;
       } else {
-        if (pr.hasDefault && pr.defaultIntExpr) {
-          if (auto pv =
-                  evalPureIntExpr(pr.defaultIntExpr.get(), &topParamInts)) {
-            if (pv->getSignificantBits() <= 64)
-              topParamInts[pr.name] =
-                  static_cast<int32_t>(pv->getSExtValue());
-            else
-              topParamInts[pr.name] = std::nullopt;
-          } else {
-            topParamInts[pr.name] = std::nullopt;
-          }
-        } else {
-          topParamInts[pr.name] = std::nullopt;
-        }
+        topParamInts[pr.name] = candInt;
       }
     } else if (kind == SourceUnitAST::TopItemKind::Declare) {
       const auto &d = unit.declares[idx];
       if (d.name == "<invalid>")
         continue;
-      if (declareByName.count(d.name)) {
+      auto prevDeclIt = declareByName.find(d.name);
+      if (prevDeclIt != declareByName.end()) {
+        // @req NSX-1.2-025
+        reqIds.push_back("NSX-1.2-025");
+        if (declareAstEquals(unit.declares[prevDeclIt->second], d, topParamInts)) {
+          curVisibleDeclares.insert(d.name);
+          continue;
+        }
         // @req NSX-A.2-020
+        reqIds.push_back("NSX-1.2-013");
         reqIds.push_back("NSX-A.2-020");
         diag.error("E4020", "sema", d.loc,
-                   "duplicate 'declare " + d.name + "'");
+                   "conflicting redeclaration of 'declare " + d.name + "'");
         continue;
       }
       declareByName[d.name] = idx;
       availDeclares[d.name] = &d;
+      curVisibleDeclares.insert(d.name);
     } else {
       const auto &m = unit.modules[idx];
       if (m.name == "<invalid>")
@@ -8027,30 +8764,39 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
         continue;
       }
       seenModules.insert(m.name);
-      const DeclareAST &mDecl = unit.declares[declIt->second];
-      bool hasUnsetRequiredParam = false;
-      for (const auto &pr : mDecl.params) {
-        if (pr.hasDefault)
-          continue;
-        if (pr.isString) {
-          auto it = topParamStrs.find(pr.name);
-          if (it == topParamStrs.end() || !it->second.has_value())
-            hasUnsetRequiredParam = true;
-        } else {
-          auto it = topParamInts.find(pr.name);
-          if (it == topParamInts.end() || !it->second.has_value())
-            hasUnsetRequiredParam = true;
-        }
-      }
-      if (hasUnsetRequiredParam && instantiatedModules.count(m.name))
-        continue;
-      ModuleElaborator elab(mDecl, m, config, diag, reqIds, structDefs,
-                            availDeclares, allModules, topParamInts,
-                            topParamStrs);
-      CoreModule cm = elab.run();
-      if (!diag.hasError)
-        prog.modules.push_back(std::move(cm));
+      allModules[m.name] = &m;
+      moduleEnvs[&m] = ModuleLexicalEnv{curVisibleStructs, curVisibleDeclares,
+                                        topParamInts, topParamStrs};
+      modulesToElaborate.emplace_back(idx, declIt->second);
     }
+  }
+
+  // Pass 2: elaborate modules using their recorded lexical visibility environments
+  for (const auto &[modIdx, declIdx] : modulesToElaborate) {
+    const auto &m = unit.modules[modIdx];
+    const DeclareAST &mDecl = unit.declares[declIdx];
+    const auto &mEnv = moduleEnvs.at(&m);
+    bool hasUnsetRequiredParam = false;
+    for (const auto &pr : mDecl.params) {
+      if (pr.hasDefault)
+        continue;
+      if (pr.isString) {
+        auto it = mEnv.visibleTopParamStrs.find(pr.name);
+        if (it == mEnv.visibleTopParamStrs.end() || !it->second.has_value())
+          hasUnsetRequiredParam = true;
+      } else {
+        auto it = mEnv.visibleTopParamInts.find(pr.name);
+        if (it == mEnv.visibleTopParamInts.end() || !it->second.has_value())
+          hasUnsetRequiredParam = true;
+      }
+    }
+    if (hasUnsetRequiredParam && instantiatedModules.count(m.name))
+      continue;
+    ModuleElaborator elab(mDecl, m, config, diag, reqIds, structDefs,
+                          availDeclares, allModules, moduleEnvs);
+    CoreModule cm = elab.run();
+    if (!diag.hasError)
+      prog.modules.push_back(std::move(cm));
   }
 
   return prog;

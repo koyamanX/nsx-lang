@@ -19,6 +19,7 @@ from lark.grammar import NonTerminal, RuleOptions, Terminal
 from lark.load_grammar import Grammar, resolve_term_references
 
 from check import CaseError, discover, read_case
+from preprocess import PreprocessError, has_preprocessor_directives, preprocess_source
 
 
 SPECS = Path(__file__).resolve().parents[1]
@@ -208,8 +209,19 @@ def rule_ref(origin, refs):
     return refs.get(helper[1] if helper else origin)
 
 
-def parse_case(parser, ids, source):
+def parse_case(parser, ids, source, case_path=None):
     source = source.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    # 行頭の # 指令を含む適合試験は前処理後に EBNF 構文検査を適用する。
+    if has_preprocessor_directives(source):
+        inc_dirs = [case_path.resolve().parent] if case_path is not None else []
+        try:
+            source = preprocess_source(
+                source,
+                filename=str(case_path) if case_path is not None else "<case>",
+                include_dirs=inc_dirs,
+            )
+        except PreprocessError as exc:
+            return str(exc), []
     try:
         tree = parser.parse(source)
     except UnexpectedInput as exc:
@@ -279,7 +291,23 @@ def main():
             print(exc, file=sys.stderr)
             invalid += 1
             continue
-        reason, labels = parse_case(parser, ids, case.source)
+        reason, labels = parse_case(parser, ids, case.source, case_path=path)
+        if not reason and case.extra_sources:
+            all_labels = set(labels)
+            for extra_name, extra_lines in case.extra_sources.items():
+                extra_reason, extra_labels = parse_case(
+                    parser,
+                    ids,
+                    "\n".join(extra_lines) + "\n",
+                    case_path=path.parent / extra_name,
+                )
+                if extra_reason:
+                    reason = f"{extra_name}: {extra_reason}"
+                    labels = extra_labels
+                    break
+                all_labels.update(extra_labels)
+            if not reason:
+                labels = sorted(all_labels)
         actual = "reject" if reason else "accept"
         expected = case.metadata["EXPECT"]
         counts[expected, actual] += 1

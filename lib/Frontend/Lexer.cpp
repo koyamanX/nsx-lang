@@ -343,10 +343,10 @@ public:
         }
         auto isBuiltinUnderscore = [](const std::string &w) -> bool {
           return w == "_int" || w == "_real" || w == "_sqrt" || w == "_pow" ||
-                 w == "_display" || w == "_write" || w == "_monitor" ||
-                 w == "_finish" || w == "_stop" || w == "_readmemb" ||
-                 w == "_readmemh" || w == "_init" || w == "_delay" ||
-                 w == "_time" || w == "_random";
+                 w == "_log10" || w == "_display" || w == "_write" ||
+                 w == "_monitor" || w == "_finish" || w == "_stop" ||
+                 w == "_readmemb" || w == "_readmemh" || w == "_init" ||
+                 w == "_delay" || w == "_time" || w == "_random";
         };
         if (isBuiltinUnderscore(word) &&
             (atEnd() || (peekByte() < 0x80 && peekByte() != '$'))) {

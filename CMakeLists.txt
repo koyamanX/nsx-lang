@@ -40,6 +40,7 @@ set(MLIR_TABLEGEN_TARGET "")
 
 find_program(NSX_FIRTOOL_EXE NAMES firtool HINTS "${CIRCT_TOOLS_DIR}" "${LLVM_TOOLS_BINARY_DIR}")
 find_program(NSX_CIRCT_VERILOG_EXE NAMES circt-verilog HINTS "${CIRCT_TOOLS_DIR}" "${LLVM_TOOLS_BINARY_DIR}")
+find_program(NSX_VERILATOR_EXE NAMES verilator)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
@@ -91,6 +92,23 @@ if(NSX_FIRTOOL_EXE)
             --output "${CMAKE_BINARY_DIR}/Acc.ctest.sv"
             "${CMAKE_SOURCE_DIR}/specs/compliance/cases/syntax/statements/main-book-Acc.nsx"
   )
+  add_test(
+    NAME nsxc_multifile_compile
+    COMMAND "${CMAKE_BINARY_DIR}/nsxc"
+            --top Top
+            --emit-trace "${CMAKE_BINARY_DIR}/MultiFile.ctest.trace.json"
+            --output "${CMAKE_BINARY_DIR}/MultiFile.ctest.sv"
+            "${CMAKE_SOURCE_DIR}/test/multifile/child.nsl"
+            "${CMAKE_SOURCE_DIR}/test/multifile/top.nsl"
+  )
+  add_test(
+    NAME nsxc_multifile_parent_first_compile
+    COMMAND "${CMAKE_BINARY_DIR}/nsxc"
+            --top Top
+            --output "${CMAKE_BINARY_DIR}/MultiFileParentFirst.ctest.sv"
+            "${CMAKE_SOURCE_DIR}/test/multifile/top.nsl"
+            "${CMAKE_SOURCE_DIR}/test/multifile/child.nsl"
+  )
   if(NSX_CIRCT_VERILOG_EXE)
     add_test(
       NAME circt_verilog_datapath_parse
@@ -102,5 +120,24 @@ if(NSX_FIRTOOL_EXE)
       COMMAND "${NSX_CIRCT_VERILOG_EXE}" --parse-only "${CMAKE_BINARY_DIR}/Acc.ctest.sv"
     )
     set_tests_properties(circt_verilog_acc_parse PROPERTIES DEPENDS nsxc_acc_compile)
+    add_test(
+      NAME circt_verilog_multifile_parse
+      COMMAND "${NSX_CIRCT_VERILOG_EXE}" --parse-only "${CMAKE_BINARY_DIR}/MultiFile.ctest.sv"
+    )
+    set_tests_properties(circt_verilog_multifile_parse PROPERTIES DEPENDS nsxc_multifile_compile)
+    add_test(
+      NAME circt_verilog_multifile_parent_first_parse
+      COMMAND "${NSX_CIRCT_VERILOG_EXE}" --parse-only "${CMAKE_BINARY_DIR}/MultiFileParentFirst.ctest.sv"
+    )
+    set_tests_properties(circt_verilog_multifile_parent_first_parse PROPERTIES DEPENDS nsxc_multifile_parent_first_compile)
+  endif()
+  if(NSX_VERILATOR_EXE)
+    add_test(
+      NAME nsxc_sim_runtime_verilator
+      COMMAND python3 "${CMAKE_SOURCE_DIR}/test/sim_runtime/sim_runtime_check.py"
+              --nsxc "${CMAKE_BINARY_DIR}/nsxc"
+              --verilator "${NSX_VERILATOR_EXE}"
+              --work-dir "${CMAKE_BINARY_DIR}/sim_runtime_test"
+    )
   endif()
 endif()

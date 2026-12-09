@@ -121,6 +121,7 @@ def NSX_RegOp : NSX_Op<"reg", [AttrSizedOperandSegments, AllTypesMatch<["input",
     Optional<AnySignlessInteger>:$reset_value,
     OptionalAttr<StrAttr>:$name,
     UnitAttr:$is_async,
+    UnitAttr:$power_on_zero,
     OptionalAttr<BoolAttr>:$active_high,
     OptionalAttr<BoolAttr>:$rising_edge
   );
@@ -130,6 +131,7 @@ def NSX_RegOp : NSX_Op<"reg", [AttrSizedOperandSegments, AllTypesMatch<["input",
     (`reset` $reset^ `,` $reset_value (`:` type($reset_value)^)?)?
     (`name` $name^)?
     (`async` $is_async^)?
+    (`power_on_zero` $power_on_zero^)?
     (`active_high` $active_high^)?
     (`rising_edge` $rising_edge^)?
     attr-dict `:` type($result)
