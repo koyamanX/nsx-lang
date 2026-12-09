@@ -11,7 +11,7 @@ on:
       - 'test/**'
       - 'specs/**'
       - 'scripts/**'
-      - 'thrid_party/**'
+      - 'third_party/**'
       - '.gitmodules'
       - 'CMakeLists.txt'
       - '.github/workflows/build-and-test.yml'
@@ -49,8 +49,8 @@ jobs:
           CORE_EXACT = {"CMakeLists.txt", ".github/workflows/build-and-test.yml"}
           CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/")
 
-          SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "thrid_party"}
-          SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "thrid_party/")
+          SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "third_party"}
+          SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "third_party/")
 
           def is_core(path):
               return path in CORE_EXACT or path.startswith(CORE_PREFIXES)
@@ -194,11 +194,11 @@ jobs:
           git config --global url."https://github.com/".insteadOf "git@github.com:/"
           git config --global --add url."https://github.com/".insteadOf "git@github.com:"
           if [[ "${{ matrix.submodule }}" == "turbov" ]]; then
-            git submodule update --init thrid_party/turboV
+            git submodule update --init third_party/turboV
           else
-            git submodule update --init thrid_party/rv32x_dev
-            git -C thrid_party/rv32x_dev submodule update --init integration/mmcspi
-            git -C thrid_party/rv32x_dev submodule update --init --recursive software/riscv-tests
+            git submodule update --init third_party/rv32x_dev
+            git -C third_party/rv32x_dev submodule update --init integration/mmcspi
+            git -C third_party/rv32x_dev submodule update --init --recursive software/riscv-tests
           fi
       - name: Install build, Verilator, and RISC-V cross-compilation packages
         run: |
@@ -227,7 +227,7 @@ jobs:
           path: |
             /tmp/host-tools
             /tmp/rv32-musl
-          key: rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('thrid_party/turboV/scripts/nsx/install_host_tools.sh', 'thrid_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
+          key: rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
           restore-keys: |
             rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-
       - name: Build nsxc and run submodule regression suite

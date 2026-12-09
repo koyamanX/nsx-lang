@@ -10,19 +10,24 @@ import argparse
 from collections import Counter
 import csv
 from dataclasses import dataclass
+import hashlib
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 from lark import GrammarError, Lark, Token, Tree, UnexpectedInput
 from lark.grammar import NonTerminal, RuleOptions, Terminal
 from lark.load_grammar import Grammar, resolve_term_references
 
 from check import CaseError, discover, read_case
-from preprocess import PreprocessError, has_preprocessor_directives, preprocess_source
 
 
 SPECS = Path(__file__).resolve().parents[1]
+REPO_ROOT = SPECS.parent
 SPEC = SPECS / "nsx-language-specification.md"
 START = "unit"
 HEADING = re.compile(r"#### (EBNF-[0-9]+)\b.*")
@@ -209,18 +214,190 @@ def rule_ref(origin, refs):
     return refs.get(helper[1] if helper else origin)
 
 
+def has_preprocessor_directives(source: str) -> bool:
+    """ブロックコメント外の行頭 '#' 指令、または __FILE__ / __LINE__ を含むか判定する。"""
+    if "__FILE__" in source or "__LINE__" in source:
+        return True
+    norm = source.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    lines = norm.split("\n")
+    idx = 0
+    in_block = False
+    while idx < len(lines):
+        buf = lines[idx]
+        while buf.endswith("\\") and idx + 1 < len(lines):
+            idx += 1
+            buf = buf[:-1] + lines[idx]
+        idx += 1
+
+        i = 0
+        n = len(buf)
+        state = in_block
+        at_code_start = not state
+        while i < n:
+            if state:
+                end = buf.find("*/", i)
+                if end < 0:
+                    i = n
+                else:
+                    state = False
+                    i = end + 2
+                continue
+            ch = buf[i]
+            if at_code_start:
+                if ch in " \t":
+                    i += 1
+                    continue
+                if buf.startswith("/*", i):
+                    state = True
+                    i += 2
+                    continue
+                if ch == "#":
+                    return True
+                at_code_start = False
+            if buf.startswith("//", i):
+                break
+            if buf.startswith("/*", i):
+                state = True
+                i += 2
+                continue
+            i += 1
+        in_block = state
+    return False
+
+
+_STANDALONE_PP_SHIM = r"""
+#include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Preprocessor.h"
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+int main(int argc, char **argv) {
+  nsx::fe::PreprocessorOptions opts;
+  std::vector<std::string> files;
+  for (int i = 1; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "-E") {
+      continue;
+    } else if (a == "-I" && i + 1 < argc) {
+      opts.includeDirs.emplace_back(argv[++i]);
+    } else if (a.rfind("-I", 0) == 0 && a.size() > 2) {
+      opts.includeDirs.emplace_back(a.substr(2));
+    } else {
+      files.push_back(a);
+    }
+  }
+  nsx::fe::DiagnosticEngine diag;
+  std::vector<std::string> reqIds;
+  std::string bundle;
+  for (const auto &f : files) {
+    std::ifstream is(f, std::ios::binary);
+    if (!is) {
+      std::cerr << "cannot open input file: " << f << "\n";
+      return 1;
+    }
+    std::ostringstream ss;
+    ss << is.rdbuf();
+    auto res = nsx::fe::preprocessSource(f, ss.str(), opts, diag, reqIds);
+    bundle += res.text;
+  }
+  if (diag.hasError) {
+    for (const auto &d : diag.diags) {
+      std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
+                << ": error [" << d.code << "]: " << d.reason << "\n";
+    }
+    return 1;
+  }
+  std::cout << bundle;
+  return 0;
+}
+"""
+
+_CACHED_PP_CMD = None
+
+
+def _get_cpp_preprocessor():
+    global _CACHED_PP_CMD
+    if _CACHED_PP_CMD is not None:
+        return _CACHED_PP_CMD
+    if os.environ.get("NSX_FORCE_STANDALONE_PP") != "1":
+        for cand in (
+            os.environ.get("NSXC"),
+            str(REPO_ROOT / "build" / "nsxc"),
+            shutil.which("nsxc"),
+        ):
+            if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
+                _CACHED_PP_CMD = cand
+                return _CACHED_PP_CMD
+
+    deps = [
+        REPO_ROOT / "include" / "nsx" / "Frontend" / "Diagnostic.h",
+        REPO_ROOT / "include" / "nsx" / "Frontend" / "Preprocessor.h",
+        REPO_ROOT / "lib" / "Frontend" / "Diagnostic.cpp",
+        REPO_ROOT / "lib" / "Frontend" / "Preprocessor.cpp",
+    ]
+    h = hashlib.sha256(_STANDALONE_PP_SHIM.encode("utf-8"))
+    for p in deps:
+        h.update(p.read_bytes())
+    exe_path = Path(tempfile.gettempdir()) / f"nsx-pp-{h.hexdigest()[:12]}"
+    if not (exe_path.is_file() and os.access(exe_path, os.X_OK)):
+        cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        if not cxx:
+            raise RuntimeError("Neither nsxc nor a C++17 compiler (c++/g++/clang++) was found for preprocessing")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            shim_cpp = Path(tmpdir) / "nsx_pp_main.cpp"
+            shim_cpp.write_text(_STANDALONE_PP_SHIM, encoding="utf-8")
+            tmp_exe = Path(tempfile.gettempdir()) / f".{exe_path.name}.{os.getpid()}.tmp"
+            cmd = [
+                cxx,
+                "-std=c++17",
+                "-O2",
+                f"-I{REPO_ROOT / 'include'}",
+                str(shim_cpp),
+                str(REPO_ROOT / "lib" / "Frontend" / "Preprocessor.cpp"),
+                str(REPO_ROOT / "lib" / "Frontend" / "Diagnostic.cpp"),
+                "-o",
+                str(tmp_exe),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise RuntimeError(f"Failed building standalone preprocessor helper:\n{proc.stderr}")
+            os.replace(tmp_exe, exe_path)
+    _CACHED_PP_CMD = str(exe_path)
+    return _CACHED_PP_CMD
+
+
+def preprocess_with_cpp(source: str, case_path=None) -> str:
+    pp_exe = _get_cpp_preprocessor()
+    suffix = case_path.suffix if (case_path is not None and case_path.suffix) else ".nsx"
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=suffix, delete=False) as tf:
+        tf.write(source)
+        tmp_path = tf.name
+    try:
+        cmd = [pp_exe, "-E"]
+        if case_path is not None:
+            cmd.extend(["-I", str(case_path.resolve().parent)])
+        cmd.append(tmp_path)
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or f"preprocess failed with exit {proc.returncode}")
+        return proc.stdout
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+
 def parse_case(parser, ids, source, case_path=None):
     source = source.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    # 行頭の # 指令を含む適合試験は前処理後に EBNF 構文検査を適用する。
+    # 行頭の # 指令を含む適合試験は C++ プリプロセッサ（nsxc -E 相当）適用後に EBNF 構文検査を行う。
     if has_preprocessor_directives(source):
-        inc_dirs = [case_path.resolve().parent] if case_path is not None else []
         try:
-            source = preprocess_source(
-                source,
-                filename=str(case_path) if case_path is not None else "<case>",
-                include_dirs=inc_dirs,
-            )
-        except PreprocessError as exc:
+            source = preprocess_with_cpp(source, case_path=case_path)
+        except (RuntimeError, OSError) as exc:
             return str(exc), []
     try:
         tree = parser.parse(source)

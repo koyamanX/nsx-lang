@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#ifndef NSX_FRONTEND_MLIRGEN_H
-#define NSX_FRONTEND_MLIRGEN_H
+#ifndef NSX_CODEGEN_MLIRGEN_H
+#define NSX_CODEGEN_MLIRGEN_H
 
 #include "nsx/Frontend/CoreIR.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -13,12 +13,12 @@ namespace mlir {
 class MLIRContext;
 } // namespace mlir
 
-namespace nsx::fe {
+namespace nsx::codegen {
 
 mlir::OwningOpRef<mlir::ModuleOp>
-generateNSXMLIR(mlir::MLIRContext &ctx, const CoreProgram &prog,
+generateNSXMLIR(mlir::MLIRContext &ctx, const nsx::fe::CoreProgram &prog,
                 std::vector<std::string> *codegenReqs = nullptr);
 
-} // namespace nsx::fe
+} // namespace nsx::codegen
 
-#endif // NSX_FRONTEND_MLIRGEN_H
+#endif // NSX_CODEGEN_MLIRGEN_H

@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "nsx/Driver/Manifest.h"
+#include "nsx/Driver/SourceDriver.h"
+#include "nsx/Format/Format.h"
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Sema.h"
+
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace nsx::driver;
+using namespace nsx::fe;
+using namespace nsx::format;
+
+#define CHECK(cond)                                                            \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK failed: " #cond     \
+                << "\n";                                                       \
+      return false;                                                            \
+    }                                                                          \
+  } while (false)
+
+namespace {
+
+struct TempDirGuard {
+  fs::path dir;
+  explicit TempDirGuard(const std::string &name) {
+    std::error_code ec;
+    dir = fs::temp_directory_path(ec) / name;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+  }
+  ~TempDirGuard() {
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+  }
+};
+
+bool hasDiagCode(const DiagnosticEngine &diag, const std::string &code) {
+  for (const auto &d : diag.diags) {
+    if (d.code == code)
+      return true;
+  }
+  return false;
+}
+
+bool testPreprocessorAndDriver() {
+  TempDirGuard tmp("nsx_unit_pp_driver");
+  std::string err;
+  CHECK(writeTextFile(tmp.dir / "defs.h", "#define WIDTH 8\n", err));
+
+  // Verify location remapping across #include back to main file line.
+  std::string badSrc =
+      "#include \"defs.h\"\n"
+      "declare M {\n"
+      "    input a[WIDTH];\n"
+      "}\n"
+      "/* unterminated\n";
+  fs::path badPath = tmp.dir / "bad.nsx";
+  CHECK(writeTextFile(badPath, badSrc, err));
+
+  DiagnosticEngine badDiag;
+  std::vector<std::string> reqIds;
+  PreprocessorOptions ppOpts;
+  ppOpts.includeDirs.push_back(tmp.dir.string());
+  (void)preprocessAndTokenizeSource(badPath.string(), badSrc, ppOpts, badDiag,
+                                    reqIds);
+  CHECK(badDiag.hasError);
+  CHECK(!badDiag.diags.empty());
+  CHECK(badDiag.diags.front().loc.file == badPath.string());
+  CHECK(badDiag.diags.front().loc.line == 5);
+
+  // Verify multi-file parsing and macro isolation across translation units.
+  std::string unitA =
+      "#define LOCAL_MACRO 1\n"
+      "#include \"defs.h\"\n"
+      "declare Leaf { input a[WIDTH]; output y[WIDTH]; }\n"
+      "module Leaf { y = a; }\n";
+  std::string unitB =
+      "#ifdef LOCAL_MACRO\n"
+      "#include \"missing_should_not_trigger.h\"\n"
+      "#endif\n"
+      "#include \"defs.h\"\n"
+      "declare Top { input a[WIDTH]; output y[WIDTH]; }\n"
+      "module Top { Leaf u; u.a = a; y = u.y; }\n";
+  fs::path pA = tmp.dir / "leaf.nsx";
+  fs::path pB = tmp.dir / "top.nsx";
+  CHECK(writeTextFile(pA, unitA, err));
+  CHECK(writeTextFile(pB, unitB, err));
+
+  DiagnosticEngine okDiag;
+  SourceUnitAST ast;
+  CHECK(parseSourceFiles({pA.string(), pB.string()}, ppOpts, okDiag, reqIds,
+                         ast, err));
+  CHECK(!okDiag.hasError);
+  CHECK(ast.declares.size() == 2);
+  CHECK(ast.modules.size() == 2);
+  return true;
+}
+
+bool testSemaWidthHierarchyControlAndChecks() {
+  // 1. Width inference, hierarchy param override, and control automata.
+  std::string goodSrc =
+      "declare Child {\n"
+      "    param_int W = 4;\n"
+      "    input x[W];\n"
+      "    output y[W];\n"
+      "}\n"
+      "module Child {\n"
+      "    y = x + 1;\n"
+      "}\n"
+      "declare Parent {\n"
+      "    input go;\n"
+      "    input din[8];\n"
+      "    output dout[8];\n"
+      "    output st[2];\n"
+      "}\n"
+      "module Parent {\n"
+      "    Child c(W=8);\n"
+      "    reg acc[8] = 8'd0;\n"
+      "    state_name S0, S1;\n"
+      "    first_state S0;\n"
+      "    c.x = din;\n"
+      "    dout = acc + c.y;\n"
+      "    state S0 {\n"
+      "        st = 2'd0;\n"
+      "        if (go) { acc := din; goto S1; }\n"
+      "    }\n"
+      "    state S1 {\n"
+      "        st = 2'd1;\n"
+      "        goto S0;\n"
+      "    }\n"
+      "}\n";
+  DiagnosticEngine diag;
+  std::vector<std::string> reqIds;
+  PreprocessorOptions ppOpts;
+  SourceUnitAST ast =
+      parseSingleSourceSyntax("good.nsx", goodSrc, ppOpts, diag, reqIds);
+  CHECK(!diag.hasError);
+
+  CompileConfig cfg;
+  CoreProgram prog = elaborateAndCheck(ast, cfg, diag, reqIds);
+  CHECK(!diag.hasError);
+  CHECK(prog.modules.size() == 2);
+  const CoreModule &parent = prog.modules.back();
+  CHECK(parent.name == "Parent");
+  std::string json = coreModuleToJson(parent);
+  CHECK(json.find("\"Parent\"") != std::string::npos);
+
+  // 2. Combinational feedback loop (E4030).
+  std::string loopSrc =
+      "declare Loop { output y[4]; }\n"
+      "module Loop { wire a[4], b[4]; a = b; b = a; y = a; }\n";
+  DiagnosticEngine loopDiag;
+  SourceUnitAST loopAst =
+      parseSingleSourceSyntax("loop.nsx", loopSrc, ppOpts, loopDiag, reqIds);
+  CHECK(!loopDiag.hasError);
+  (void)elaborateAndCheck(loopAst, cfg, loopDiag, reqIds);
+  CHECK(loopDiag.hasError);
+  CHECK(hasDiagCode(loopDiag, "E4030"));
+
+  // 3. Combinational multi-driver conflict (E4031).
+  std::string combConfSrc =
+      "declare CombConf { input a, b; output y; }\n"
+      "module CombConf { y = a; y = b; }\n";
+  DiagnosticEngine combDiag;
+  SourceUnitAST combAst = parseSingleSourceSyntax("comb.nsx", combConfSrc,
+                                                  ppOpts, combDiag, reqIds);
+  CHECK(!combDiag.hasError);
+  (void)elaborateAndCheck(combAst, cfg, combDiag, reqIds);
+  CHECK(combDiag.hasError);
+  CHECK(hasDiagCode(combDiag, "E4031"));
+
+  // 4. Unconditional parallel register write conflict (E4032).
+  std::string regConfSrc =
+      "declare RegConf { input a, b; output y; }\n"
+      "module RegConf { reg r = 1'b0; r := a; r := b; y = r; }\n";
+  DiagnosticEngine regDiag;
+  SourceUnitAST regAst = parseSingleSourceSyntax("reg.nsx", regConfSrc,
+                                                 ppOpts, regDiag, reqIds);
+  CHECK(!regDiag.hasError);
+  (void)elaborateAndCheck(regAst, cfg, regDiag, reqIds);
+  CHECK(regDiag.hasError);
+  CHECK(hasDiagCode(regDiag, "E4032"));
+
+  return true;
+}
+
+bool testManifestParsing() {
+  Manifest m;
+  std::string err;
+  std::string goodToml =
+      "# comment\n"
+      "[package]\n"
+      "name = \"uart_tx\"\n"
+      "[build]\n"
+      "sources = [\"src/a.nsx\", \"src/b.nsx\"]\n"
+      "options = [\"--reset-polarity\", \"active-low\", \"--target\", \"synth\"]\n";
+  CHECK(parseManifestToml(goodToml, m, err));
+  CHECK(m.packageName == "uart_tx");
+  CHECK(m.sources.size() == 2);
+  CHECK(m.options.size() == 4);
+
+  Manifest badM;
+  std::string badOptsToml =
+      "[package]\nname = \"p\"\n"
+      "[build]\nsources = [\"a.nsx\"]\n"
+      "options = [\"--output\", \"bad.sv\"]\n";
+  CHECK(!parseManifestToml(badOptsToml, badM, err));
+
+  std::string badTableToml =
+      "[package]\nname = \"p\"\n[build]\nsources = [\"a.nsx\"]\n[unknown]\n";
+  CHECK(!parseManifestToml(badTableToml, badM, err));
+  return true;
+}
+
+bool testFormatterIdempotenceAndPreservation() {
+  std::string messy =
+      "#include \"common.h\"\n"
+      "// leading note\n"
+      "declare   F{input   a[8] ;output y[8];}\n"
+      "module F{\n"
+      "reg r[8]=8'hA5;\n"
+      "if(a==8'h00){r:=a;}else{r:=8'hA5;}\n"
+      "y=r;\n"
+      "}\n";
+  std::string once = formatNsxSource(messy);
+  std::string twice = formatNsxSource(once);
+  CHECK(!once.empty());
+  CHECK(once == twice);
+  CHECK(once.find("#include \"common.h\"") != std::string::npos);
+  CHECK(once.find("// leading note") != std::string::npos);
+  CHECK(once.find("8'hA5") != std::string::npos);
+  return true;
+}
+
+} // namespace
+
+int main() {
+  if (!testPreprocessorAndDriver())
+    return 1;
+  if (!testSemaWidthHierarchyControlAndChecks())
+    return 1;
+  if (!testManifestParsing())
+    return 1;
+  if (!testFormatterIdempotenceAndPreservation())
+    return 1;
+  std::cout << "nsx-unit-tests: all checks passed\n";
+  return 0;
+}

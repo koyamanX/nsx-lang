@@ -7,6 +7,8 @@ llvm_update_compile_flags(nsxc)
 
 target_link_libraries(nsxc
   PRIVATE
+  NSXDriver
+  NSXCodeGen
   NSXFrontend
   NSXDialect
   NSXToCIRCT

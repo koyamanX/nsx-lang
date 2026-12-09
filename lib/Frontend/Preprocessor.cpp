@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/Frontend/Preprocessor.h"
 
-#include "llvm/ADT/SmallString.h"
-#include "llvm/Support/FileSystem.h"
-#include "llvm/Support/Path.h"
-
 #include <cctype>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -213,13 +210,14 @@ bool hasAnyPreprocessorSyntax(const std::string &source) {
 }
 
 std::string canonicalFileKey(const std::string &path) {
-  llvm::SmallString<256> realP;
-  if (!llvm::sys::fs::real_path(path, realP))
-    return std::string(realP);
-  llvm::SmallString<256> absP(path);
-  llvm::sys::fs::make_absolute(absP);
-  llvm::sys::path::remove_dots(absP, /*remove_dot_dot=*/true);
-  return std::string(absP);
+  std::error_code ec;
+  auto canP = std::filesystem::canonical(path, ec);
+  if (!ec)
+    return canP.string();
+  auto weakP = std::filesystem::weakly_canonical(path, ec);
+  if (!ec)
+    return weakP.string();
+  return std::filesystem::path(path).lexically_normal().string();
 }
 
 class PreprocessorEngine {
@@ -1085,23 +1083,26 @@ private:
 
   std::string resolveIncludePath(const std::string &currentFile,
                                  const std::string &incName, bool isSystem) {
-    llvm::SmallString<256> curDir(currentFile);
-    llvm::sys::path::remove_filename(curDir);
-    auto tryDir = [&](const std::string &dir) -> std::string {
-      llvm::SmallString<256> cand(dir);
-      llvm::sys::path::append(cand, incName);
-      if (llvm::sys::fs::is_regular_file(cand))
-        return std::string(cand);
+    std::filesystem::path curDir =
+        std::filesystem::path(currentFile).parent_path();
+    auto tryDir = [&](const std::filesystem::path &dir) -> std::string {
+      std::error_code ec;
+      std::filesystem::path cand = dir / incName;
+      if (std::filesystem::is_regular_file(cand, ec))
+        return cand.string();
       return "";
     };
 
-    if (llvm::sys::path::is_absolute(incName)) {
-      if (llvm::sys::fs::is_regular_file(incName))
+    std::error_code ec;
+    std::filesystem::path incPath(incName);
+    if (incPath.is_absolute()) {
+      if (std::filesystem::is_regular_file(incPath, ec))
         return incName;
       return "";
     }
     if (!isSystem) {
-      if (auto hit = tryDir(curDir.empty() ? "." : std::string(curDir));
+      if (auto hit =
+              tryDir(curDir.empty() ? std::filesystem::path(".") : curDir);
           !hit.empty())
         return hit;
     }
@@ -1110,7 +1111,8 @@ private:
         return hit;
     }
     if (isSystem) {
-      if (auto hit = tryDir(curDir.empty() ? "." : std::string(curDir));
+      if (auto hit =
+              tryDir(curDir.empty() ? std::filesystem::path(".") : curDir);
           !hit.empty())
         return hit;
     }

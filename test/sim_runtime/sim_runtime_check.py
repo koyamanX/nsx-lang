@@ -39,7 +39,7 @@ def verilate_and_run(verilator: str, dut_sv: Path, tb_sv: Path, work: Path, tag:
 
 
 def test_tasks_init_time(nsxc: str, verilator: str, src_dir: Path, work: Path) -> None:
-    nsl = src_dir / "tasks_init_time.nsl"
+    nsl = src_dir / "tasks_init_time.nsx"
     sv = work / "tasks_init_time.sv"
     p = run_cmd([nsxc, "--target", "sim", "--top", "TasksInitTime", "--output", str(sv), str(nsl)])
     if p.returncode != 0:
@@ -84,7 +84,7 @@ endmodule
 
 
 def test_reg_fsm_conflict(nsxc: str, verilator: str, src_dir: Path, work: Path) -> None:
-    nsl = src_dir / "reg_fsm_conflict.nsl"
+    nsl = src_dir / "reg_fsm_conflict.nsx"
     sv_sim = work / "reg_fsm_conflict_sim.sv"
     p = run_cmd([nsxc, "--target", "sim", "--top", "RegFsmConflict", "--output", str(sv_sim), str(nsl)])
     if p.returncode != 0:
@@ -155,7 +155,7 @@ endmodule
 
 
 def test_mem_hazard(nsxc: str, verilator: str, src_dir: Path, work: Path) -> None:
-    nsl = src_dir / "mem_hazard.nsl"
+    nsl = src_dir / "mem_hazard.nsx"
     sv_sim = work / "mem_hazard_sim.sv"
     p = run_cmd([nsxc, "--target", "sim", "--top", "MemHazard", "--output", str(sv_sim), str(nsl)])
     if p.returncode != 0:
@@ -247,7 +247,7 @@ endmodule
 
 
 def test_monitor_changes(nsxc: str, verilator: str, work: Path) -> None:
-    nsl = work / "monitor_multi.nsl"
+    nsl = work / "monitor_multi.nsx"
     nsl.write_text(
         """declare MonMulti {
     input en, d;

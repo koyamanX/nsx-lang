@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_FRONTEND_SEMAINTERNAL_H
+#define NSX_FRONTEND_SEMAINTERNAL_H
+
+#include "nsx/Frontend/Sema.h"
+
+#include "llvm/ADT/APInt.h"
+#include "llvm/ADT/SmallString.h"
+#include "llvm/Support/MathExtras.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace nsx::fe::sema_detail {
+
+struct WidthTriple {
+  unsigned t = 1;
+  unsigned v = 1;
+  unsigned s = 1;
+};
+
+struct ExprEvalInfo {
+  enum class Kind { Invalid, UnsizedInt, SizedSig, ConstReal };
+  Kind kind = Kind::Invalid;
+  WidthTriple w;
+  llvm::APInt intVal = llvm::APInt(256, 0);
+  double realVal = 0.0;
+};
+
+struct StructMemberLayout {
+  std::string name;
+  unsigned width = 1;
+  unsigned msb = 0;
+  unsigned lsb = 0;
+  SourceLoc loc;
+};
+
+struct StructLayout {
+  std::string name;
+  unsigned totalWidth = 1;
+  SourceLoc loc;
+  std::vector<StructMemberLayout> members;
+
+  const StructMemberLayout *findMember(const std::string &nm) const {
+    for (const auto &m : members)
+      if (m.name == nm)
+        return &m;
+    return nullptr;
+  }
+};
+
+struct SymbolEntry {
+  enum class Kind {
+    Input,
+    Output,
+    Inout,
+    Wire,
+    Reg,
+    Mem,
+    FuncIn,
+    FuncOut,
+    FuncSelf,
+    StructVar,
+    Submodule,
+    PoisonedInstance,
+    ProcName,
+    StateName,
+    Integer,
+    Variable,
+  };
+  Kind kind = Kind::Input;
+  unsigned width = 1;
+  unsigned memDepth = 1;
+  size_t portGroupIdx = 0;
+  SourceLoc loc;
+  bool isImplicit = false;
+  std::string role;
+  std::string displayName;
+  bool isInoutWire = false;
+  bool isChildControl = false;
+  bool isExtOutput = false;
+  std::string resolvedWire;
+
+  bool regHasInit = false;
+  std::string initHex;
+  std::string initZMaskHex;
+  bool initHasZ = false;
+  std::string clockSignal;
+  std::string resetSignal;
+  bool hasReset = true;
+  bool powerOnZero = false;
+  bool isFsmState = false;
+
+  std::vector<std::string> memInitHex;
+  std::vector<std::string> memInitZMaskHex;
+  std::vector<bool> memInitHasZ;
+
+  std::vector<std::string> funcParams;
+  std::string funcReturn;
+  bool funcHasBody = false;
+
+  // ProcName
+  std::string procActiveRegFq;
+  std::string procStartWireFq;
+  std::string procFinishWireFq;
+  std::vector<std::string> procFormalRegs;
+  bool procHasBody = false;
+
+  // StateName
+  int fsmId = -1;
+  unsigned stateIndex = 0;
+  bool stateHasBody = false;
+
+  // Integer / Variable (elaboration-time)
+  bool intHasVal = false;
+  int32_t intVal = 0;
+  bool intAssignedByStmt = false;
+  std::shared_ptr<CoreExpr> varBinding;
+  unsigned varDeclCondDepth = 0;
+
+  // StructVar
+  std::string structName;
+  bool structIsReg = false;
+  unsigned structArrayLen = 0; // 0 = scalar, >= 1 = array
+
+  // Submodule
+  const DeclareAST *subDecl = nullptr;
+  unsigned subArrayLen = 0; // 0 = scalar, >= 1 = array
+  std::string subInstPrefix;
+  bool subIsExternal = false;
+  unsigned declScopeId = 0;
+};
+
+struct CondTerm {
+  const ExprAST *expr = nullptr;
+  unsigned scopeId = 0;
+  std::string directWireFq;
+  bool invert = false;
+  bool useLsb0 = false;
+  std::shared_ptr<CoreExpr> preLoweredCond;
+};
+
+using GuardPathKey = std::vector<std::pair<unsigned, unsigned>>;
+
+struct RawGuardedStmt {
+  std::vector<CondTerm> conds;
+  GuardPathKey pathKey;
+  bool dead = false;
+  const ExprAST *rhs = nullptr;
+  unsigned rhsScopeId = 0;
+  SourceLoc loc;
+  int incDecDelta = 0;
+  std::string incDecTarget;
+  unsigned incDecWidth = 1;
+  int sliceMsb = -1;
+  int sliceLsb = -1;
+  unsigned sliceSrcW = 0;
+  std::shared_ptr<CoreExpr> preLoweredRhs;
+};
+
+struct RawMemWrite {
+  std::vector<CondTerm> conds;
+  GuardPathKey pathKey;
+  bool dead = false;
+  const ExprAST *addr = nullptr;
+  unsigned addrScopeId = 0;
+  bool hasConstAddr = false;
+  llvm::APInt constAddr = llvm::APInt(256, 0);
+  const ExprAST *rhs = nullptr;
+  unsigned rhsScopeId = 0;
+  SourceLoc loc;
+  std::shared_ptr<CoreExpr> preLoweredAddr;
+  std::shared_ptr<CoreExpr> preLoweredRhs;
+};
+
+struct RawSimTask {
+  std::string kind;
+  bool hasFormat = false;
+  std::string formatStr;
+  std::vector<CondTerm> conds;
+  std::vector<const ExprAST *> argAsts;
+  std::vector<std::shared_ptr<CoreExpr>> preLoweredArgs;
+  unsigned scopeId = 0;
+  SourceLoc loc;
+};
+
+struct RawFuncInvoke {
+  std::vector<CondTerm> conds;
+  SourceLoc loc;
+};
+
+struct ModuleLexicalEnv {
+  std::unordered_set<std::string> visibleStructs;
+  std::unordered_set<std::string> visibleDeclares;
+  std::unordered_map<std::string, std::optional<int32_t>> visibleTopParamInts;
+  std::unordered_map<std::string, std::optional<std::string>> visibleTopParamStrs;
+};
+
+struct ScopeInfo {
+  unsigned id = 0;
+  std::string prefix;
+  const DeclareAST *decl = nullptr;
+  const ModuleAST *mod = nullptr;
+  std::string clockSignal;
+  std::string resetSignal;
+  bool hasReset = true;
+  bool powerOnZero = false;
+  bool isFsmState = false;
+  std::unordered_map<std::string, std::optional<int32_t>> paramInts;
+  std::unordered_map<std::string, std::optional<std::string>> paramStrs;
+};
+
+struct ResolvedChild {
+  bool valid = false;
+  bool poisoned = false;
+  const DeclareAST *decl = nullptr;
+  std::string instPrefix;
+  bool isExternal = false;
+};
+
+struct PureConstVal {
+  bool isReal = false;
+  llvm::APInt intVal = llvm::APInt(256, 0);
+  double realVal = 0.0;
+};
+
+struct ResolvedStructElem {
+  bool matched = false;
+  bool valid = false;
+  std::string elemFq;
+  const StructLayout *layout = nullptr;
+  bool isReg = false;
+};
+
+struct NonFuncCallInfo {
+  enum class Kind { None, ProcCall, ProcInvoke, StateCall };
+  Kind kind = Kind::None;
+  std::string target;
+  unsigned stateIdx = 0;
+};
+
+// Shared constant/AST equivalence helpers (SemaConstEval.cpp)
+std::optional<PureConstVal> evalPureConstExpr(
+    const ExprAST *e,
+    const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
+std::optional<llvm::APInt> evalPureIntExpr(
+    const ExprAST *e,
+    const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
+void decodeNamedBitsDigits(unsigned rawWidth, int radix,
+                           const std::string &digits, std::string &hexVal,
+                           std::string &zMaskHex, bool &hasZ);
+bool declareAstEquals(
+    const DeclareAST &a, const DeclareAST &b,
+    const std::unordered_map<std::string, std::optional<int32_t>> &params);
+
+// Shared CoreExpr construction helpers (Sema.cpp)
+std::shared_ptr<CoreExpr> makeConst(unsigned width, const llvm::APInt &val,
+                                    const SourceLoc &loc,
+                                    std::vector<std::string> reqs = {});
+std::shared_ptr<CoreExpr> makeXConst(unsigned width, const SourceLoc &loc,
+                                     std::vector<std::string> reqs = {});
+std::shared_ptr<CoreExpr> makeZConst(unsigned width, const SourceLoc &loc,
+                                     std::vector<std::string> reqs = {});
+std::shared_ptr<CoreExpr> makeBitsConst(unsigned width,
+                                        const std::string &hexVal,
+                                        const std::string &zMaskHex,
+                                        bool hasZ, const SourceLoc &loc,
+                                        std::vector<std::string> reqs);
+std::shared_ptr<CoreExpr> makeResize(std::shared_ptr<CoreExpr> arg,
+                                     unsigned targetW, bool isSigned,
+                                     const SourceLoc &loc,
+                                     std::vector<std::string> reqs = {});
+std::shared_ptr<CoreExpr> toBool1(std::shared_ptr<CoreExpr> arg,
+                                  const SourceLoc &loc);
+
+class ModuleElaborator {
+public:
+  ModuleElaborator(
+      const DeclareAST &decl, const ModuleAST &mod, const CompileConfig &config,
+      DiagnosticEngine &diag, std::vector<std::string> &reqIds,
+      const std::unordered_map<std::string, StructLayout> &structDefs,
+      const std::unordered_map<std::string, const DeclareAST *> &availDeclares,
+      const std::unordered_map<std::string, const ModuleAST *> &allModules,
+      const std::unordered_map<const ModuleAST *, ModuleLexicalEnv> &moduleEnvs)
+      : decl_(decl), mod_(mod), config_(config), diag_(diag), reqIds_(reqIds),
+        structDefs_(structDefs), availDeclares_(availDeclares),
+        allModules_(allModules), moduleEnvs_(moduleEnvs) {}
+
+  CoreModule run();
+
+private:
+  const DeclareAST &decl_;
+  const ModuleAST &mod_;
+  const CompileConfig &config_;
+  DiagnosticEngine &diag_;
+  std::vector<std::string> &reqIds_;
+  const std::unordered_map<std::string, StructLayout> &structDefs_;
+  const std::unordered_map<std::string, const DeclareAST *> &availDeclares_;
+  const std::unordered_map<std::string, const ModuleAST *> &allModules_;
+  const std::unordered_map<const ModuleAST *, ModuleLexicalEnv> &moduleEnvs_;
+  ModuleLexicalEnv emptyEnv_;
+
+  const ModuleLexicalEnv &envFor(const ModuleAST *m) const {
+    if (m) {
+      auto it = moduleEnvs_.find(m);
+      if (it != moduleEnvs_.end())
+        return it->second;
+    }
+    auto selfIt = moduleEnvs_.find(&mod_);
+    if (selfIt != moduleEnvs_.end())
+      return selfIt->second;
+    return emptyEnv_;
+  }
+
+  std::vector<ScopeInfo> scopes_;
+  std::unordered_map<std::string, SymbolEntry> syms_;
+  std::vector<std::string> wireOrder_;
+  std::vector<std::string> regOrder_;
+  std::vector<std::string> memOrder_;
+  std::vector<std::string> controlPortOrder_;
+  std::vector<std::string> outputNames_;
+  std::vector<std::string> topInoutNames_;
+  std::vector<CoreExternInstance> externInstances_;
+  std::set<std::string> referencedOutputs_;
+  std::unordered_map<std::string, std::string> outputShadow_;
+  std::set<std::string> activeModules_;
+
+  std::map<std::string, std::vector<RawGuardedStmt>> combWrites_;
+  std::map<std::string, std::vector<RawGuardedStmt>> inoutDrives_;
+  std::map<std::string, std::vector<RawGuardedStmt>> regWrites_;
+  std::map<std::string, std::vector<RawMemWrite>> memWrites_;
+  std::map<std::string, std::vector<RawFuncInvoke>> funcInvocations_;
+  std::vector<RawSimTask> simTasks_;
+  std::map<std::string, std::set<std::string>> combDeps_;
+  uint64_t elabEpoch_ = 0;
+  unsigned currentCondDepth_ = 0;
+  bool forbidStmtInteger_ = false;
+  bool inSimInit_ = false;
+  std::string simTimeRegFq_;
+  std::string simRandomRegFq_;
+  std::map<std::tuple<unsigned, uint64_t, const ExprAST *>, ExprEvalInfo> exprCache_;
+  std::string currentFuncFq_;
+  std::string currentProcFq_;
+  bool inProcCond_ = false;
+  int inSeqDepth_ = 0;
+  bool inNonFuncState_ = false;
+  unsigned nextStmtId_ = 1;
+  unsigned nextCtrlUid_ = 1;
+  std::set<unsigned> mutexStmtIds_;
+
+  enum class FsmOwner { Module, Func, Proc, ParBlock };
+  struct FsmTransition {
+    std::vector<CondTerm> conds;
+    GuardPathKey pathKey;
+    bool dead = false;
+    unsigned targetIdx = 0;
+    SourceLoc loc;
+  };
+  struct FsmInfo {
+    unsigned id = 0;
+    unsigned scopeId = 0;
+    FsmOwner owner = FsmOwner::Module;
+    unsigned dispatchSid = 0;
+    std::vector<std::string> stateNames;
+    std::unordered_map<std::string, unsigned> stateIndex;
+    std::set<std::string> definedStates;
+    bool hasFirstState = false;
+    std::string firstStateName;
+    SourceLoc firstStateLoc;
+    unsigned initIdx = 0;
+    unsigned width = 1;
+    std::string regName;
+    SourceLoc loc;
+    bool finalizedInit = false;
+    std::vector<FsmTransition> transitions;
+  };
+  struct ProcRuntimeInfo {
+    std::string fq;
+    unsigned scopeId = 0;
+    SourceLoc loc;
+    std::string activeRegFq;
+    std::string startWireFq;
+    std::string finishWireFq;
+    std::vector<RawFuncInvoke> startReqs;
+    std::vector<RawFuncInvoke> finishReqs;
+  };
+  struct SeqStepFFInfo {
+    std::string ffRegFq;
+    std::string ownerProcFq;
+    bool isEntryStep = false;
+    std::vector<std::shared_ptr<CoreExpr>> nextExprs;
+    SourceLoc loc;
+  };
+  struct ProcWaitFFInfo {
+    std::string ffRegFq;
+    std::string calleeProcFq;
+    std::shared_ptr<CoreExpr> enterExpr;
+    SourceLoc loc;
+  };
+  struct SeqScopeCtx {
+    unsigned scopeId = 0;
+    std::string ownerProcFq;
+    bool isProcOwned = false;
+    std::vector<std::string> declaredLabels;
+    std::unordered_map<std::string, SourceLoc> labelDeclLocs;
+    std::unordered_map<std::string, std::string> labelStepWire;
+    std::unordered_map<std::string, std::vector<std::shared_ptr<CoreExpr>>> labelIncoming;
+    std::set<std::string> definedLabels;
+    std::string currentStepBaseWireFq;
+    std::vector<std::shared_ptr<CoreExpr>> currentStepExitGotos;
+    bool currentStepUncondGoto = false;
+    bool currentStepHasProcWait = false;
+    std::shared_ptr<CoreExpr> currentStepProcWaitGuard;
+    std::string currentStepProcCalleeFq;
+    bool isSimInit = false;
+  };
+
+  std::vector<FsmInfo> fsms_;
+  std::map<unsigned, int> scopeRegionFsm_; // scopeId -> module-level fsmId
+  int currentFsmId_ = -1;
+  FsmOwner currentRegionOwner_ = FsmOwner::Module;
+  std::map<std::string, ProcRuntimeInfo> procs_;
+  std::vector<std::string> procOrder_;
+  std::vector<SeqStepFFInfo> seqStepFFs_;
+  std::vector<ProcWaitFFInfo> procWaitFFs_;
+  SeqScopeCtx *activeSeqCtx_ = nullptr;
+  std::unordered_set<std::string> seenReqs_;
+
+  void addReq(const char *id) { reqIds_.push_back(id); }
+  void addReqOnce(const char *id) {
+    if (seenReqs_.insert(id).second)
+      reqIds_.push_back(id);
+  }
+
+  std::string qualify(unsigned scopeId, const std::string &nm) const {
+    return scopes_[scopeId].prefix + nm;
+  }
+
+  std::string resolveIdentReadFq(unsigned scopeId,
+                                 const std::string &nm) const {
+    std::string fq = qualify(scopeId, nm);
+    if (!syms_.count(fq) && scopeId < scopes_.size() &&
+        scopes_[scopeId].decl && !scopes_[scopeId].decl->isInterface) {
+      if (nm == config_.clockName && !scopes_[scopeId].clockSignal.empty())
+        return scopes_[scopeId].clockSignal;
+      if (nm == config_.resetName && !scopes_[scopeId].resetSignal.empty())
+        return scopes_[scopeId].resetSignal;
+    }
+    return fq;
+  }
+
+  std::string displayNameFor(const std::string &fq) const {
+    auto it = syms_.find(fq);
+    if (it != syms_.end() && !it->second.displayName.empty())
+      return it->second.displayName;
+    return fq;
+  }
+
+  // Top-level phases orchestrated by run()
+  void registerTopScopeAndPorts(CoreModule &out);
+  void checkWriteConflicts();
+  void buildFuncDrives(
+      std::unordered_map<std::string, std::vector<CoreGuardedValue>> &funcDrives);
+  void prepareOutputShadowsAndSortWires(
+      std::unordered_map<std::string, std::vector<CoreGuardedValue>> &funcDrives,
+      std::vector<std::string> &topoWires);
+  void emitCoreModule(
+      CoreModule &out, const std::vector<std::string> &topoWires,
+      const std::unordered_map<std::string, std::vector<CoreGuardedValue>> &funcDrives);
+
+  // Constant evaluation & memory file loading (SemaConstEval.cpp)
+  std::optional<int64_t> evalConstIntExpr(const ExprAST *e, unsigned scopeId,
+                                          bool allowStmtInteger = true);
+  ExprEvalInfo getCachedInfo(const ExprAST *e, unsigned scopeId);
+  std::optional<bool> evalConstCondTruth(const ExprAST *e, unsigned scopeId,
+                                         bool useLsb0);
+  bool evalInitValue(const ExprAST *e, unsigned targetWidth, unsigned scopeId,
+                     const SourceLoc &errLoc, const char *errMsg,
+                     llvm::APInt &valOut, llvm::APInt &zOut, bool &hasZOut);
+  bool loadReadMemFile(const std::string &fname, const std::string &sourceFile,
+                       bool isBin, SymbolEntry &memSym, int64_t startIdx,
+                       int64_t endIdx, const SourceLoc &loc);
+
+  // Hierarchy & symbol resolution (SemaHierarchy.cpp)
+  void registerControlPorts(const DeclareAST &decl, unsigned scopeId,
+                            const std::string &prefix, bool isChild,
+                            std::vector<CorePort> *topOutPorts);
+  void elaborateModuleBody(const ModuleAST &m, unsigned scopeId,
+                           bool reportParseDeclOrder);
+  void flattenChildInstance(const DeclareAST *cDecl, const ModuleAST *cMod,
+                            const std::string &instPrefix, unsigned parentScopeId,
+                            const std::vector<SubmodArgAST> &paramArgs,
+                            const SourceLoc &instLoc);
+  void registerDeclItem(const DeclItemAST &d, unsigned scopeId);
+  ResolvedChild tryResolveChildExpr(const ExprAST *base, unsigned scopeId,
+                                    bool emitDiag);
+  ResolvedStructElem tryResolveStructElem(const ExprAST *base, unsigned scopeId,
+                                          bool emitDiag);
+  std::optional<std::string> resolveMemberAccessFq(const ExprAST *e,
+                                                   unsigned scopeId,
+                                                   bool emitDiag);
+  NonFuncCallInfo classifyNonFuncCall(const ExprAST *callE,
+                                      unsigned scopeId) const;
+  std::optional<std::string> resolveCalleeFq(const ExprAST *callE,
+                                             unsigned scopeId, bool emitDiag);
+
+  // Expression width inference (SemaWidth.cpp)
+  ExprEvalInfo analyzeExpr(const ExprAST *e, bool inConcat, unsigned scopeId);
+
+  // Control automata & sequential synthesis (SemaControl.cpp)
+  std::string allocCtrlWire(const std::string &display, const SourceLoc &loc,
+                            unsigned scopeId, unsigned width = 1);
+  std::string allocCtrlReg(const std::string &display, const SourceLoc &loc,
+                           unsigned scopeId, unsigned width = 1,
+                           const std::string &initHex = "0",
+                           bool hasInit = true, bool forceNoReset = false);
+  std::shared_ptr<CoreExpr> makeWireRef(const std::string &fq,
+                                        const SourceLoc &loc,
+                                        unsigned width = 1);
+  std::shared_ptr<CoreExpr> makeRegRef(const std::string &fq,
+                                       const SourceLoc &loc,
+                                       unsigned width = 1);
+  std::shared_ptr<CoreExpr> makeLogicNot(std::shared_ptr<CoreExpr> a,
+                                         const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> makeLogicAnd(std::shared_ptr<CoreExpr> a,
+                                         std::shared_ptr<CoreExpr> b,
+                                         const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> makeLogicOr(std::shared_ptr<CoreExpr> a,
+                                        std::shared_ptr<CoreExpr> b,
+                                        const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> makeOrList(
+      const std::vector<std::shared_ptr<CoreExpr>> &xs,
+      const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> cloneWithRegIncDecSubst(
+      const std::shared_ptr<CoreExpr> &e, const std::string &regFq,
+      int delta, unsigned regW);
+  int ensureRegionFsm(int existingFsmId, unsigned scopeId, FsmOwner owner,
+                      const SourceLoc &loc);
+  void finalizeFsmInit(FsmInfo &fsm);
+  void addDirectCombWrite(const std::string &wireFq,
+                          std::shared_ptr<CoreExpr> valExpr,
+                          const SourceLoc &loc);
+  void addUncondCtrlRegWrite(const std::string &regFq,
+                             std::shared_ptr<CoreExpr> valExpr,
+                             const SourceLoc &loc);
+  void finalizeControlHardware();
+  void recordCallEffects(const ExprAST *callE, unsigned scopeId,
+                         std::vector<CondTerm> &condStack,
+                         const GuardPathKey &pathKey, bool isDeadBranch);
+  void collectExprSideEffects(const ExprAST *e, unsigned scopeId,
+                              std::vector<CondTerm> &condStack,
+                              const GuardPathKey &pathKey, bool isDeadBranch);
+  bool stmtMayJumpSeqLabel(const StmtAST *st, const SeqScopeCtx &sctx) const;
+  void collectExprRegReads(const ExprAST *e, unsigned scopeId,
+                           std::set<std::string> &regsOut);
+  bool stmtWritesAnyRegInSet(const StmtAST *st, unsigned scopeId,
+                             const std::set<std::string> &regs) const;
+  std::vector<std::shared_ptr<CoreExpr>> buildSeqChain(
+      const std::vector<const StmtAST *> &items, unsigned scopeId,
+      const std::vector<CondTerm> &outerConds, const GuardPathKey &outerPath,
+      bool isDeadBranch, SeqScopeCtx &sctx,
+      std::vector<std::shared_ptr<CoreExpr>> combEntryConds,
+      std::vector<std::shared_ptr<CoreExpr>> ffIncoming,
+      bool isTopEntryChain);
+  void collectSimInitStmt(const StmtAST *st, unsigned scopeId,
+                          std::vector<CondTerm> &condStack,
+                          GuardPathKey &pathKey, bool isDeadBranch,
+                          bool allowFunc);
+  void collectSeqStmt(const StmtAST *st, unsigned scopeId,
+                      std::vector<CondTerm> &condStack,
+                      bool isDeadBranch);
+  void collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
+                           std::vector<CondTerm> &condStack,
+                           GuardPathKey &pathKey, bool isDeadBranch,
+                           bool allowFunc);
+  void collectStateBodyStmt(const StmtAST *st, unsigned scopeId,
+                            std::vector<CondTerm> &condStack,
+                            GuardPathKey &pathKey, bool isDeadBranch);
+  void collectGotoStmt(const StmtAST *st,
+                       const std::vector<CondTerm> &condStack,
+                       const GuardPathKey &pathKey, bool isDeadBranch);
+  void collectFinishStmt(const StmtAST *st, unsigned scopeId,
+                         const std::vector<CondTerm> &condStack);
+  void collectFuncBodyStmt(const StmtAST *st, unsigned scopeId,
+                           std::vector<CondTerm> &condStack,
+                           GuardPathKey &pathKey, bool isDeadBranch,
+                           bool allowFunc);
+  void collectReturnStmt(const StmtAST *st, unsigned scopeId,
+                         std::vector<CondTerm> &condStack,
+                         GuardPathKey &pathKey, bool isDeadBranch);
+
+  // Statements & variable elaboration (SemaStmt.cpp)
+  void addCombOrInoutWrite(const std::string &targetFq, RawGuardedStmt gs);
+  void freezeCondStack(std::vector<CondTerm> &conds, const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> makeVarSliceSplice(
+      const std::shared_ptr<CoreExpr> &oldVal, unsigned varW,
+      unsigned hi, unsigned lo, const std::shared_ptr<CoreExpr> &newPart,
+      const SourceLoc &loc);
+  void prepareGuardedStmt(RawGuardedStmt &gs, unsigned targetW);
+  bool condStackHasRuntimeBranch(const std::vector<CondTerm> &conds,
+                                 size_t declDepth);
+  void bindVariableValue(const std::string &fq,
+                         const std::shared_ptr<CoreExpr> &valExpr,
+                         const std::vector<CondTerm> &condStack,
+                         const GuardPathKey &pathKey, unsigned scopeId,
+                         const SourceLoc &loc);
+  void bindVariableSlice(const std::string &fq, unsigned hi, unsigned lo,
+                         const std::shared_ptr<CoreExpr> &partV,
+                         const std::vector<CondTerm> &condStack,
+                         unsigned scopeId, const SourceLoc &loc);
+  void makeGuardedExprWrite(const std::string &targetFq, bool isSync,
+                            const RawGuardedStmt &gsIn, unsigned targetW);
+  void collectStmt(const StmtAST *st, unsigned scopeId,
+                   std::vector<CondTerm> &condStack, GuardPathKey &pathKey,
+                   bool isDeadBranch, bool allowFunc,
+                   bool isRegionBody = false);
+
+  // Conflict & cycle checking (SemaCheck.cpp)
+  void collectCoreExprDeps(const CoreExpr *e, std::set<std::string> &deps);
+  bool arePathKeysMutex(const GuardPathKey &a, const GuardPathKey &b) const;
+  void collectDeps(const ExprAST *e, unsigned scopeId,
+                   std::set<std::string> &deps);
+  void dfsComb(const std::string &u, std::map<std::string, int> &color,
+               std::vector<std::string> &order);
+
+  // CoreIR lowering (Sema.cpp)
+  void remapCoreExpr(const std::shared_ptr<CoreExpr> &e);
+  void remapOutputShadowInModule(CoreModule &out);
+  std::shared_ptr<CoreExpr> ensureSimTimeReg(const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> ensureSimRandomReg(const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> buildGuardExpr(const std::vector<CondTerm> &conds,
+                                           const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> buildInoutDriverExpr(const RawGuardedStmt &gs,
+                                                 unsigned w);
+  CoreGuardedValue buildGuardedValue(const RawGuardedStmt &gs,
+                                     unsigned targetW);
+  std::shared_ptr<CoreExpr> makeScalarRefExpr(const std::string &fq,
+                                              unsigned reqW,
+                                              const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> lowerExpr(const ExprAST *e, unsigned scopeId,
+                                      unsigned reqW);
+};
+
+} // namespace nsx::fe::sema_detail
+
+#endif // NSX_FRONTEND_SEMAINTERNAL_H

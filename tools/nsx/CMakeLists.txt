@@ -7,6 +7,8 @@ llvm_update_compile_flags(nsx)
 
 target_link_libraries(nsx
   PRIVATE
+  NSXDriver
+  NSXFormat
   NSXFrontend
   LLVMSupport
 )

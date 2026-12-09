@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "nsx/CodeGen/MLIRGen.h"
+#include "nsx/CodeGen/TraceGen.h"
 #include "nsx/Conversion/NSXToCIRCT/LowerNSXToCIRCT.h"
 #include "nsx/Dialect/NSX/NSXDialect.h"
+#include "nsx/Driver/SourceDriver.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
-#include "nsx/Frontend/Lexer.h"
-#include "nsx/Frontend/MLIRGen.h"
-#include "nsx/Frontend/Parser.h"
-#include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
-#include "nsx/Frontend/TraceGen.h"
 
 #include "circt/Dialect/Comb/CombDialect.h"
 #include "circt/Dialect/HW/HWDialect.h"
@@ -26,12 +24,12 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdlib>
-#include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
 #include <vector>
 
+using namespace nsx::codegen;
+using namespace nsx::driver;
 using namespace nsx::fe;
 
 namespace {
@@ -61,49 +59,6 @@ void printHelp() {
       << "  --firtool PATH               Path to firtool executable\n"
       << "  --help                       Show this help message\n"
       << "  --version                    Show version information\n";
-}
-
-bool writeTextFile(const std::string &path, const std::string &content,
-                   std::string &errOut) {
-  std::ofstream os(path, std::ios::binary | std::ios::trunc);
-  if (!os) {
-    errOut = "cannot open file for writing: " + path;
-    return false;
-  }
-  os.write(content.data(), static_cast<std::streamsize>(content.size()));
-  if (!os) {
-    errOut = "failed writing file: " + path;
-    return false;
-  }
-  return true;
-}
-
-bool readTextFile(const std::string &path, std::string &out,
-                  std::string &errOut) {
-  std::ifstream is(path, std::ios::binary);
-  if (!is) {
-    errOut = "cannot open input file: " + path;
-    return false;
-  }
-  std::ostringstream ss;
-  ss << is.rdbuf();
-  out = ss.str();
-  return true;
-}
-
-bool isValidIdentifier(const std::string &s) {
-  if (s.empty())
-    return false;
-  unsigned char c0 = static_cast<unsigned char>(s[0]);
-  if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')))
-    return false;
-  for (size_t i = 1; i < s.size(); ++i) {
-    unsigned char c = static_cast<unsigned char>(s[i]);
-    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-          (c >= '0' && c <= '9') || c == '_'))
-      return false;
-  }
-  return s.find("__") == std::string::npos && !isReservedWord271(s);
 }
 
 std::string findFirtool(const std::string &overridePath) {
@@ -269,7 +224,7 @@ int main(int argc, char **argv) {
       const char *v = needArg(i, arg);
       if (!v) return 1;
       config.clockName = v;
-      if (!isValidIdentifier(config.clockName)) {
+      if (!isValidNsxIdentifier(config.clockName)) {
         std::cerr << "nsxc: invalid --clock-name identifier '" << v << "'\n";
         return 1;
       }
@@ -280,7 +235,7 @@ int main(int argc, char **argv) {
       const char *v = needArg(i, arg);
       if (!v) return 1;
       config.resetName = v;
-      if (!isValidIdentifier(config.resetName)) {
+      if (!isValidNsxIdentifier(config.resetName)) {
         std::cerr << "nsxc: invalid --reset-name identifier '" << v << "'\n";
         return 1;
       }
@@ -355,7 +310,7 @@ int main(int argc, char **argv) {
 
   DiagnosticEngine diag;
   std::vector<std::string> reqIds;
-  std::vector<Token> combinedTokens;
+  SourceUnitAST ast;
   std::string preprocessedBundle;
 
   // @req CLI-2.0-001
@@ -386,37 +341,13 @@ int main(int argc, char **argv) {
     reqIds.push_back("CLI-2.0-009");
   if (inputFiles.size() > 1)
     reqIds.push_back("NSX-1.2-024");
-  for (const auto &inFile : inputFiles) {
-    std::string text, err;
-    if (!readTextFile(inFile, text, err)) {
-      std::cerr << "nsxc: " << err << "\n";
+  if (preprocessOnly) {
+    std::string ioErr;
+    if (!preprocessFilesToBundle(inputFiles, ppOpts, diag, reqIds,
+                                 preprocessedBundle, ioErr)) {
+      std::cerr << "nsxc: " << ioErr << "\n";
       return 1;
     }
-    auto pp = preprocessSource(inFile, text, ppOpts, diag, reqIds);
-    if (preprocessOnly) {
-      preprocessedBundle += pp.text;
-      continue;
-    }
-    size_t prevDiags = diag.diags.size();
-    auto fileToks = tokenize(inFile, pp.used ? pp.text : text, diag, reqIds);
-    auto remapLoc = [&](SourceLoc &loc) {
-      if (!pp.used || pp.lineOrigins.empty())
-        return;
-      if (loc.line >= 1 &&
-          static_cast<size_t>(loc.line) <= pp.lineOrigins.size()) {
-        const auto &orig = pp.lineOrigins[static_cast<size_t>(loc.line) - 1];
-        loc.file = orig.file;
-        loc.line = orig.line;
-      }
-    };
-    for (size_t di = prevDiags; di < diag.diags.size(); ++di)
-      remapLoc(diag.diags[di].loc);
-    for (size_t k = 0; k + 1 < fileToks.size(); ++k) {
-      remapLoc(fileToks[k].loc);
-      combinedTokens.push_back(std::move(fileToks[k]));
-    }
-  }
-  if (preprocessOnly) {
     if (diag.hasError) {
       if (!diagJsonPath.empty()) {
         std::string err;
@@ -440,10 +371,13 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
-  combinedTokens.push_back(
-      Token{TokKind::Eof, "", {inputFiles.back(), 1, 1}});
-
-  auto ast = parseSourceUnit(combinedTokens, diag, reqIds);
+  {
+    std::string ioErr;
+    if (!parseSourceFiles(inputFiles, ppOpts, diag, reqIds, ast, ioErr)) {
+      std::cerr << "nsxc: " << ioErr << "\n";
+      return 1;
+    }
+  }
   CoreProgram prog;
   if (!diag.hasError) {
     prog = elaborateAndCheck(ast, config, diag, reqIds);

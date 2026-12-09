@@ -1,11 +1,11 @@
 [submodule "circt"]
-	path = thrid_party/circt
+	path = third_party/circt
 	url = https://github.com/llvm/circt
-[submodule "thrid_party/rv32x_dev"]
-	path = thrid_party/rv32x_dev
+[submodule "third_party/rv32x_dev"]
+	path = third_party/rv32x_dev
 	url = https://github.com/koyamanX/rv32x_dev.git
 	branch = develop-nsx
-[submodule "thrid_party/turboV"]
-	path = thrid_party/turboV
+[submodule "third_party/turboV"]
+	path = third_party/turboV
 	url = https://github.com/koyamanX/turboV.git
 	branch = develop-nsx
