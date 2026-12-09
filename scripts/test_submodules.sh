@@ -12,6 +12,10 @@ ONLY="all"
 WITH_LINUX=0
 SKIP_NSXC_BUILD=0
 APT_ARGS=()
+GIT_HTTPS_ARGS=(
+  -c 'url.https://github.com/.insteadOf=git@github.com:/'
+  -c 'url.https://github.com/.insteadOf=git@github.com:'
+)
 
 usage() {
   cat <<'EOF'
@@ -81,7 +85,7 @@ RAN_SUITES=()
 
 if [[ "$ONLY" == "all" || "$ONLY" == "turbov" ]]; then
   if [[ ! -f "$TURBOV_DIR/CMakeLists.txt" ]]; then
-    git -C "$REPO_ROOT" submodule update --init thrid_party/turboV
+    git -C "$REPO_ROOT" "${GIT_HTTPS_ARGS[@]}" submodule update --init thrid_party/turboV
   fi
   echo "[turboV] checking host tools..."
   "$TURBOV_DIR/scripts/nsx/install_host_tools.sh" ${APT_ARGS[@]+"${APT_ARGS[@]}"}
@@ -95,16 +99,16 @@ fi
 
 if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
   if [[ ! -f "$RV32X_DIR/simulation/Makefile" ]]; then
-    git -C "$REPO_ROOT" submodule update --init thrid_party/rv32x_dev
+    git -C "$REPO_ROOT" "${GIT_HTTPS_ARGS[@]}" submodule update --init thrid_party/rv32x_dev
   fi
   if [[ ! -d "$RV32X_DIR/integration/mmcspi/src" ]]; then
-    git -C "$RV32X_DIR" submodule update --init integration/mmcspi
+    git -C "$RV32X_DIR" "${GIT_HTTPS_ARGS[@]}" submodule update --init integration/mmcspi
   fi
   if [[ ! -f "$RV32X_DIR/software/riscv-tests/isa/Makefile" ]]; then
-    git -C "$RV32X_DIR" submodule update --init --recursive software/riscv-tests
+    git -C "$RV32X_DIR" "${GIT_HTTPS_ARGS[@]}" submodule update --init --recursive software/riscv-tests
   fi
   if [[ $WITH_LINUX -eq 1 && ! -f "$RV32X_DIR/software/opensbi/Makefile" ]]; then
-    git -C "$RV32X_DIR" submodule update --init software/opensbi
+    git -C "$RV32X_DIR" "${GIT_HTTPS_ARGS[@]}" submodule update --init software/opensbi
   fi
   echo "[rv32x_dev] checking host tools..."
   "$RV32X_DIR/scripts/nsx/install_host_tools.sh" ${APT_ARGS[@]+"${APT_ARGS[@]}"}
@@ -115,6 +119,13 @@ if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
   RAN_SUITES+=("rv32x_dev(riscv-tests)")
   echo "[rv32x_dev] regenerating FPGA BRAM SystemVerilog with nsxc..."
   make -C "$RV32X_DIR/FPGA" clean synth_sv RAM=BRAM
+  if command -v circt-verilog >/dev/null 2>&1; then
+    echo "[rv32x_dev] checking generated FPGA BRAM SystemVerilog with circt-verilog..."
+    circt-verilog --parse-only \
+      "$RV32X_DIR/FPGA/synth/rv32x.sv" \
+      "$RV32X_DIR/FPGA/synth/bootrom_bram.sv" \
+      "$RV32X_DIR/FPGA/synth/mainmem.sv"
+  fi
   RAN_SUITES+=("rv32x_dev(fpga-synth-sv)")
   if [[ $WITH_LINUX -eq 1 ]]; then
     echo "[rv32x_dev] building and verifying Linux + OpenSBI + BusyBox..."

@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: Apache-2.0
+name: NSX build and tests
+
+on:
+  push:
+    branches: [master, develop]
+    paths:
+      - 'include/**'
+      - 'lib/**'
+      - 'tools/**'
+      - 'test/**'
+      - 'specs/**'
+      - 'scripts/**'
+      - 'thrid_party/**'
+      - '.gitmodules'
+      - 'CMakeLists.txt'
+      - '.github/workflows/build-and-test.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: nsx-build-and-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed components
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      submodules: ${{ steps.filter.outputs.submodules }}
+    steps:
+      - name: Detect changed components
+        id: filter
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          CORE_EXACT = {"CMakeLists.txt", ".github/workflows/build-and-test.yml"}
+          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/")
+
+          SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "thrid_party"}
+          SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "thrid_party/")
+
+          def is_core(path):
+              return path in CORE_EXACT or path.startswith(CORE_PREFIXES)
+
+          def is_submodule(path):
+              return path in SUB_EXACT or path.startswith(SUB_PREFIXES)
+
+          run_core = True
+          run_submodules = True
+          if os.environ.get("EVENT_NAME") == "pull_request":
+              repo = os.environ["GITHUB_REPOSITORY"]
+              pr = os.environ["PR_NUMBER"]
+              try:
+                  raw = subprocess.check_output(
+                      ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files?per_page=100"],
+                      text=True,
+                  )
+                  pages = json.loads(raw)
+                  files = [item for page in pages for item in page]
+                  if len(files) < 3000:
+                      changed = [
+                          p
+                          for item in files
+                          for p in (item.get("filename", ""), item.get("previous_filename", ""))
+                          if p
+                      ]
+                      run_core = any(is_core(p) for p in changed)
+                      run_submodules = any(is_submodule(p) for p in changed)
+              except Exception as exc:
+                  print(f"::warning::Failed to detect PR changed files ({exc}); running full checks.")
+                  run_core = True
+                  run_submodules = True
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"core={'true' if run_core else 'false'}\n")
+              fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
+
+  compiler-and-compliance:
+    name: Compiler, formal proofs, and compliance
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Install build and simulation packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld verilator z3
+      - name: Cache CIRCT SDK
+        id: circt-cache
+        uses: actions/cache@v5
+        with:
+          path: .tools/circt/firtool-1.164.0
+          key: circt-sdk-linux-x64-1.164.0
+      - name: Install CIRCT SDK
+        if: steps.circt-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
+          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
+          mkdir -p .tools/circt
+          tar -xzf /tmp/circt.tar.gz -C .tools/circt
+          rm -f /tmp/circt.tar.gz
+      - name: Cache Quint
+        id: quint-cache
+        uses: actions/cache@v5
+        with:
+          path: .tools/quint/node_modules
+          key: quint-0.35.0-linux-x64
+      - name: Install Quint
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: npm install --prefix .tools/quint @informalsystems/quint@0.35.0
+      - name: Cache Lean 4 and Lake artifacts
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.elan
+            specs/lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain', 'specs/lean/lakefile.toml', 'specs/lean/**/*.lean') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain') }}-
+      - name: Install Lean toolchain and build Lean proofs
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          source scripts/env.sh
+          (cd specs/lean && lake build)
+      - name: Build compiler and run CTest
+        run: |
+          source scripts/env.sh
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: Run Quint formal model unit tests
+        run: |
+          source scripts/env.sh
+          for q in specs/quint/items/*.qnt; do
+            quint test --max-samples=1000 "$q"
+          done
+      - name: Cache translation-validation and Quint compliance artifacts
+        uses: actions/cache@v5
+        with:
+          path: |
+            build/tv-cache
+            build/quint-tmp
+          key: compliance-cache-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
+          restore-keys: |
+            compliance-cache-${{ runner.os }}-
+      - name: Run dual-adapter compliance suite and trace RTM check
+        run: |
+          source scripts/env.sh
+          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py
+          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_quint_adapter.py
+          python3 specs/tools/rtm.py --check --require-phase 5 --trace-file build/Acc.ctest.trace.json --trace-file build/MultiFile.ctest.trace.json
+
+  submodule-regression:
+    name: Submodule regression (${{ matrix.submodule }})
+    needs: changes
+    if: needs.changes.outputs.submodules == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        submodule: [turbov, rv32x]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Configure Git HTTPS rewrite and initialize submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:/"
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+          if [[ "${{ matrix.submodule }}" == "turbov" ]]; then
+            git submodule update --init thrid_party/turboV
+          else
+            git submodule update --init thrid_party/rv32x_dev
+            git -C thrid_party/rv32x_dev submodule update --init integration/mmcspi
+            git -C thrid_party/rv32x_dev submodule update --init --recursive software/riscv-tests
+          fi
+      - name: Install build, Verilator, and RISC-V cross-compilation packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build cmake make clang lld g++ verilator \
+            gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
+            binutils-multiarch binutils-multiarch-dev libiberty-dev zlib1g-dev bc patch
+      - name: Cache CIRCT SDK
+        id: circt-cache
+        uses: actions/cache@v5
+        with:
+          path: .tools/circt/firtool-1.164.0
+          key: circt-sdk-linux-x64-1.164.0
+      - name: Install CIRCT SDK
+        if: steps.circt-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
+          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
+          mkdir -p .tools/circt
+          tar -xzf /tmp/circt.tar.gz -C .tools/circt
+          rm -f /tmp/circt.tar.gz
+      - name: Cache RISC-V host tools
+        uses: actions/cache@v5
+        with:
+          path: |
+            /tmp/host-tools
+            /tmp/rv32-musl
+          key: rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('thrid_party/turboV/scripts/nsx/install_host_tools.sh', 'thrid_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
+      - name: Build nsxc and run submodule regression suite
+        run: |
+          source scripts/env.sh
+          ./scripts/test_submodules.sh --only "${{ matrix.submodule }}"
+
+  build-and-tests:
+    name: NSX build and tests
+    needs: [changes, compiler-and-compliance, submodule-regression]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify build and test gates
+        run: |
+          set -euo pipefail
+          changes_result="${{ needs.changes.result }}"
+          core_result="${{ needs.compiler-and-compliance.result }}"
+          sub_result="${{ needs.submodule-regression.result }}"
+          echo "changes=$changes_result compiler-and-compliance=$core_result submodule-regression=$sub_result"
+          if [[ "$changes_result" != "success" ]]; then
+            exit 1
+          fi
+          if [[ "$core_result" != "success" && "$core_result" != "skipped" ]]; then
+            exit 1
+          fi
+          if [[ "$sub_result" != "success" && "$sub_result" != "skipped" ]]; then
+            exit 1
+          fi
