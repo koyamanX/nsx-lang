@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # NSX 仕様検証・要件トレーサビリティ・証明アーキテクチャ
 
-本文書は、[NSX言語仕様](nsx-language-specification.md)・[NSL互換性ガイド](COMPATIBILITY_GUIDE.md)・[NSX CLI仕様](cli.md)（全849項目：`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 32件）から、生成される SystemVerilog（`.sv`）および適合判定までを一貫して要件トレース（Requirement Tracing）し、**Quint** と **Lean 4** で形式検証するための全体設計と進行計画を定める。
+本文書は、[NSX言語仕様](nsx-language-specification.md)・[NSL互換性ガイド](COMPATIBILITY_GUIDE.md)・[NSX CLI仕様](cli.md)（全849項目：`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 32件）から、生成される SystemVerilog（`.sv`）および適合判定までを一貫して要件トレース（Requirement Tracing）し、**Quint** と **Lean 4** で形式検証するための全体設計を定める。
 
 ## 1. 全体構成とツールごとの役割分担
 
@@ -76,24 +76,3 @@ flowchart TD
    `nsxc` は Core NSX IR から NSX MLIR 方言を構築する際に `FusedLoc` へ仕様番号とソース位置を保持し、`firtool` 出力 `.sv` にもソース位置および `NameLoc` 仕様番号コメントを残す。その後、対象モジュール本体（`module`〜`endmodule`）を行単位で解析し、`port`・`mem`・`reg`・`wire`・`assign`・`always`（`sv_end_line` 含む）・`instance` ごとの1始まりSV行番号（`sv_line` / `always_sv_line`）と適用仕様を `<out>.trace.json`（`sv_elements` および `applied_requirements`）へ記録する。
 3. **Lean 翻訳検証 `nsx-tv`**:
    `(input.core.json, output.sv, output.trace.json)` を検証し、`.trace.json` のトレース網羅性と、`output.sv` の1サイクル動作が `input.core.json`（および Quint ゴールデンモデル）と全入力・全状態で等価であることを Lean 4 カーネル（`bv_decide`）で証明する。
-
-## 3. Quint 対話レビュー計画（Units Q1〜Q7）
-
-Quint モデルは一度に全体を生成せず、以下の単位ごとにレビュー・理解しながら段階的に構築する。
-
-- **Unit Q1（導入）**: レジスタのスナップショット評価・クロックエッジ取り込み・非書き込み保持・並列交換（`NSX-3.1-009`〜`011`）— [register_update.qnt](quint/common/register_update.qnt)・[NSX_3_1_009.qnt](quint/items/NSX_3_1_009.qnt)・[NSX_3_1_010.qnt](quint/items/NSX_3_1_010.qnt)・[NSX_3_1_011.qnt](quint/items/NSX_3_1_011.qnt)
-- **Unit Q2**: 4状態ビット列（`0`/`1`/`X`/`Z`）、算術・論理・ビット演算、スライス（逆順含む）・連結・符号/ゼロ拡張・双方向解決（`values4.qnt`）
-- **Unit Q3**: 幅3つ組 `W(E) = (T, V, S)` と文脈依存幅伝播・整数式優先順位（`width.qnt`）
-- **Unit Q4**: 1サイクルRTL評価・並列ブロック順序非依存性・条件付き転送・同期/非同期リセット・付録A.3 `Acc` 回路（`rtl_cycle.qnt`、`NSX-A.3-001`〜`002`）
-- **Unit Q5**: `alt`/`any` 選択文・メモリ非同期読出し/同期書込み・動的書込みハザード停止（`NSX-3.2-*`, `NSX-5.3-031`〜`034`）
-- **Unit Q6**: `seq`・`for`/`while`/`goto`・`func`・`proc`（`invoke`/`finish`/同時要求）・`state_name`（`NSX-3.3`, `NSX-4.1`〜`4.3`）
-- **Unit Q7**: 構造展開（`integer`/`variable`/`generate`）・静的検査述語・シミュレーション専用タスク（`NSX-5.*`, `NSX-6.3`）
-
-## 4. フェーズ別ロードマップ（Phases 0〜5）
-
-- **Phase 0**: `develop` 環境整備、仕様ヘッダー同期（Quint/Lean両対応）、RTM 基盤構築（全849項目対応）
-- **Phase 1**: Quint Units Q1〜Q4 完了後、付録Aサブセットを C++（`nsxc` / `nsx-opt` / `firtool`）＋ Lean 4（`NSX.CoreIR` / `nsx-itf-check` / 普遍Lowering証明 / `nsx-tv`）で垂直貫通
-- **Phase 2**: 4状態値・全幅推論 `(T,V,S)`・`alt`/`any`・`mem`・階層・構造体（Quint Unit Q5 ＋ C++ ＋ Lean）
-- **Phase 3**: `seq`・反復・`func`・`proc`・`state_name` 制御オートマトン（Quint Unit Q6 ＋ C++ ＋ Lean）
-- **Phase 4**: 構造展開・全静的検査診断・リセット構成・シミュレーション専用動作（Quint Unit Q7 ＋ C++ ＋ Lean）
-- **Phase 5**: 全849項目 RTM 100% 達成、全適合試験の Quint / SV 両アダプタおよび CLI 適合試験合格、CI リリースゲート統合
