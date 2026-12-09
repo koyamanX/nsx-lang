@@ -99,10 +99,12 @@ module rtl_cycle {
     else CombDriven(allX(w))
   }
 
-  // 組合せ信号の観測値確定（未駆動または競合時は全ビット不定 X: NSX-3.1-007）
+  // 組合せ信号の観測値確定（未駆動または競合時は全ビット不定 X、広い信号は下位ビットを残す）
+  // @req NSX-3.1-002
   // @req NSX-3.1-004
   // @req NSX-3.1-005
   // @req NSX-3.1-007
+  // @req NSX-3.1-025
   pure def resolveCombSignal(drv: CombDrive, w: int): Vec4 = {
     match drv {
       | CombDriven(v) => resizeUnsigned4(v, w)
@@ -156,7 +158,21 @@ module rtl_cycle {
     else RegWriteOne(allX(w))
   }
 
-  // 排他的条件分岐 `if (cond) tWrite else fWrite`（両枝は同時に有効にならない）
+  // 制御端子の起動信号値（条件確定時は 1/0、条件が Z/X 等で不確定なら不定 X）
+  // @req NSX-2.1-005
+  // @req NSX-2.3-036
+  pure def ctrlLaunchSignal(cond: Vec4, thenBranch: bool): Vec4 = {
+    val c = truth4(cond)
+    if (c == B1) [if (thenBranch) B1 else B0]
+    else if (c == B0) [if (thenBranch) B0 else B1]
+    else [BX]
+  }
+
+  // 排他的条件分岐 `if (cond) tWrite else fWrite`（選ばれた枝の動作のみ有効、非選択の r++ 等は保持）
+  // @req NSX-2.3-025
+  // @req NSX-2.3-026
+  // @req NSX-2.3-027
+  // @req NSX-2.3-036
   // @req NSX-3.2-004
   pure def ifElseRegWrite(cond: Vec4, tWrite: RegWriteAcc, fWrite: RegWriteAcc, w: int): RegWriteAcc = {
     val c = truth4(cond)
@@ -180,6 +196,7 @@ module rtl_cycle {
   // - リセット有効時: 同期・非同期ともに（初期値があれば）初期値を取り込む（NSX-6.1-009, 010）
   // - 通常時: 単一書き込みなら更新（NSX-3.1-010, 6.1-011）、なしなら保持（NSX-3.1-011, 6.1-012）、
   //           複数書き込み競合なら全ビット X かつ警告フラグ true（NSX-3.2-018, 019）
+  // @req NSX-3.1-001
   // @req NSX-3.1-010
   // @req NSX-3.1-011
   // @req NSX-3.2-018

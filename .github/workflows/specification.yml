@@ -4,10 +4,16 @@ on:
   push:
     paths:
       - 'specs/**'
+      - 'include/**'
+      - 'lib/**'
+      - 'tools/**'
       - '.github/workflows/specification.yml'
   pull_request:
     paths:
       - 'specs/**'
+      - 'include/**'
+      - 'lib/**'
+      - 'tools/**'
       - '.github/workflows/specification.yml'
 
 permissions:
@@ -28,7 +34,9 @@ jobs:
       - name: Check Lean headers compatibility wrapper
         run: python3 specs/tools/sync_lean_headers.py --check
       - name: Check requirement traceability matrix (RTM)
-        run: python3 specs/tools/rtm.py --check
+        run: python3 specs/tools/rtm.py --check --require-phase 5
+      - name: Lint compliance case directives
+        run: python3 specs/tools/check.py --lint specs/compliance/cases
       - name: Install grammar checker dependency
         run: python3 -m pip install lark==1.3.1
       - name: Check specification grammar against compliance cases

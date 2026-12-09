@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Quintでゴールデンモデル化・証明する仕様項目（1行に1件記載）
 # 編集後、リポジトリのルートで python3 specs/tools/sync_spec_headers.py --target quint を実行する。
 NSX-2.1-021
@@ -8,10 +9,27 @@ NSX-2.2-031
 NSX-2.3-034
 NSX-2.4-007
 NSX-2.4-016
+NSX-2.5-001
 NSX-3.1-009
 NSX-3.1-010
 NSX-3.1-011
+NSX-3.1-014
 NSX-3.2-002
+NSX-3.2-006
+NSX-3.2-007
+NSX-3.2-015
+NSX-3.3-005
+NSX-3.3-030
+NSX-3.3-035
+NSX-4.2-014
+NSX-4.2-021
+NSX-4.2-026
+NSX-4.3-007
+NSX-4.3-015
+NSX-6.1-015
+NSX-6.2-012
+NSX-6.5-006
+NSX-5.3-032
 NSX-5.3-036
 NSX-6.1-009
 NSX-6.1-010

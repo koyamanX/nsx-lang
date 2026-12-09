@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_FRONTEND_COREIR_H
+#define NSX_FRONTEND_COREIR_H
+
+#include "nsx/Frontend/Diagnostic.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace nsx::fe {
+
+enum class ClockEdge { Rising, Falling };
+enum class ResetPolarity { ActiveHigh, ActiveLow };
+enum class ResetMode { Async, Sync };
+
+struct CompileConfig {
+  ClockEdge clockEdge = ClockEdge::Rising;
+  ResetPolarity resetPolarity = ResetPolarity::ActiveHigh;
+  ResetMode resetMode = ResetMode::Async;
+  std::string clockName = "m_clock";
+  std::string resetName = "p_reset";
+};
+
+struct CoreExpr {
+  enum class Kind {
+    Const,
+    Input,
+    Wire,
+    Reg,
+    Resize,
+    Slice,
+    BitSelect,
+    Concat,
+    Add,
+    Sub,
+    Mul,
+    And,
+    Or,
+    Xor,
+    Not,
+    Shl,
+    Shr,
+    Cmp,
+    Reduce,
+    Mux,
+    MemRead,
+    Resolve,
+  };
+
+  Kind kind = Kind::Const;
+  unsigned width = 1;
+  SourceLoc loc;
+  std::vector<std::string> reqIds;
+
+  // Const
+  std::string hexVal;
+  std::string zMaskHex;
+  bool hasZ = false;
+  std::string xMaskHex = "0";
+  bool hasX = false;
+
+  // Input / Wire / Reg / Cmp / Reduce
+  std::string name;
+  std::string opAttr; // cmp pred or reduce kind
+
+  // Resize / Slice
+  bool isSigned = false;
+  unsigned msbIdx = 0;
+  unsigned lsbIdx = 0;
+
+  std::vector<std::shared_ptr<CoreExpr>> args;
+};
+
+struct CoreGuardedValue {
+  std::shared_ptr<CoreExpr> guard; // 1-bit expression
+  std::shared_ptr<CoreExpr> value; // same width as target
+  SourceLoc loc;
+};
+
+struct CorePort {
+  enum class Dir { Input, Output, Inout };
+  std::string name;
+  Dir dir = Dir::Input;
+  unsigned width = 1;
+  bool isImplicit = false;
+  std::string role; // "", "clock", "reset"
+  SourceLoc loc;
+  std::vector<std::string> reqIds;
+};
+
+struct CoreWire {
+  std::string name;
+  unsigned width = 1;
+  std::vector<CoreGuardedValue> drives;
+  SourceLoc loc;
+  std::vector<std::string> reqIds;
+};
+
+struct CoreReg {
+  std::string name;
+  unsigned width = 1;
+  bool hasInit = false;
+  std::string initHexVal;
+  std::string initZMaskHex;
+  bool initHasZ = false;
+  std::string clockSignal;
+  std::string resetSignal;
+  bool hasReset = true;
+  std::vector<CoreGuardedValue> writes;
+  SourceLoc loc;
+  std::vector<std::string> reqIds;
+};
+
+struct CoreOutput {
+  std::string name;
+  unsigned width = 1;
+  std::vector<CoreGuardedValue> drives;
+  SourceLoc loc;
+  std::vector<std::string> reqIds;
+};
+
+struct CoreSimTask {
+  std::string kind; // "display", "write", "monitor", "finish", "stop"
+  bool hasFormat = false;
+  std::string formatStr;
+  std::shared_ptr<CoreExpr> guard;
+  std::vector<std::shared_ptr<CoreExpr>> args;
+  SourceLoc loc;
+  std::vector<std::string> reqIds;
+};
+
+struct CoreMemWrite {
+  std::shared_ptr<CoreExpr> guard; // 1-bit expression
+  std::shared_ptr<CoreExpr> addr;  // address expression
+  std::shared_ptr<CoreExpr> data;  // word width expression
+  SourceLoc loc;
+};
+
+struct CoreMem {
+  std::string name;
+  unsigned depth = 1;
+  unsigned width = 1;
+  bool hasInit = false;
+  std::vector<std::string> initHexVals;
+  std::vector<std::string> initZMaskHexVals;
+  std::vector<bool> initHasZVals;
+  std::string clockSignal;
+  std::string resetSignal;
+  bool hasReset = true;
+  std::vector<CoreMemWrite> writes;
+  SourceLoc loc;
+  std::vector<std::string> reqIds;
+};
+
+struct CoreExternParam {
+  std::string name;
+  bool isString = false;
+  int64_t intVal = 0;
+  std::string strVal;
+};
+
+struct CoreExternInstance {
+  std::string moduleName;
+  std::string instName;
+  bool isInterface = false;
+  std::vector<CoreExternParam> params;
+  std::vector<CorePort> ports;
+  std::vector<std::pair<std::string, std::vector<CoreGuardedValue>>> inputDrives;
+  std::vector<std::pair<std::string, std::string>> outputWires;
+  std::vector<std::string> reqIds;
+  SourceLoc loc;
+};
+
+struct CoreModule {
+  std::string name;
+  bool isInterface = false;
+  CompileConfig config;
+  std::vector<CorePort> ports;
+  std::vector<CoreWire> wires;     // Topologically ordered
+  std::vector<CoreReg> registers;
+  std::vector<CoreMem> memories;
+  std::vector<CoreOutput> outputs;
+  std::vector<CoreOutput> inouts;
+  std::vector<CoreExternInstance> externalInstances;
+  std::vector<CoreSimTask> simTasks;
+  std::vector<std::string> requirements;
+};
+
+struct CoreProgram {
+  std::vector<CoreModule> modules;
+};
+
+std::string coreModuleToJson(const CoreModule &mod);
+
+} // namespace nsx::fe
+
+#endif // NSX_FRONTEND_COREIR_H

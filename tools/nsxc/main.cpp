@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "nsx/Conversion/NSXToCIRCT/LowerNSXToCIRCT.h"
+#include "nsx/Dialect/NSX/NSXDialect.h"
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Lexer.h"
+#include "nsx/Frontend/MLIRGen.h"
+#include "nsx/Frontend/Parser.h"
+#include "nsx/Frontend/Sema.h"
+#include "nsx/Frontend/TraceGen.h"
+
+#include "circt/Dialect/Comb/CombDialect.h"
+#include "circt/Dialect/HW/HWDialect.h"
+#include "circt/Dialect/Seq/SeqDialect.h"
+
+#include "mlir/IR/Verifier.h"
+#include "mlir/Pass/Pass.h"
+#include "mlir/Pass/PassManager.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/Program.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace nsx::fe;
+
+namespace {
+
+void printHelp() {
+  std::cout
+      << "Usage: nsxc [OPTIONS] FILE...\n\n"
+      << "Options:\n"
+      << "  --output FILE                Output SystemVerilog file path\n"
+      << "  --check                      Run syntax and semantic checks only\n"
+      << "  --clock-edge rising|falling  Active clock edge (default: rising)\n"
+      << "  --reset-polarity active-high|active-low  Reset polarity (default: active-high)\n"
+      << "  --reset-mode async|sync      Reset mode (default: async)\n"
+      << "  --clock-name NAME            Implicit clock port name (default: m_clock)\n"
+      << "  --reset-name NAME            Implicit reset port name (default: p_reset)\n"
+      << "  --top NAME                   Top module name for --emit-core-ir/--emit-trace\n"
+      << "  --emit-core-ir FILE          Emit finalized CoreIR JSON\n"
+      << "  --emit-mlir FILE             Emit pre-lowering NSX MLIR\n"
+      << "  --emit-hw-mlir FILE          Emit lowered CIRCT HW/Comb/Seq MLIR\n"
+      << "  --emit-trace FILE            Emit requirement traceability JSON\n"
+      << "  --diagnostics-json FILE      Write diagnostics JSON array\n"
+      << "  --firtool PATH               Path to firtool executable\n"
+      << "  --help                       Show this help message\n"
+      << "  --version                    Show version information\n";
+}
+
+bool writeTextFile(const std::string &path, const std::string &content,
+                   std::string &errOut) {
+  std::ofstream os(path, std::ios::binary | std::ios::trunc);
+  if (!os) {
+    errOut = "cannot open file for writing: " + path;
+    return false;
+  }
+  os.write(content.data(), static_cast<std::streamsize>(content.size()));
+  if (!os) {
+    errOut = "failed writing file: " + path;
+    return false;
+  }
+  return true;
+}
+
+bool readTextFile(const std::string &path, std::string &out,
+                  std::string &errOut) {
+  std::ifstream is(path, std::ios::binary);
+  if (!is) {
+    errOut = "cannot open input file: " + path;
+    return false;
+  }
+  std::ostringstream ss;
+  ss << is.rdbuf();
+  out = ss.str();
+  return true;
+}
+
+bool isValidIdentifier(const std::string &s) {
+  if (s.empty())
+    return false;
+  unsigned char c0 = static_cast<unsigned char>(s[0]);
+  if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')))
+    return false;
+  for (size_t i = 1; i < s.size(); ++i) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '_'))
+      return false;
+  }
+  return s.find("__") == std::string::npos && !isReservedWord271(s);
+}
+
+std::string findFirtool(const std::string &overridePath) {
+  if (!overridePath.empty())
+    return overridePath;
+  if (auto found = llvm::sys::findProgramByName("firtool"))
+    return *found;
+#ifdef NSX_DEFAULT_FIRTOOL
+  if (llvm::sys::fs::exists(NSX_DEFAULT_FIRTOOL))
+    return NSX_DEFAULT_FIRTOOL;
+#endif
+  return "";
+}
+
+} // namespace
+
+// @req NSX-0.1-001
+// @req NSX-0.1-002
+// @req NSX-0.1-003
+// @req NSX-0.1-004
+// @req NSX-0.1-005
+// @req NSX-0.1-006
+// @req NSX-0.1-007
+// @req NSX-6.4-001
+// @req NSX-6.4-002
+// @req NSX-6.4-003
+// @req NSX-6.4-004
+// @req NSX-6.4-005
+// @req NSX-6.4-006
+// @req NSX-6.4-007
+// @req NSX-6.4-008
+// @req NSX-6.4-009
+// @req NSX-6.4-010
+// @req NSX-6.4-108
+// @req NSX-7.1-001
+// @req NSX-7.1-002
+// @req NSX-7.1-003
+// @req NSX-7.1-004
+// @req NSX-7.1-005
+// @req NSX-7.1-006
+// @req NSX-7.1-007
+// @req NSX-7.1-008
+// @req NSX-7.1-009
+int main(int argc, char **argv) {
+  CompileConfig config;
+  std::string outputPath;
+  bool hasOutputFlag = false;
+  bool checkOnly = false;
+  std::string topName;
+  std::string emitCoreIRPath;
+  std::string emitMLIRPath;
+  std::string emitHWMLIRPath;
+  std::string emitTracePath;
+  std::string diagJsonPath;
+  std::string firtoolOverride;
+  std::vector<std::string> inputFiles;
+
+  auto needArg = [&](int &i, const std::string &opt) -> const char * {
+    if (i + 1 >= argc) {
+      std::cerr << "nsxc: option '" << opt << "' requires an argument\n";
+      return nullptr;
+    }
+    return argv[++i];
+  };
+
+  for (int i = 1; i < argc; ++i) {
+    std::string arg = argv[i];
+    if (arg == "--help") {
+      printHelp();
+      return 0;
+    }
+    if (arg == "--version") {
+      std::cout << "nsxc 0.1.0\n";
+      return 0;
+    }
+    if (arg == "--check") {
+      checkOnly = true;
+    } else if (arg == "--output") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      outputPath = v;
+      hasOutputFlag = true;
+    } else if (arg == "--clock-edge") {
+      // @req NSX-6.1-003
+      // @req NSX-6.1-006
+      // @req NSX-6.1-013
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      if (std::string(v) == "rising")
+        config.clockEdge = ClockEdge::Rising;
+      else if (std::string(v) == "falling")
+        config.clockEdge = ClockEdge::Falling;
+      else {
+        std::cerr << "nsxc: invalid --clock-edge '" << v << "'\n";
+        return 1;
+      }
+    } else if (arg == "--reset-polarity") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      if (std::string(v) == "active-high")
+        config.resetPolarity = ResetPolarity::ActiveHigh;
+      else if (std::string(v) == "active-low")
+        config.resetPolarity = ResetPolarity::ActiveLow;
+      else {
+        std::cerr << "nsxc: invalid --reset-polarity '" << v << "'\n";
+        return 1;
+      }
+    } else if (arg == "--reset-mode") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      if (std::string(v) == "async")
+        config.resetMode = ResetMode::Async;
+      else if (std::string(v) == "sync")
+        config.resetMode = ResetMode::Sync;
+      else {
+        std::cerr << "nsxc: invalid --reset-mode '" << v << "'\n";
+        return 1;
+      }
+    } else if (arg == "--clock-name") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      config.clockName = v;
+      if (!isValidIdentifier(config.clockName)) {
+        std::cerr << "nsxc: invalid --clock-name identifier '" << v << "'\n";
+        return 1;
+      }
+    } else if (arg == "--reset-name") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      config.resetName = v;
+      if (!isValidIdentifier(config.resetName)) {
+        std::cerr << "nsxc: invalid --reset-name identifier '" << v << "'\n";
+        return 1;
+      }
+    } else if (arg == "--top") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      topName = v;
+    } else if (arg == "--emit-core-ir") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      emitCoreIRPath = v;
+    } else if (arg == "--emit-mlir") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      emitMLIRPath = v;
+    } else if (arg == "--emit-hw-mlir") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      emitHWMLIRPath = v;
+    } else if (arg == "--emit-trace") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      emitTracePath = v;
+    } else if (arg == "--diagnostics-json") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      diagJsonPath = v;
+    } else if (arg == "--firtool") {
+      const char *v = needArg(i, arg);
+      if (!v) return 1;
+      firtoolOverride = v;
+    } else if (!arg.empty() && arg[0] == '-') {
+      std::cerr << "nsxc: unknown option '" << arg << "'\n";
+      return 1;
+    } else {
+      inputFiles.push_back(arg);
+    }
+  }
+
+  if (inputFiles.empty()) {
+    std::cerr << "nsxc: no input files\n";
+    return 1;
+  }
+  if (checkOnly && hasOutputFlag) {
+    std::cerr << "nsxc: --check cannot be combined with --output\n";
+    return 1;
+  }
+  if (!checkOnly && !hasOutputFlag) {
+    if (inputFiles.size() > 1) {
+      std::cerr << "nsxc: --output is required when compiling multiple files\n";
+      return 1;
+    }
+    llvm::SmallString<128> outBuf(inputFiles[0]);
+    llvm::sys::path::replace_extension(outBuf, ".sv");
+    outputPath = std::string(outBuf);
+  }
+
+  DiagnosticEngine diag;
+  std::vector<std::string> reqIds;
+  std::vector<Token> combinedTokens;
+
+  for (const auto &inFile : inputFiles) {
+    std::string text, err;
+    if (!readTextFile(inFile, text, err)) {
+      std::cerr << "nsxc: " << err << "\n";
+      return 1;
+    }
+    auto fileToks = tokenize(inFile, text, diag, reqIds);
+    for (size_t k = 0; k + 1 < fileToks.size(); ++k)
+      combinedTokens.push_back(std::move(fileToks[k]));
+  }
+  combinedTokens.push_back(
+      Token{TokKind::Eof, "", {inputFiles.back(), 1, 1}});
+
+  auto ast = parseSourceUnit(combinedTokens, diag, reqIds);
+  CoreProgram prog;
+  if (!diag.hasError) {
+    prog = elaborateAndCheck(ast, config, diag, reqIds);
+  }
+
+  if (!diag.hasError && !topName.empty()) {
+    bool found = false;
+    for (const auto &m : prog.modules) {
+      if (m.name == topName) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      diag.error("E4021", "sema", {inputFiles.front(), 1, 1},
+                 "top module '" + topName + "' not found");
+    }
+  }
+
+  auto flushDiagnostics = [&]() {
+    if (!diagJsonPath.empty()) {
+      std::string err;
+      if (!writeTextFile(diagJsonPath, diagnosticsToJson(diag.diags) + "\n", err))
+        std::cerr << "nsxc: " << err << "\n";
+    }
+    for (const auto &d : diag.diags) {
+      std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
+                << ": error [" << d.code << "]: " << d.reason << "\n";
+    }
+  };
+
+  if (diag.hasError) {
+    flushDiagnostics();
+    return 1;
+  }
+
+  const CoreModule *selectedMod = nullptr;
+  if (!prog.modules.empty()) {
+    if (!topName.empty()) {
+      for (const auto &m : prog.modules)
+        if (m.name == topName)
+          selectedMod = &m;
+    } else {
+      selectedMod = &prog.modules.back();
+    }
+  }
+
+  if (!emitCoreIRPath.empty() && selectedMod) {
+    std::string err;
+    if (!writeTextFile(emitCoreIRPath, coreModuleToJson(*selectedMod), err)) {
+      std::cerr << "nsxc: " << err << "\n";
+      return 1;
+    }
+  }
+
+  if (checkOnly && emitMLIRPath.empty() && emitHWMLIRPath.empty() &&
+      emitTracePath.empty()) {
+    flushDiagnostics();
+    return 0;
+  }
+
+  // Generate MLIR and lower to CIRCT
+  mlir::MLIRContext ctx;
+  auto modOp = generateNSXMLIR(ctx, prog);
+  if (mlir::failed(mlir::verify(*modOp))) {
+    std::cerr << "nsxc: internal error: generated NSX MLIR failed verification\n";
+    return 1;
+  }
+
+  if (!emitMLIRPath.empty()) {
+    std::string err;
+    std::string mlirStr;
+    llvm::raw_string_ostream rso(mlirStr);
+    modOp->print(rso);
+    if (!writeTextFile(emitMLIRPath, rso.str(), err)) {
+      std::cerr << "nsxc: " << err << "\n";
+      return 1;
+    }
+  }
+
+  mlir::PassManager pm(&ctx);
+  pm.addPass(nsx::createLowerNSXToCIRCTPass());
+  if (mlir::failed(pm.run(*modOp))) {
+    std::cerr << "nsxc: failed lowering NSX MLIR to CIRCT\n";
+    return 1;
+  }
+
+  std::string hwMlirStr;
+  {
+    llvm::raw_string_ostream rso(hwMlirStr);
+    modOp->print(rso);
+  }
+  if (!emitHWMLIRPath.empty()) {
+    std::string err;
+    if (!writeTextFile(emitHWMLIRPath, hwMlirStr, err)) {
+      std::cerr << "nsxc: " << err << "\n";
+      return 1;
+    }
+  }
+
+  std::string svText;
+  if (!checkOnly) {
+    std::string firtool = findFirtool(firtoolOverride);
+    if (firtool.empty()) {
+      std::cerr << "nsxc: could not locate firtool executable\n";
+      return 1;
+    }
+
+    int tmpFd = -1;
+    llvm::SmallString<128> tmpHwMlir;
+    if (llvm::sys::fs::createTemporaryFile("nsxc_hw", "mlir", tmpFd,
+                                           tmpHwMlir)) {
+      std::cerr << "nsxc: failed creating temporary MLIR file\n";
+      return 1;
+    }
+    {
+      llvm::raw_fd_ostream outFd(tmpFd, /*shouldClose=*/true);
+      outFd << hwMlirStr;
+    }
+
+    int svFd = -1;
+    llvm::SmallString<128> tmpSv;
+    if (llvm::sys::fs::createTemporaryFile("nsxc_out", "sv", svFd, tmpSv)) {
+      llvm::sys::fs::remove(tmpHwMlir);
+      std::cerr << "nsxc: failed creating temporary SV file\n";
+      return 1;
+    }
+    {
+      llvm::raw_fd_ostream closeTmp(svFd, /*shouldClose=*/true);
+    }
+
+    std::string firErr;
+    llvm::SmallVector<llvm::StringRef> args = {
+        firtool,
+        "--format=mlir",
+        "--verilog",
+        "--disable-all-randomization",
+        "--strip-debug-info",
+        "--lowering-options=disallowLocalVariables",
+        tmpHwMlir,
+        "-o",
+        tmpSv,
+    };
+    int rc = llvm::sys::ExecuteAndWait(firtool, args, std::nullopt, {}, 0, 0,
+                                       &firErr);
+    llvm::sys::fs::remove(tmpHwMlir);
+    if (rc != 0) {
+      llvm::sys::fs::remove(tmpSv);
+      std::cerr << "nsxc: firtool failed (exit " << rc << "): " << firErr
+                << "\n";
+      return 1;
+    }
+
+    std::string readErr;
+    if (!readTextFile(std::string(tmpSv), svText, readErr)) {
+      llvm::sys::fs::remove(tmpSv);
+      std::cerr << "nsxc: " << readErr << "\n";
+      return 1;
+    }
+    llvm::sys::fs::remove(tmpSv);
+
+    std::string writeErr;
+    if (!writeTextFile(outputPath, svText, writeErr)) {
+      std::cerr << "nsxc: " << writeErr << "\n";
+      return 1;
+    }
+  }
+
+  if (!emitTracePath.empty() && selectedMod) {
+    std::string err;
+    if (!writeTextFile(emitTracePath,
+                       generateTraceJson(*selectedMod, inputFiles, outputPath,
+                                         svText, reqIds),
+                       err)) {
+      std::cerr << "nsxc: " << err << "\n";
+      return 1;
+    }
+  }
+
+  flushDiagnostics();
+  return 0;
+}

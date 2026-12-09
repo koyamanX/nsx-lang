@@ -133,8 +133,10 @@ module values4 {
   }
 
   // 同一強さの双方向（inout）1ビット駆動解決
-  // Z は能動駆動に数えず（NSX-3.1-017）、0 と 1 の競合は X となる（NSX-3.1-019, NSX-5.3-036）。
+  // Z は能動駆動に数えず（NSX-3.1-017）、競合駆動も継続（NSX-3.1-018）し、0 と 1 の競合は X となる（NSX-3.1-019, NSX-5.3-036）。
+  // @req NSX-3.1-016
   // @req NSX-3.1-017
+  // @req NSX-3.1-018
   // @req NSX-3.1-019
   // @req NSX-5.3-036
   pure def resolveBit4(d1: Bit4, d2: Bit4): Bit4 = {
@@ -240,8 +242,9 @@ module values4 {
     range(0, w).foldl([], (acc, k) => acc.append(notBit4(vw[k])))
   }
 
-  // 評価幅 w にゼロ拡張してビット単位 AND / OR / XOR を行う。
+  // 評価幅 w にゼロ拡張（または下位 w ビット切り出し）してビット単位 AND / OR / XOR を行う。
   // @req NSX-2.3-008
+  // @req NSX-2.3-009
   pure def and4(a: Vec4, b: Vec4, w: int): Vec4 = {
     val aw = resizeUnsigned4(a, w)
     val bw = resizeUnsigned4(b, w)
@@ -459,8 +462,10 @@ module values4 {
   // @req NSX-2.3-019
   pure def logNot4(v: Vec4): Vec4 = [notBit4(truth4(v))]
   // @req NSX-2.3-019
+  // @req NSX-2.3-024
   pure def logAnd4(a: Vec4, b: Vec4): Vec4 = [andBit4(truth4(a), truth4(b))]
   // @req NSX-2.3-019
+  // @req NSX-2.3-024
   pure def logOr4(a: Vec4, b: Vec4): Vec4 = [orBit4(truth4(a), truth4(b))]
 
   // 条件式 if (cond) tVal else fVal の値選択（NSX-2.3-021, 022, 035）

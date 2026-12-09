@@ -32,6 +32,43 @@ PHASE1_EXTRA_IDS = {
     "NSX-6.1-009", "NSX-6.1-010",
 }
 
+GRAMMAR_CH23_IDS = {
+    "NSX-2.1-007",
+    "NSX-2.1-011", "NSX-2.1-012", "NSX-2.1-013", "NSX-2.1-014", "NSX-2.1-015",
+    "NSX-2.1-016", "NSX-2.1-017", "NSX-2.1-018", "NSX-2.1-019", "NSX-2.1-022",
+    "NSX-2.3-028", "NSX-2.3-029", "NSX-2.3-030", "NSX-2.3-031",
+    "NSX-3.1-024", "NSX-3.1-026", "NSX-3.1-027",
+    "NSX-3.2-008", "NSX-3.2-009", "NSX-3.2-011",
+}
+
+STATIC_CH23_IDS = {
+    "NSX-2.1-001", "NSX-2.1-002", "NSX-2.1-009", "NSX-2.1-010", "NSX-2.1-023",
+    "NSX-2.3-010", "NSX-2.3-013", "NSX-2.3-020", "NSX-2.3-023",
+    "NSX-2.4-001", "NSX-2.4-004", "NSX-2.4-005", "NSX-2.4-010", "NSX-2.4-012",
+    "NSX-2.4-018", "NSX-2.4-019", "NSX-2.4-020", "NSX-2.4-021", "NSX-2.4-022",
+    "NSX-2.5-006", "NSX-2.5-007", "NSX-2.5-008", "NSX-2.5-009", "NSX-2.5-010",
+    "NSX-3.1-004", "NSX-3.1-008", "NSX-3.1-015",
+    "NSX-3.1-020", "NSX-3.1-021", "NSX-3.1-022", "NSX-3.1-023", "NSX-3.1-028",
+    "NSX-3.2-012", "NSX-3.2-013", "NSX-3.2-017",
+}
+
+PHASE3_EXTRA_IDS = {
+    "NSX-1.2-009", "NSX-1.2-011",
+    "NSX-1.4-011", "NSX-1.4-012", "NSX-1.4-013", "NSX-1.4-014",
+    "NSX-3.1-003",
+    "NSX-3.4-002", "NSX-3.4-003", "NSX-3.4-005", "NSX-3.4-009", "NSX-3.4-010",
+}
+
+PHASE4_EXTRA_IDS = {
+    "NSX-1.2-022",
+    "NSX-1.4-015", "NSX-1.4-016",
+    "NSX-1.5-005", "NSX-1.5-012", "NSX-1.5-014", "NSX-1.5-015",
+    "NSX-2.1-001", "NSX-2.1-002", "NSX-2.1-023",
+    "NSX-2.4-020",
+    "NSX-2.5-007", "NSX-2.5-008", "NSX-2.5-009", "NSX-2.5-010",
+    "NSX-3.1-023",
+}
+
 
 def classify_id(item_id):
     """仕様番号をカテゴリ（G/S/D/T/M）と計画フェーズ（1..5）に分類する。"""
@@ -54,19 +91,19 @@ def classify_id(item_id):
 
     if section.startswith("A."):
         if section == "A.3":
-            return "M", 1
+            return "M" if seq <= 2 else "S", 1
         if section == "A.1":
             return "G", 1
         if seq <= 14 or seq >= 25:
             return "G", 1
         return "S", 1
 
-    if section == "1.1" or section == "3.4":
-        category = "G"
-    elif section in {"1.2", "1.3", "1.4", "1.5", "2.2", "5.1", "5.2", "5.3"}:
-        category = "S"
-    elif section == "6.3":
+    if item_id == "NSX-1.2-022" or section == "6.3":
         category = "T"
+    elif section in {"1.1", "3.4"} or item_id in GRAMMAR_CH23_IDS:
+        category = "G"
+    elif section in {"1.2", "1.3", "1.4", "1.5", "2.2", "5.1", "5.2", "5.3"} or item_id in STATIC_CH23_IDS:
+        category = "S"
     elif section in {"0.1", "6.4", "6.5", "7.1"}:
         category = "M"
     else:
@@ -74,6 +111,10 @@ def classify_id(item_id):
 
     if item_id in PHASE1_EXTRA_IDS:
         phase = 1
+    elif item_id in PHASE3_EXTRA_IDS:
+        phase = 3
+    elif item_id in PHASE4_EXTRA_IDS:
+        phase = 4
     elif section in {"1.1", "1.2", "1.3", "1.4", "1.5", "2.1", "2.2", "2.3", "2.4", "2.5", "3.1", "3.2", "3.4"}:
         phase = 2
     elif section in {"3.3", "4.1", "4.2", "4.3"}:
@@ -148,6 +189,7 @@ def scan_annotated_files(directory, suffixes, catalog, field_name, *, check_head
             continue
         rel = path.relative_to(REPO_ROOT).as_posix()
         in_spec_hdr = False
+        block_depth = 0
         for lineno, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
             stripped = line.strip()
             if stripped in {"-- BEGIN NSX SPEC", "// BEGIN NSX SPEC"}:
@@ -172,8 +214,44 @@ def scan_annotated_files(directory, suffixes, catalog, field_name, *, check_head
                 else:
                     catalog[ident][field_name].append({"file": rel, "line": lineno, "via": "req-tag"})
 
-            if check_sorry and not stripped.startswith("--"):
-                if SORRY_RE.search(line):
+            code_chars = []
+            i = 0
+            n = len(line)
+            in_str = False
+            while i < n:
+                if block_depth > 0:
+                    if i + 1 < n and line[i : i + 2] == "/-":
+                        block_depth += 1
+                        i += 2
+                    elif i + 1 < n and line[i : i + 2] == "-/":
+                        block_depth -= 1
+                        i += 2
+                    else:
+                        i += 1
+                elif in_str:
+                    if line[i] == "\\" and i + 1 < n:
+                        code_chars.append(line[i : i + 2])
+                        i += 2
+                    else:
+                        if line[i] == '"':
+                            in_str = False
+                        code_chars.append(line[i])
+                        i += 1
+                else:
+                    if i + 1 < n and line[i : i + 2] == "--":
+                        break
+                    if i + 1 < n and line[i : i + 2] == "/-":
+                        block_depth += 1
+                        i += 2
+                    else:
+                        if line[i] == '"':
+                            in_str = True
+                        code_chars.append(line[i])
+                        i += 1
+
+            if check_sorry:
+                code_part = "".join(code_chars)
+                if SORRY_RE.search(code_part):
                     sorry_hits.append(f"{rel}:{lineno}: sorry を含んでいます")
 
     return unknown_refs, sorry_hits
