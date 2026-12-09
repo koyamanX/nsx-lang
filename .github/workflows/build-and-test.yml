@@ -228,6 +228,8 @@ jobs:
             /tmp/host-tools
             /tmp/rv32-musl
           key: rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('thrid_party/turboV/scripts/nsx/install_host_tools.sh', 'thrid_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
+          restore-keys: |
+            rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-
       - name: Build nsxc and run submodule regression suite
         run: |
           source scripts/env.sh
