@@ -17,7 +17,7 @@ nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）
 | [scripts/env.sh](scripts/env.sh) | ローカル導入済みの CIRCT SDK（`firtool` / `circt-verilog`）・Lean 4・Quint・Python 仮想環境のパス設定 |
 | [scripts/test_submodules.sh](scripts/test_submodules.sh) | `nsxc` ビルドからサブモジュール（`turboV`・`rv32x_dev`）の回帰試験までを一括実行するスクリプト |
 | [.skills/](.skills/) | 仕様書のレビュー・編集と適合試験の文書レビューに使うスキル |
-| [.github/workflows/](.github/workflows/) | 仕様の自動検査、貢献ルールの確認、緊急修正の開発ブランチへの反映 |
+| [.github/workflows/](.github/workflows/) | 仕様の自動検査、ビルド・形式検証・適合試験・サブモジュール回帰試験、貢献ルールの確認、緊急修正の開発ブランチへの反映 |
 | [thrid_party/circt](thrid_party/circt) | CIRCTのGitサブモジュール |
 | [thrid_party/turboV](thrid_party/turboV)・[thrid_party/rv32x_dev](thrid_party/rv32x_dev) | 回帰検証対象の NSL RISC-V 実装サブモジュール |
 
