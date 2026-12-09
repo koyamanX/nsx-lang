@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""NSX全仕様項目（798件）の Requirement Traceability Matrix (RTM) を生成・検証する。"""
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+from check import discover, read_case  # noqa: E402
+from check_spec_tags import DOCUMENTS, SPECS, TAG, iter_items  # noqa: E402
+
+
+REPO_ROOT = SPECS.parent
+DEFAULT_RTM = SPECS / "traceability" / "rtm.json"
+
+ANCHOR_RE = re.compile(r'<a id="((?:nsx|ebnf)-[^"]+)"></a>')
+EBNF_HEADING_RE = re.compile(r"^####\s+(EBNF-\d{3})\b(.*)$")
+REQ_TAG_RE = re.compile(r"(?:@req)\s+((?:NSX-(?:[0-9]+|[A-Z])(?:\.[0-9]+)+|EBNF)-[0-9]{3})")
+SPEC_HDR_RE = re.compile(r"^\s*(?:--|//)\s+((?:NSX-(?:[0-9]+|[A-Z])(?:\.[0-9]+)+|EBNF)-[0-9]{3})\b")
+SORRY_RE = re.compile(r"\bsorry\b")
+
+PHASE1_EXTRA_IDS = {
+    "NSX-2.2-014", "NSX-2.2-017",
+    "NSX-2.3-004", "NSX-2.3-005", "NSX-2.3-007", "NSX-2.3-008",
+    "NSX-2.4-007", "NSX-2.4-008", "NSX-2.4-014", "NSX-2.4-015", "NSX-2.4-016", "NSX-2.4-017",
+    "NSX-3.1-005", "NSX-3.1-009", "NSX-3.1-010", "NSX-3.1-011",
+    "NSX-6.1-009", "NSX-6.1-010",
+}
+
+
+def classify_id(item_id):
+    """仕様番号をカテゴリ（G/S/D/T/M）と計画フェーズ（1..5）に分類する。"""
+    if item_id.startswith("EBNF-"):
+        num = int(item_id.split("-")[1])
+        category = "G"
+        if (31 <= num <= 49) or (83 <= num <= 85):
+            phase = 1
+        elif num in (1, 2, 4, 5, 11, 12, 13, 14, 15, 51, 52, 54, 55, 56, 57, 58, 60, 61, 79, 80, 82, 93, 94, 96, 98, 99):
+            phase = 2
+        elif num in (6, 16, 17, 18, 19, 20, 21, 22, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 81, 86, 87, 89, 90, 91, 92):
+            phase = 3
+        else:
+            phase = 4
+        return category, phase
+
+    # NSX-<section>-<seq>
+    section = item_id[len("NSX-"):].rsplit("-", 1)[0]
+    seq = int(item_id.rsplit("-", 1)[1])
+
+    if section.startswith("A."):
+        if section == "A.3":
+            return "M", 1
+        if section == "A.1":
+            return "G", 1
+        if seq <= 14 or seq >= 25:
+            return "G", 1
+        return "S", 1
+
+    if section == "1.1" or section == "3.4":
+        category = "G"
+    elif section in {"1.2", "1.3", "1.4", "1.5", "2.2", "5.1", "5.2", "5.3"}:
+        category = "S"
+    elif section == "6.3":
+        category = "T"
+    elif section in {"0.1", "6.4", "6.5", "7.1"}:
+        category = "M"
+    else:
+        category = "D"
+
+    if item_id in PHASE1_EXTRA_IDS:
+        phase = 1
+    elif section in {"1.1", "1.2", "1.3", "1.4", "1.5", "2.1", "2.2", "2.3", "2.4", "2.5", "3.1", "3.2", "3.4"}:
+        phase = 2
+    elif section in {"3.3", "4.1", "4.2", "4.3"}:
+        phase = 3
+    elif section in {"5.1", "5.2", "5.3", "6.1", "6.2", "6.3"}:
+        phase = 4
+    else:
+        phase = 5
+    return category, phase
+
+
+def collect_spec_catalog():
+    """仕様書と互換性ガイドの全798項目（NSX-* と EBNF-*）を抽出する。"""
+    catalog = {}
+    anchor_order = []
+    for doc in DOCUMENTS:
+        text = doc.read_text(encoding="utf-8-sig")
+        rel_doc = doc.relative_to(REPO_ROOT).as_posix()
+        lines = text.splitlines()
+
+        # 行番号付きで全アンカーを集め、順序と重複を検証する。
+        for lineno, line in enumerate(lines, 1):
+            for anchor in ANCHOR_RE.findall(line):
+                ident = anchor.upper()
+                if ident in catalog:
+                    raise ValueError(f"{rel_doc}:{lineno}: 重複するアンカー {ident}")
+                category, phase = classify_id(ident)
+                catalog[ident] = {
+                    "id": ident,
+                    "kind": "EBNF" if ident.startswith("EBNF-") else "NSX",
+                    "category": category,
+                    "phase": phase,
+                    "spec": {"document": rel_doc, "line": lineno, "tag": None, "summary": ""},
+                    "quint": [],
+                    "compliance_cases": [],
+                    "compiler": [],
+                    "lean": [],
+                    "traces": [],
+                }
+                anchor_order.append(ident)
+
+        # NSX-* の本文と RFC 2119 タグを補完する。
+        for lineno, item_id, body in iter_items(doc):
+            if item_id not in catalog:
+                raise ValueError(f"{rel_doc}:{lineno}: アンカーのない項目 {item_id}")
+            m = TAG.match(body)
+            catalog[item_id]["spec"]["tag"] = m[1] if m else None
+            catalog[item_id]["spec"]["line"] = lineno
+            catalog[item_id]["spec"]["summary"] = body.replace("\n", " ")[:120]
+
+        # EBNF-* の見出し行を補完する。
+        for lineno, line in enumerate(lines, 1):
+            m = EBNF_HEADING_RE.match(line.strip())
+            if m and m[1] in catalog:
+                catalog[m[1]]["spec"]["line"] = lineno
+                catalog[m[1]]["spec"]["summary"] = m[2].strip()
+
+    return catalog, anchor_order
+
+
+def scan_annotated_files(directory, suffixes, catalog, field_name, *, check_header=True, check_sorry=False):
+    """ディレクトリ配下のファイルから仕様ヘッダーと @req タグを収集する。"""
+    unknown_refs = []
+    sorry_hits = []
+    if not directory.exists():
+        return unknown_refs, sorry_hits
+
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file() or path.suffix not in suffixes:
+            continue
+        if any(part in {".lake", ".quint", "node_modules", "build"} for part in path.parts):
+            continue
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        in_spec_hdr = False
+        for lineno, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+            stripped = line.strip()
+            if stripped in {"-- BEGIN NSX SPEC", "// BEGIN NSX SPEC"}:
+                in_spec_hdr = True
+                continue
+            if stripped in {"-- END NSX SPEC", "// END NSX SPEC"}:
+                in_spec_hdr = False
+                continue
+
+            if check_header and in_spec_hdr:
+                m = SPEC_HDR_RE.match(line)
+                if m:
+                    ident = m[1]
+                    if ident not in catalog:
+                        unknown_refs.append(f"{rel}:{lineno}: 仕様にないヘッダー番号 {ident}")
+                    else:
+                        catalog[ident][field_name].append({"file": rel, "line": lineno, "via": "spec-header"})
+
+            for ident in REQ_TAG_RE.findall(line):
+                if ident not in catalog:
+                    unknown_refs.append(f"{rel}:{lineno}: 仕様にない @req 番号 {ident}")
+                else:
+                    catalog[ident][field_name].append({"file": rel, "line": lineno, "via": "req-tag"})
+
+            if check_sorry and not stripped.startswith("--"):
+                if SORRY_RE.search(line):
+                    sorry_hits.append(f"{rel}:{lineno}: sorry を含んでいます")
+
+    return unknown_refs, sorry_hits
+
+
+def scan_compliance_cases(catalog):
+    """適合試験ファイル（.nsx）の SPEC メタデータを収集する。"""
+    unknown_refs = []
+    cases_dir = SPECS / "compliance" / "cases"
+    for path in discover([cases_dir]):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        case = read_case(path)
+        for ident in case.metadata["SPEC"].split(","):
+            ident = ident.strip()
+            if ident not in catalog:
+                unknown_refs.append(f"{rel}: 仕様にない SPEC 番号 {ident}")
+            else:
+                catalog[ident]["compliance_cases"].append(rel)
+    return unknown_refs
+
+
+def scan_trace_files(trace_files, trace_dirs, catalog):
+    """個体コンパイルトレース（.trace.json）を読み込み、適用済み仕様番号に紐付ける。"""
+    unknown_refs = []
+    all_traces = list(trace_files)
+    for d in trace_dirs:
+        if d.exists():
+            all_traces.extend(sorted(d.rglob("*.trace.json")))
+
+    for path in all_traces:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            rel = path.resolve().relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            rel = str(path)
+        for ident in data.get("applied_requirements", []):
+            if ident not in catalog:
+                unknown_refs.append(f"{rel}: 仕様にない applied_requirements {ident}")
+            else:
+                catalog[ident]["traces"].append({"trace_file": rel, "module": data.get("module")})
+    return unknown_refs
+
+
+def build_rtm(trace_files=(), trace_dirs=()):
+    catalog, order = collect_spec_catalog()
+    errors = []
+
+    unknown_c = scan_compliance_cases(catalog)
+    errors.extend(unknown_c)
+
+    u_q, _ = scan_annotated_files(SPECS / "quint", {".qnt"}, catalog, "quint")
+    errors.extend(u_q)
+
+    u_l, sorry_hits = scan_annotated_files(SPECS / "lean", {".lean"}, catalog, "lean", check_sorry=True)
+    errors.extend(u_l)
+    errors.extend(sorry_hits)
+
+    for cpp_dir in (REPO_ROOT / "include", REPO_ROOT / "lib", REPO_ROOT / "tools"):
+        u_cpp, _ = scan_annotated_files(cpp_dir, {".h", ".hpp", ".cpp", ".td"}, catalog, "compiler", check_header=False)
+        errors.extend(u_cpp)
+
+    errors.extend(scan_trace_files(trace_files, trace_dirs, catalog))
+
+    # 重複エントリを整理して決定的な順序に整える。
+    items = []
+    for ident in order:
+        entry = catalog[ident]
+        for key in ("quint", "lean", "compiler"):
+            seen = set()
+            dedup = []
+            for ref in entry[key]:
+                sig = (ref["file"], ref["line"], ref["via"])
+                if sig not in seen:
+                    seen.add(sig)
+                    dedup.append(ref)
+            entry[key] = sorted(dedup, key=lambda r: (r["file"], r["line"], r["via"]))
+        entry["compliance_cases"] = sorted(set(entry["compliance_cases"]))
+        items.append(entry)
+
+    summary = {
+        "total_ids": len(items),
+        "nsx_ids": sum(1 for x in items if x["kind"] == "NSX"),
+        "ebnf_ids": sum(1 for x in items if x["kind"] == "EBNF"),
+        "with_compliance_cases": sum(1 for x in items if x["compliance_cases"]),
+        "with_quint": sum(1 for x in items if x["quint"]),
+        "with_compiler": sum(1 for x in items if x["compiler"]),
+        "with_lean": sum(1 for x in items if x["lean"]),
+        "with_traces": sum(1 for x in items if x["traces"]),
+    }
+    return {"schema_version": "1.0", "summary": summary, "items": items}, errors
+
+
+def check_phase_requirements(rtm, required_phase):
+    """指定フェーズに属する項目が最低限の成果物リンクを持つか検査する。"""
+    gaps = []
+    for item in rtm["items"]:
+        if item["phase"] > required_phase:
+            continue
+        ident = item["id"]
+        if not item["quint"] and item["category"] in {"D", "M"}:
+            gaps.append(f"{ident}: Phase {required_phase} の {item['category']} 項目に Quint リンクがありません")
+        if not item["lean"] and item["category"] in {"D", "M"}:
+            gaps.append(f"{ident}: Phase {required_phase} の {item['category']} 項目に Lean リンクがありません")
+        if not item["compiler"]:
+            gaps.append(f"{ident}: Phase {required_phase} 項目に C++ コンパイラの @req リンクがありません")
+    return gaps
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rtm", type=Path, default=DEFAULT_RTM, help="RTM JSON ファイルのパス")
+    parser.add_argument("--write", action="store_true", help="RTM JSON ファイルを書き出す")
+    parser.add_argument("--check", action="store_true", help="RTM の整合性と既存JSONとの一致を検査する")
+    parser.add_argument("--require-phase", type=int, choices=(1, 2, 3, 4, 5),
+                        help="指定フェーズ以下の項目に必要なリンクが揃っているかを検査する")
+    parser.add_argument("--trace-file", type=Path, action="append", default=[],
+                        help="検査対象に加える .trace.json ファイル")
+    parser.add_argument("--trace-dir", type=Path, action="append", default=[],
+                        help=".trace.json を再帰探索するディレクトリ")
+    args = parser.parse_args()
+
+    rtm, errors = build_rtm(args.trace_file, args.trace_dir)
+    if args.require_phase is not None:
+        errors.extend(check_phase_requirements(rtm, args.require_phase))
+
+    rendered = json.dumps(rtm, ensure_ascii=False, indent=2) + "\n"
+
+    if args.write:
+        args.rtm.parent.mkdir(parents=True, exist_ok=True)
+        args.rtm.write_text(rendered, encoding="utf-8")
+
+    if args.check:
+        if not args.rtm.exists():
+            errors.append(f"{args.rtm} が存在しません。`python3 specs/tools/rtm.py --write` を実行してください。")
+        elif not args.trace_file and not args.trace_dir:
+            existing = args.rtm.read_text(encoding="utf-8")
+            if existing != rendered:
+                errors.append(f"{args.rtm} が最新ではありません。`python3 specs/tools/rtm.py --write` で更新してください。")
+
+    s = rtm["summary"]
+    print(
+        f"RTM: total={s['total_ids']} (NSX={s['nsx_ids']}, EBNF={s['ebnf_ids']}), "
+        f"quint={s['with_quint']}, lean={s['with_lean']}, compiler={s['with_compiler']}, "
+        f"cases={s['with_compliance_cases']}, traces={s['with_traces']}, errors={len(errors)}"
+    )
+    for err in errors:
+        print(f"ERROR: {err}", file=sys.stderr)
+    return int(bool(errors))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
