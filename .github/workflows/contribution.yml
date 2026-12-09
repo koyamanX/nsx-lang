@@ -36,13 +36,16 @@ jobs:
           base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
           endpoint = f"repos/{repo}/compare/{base}...{head}?per_page=100"
           pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint]))
-          commits = {c["sha"]: c["commit"]["message"] for page in pages for c in page["commits"]}
+          commits = {c["sha"]: c for page in pages for c in page["commits"]}
           if not pages or len(commits) != pages[0]["total_commits"] or head not in commits:
               sys.exit("Could not verify the full set of commits in the pull request.")
 
           signer = re.compile(r"Signed-off-by: [^<>\s][^<>]* <[^<>\s@]+@[^<>\s@]+>", re.IGNORECASE)
           failed = False
-          for sha, message in commits.items():
+          for sha, commit in commits.items():
+              if len(commit.get("parents", [])) > 1:
+                  continue
+              message = commit["commit"]["message"]
               trailers = subprocess.check_output(
                   ["git", "interpret-trailers", "--parse"], input=message, text=True
               )
