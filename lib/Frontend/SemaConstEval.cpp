@@ -1,194 +1,363 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "SemaInternal.h"
 
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 
 namespace nsx::fe::sema_detail {
 
+namespace {
+
+using PureParamMap = std::unordered_map<std::string, std::optional<int32_t>>;
+
+double pureConstToDouble(const PureConstVal &v) {
+  return v.isReal ? v.realVal : v.intVal.signedRoundToDouble();
+}
+
+PureConstVal makePureIntVal(const llvm::APInt &v) {
+  return PureConstVal{false, v, 0.0};
+}
+
+PureConstVal makePureBoolVal(bool b) {
+  return PureConstVal{false, llvm::APInt(256, b ? 1 : 0), 0.0};
+}
+
+std::optional<PureConstVal> makeFinitePureRealVal(double d) {
+  if (!std::isfinite(d))
+    return std::nullopt;
+  return PureConstVal{true, llvm::APInt(256, 0), d};
+}
+
+std::optional<PureConstVal> evalPureIdentExpr(const ExprAST *e,
+                                              const PureParamMap *params) {
+  if (!params)
+    return std::nullopt;
+  auto it = params->find(e->name);
+  if (it == params->end())
+    return std::nullopt;
+  const std::optional<int32_t> &paramOpt = it->second;
+  if (!paramOpt.has_value())
+    return std::nullopt;
+  auto widened = static_cast<uint64_t>(static_cast<int64_t>(*paramOpt));
+  return makePureIntVal(llvm::APInt(256, widened, /*isSigned=*/true));
+}
+
+bool isSupportedPureBuiltin(const std::string &bn) {
+  return bn == "_int" || bn == "_real" || bn == "_sqrt" || bn == "_pow" ||
+         bn == "_log10";
+}
+
 std::optional<PureConstVal>
-evalPureConstExpr(
-    const ExprAST *e,
-    const std::unordered_map<std::string, std::optional<int32_t>> *params) {
+applyPureBuiltinCall(const std::string &bn, const std::vector<double> &args) {
+  double d0 = args[0];
+  if (bn == "_real")
+    return makeFinitePureRealVal(d0);
+  if (bn == "_sqrt") {
+    if (d0 < 0.0)
+      return std::nullopt;
+    return makeFinitePureRealVal(std::sqrt(d0));
+  }
+  if (bn == "_pow")
+    return makeFinitePureRealVal(std::pow(d0, args[1]));
+  if (bn == "_log10") {
+    if (d0 <= 0.0)
+      return std::nullopt;
+    return makeFinitePureRealVal(std::log10(d0));
+  }
+  double tr = std::trunc(d0);
+  if (!std::isfinite(tr) || tr < -9.22e18 || tr > 9.22e18)
+    return std::nullopt;
+  auto widened = static_cast<uint64_t>(static_cast<int64_t>(tr));
+  return makePureIntVal(llvm::APInt(256, widened, /*isSigned=*/true));
+}
+
+std::optional<PureConstVal> evalPureCallExpr(const ExprAST *e,
+                                             const PureParamMap *params) {
+  if (!e->callee || e->callee->kind != ExprAST::Kind::Ident)
+    return std::nullopt;
+  const std::string &bn = e->callee->name;
+  if (!isSupportedPureBuiltin(bn))
+    return std::nullopt;
+  size_t expArgs = (bn == "_pow") ? 2 : 1;
+  if (e->callArgs.size() != expArgs)
+    return std::nullopt;
+  std::vector<double> args;
+  args.reserve(expArgs);
+  for (const auto &ca : e->callArgs) {
+    if (!ca.paramName.empty())
+      return std::nullopt;
+    auto av = evalPureConstExpr(ca.expr.get(), params);
+    if (!av)
+      return std::nullopt;
+    args.push_back(pureConstToDouble(*av));
+  }
+  return applyPureBuiltinCall(bn, args);
+}
+
+std::optional<PureConstVal> evalPureUnaryExpr(const ExprAST *e,
+                                              const PureParamMap *params) {
+  auto s = evalPureConstExpr(e->children[0].get(), params);
+  if (!s)
+    return std::nullopt;
+  if (e->unaryOp == UnaryOpKind::Plus)
+    return s;
+  if (s->isReal) {
+    if (e->unaryOp == UnaryOpKind::Negate)
+      return PureConstVal{true, llvm::APInt(256, 0), -s->realVal};
+    return std::nullopt;
+  }
+  if (e->unaryOp == UnaryOpKind::Negate)
+    return makePureIntVal(-(s->intVal));
+  if (e->unaryOp == UnaryOpKind::Not)
+    return makePureBoolVal(s->intVal.isZero());
+  return std::nullopt;
+}
+
+std::optional<PureConstVal> evalPureRealBinaryOp(BinaryOpKind op, double ld,
+                                                 double rd) {
+  switch (op) {
+  case BinaryOpKind::Add:
+    return makeFinitePureRealVal(ld + rd);
+  case BinaryOpKind::Sub:
+    return makeFinitePureRealVal(ld - rd);
+  case BinaryOpKind::Mul:
+    return makeFinitePureRealVal(ld * rd);
+  case BinaryOpKind::Div:
+    if (rd == 0.0)
+      return std::nullopt;
+    return makeFinitePureRealVal(ld / rd);
+  case BinaryOpKind::Eq:
+    return makePureBoolVal(ld == rd);
+  case BinaryOpKind::Ne:
+    return makePureBoolVal(ld != rd);
+  case BinaryOpKind::Lt:
+    return makePureBoolVal(ld < rd);
+  case BinaryOpKind::Le:
+    return makePureBoolVal(ld <= rd);
+  case BinaryOpKind::Gt:
+    return makePureBoolVal(ld > rd);
+  case BinaryOpKind::Ge:
+    return makePureBoolVal(ld >= rd);
+  default:
+    return std::nullopt;
+  }
+}
+
+unsigned clampPureShiftAmount(const llvm::APInt &ri) {
+  return ri.getActiveBits() > 16 ? 256U
+                                 : static_cast<unsigned>(ri.getZExtValue());
+}
+
+std::optional<PureConstVal> evalPureIntBinaryOp(BinaryOpKind op,
+                                                const llvm::APInt &li,
+                                                const llvm::APInt &ri) {
+  switch (op) {
+  case BinaryOpKind::Add:
+    return makePureIntVal(li + ri);
+  case BinaryOpKind::Sub:
+    return makePureIntVal(li - ri);
+  case BinaryOpKind::Mul:
+    return makePureIntVal(li * ri);
+  case BinaryOpKind::Div:
+    if (ri.isZero())
+      return std::nullopt;
+    return makePureIntVal(li.sdiv(ri));
+  case BinaryOpKind::Mod:
+    if (ri.isZero())
+      return std::nullopt;
+    return makePureIntVal(li.srem(ri));
+  case BinaryOpKind::BitAnd:
+    return makePureIntVal(li & ri);
+  case BinaryOpKind::BitOr:
+    return makePureIntVal(li | ri);
+  case BinaryOpKind::BitXor:
+    return makePureIntVal(li ^ ri);
+  case BinaryOpKind::Shl:
+    if (ri.isNegative())
+      return std::nullopt;
+    return makePureIntVal(li.shl(clampPureShiftAmount(ri)));
+  case BinaryOpKind::Shr:
+    if (ri.isNegative())
+      return std::nullopt;
+    return makePureIntVal(li.lshr(clampPureShiftAmount(ri)));
+  case BinaryOpKind::Eq:
+    return makePureBoolVal(li == ri);
+  case BinaryOpKind::Ne:
+    return makePureBoolVal(li != ri);
+  case BinaryOpKind::Lt:
+    return makePureBoolVal(li.slt(ri));
+  case BinaryOpKind::Le:
+    return makePureBoolVal(li.sle(ri));
+  case BinaryOpKind::Gt:
+    return makePureBoolVal(li.sgt(ri));
+  case BinaryOpKind::Ge:
+    return makePureBoolVal(li.sge(ri));
+  case BinaryOpKind::LogAnd:
+    return makePureBoolVal(!li.isZero() && !ri.isZero());
+  case BinaryOpKind::LogOr:
+    return makePureBoolVal(!li.isZero() || !ri.isZero());
+  }
+  return std::nullopt;
+}
+
+std::optional<PureConstVal> evalPureBinaryExpr(const ExprAST *e,
+                                               const PureParamMap *params) {
+  auto l = evalPureConstExpr(e->children[0].get(), params);
+  auto r = evalPureConstExpr(e->children[1].get(), params);
+  if (!l || !r)
+    return std::nullopt;
+  if (l->isReal || r->isReal)
+    return evalPureRealBinaryOp(e->binaryOp, pureConstToDouble(*l),
+                                pureConstToDouble(*r));
+  return evalPureIntBinaryOp(e->binaryOp, l->intVal, r->intVal);
+}
+
+std::optional<PureConstVal> evalPureCondExpr(const ExprAST *e,
+                                             const PureParamMap *params) {
+  auto c = evalPureConstExpr(e->children[0].get(), params);
+  if (!c)
+    return std::nullopt;
+  bool truth = c->isReal ? (c->realVal != 0.0) : !c->intVal.isZero();
+  return evalPureConstExpr(e->children[truth ? 1 : 2].get(), params);
+}
+
+unsigned radixBitsPerDigit(int radix) {
+  if (radix == 2)
+    return 1;
+  if (radix == 8)
+    return 3;
+  return 4;
+}
+
+uint64_t decodeRadixDigitVal(char ch) {
+  if (ch >= '0' && ch <= '9')
+    return static_cast<uint64_t>(ch - '0');
+  if (ch >= 'a' && ch <= 'f')
+    return static_cast<uint64_t>(ch - 'a') + 10ULL;
+  return static_cast<uint64_t>(ch - 'A') + 10ULL;
+}
+
+std::filesystem::path resolveReadMemPath(const std::string &fname,
+                                         const std::string &sourceFile) {
+  namespace fs = std::filesystem;
+  fs::path p(fname);
+  if (p.is_relative() && !sourceFile.empty()) {
+    fs::path cand = fs::path(sourceFile).parent_path() / p;
+    if (fs::exists(cand))
+      return cand;
+  }
+  return p;
+}
+
+size_t skipLineComment(const std::string &raw, size_t i) {
+  while (i < raw.size() && raw[i] != '\n')
+    ++i;
+  return i;
+}
+
+size_t skipBlockComment(const std::string &raw, size_t i) {
+  i += 2;
+  while (i + 1 < raw.size() && (raw[i] != '*' || raw[i + 1] != '/'))
+    ++i;
+  if (i + 1 < raw.size())
+    ++i;
+  return i;
+}
+
+std::string stripMemFileComments(const std::string &raw) {
+  std::string stripped;
+  stripped.reserve(raw.size());
+  for (size_t i = 0; i < raw.size(); ++i) {
+    if (i + 1 < raw.size() && raw[i] == '/' && raw[i + 1] == '/') {
+      i = skipLineComment(raw, i);
+      stripped.push_back('\n');
+      continue;
+    }
+    if (i + 1 < raw.size() && raw[i] == '/' && raw[i + 1] == '*') {
+      i = skipBlockComment(raw, i);
+      continue;
+    }
+    stripped.push_back(raw[i]);
+  }
+  return stripped;
+}
+
+std::optional<std::string> nextMemFileToken(const std::string &stripped,
+                                            size_t &pos) {
+  while (pos < stripped.size() &&
+         std::isspace(static_cast<unsigned char>(stripped[pos])))
+    ++pos;
+  if (pos >= stripped.size())
+    return std::nullopt;
+  size_t start = pos;
+  while (pos < stripped.size() &&
+         !std::isspace(static_cast<unsigned char>(stripped[pos])))
+    ++pos;
+  return stripped.substr(start, pos - start);
+}
+
+void decodeAndStoreMemWord(const std::string &tok, bool isBin,
+                           SymbolEntry &memSym, size_t idx) {
+  unsigned w = memSym.width;
+  llvm::APInt vBits(std::max(w, 64U), 0);
+  llvm::APInt zBits(std::max(w, 64U), 0);
+  bool hasZ = false;
+  unsigned bpd = isBin ? 1 : 4;
+  uint64_t zDigitMask = isBin ? 1ULL : 15ULL;
+  for (char c : tok) {
+    if (c == '_')
+      continue;
+    vBits <<= bpd;
+    zBits <<= bpd;
+    if (c == 'z' || c == 'Z') {
+      hasZ = true;
+      zBits |= zDigitMask;
+    } else if (c >= '0' && c <= '9') {
+      vBits |= static_cast<uint64_t>(c - '0');
+    } else if (c >= 'a' && c <= 'f') {
+      vBits |= static_cast<uint64_t>(c - 'a') + 10ULL;
+    } else if (c >= 'A' && c <= 'F') {
+      vBits |= static_cast<uint64_t>(c - 'A') + 10ULL;
+    }
+  }
+  vBits = vBits.zextOrTrunc(w);
+  zBits = zBits.zextOrTrunc(w);
+  llvm::SmallString<64> hv;
+  llvm::SmallString<64> hz;
+  vBits.toString(hv, 16, false);
+  zBits.toString(hz, 16, false);
+  memSym.memInitHex[idx] = std::string(hv);
+  memSym.memInitZMaskHex[idx] = std::string(hz);
+  memSym.memInitHasZ[idx] = hasZ && !zBits.isZero();
+}
+
+} // namespace
+
+std::optional<PureConstVal> evalPureConstExpr(const ExprAST *e,
+                                              const PureParamMap *params) {
   if (!e)
     return std::nullopt;
-  auto toDouble = [](const PureConstVal &v) -> double {
-    return v.isReal ? v.realVal : v.intVal.signedRoundToDouble();
-  };
   switch (e->kind) {
   case ExprAST::Kind::UIntLit: {
     llvm::APInt val(256, 0);
     for (char c : e->uintText)
       val = val * 10 + static_cast<uint64_t>(c - '0');
-    return PureConstVal{false, val, 0.0};
+    return makePureIntVal(val);
   }
   case ExprAST::Kind::RealLit:
-    if (!std::isfinite(e->realVal))
-      return std::nullopt;
-    return PureConstVal{true, llvm::APInt(256, 0), e->realVal};
+    return makeFinitePureRealVal(e->realVal);
   case ExprAST::Kind::Ident:
-    if (params) {
-      auto it = params->find(e->name);
-      if (it != params->end() && it->second.has_value()) {
-        return PureConstVal{
-            false,
-            llvm::APInt(256, static_cast<uint64_t>(static_cast<int64_t>(*it->second)),
-                        /*isSigned=*/true),
-            0.0};
-      }
-    }
-    return std::nullopt;
-  case ExprAST::Kind::Call: {
-    if (!e->callee || e->callee->kind != ExprAST::Kind::Ident)
-      return std::nullopt;
-    const std::string &bn = e->callee->name;
-    if (bn != "_int" && bn != "_real" && bn != "_sqrt" && bn != "_pow" &&
-        bn != "_log10")
-      return std::nullopt;
-    size_t expArgs = (bn == "_pow") ? 2 : 1;
-    if (e->callArgs.size() != expArgs)
-      return std::nullopt;
-    std::vector<double> args;
-    args.reserve(expArgs);
-    for (const auto &ca : e->callArgs) {
-      if (!ca.paramName.empty())
-        return std::nullopt;
-      auto av = evalPureConstExpr(ca.expr.get(), params);
-      if (!av)
-        return std::nullopt;
-      args.push_back(toDouble(*av));
-    }
-    double d0 = args[0];
-    double d1 = (args.size() > 1) ? args[1] : 0.0;
-    if (bn == "_real") {
-      if (!std::isfinite(d0))
-        return std::nullopt;
-      return PureConstVal{true, llvm::APInt(256, 0), d0};
-    }
-    if (bn == "_sqrt") {
-      double sr = std::sqrt(d0);
-      if (d0 < 0.0 || !std::isfinite(sr))
-        return std::nullopt;
-      return PureConstVal{true, llvm::APInt(256, 0), sr};
-    }
-    if (bn == "_pow") {
-      double pr = std::pow(d0, d1);
-      if (!std::isfinite(pr))
-        return std::nullopt;
-      return PureConstVal{true, llvm::APInt(256, 0), pr};
-    }
-    if (bn == "_log10") {
-      double lr = std::log10(d0);
-      if (d0 <= 0.0 || !std::isfinite(lr))
-        return std::nullopt;
-      return PureConstVal{true, llvm::APInt(256, 0), lr};
-    }
-    double tr = std::trunc(d0);
-    if (!std::isfinite(tr) || tr < -9.22e18 || tr > 9.22e18)
-      return std::nullopt;
-    return PureConstVal{
-        false,
-        llvm::APInt(256, static_cast<uint64_t>(static_cast<int64_t>(tr)),
-                    /*isSigned=*/true),
-        0.0};
-  }
-  case ExprAST::Kind::Unary: {
-    auto s = evalPureConstExpr(e->children[0].get(), params);
-    if (!s)
-      return std::nullopt;
-    if (s->isReal) {
-      if (e->unaryOp == UnaryOpKind::Negate)
-        return PureConstVal{true, llvm::APInt(256, 0), -s->realVal};
-      if (e->unaryOp == UnaryOpKind::Plus)
-        return *s;
-      return std::nullopt;
-    }
-    if (e->unaryOp == UnaryOpKind::Negate)
-      return PureConstVal{false, -(s->intVal), 0.0};
-    if (e->unaryOp == UnaryOpKind::Plus)
-      return *s;
-    if (e->unaryOp == UnaryOpKind::Not)
-      return PureConstVal{false, llvm::APInt(256, s->intVal.isZero() ? 1 : 0), 0.0};
-    return std::nullopt;
-  }
-  case ExprAST::Kind::Binary: {
-    auto l = evalPureConstExpr(e->children[0].get(), params);
-    auto r = evalPureConstExpr(e->children[1].get(), params);
-    if (!l || !r)
-      return std::nullopt;
-    if (l->isReal || r->isReal) {
-      double ld = toDouble(*l);
-      double rd = toDouble(*r);
-      switch (e->binaryOp) {
-      case BinaryOpKind::Add:
-        if (!std::isfinite(ld + rd)) return std::nullopt;
-        return PureConstVal{true, llvm::APInt(256, 0), ld + rd};
-      case BinaryOpKind::Sub:
-        if (!std::isfinite(ld - rd)) return std::nullopt;
-        return PureConstVal{true, llvm::APInt(256, 0), ld - rd};
-      case BinaryOpKind::Mul:
-        if (!std::isfinite(ld * rd)) return std::nullopt;
-        return PureConstVal{true, llvm::APInt(256, 0), ld * rd};
-      case BinaryOpKind::Div:
-        if (rd == 0.0 || !std::isfinite(ld / rd)) return std::nullopt;
-        return PureConstVal{true, llvm::APInt(256, 0), ld / rd};
-      case BinaryOpKind::Eq:
-        return PureConstVal{false, llvm::APInt(256, ld == rd ? 1 : 0), 0.0};
-      case BinaryOpKind::Ne:
-        return PureConstVal{false, llvm::APInt(256, ld != rd ? 1 : 0), 0.0};
-      case BinaryOpKind::Lt:
-        return PureConstVal{false, llvm::APInt(256, ld < rd ? 1 : 0), 0.0};
-      case BinaryOpKind::Le:
-        return PureConstVal{false, llvm::APInt(256, ld <= rd ? 1 : 0), 0.0};
-      case BinaryOpKind::Gt:
-        return PureConstVal{false, llvm::APInt(256, ld > rd ? 1 : 0), 0.0};
-      case BinaryOpKind::Ge:
-        return PureConstVal{false, llvm::APInt(256, ld >= rd ? 1 : 0), 0.0};
-      default:
-        return std::nullopt;
-      }
-    }
-    const llvm::APInt &li = l->intVal;
-    const llvm::APInt &ri = r->intVal;
-    auto intRes = [](const llvm::APInt &v) { return PureConstVal{false, v, 0.0}; };
-    switch (e->binaryOp) {
-    case BinaryOpKind::Add: return intRes(li + ri);
-    case BinaryOpKind::Sub: return intRes(li - ri);
-    case BinaryOpKind::Mul: return intRes(li * ri);
-    case BinaryOpKind::Div:
-      if (ri.isZero()) return std::nullopt;
-      return intRes(li.sdiv(ri));
-    case BinaryOpKind::Mod:
-      if (ri.isZero()) return std::nullopt;
-      return intRes(li.srem(ri));
-    case BinaryOpKind::BitAnd: return intRes(li & ri);
-    case BinaryOpKind::BitOr: return intRes(li | ri);
-    case BinaryOpKind::BitXor: return intRes(li ^ ri);
-    case BinaryOpKind::Shl:
-      if (ri.isNegative()) return std::nullopt;
-      return intRes(li.shl(ri.getActiveBits() > 16 ? 256 : static_cast<unsigned>(ri.getZExtValue())));
-    case BinaryOpKind::Shr:
-      if (ri.isNegative()) return std::nullopt;
-      return intRes(li.lshr(ri.getActiveBits() > 16 ? 256 : static_cast<unsigned>(ri.getZExtValue())));
-    case BinaryOpKind::Eq: return intRes(llvm::APInt(256, li == ri ? 1 : 0));
-    case BinaryOpKind::Ne: return intRes(llvm::APInt(256, li != ri ? 1 : 0));
-    case BinaryOpKind::Lt: return intRes(llvm::APInt(256, li.slt(ri) ? 1 : 0));
-    case BinaryOpKind::Le: return intRes(llvm::APInt(256, li.sle(ri) ? 1 : 0));
-    case BinaryOpKind::Gt: return intRes(llvm::APInt(256, li.sgt(ri) ? 1 : 0));
-    case BinaryOpKind::Ge: return intRes(llvm::APInt(256, li.sge(ri) ? 1 : 0));
-    case BinaryOpKind::LogAnd: return intRes(llvm::APInt(256, (!li.isZero() && !ri.isZero()) ? 1 : 0));
-    case BinaryOpKind::LogOr: return intRes(llvm::APInt(256, (!li.isZero() || !ri.isZero()) ? 1 : 0));
-    }
-    return std::nullopt;
-  }
-  case ExprAST::Kind::Cond: {
-    auto c = evalPureConstExpr(e->children[0].get(), params);
-    if (!c)
-      return std::nullopt;
-    bool truth = c->isReal ? (c->realVal != 0.0) : !c->intVal.isZero();
-    return evalPureConstExpr(e->children[truth ? 1 : 2].get(), params);
-  }
+    return evalPureIdentExpr(e, params);
+  case ExprAST::Kind::Call:
+    return evalPureCallExpr(e, params);
+  case ExprAST::Kind::Unary:
+    return evalPureUnaryExpr(e, params);
+  case ExprAST::Kind::Binary:
+    return evalPureBinaryExpr(e, params);
+  case ExprAST::Kind::Cond:
+    return evalPureCondExpr(e, params);
   default:
     return std::nullopt;
   }
@@ -196,10 +365,8 @@ evalPureConstExpr(
 
 // @req NSX-2.2-009
 // @req NSX-2.3-029
-std::optional<llvm::APInt>
-evalPureIntExpr(
-    const ExprAST *e,
-    const std::unordered_map<std::string, std::optional<int32_t>> *params) {
+std::optional<llvm::APInt> evalPureIntExpr(const ExprAST *e,
+                                           const PureParamMap *params) {
   auto v = evalPureConstExpr(e, params);
   if (!v || v->isReal)
     return std::nullopt;
@@ -207,9 +374,8 @@ evalPureIntExpr(
 }
 
 void decodeNamedBitsDigits(unsigned rawWidth, int radix,
-                                  const std::string &digits,
-                                  std::string &hexVal, std::string &zMaskHex,
-                                  bool &hasZ) {
+                           const std::string &digits, std::string &hexVal,
+                           std::string &zMaskHex, bool &hasZ) {
   hasZ = false;
   if (radix == 10) {
     llvm::APInt val(rawWidth > 64 ? rawWidth + 64 : 128, 0);
@@ -222,12 +388,13 @@ void decodeNamedBitsDigits(unsigned rawWidth, int radix,
     zMaskHex = "0";
     return;
   }
-  unsigned bitsPerDigit = (radix == 2) ? 1 : (radix == 8 ? 3 : 4);
-  unsigned parsedWidth = static_cast<unsigned>(digits.size()) * bitsPerDigit;
+  unsigned bitsPerDigit = radixBitsPerDigit(radix);
+  auto parsedWidth = static_cast<unsigned>(digits.size()) * bitsPerDigit;
   unsigned workW = std::max(rawWidth, parsedWidth);
   llvm::APInt valBits(workW, 0);
   llvm::APInt zBits(workW, 0);
   bool topWasZ = false;
+  uint64_t zDigitMask = (1ULL << bitsPerDigit) - 1;
   for (size_t i = 0; i < digits.size(); ++i) {
     char ch = digits[i];
     bool isZ = (ch == 'z' || ch == 'Z');
@@ -237,13 +404,9 @@ void decodeNamedBitsDigits(unsigned rawWidth, int radix,
     uint64_t dz = 0;
     if (isZ) {
       hasZ = true;
-      dz = (1ULL << bitsPerDigit) - 1;
-    } else if (ch >= '0' && ch <= '9') {
-      dv = static_cast<uint64_t>(ch - '0');
-    } else if (ch >= 'a' && ch <= 'f') {
-      dv = static_cast<uint64_t>(ch - 'a' + 10);
+      dz = zDigitMask;
     } else {
-      dv = static_cast<uint64_t>(ch - 'A' + 10);
+      dv = decodeRadixDigitVal(ch);
     }
     valBits = (valBits << bitsPerDigit) | dv;
     zBits = (zBits << bitsPerDigit) | dz;
@@ -254,15 +417,17 @@ void decodeNamedBitsDigits(unsigned rawWidth, int radix,
   }
   valBits = valBits.zextOrTrunc(rawWidth);
   zBits = zBits.zextOrTrunc(rawWidth);
-  llvm::SmallString<64> hVal, hZ;
+  llvm::SmallString<64> hVal;
+  llvm::SmallString<64> hZ;
   valBits.toString(hVal, 16, /*Signed=*/false);
   zBits.toString(hZ, 16, /*Signed=*/false);
   hexVal = std::string(hVal);
   zMaskHex = std::string(hZ);
 }
 
-std::optional<int64_t> ModuleElaborator::evalConstIntExpr(const ExprAST *e, unsigned scopeId,
-                                        bool allowStmtInteger) {
+std::optional<int64_t>
+ModuleElaborator::evalConstIntExpr(const ExprAST *e, unsigned scopeId,
+                                   bool allowStmtInteger) {
   if (!e)
     return std::nullopt;
   bool prevForbid = forbidStmtInteger_;
@@ -277,15 +442,17 @@ std::optional<int64_t> ModuleElaborator::evalConstIntExpr(const ExprAST *e, unsi
   return info.intVal.getSExtValue();
 }
 
-ExprEvalInfo ModuleElaborator::getCachedInfo(const ExprAST *e, unsigned scopeId) {
+ExprEvalInfo ModuleElaborator::getCachedInfo(const ExprAST *e,
+                                             unsigned scopeId) {
   auto it = exprCache_.find({scopeId, elabEpoch_, e});
   if (it != exprCache_.end())
     return it->second;
   return analyzeExpr(e, /*inConcat=*/false, scopeId);
 }
 
-std::optional<bool> ModuleElaborator::evalConstCondTruth(const ExprAST *e, unsigned scopeId,
-                                       bool useLsb0) {
+std::optional<bool> ModuleElaborator::evalConstCondTruth(const ExprAST *e,
+                                                         unsigned scopeId,
+                                                         bool useLsb0) {
   if (!e)
     return std::nullopt;
   auto info = getCachedInfo(e, scopeId);
@@ -298,9 +465,10 @@ std::optional<bool> ModuleElaborator::evalConstCondTruth(const ExprAST *e, unsig
   return std::nullopt;
 }
 
-bool ModuleElaborator::evalInitValue(const ExprAST *e, unsigned targetWidth, unsigned scopeId,
-                   const SourceLoc &errLoc, const char *errMsg,
-                   llvm::APInt &valOut, llvm::APInt &zOut, bool &hasZOut) {
+bool ModuleElaborator::evalInitValue(const ExprAST *e, unsigned targetWidth,
+                                     unsigned scopeId, const SourceLoc &errLoc,
+                                     const char *errMsg, llvm::APInt &valOut,
+                                     llvm::APInt &zOut, bool &hasZOut) {
   valOut = llvm::APInt(targetWidth, 0);
   zOut = llvm::APInt(targetWidth, 0);
   hasZOut = false;
@@ -318,10 +486,11 @@ bool ModuleElaborator::evalInitValue(const ExprAST *e, unsigned targetWidth, uns
     auto ci = analyzeExpr(e, /*inConcat=*/false, scopeId);
     if (ci.kind == ExprEvalInfo::Kind::Invalid)
       return false;
-    std::string hexVal, zMaskHex;
+    std::string hexVal;
+    std::string zMaskHex;
     bool hasZ = false;
-    decodeNamedBitsDigits(ci.w.s, e->namedRadix, e->uintText, hexVal,
-                          zMaskHex, hasZ);
+    decodeNamedBitsDigits(ci.w.s, e->namedRadix, e->uintText, hexVal, zMaskHex,
+                          hasZ);
     llvm::APInt v(std::max(ci.w.s, targetWidth), hexVal, 16);
     llvm::APInt z(std::max(ci.w.s, targetWidth), zMaskHex, 16);
     valOut = v.zextOrTrunc(targetWidth);
@@ -347,18 +516,12 @@ bool ModuleElaborator::evalInitValue(const ExprAST *e, unsigned targetWidth, uns
   return true;
 }
 
-bool ModuleElaborator::loadReadMemFile(const std::string &fname, const std::string &sourceFile,
-                     bool isBin, SymbolEntry &memSym, int64_t startIdx,
-                     int64_t endIdx, const SourceLoc &loc) {
-  namespace fs = std::filesystem;
-  fs::path p(fname);
-  fs::path resolved = p;
-  if (p.is_relative() && !sourceFile.empty()) {
-    fs::path cand = fs::path(sourceFile).parent_path() / p;
-    if (fs::exists(cand))
-      resolved = cand;
-  }
-  std::ifstream ifs(resolved);
+bool ModuleElaborator::loadReadMemFile(const std::string &fname,
+                                       const std::string &sourceFile,
+                                       bool isBin, SymbolEntry &memSym,
+                                       int64_t startIdx, int64_t endIdx,
+                                       const SourceLoc &loc) {
+  std::ifstream ifs(resolveReadMemPath(fname, sourceFile));
   if (!ifs.is_open()) {
     diag_.error("E5003", "sema", loc,
                 "cannot open memory initialization file '" + fname + "'");
@@ -366,23 +529,7 @@ bool ModuleElaborator::loadReadMemFile(const std::string &fname, const std::stri
   }
   std::string raw((std::istreambuf_iterator<char>(ifs)),
                   std::istreambuf_iterator<char>());
-  std::string stripped;
-  stripped.reserve(raw.size());
-  for (size_t i = 0; i < raw.size(); ++i) {
-    if (i + 1 < raw.size() && raw[i] == '/' && raw[i + 1] == '/') {
-      while (i < raw.size() && raw[i] != '\n')
-        ++i;
-      stripped.push_back('\n');
-    } else if (i + 1 < raw.size() && raw[i] == '/' && raw[i + 1] == '*') {
-      i += 2;
-      while (i + 1 < raw.size() && !(raw[i] == '*' && raw[i + 1] == '/'))
-        ++i;
-      if (i + 1 < raw.size())
-        ++i;
-    } else {
-      stripped.push_back(raw[i]);
-    }
-  }
+  std::string stripped = stripMemFileComments(raw);
 
   if (!memSym.regHasInit) {
     memSym.memInitHex.assign(memSym.memDepth, "0");
@@ -392,57 +539,20 @@ bool ModuleElaborator::loadReadMemFile(const std::string &fname, const std::stri
   memSym.regHasInit = true;
   memSym.hasReset = false;
 
+  auto maxIdx = static_cast<int64_t>(memSym.memDepth) - 1;
   int64_t lo = std::max<int64_t>(0, startIdx);
-  int64_t hi = (endIdx < 0)
-                   ? static_cast<int64_t>(memSym.memDepth) - 1
-                   : std::min<int64_t>(endIdx, static_cast<int64_t>(memSym.memDepth) - 1);
+  int64_t hi = (endIdx < 0) ? maxIdx : std::min<int64_t>(endIdx, maxIdx);
   int64_t addr = lo;
 
   size_t pos = 0;
-  while (pos < stripped.size()) {
-    while (pos < stripped.size() && std::isspace(static_cast<unsigned char>(stripped[pos])))
-      ++pos;
-    if (pos >= stripped.size())
-      break;
-    size_t start = pos;
-    while (pos < stripped.size() && !std::isspace(static_cast<unsigned char>(stripped[pos])))
-      ++pos;
-    std::string tok = stripped.substr(start, pos - start);
-    if (tok[0] == '@') {
-      addr = static_cast<int64_t>(std::stoll(tok.substr(1), nullptr, 16));
+  while (auto tok = nextMemFileToken(stripped, pos)) {
+    if ((*tok)[0] == '@') {
+      addr = static_cast<int64_t>(std::stoll(tok->substr(1), nullptr, 16));
       continue;
     }
     if (addr > hi || addr >= static_cast<int64_t>(memSym.memDepth))
       break;
-    unsigned w = memSym.width;
-    llvm::APInt vBits(std::max(w, 64U), 0);
-    llvm::APInt zBits(std::max(w, 64U), 0);
-    bool hasZ = false;
-    unsigned bpd = isBin ? 1 : 4;
-    for (char c : tok) {
-      if (c == '_')
-        continue;
-      vBits <<= bpd;
-      zBits <<= bpd;
-      if (c == 'z' || c == 'Z') {
-        hasZ = true;
-        zBits |= (isBin ? 1ULL : 15ULL);
-      } else if (c >= '0' && c <= '9') {
-        vBits |= static_cast<uint64_t>(c - '0');
-      } else if (c >= 'a' && c <= 'f') {
-        vBits |= static_cast<uint64_t>(c - 'a' + 10);
-      } else if (c >= 'A' && c <= 'F') {
-        vBits |= static_cast<uint64_t>(c - 'A' + 10);
-      }
-    }
-    vBits = vBits.zextOrTrunc(w);
-    zBits = zBits.zextOrTrunc(w);
-    llvm::SmallString<64> hv, hz;
-    vBits.toString(hv, 16, false);
-    zBits.toString(hz, 16, false);
-    memSym.memInitHex[static_cast<size_t>(addr)] = std::string(hv);
-    memSym.memInitZMaskHex[static_cast<size_t>(addr)] = std::string(hz);
-    memSym.memInitHasZ[static_cast<size_t>(addr)] = hasZ && !zBits.isZero();
+    decodeAndStoreMemWord(*tok, isBin, memSym, static_cast<size_t>(addr));
     ++addr;
   }
   return true;
@@ -477,9 +587,8 @@ static bool exprStructurallyEqual(const ExprAST *a, const ExprAST *b) {
   return true;
 }
 
-static bool exprEquiv(
-    const ExprAST *a, const ExprAST *b,
-    const std::unordered_map<std::string, std::optional<int32_t>> &params) {
+static bool exprEquiv(const ExprAST *a, const ExprAST *b,
+                      const PureParamMap &params) {
   if (!a && !b)
     return true;
   if (!a || !b)
@@ -493,9 +602,8 @@ static bool exprEquiv(
   return exprStructurallyEqual(a, b);
 }
 
-static bool signalEquiv(
-    const SignalDeclAST &a, const SignalDeclAST &b,
-    const std::unordered_map<std::string, std::optional<int32_t>> &params) {
+static bool signalEquiv(const SignalDeclAST &a, const SignalDeclAST &b,
+                        const PureParamMap &params) {
   if (a.name != b.name)
     return false;
   if (!a.hasExplicitWidth && !b.hasExplicitWidth)
@@ -518,37 +626,56 @@ static bool signalEquiv(
   return exprStructurallyEqual(a.widthExpr.get(), b.widthExpr.get());
 }
 
-bool declareAstEquals(
-    const DeclareAST &a, const DeclareAST &b,
-    const std::unordered_map<std::string, std::optional<int32_t>> &params) {
+namespace {
+
+struct FlatPort {
+  PortDeclAST::Dir dir;
+  const SignalDeclAST *sig;
+};
+
+bool paramDeclEquals(const ParamDeclAST &pa, const ParamDeclAST &pb,
+                     const PureParamMap &params) {
+  if (pa.name != pb.name || pa.isString != pb.isString ||
+      pa.hasDefault != pb.hasDefault)
+    return false;
+  if (!pa.hasDefault)
+    return true;
+  if (pa.isString)
+    return pa.defaultStr == pb.defaultStr;
+  return exprEquiv(pa.defaultIntExpr.get(), pb.defaultIntExpr.get(), params);
+}
+
+std::vector<FlatPort>
+flattenDeclarePorts(const std::vector<PortDeclAST> &ports) {
+  std::vector<FlatPort> flat;
+  for (const auto &pd : ports) {
+    for (const auto &s : pd.signals)
+      flat.push_back({pd.dir, &s});
+  }
+  return flat;
+}
+
+bool controlPortDeclEquals(const ControlPortDeclAST &ca,
+                           const ControlPortDeclAST &cb) {
+  return ca.kind == cb.kind && ca.name == cb.name &&
+         ca.portsCountBefore == cb.portsCountBefore &&
+         ca.paramNames == cb.paramNames && ca.returnName == cb.returnName;
+}
+
+} // namespace
+
+bool declareAstEquals(const DeclareAST &a, const DeclareAST &b,
+                      const PureParamMap &params) {
   if (a.isInterface != b.isInterface || a.isSimulation != b.isSimulation ||
       a.params.size() != b.params.size() ||
       a.controlPorts.size() != b.controlPorts.size())
     return false;
   for (size_t i = 0; i < a.params.size(); ++i) {
-    const auto &pa = a.params[i];
-    const auto &pb = b.params[i];
-    if (pa.name != pb.name || pa.isString != pb.isString ||
-        pa.hasDefault != pb.hasDefault)
+    if (!paramDeclEquals(a.params[i], b.params[i], params))
       return false;
-    if (pa.hasDefault) {
-      if (pa.isString ? (pa.defaultStr != pb.defaultStr)
-                      : !exprEquiv(pa.defaultIntExpr.get(),
-                                   pb.defaultIntExpr.get(), params))
-        return false;
-    }
   }
-  struct FlatPort {
-    PortDeclAST::Dir dir;
-    const SignalDeclAST *sig;
-  };
-  std::vector<FlatPort> pa, pb;
-  for (const auto &pd : a.ports)
-    for (const auto &s : pd.signals)
-      pa.push_back({pd.dir, &s});
-  for (const auto &pd : b.ports)
-    for (const auto &s : pd.signals)
-      pb.push_back({pd.dir, &s});
+  std::vector<FlatPort> pa = flattenDeclarePorts(a.ports);
+  std::vector<FlatPort> pb = flattenDeclarePorts(b.ports);
   if (pa.size() != pb.size())
     return false;
   for (size_t i = 0; i < pa.size(); ++i) {
@@ -556,11 +683,7 @@ bool declareAstEquals(
       return false;
   }
   for (size_t i = 0; i < a.controlPorts.size(); ++i) {
-    const auto &ca = a.controlPorts[i];
-    const auto &cb = b.controlPorts[i];
-    if (ca.kind != cb.kind || ca.name != cb.name ||
-        ca.portsCountBefore != cb.portsCountBefore ||
-        ca.paramNames != cb.paramNames || ca.returnName != cb.returnName)
+    if (!controlPortDeclEquals(a.controlPorts[i], b.controlPorts[i]))
       return false;
   }
   return true;
