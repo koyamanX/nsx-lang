@@ -7,6 +7,8 @@ namespace nsx::fe {
 
 namespace {
 
+const char *boolStr(bool v) { return v ? "true" : "false"; }
+
 std::string clockEdgeStr(ClockEdge e) {
   return e == ClockEdge::Rising ? "rising" : "falling";
 }
@@ -21,6 +23,18 @@ std::string resetModeStr(ResetMode m) {
 
 std::string compileTargetStr(CompileTarget t) {
   return t == CompileTarget::Synth ? "synth" : "sim";
+}
+
+const char *portDirStr(CorePort::Dir dir) {
+  switch (dir) {
+  case CorePort::Dir::Input:
+    return "input";
+  case CorePort::Dir::Output:
+    return "output";
+  case CorePort::Dir::Inout:
+    return "inout";
+  }
+  return "inout";
 }
 
 std::string opKindStr(CoreExpr::Kind k) {
@@ -66,6 +80,19 @@ void writeStrList(std::ostringstream &os, const std::vector<std::string> &v) {
   os << "]";
 }
 
+void writeExpr(std::ostringstream &os, const CoreExpr &e);
+
+void writeExprList(std::ostringstream &os,
+                   const std::vector<std::shared_ptr<CoreExpr>> &exprs) {
+  os << "[";
+  for (size_t i = 0; i < exprs.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    writeExpr(os, *exprs[i]);
+  }
+  os << "]";
+}
+
 void writeExpr(std::ostringstream &os, const CoreExpr &e) {
   os << "{\"op\":\"" << opKindStr(e.kind) << "\",\"width\":" << e.width
      << ",\"loc\":";
@@ -77,9 +104,9 @@ void writeExpr(std::ostringstream &os, const CoreExpr &e) {
   case CoreExpr::Kind::Const:
     os << ",\"hex_val\":\"" << jsonEscape(e.hexVal) << "\""
        << ",\"z_mask_hex\":\"" << jsonEscape(e.zMaskHex) << "\""
-       << ",\"has_z\":" << (e.hasZ ? "true" : "false")
+       << ",\"has_z\":" << boolStr(e.hasZ)
        << ",\"x_mask_hex\":\"" << jsonEscape(e.xMaskHex) << "\""
-       << ",\"has_x\":" << (e.hasX ? "true" : "false");
+       << ",\"has_x\":" << boolStr(e.hasX);
     break;
   case CoreExpr::Kind::Input:
   case CoreExpr::Kind::Wire:
@@ -87,7 +114,7 @@ void writeExpr(std::ostringstream &os, const CoreExpr &e) {
     os << ",\"name\":\"" << jsonEscape(e.name) << "\"";
     break;
   case CoreExpr::Kind::Resize:
-    os << ",\"signed\":" << (e.isSigned ? "true" : "false")
+    os << ",\"signed\":" << boolStr(e.isSigned)
        << ",\"arg\":";
     writeExpr(os, *e.args[0]);
     break;
@@ -119,26 +146,16 @@ void writeExpr(std::ostringstream &os, const CoreExpr &e) {
     writeExpr(os, *e.args[0]);
     break;
   case CoreExpr::Kind::Resolve:
-    os << ",\"args\":[";
-    for (size_t i = 0; i < e.args.size(); ++i) {
-      if (i > 0)
-        os << ",";
-      writeExpr(os, *e.args[i]);
-    }
-    os << "]";
+    os << ",\"args\":";
+    writeExprList(os, e.args);
     break;
   default:
     if (e.args.size() == 1) {
       os << ",\"arg\":";
       writeExpr(os, *e.args[0]);
     } else {
-      os << ",\"args\":[";
-      for (size_t i = 0; i < e.args.size(); ++i) {
-        if (i > 0)
-          os << ",";
-        writeExpr(os, *e.args[i]);
-      }
-      os << "]";
+      os << ",\"args\":";
+      writeExprList(os, e.args);
     }
     break;
   }
@@ -162,46 +179,38 @@ void writeGuardedList(std::ostringstream &os,
   os << "]";
 }
 
-} // namespace
-
-std::string coreModuleToJson(const CoreModule &mod) {
-  std::ostringstream os;
+void writeConfig(std::ostringstream &os, const CompileConfig &cfg) {
   os << "{"
-     << "\"schema_version\":\"1.0\","
-     << "\"module\":\"" << jsonEscape(mod.name) << "\","
-     << "\"interface\":" << (mod.isInterface ? "true" : "false") << ","
-     << "\"is_simulation\":" << (mod.isSimulation ? "true" : "false") << ","
-     << "\"config\":{"
-     << "\"clock_edge\":\"" << clockEdgeStr(mod.config.clockEdge) << "\","
-     << "\"reset_polarity\":\"" << resetPolarityStr(mod.config.resetPolarity)
-     << "\","
-     << "\"reset_mode\":\"" << resetModeStr(mod.config.resetMode) << "\","
-     << "\"target\":\"" << compileTargetStr(mod.config.target) << "\","
-     << "\"clock_name\":\"" << jsonEscape(mod.config.clockName) << "\","
-     << "\"reset_name\":\"" << jsonEscape(mod.config.resetName) << "\""
-     << "},";
+     << "\"clock_edge\":\"" << clockEdgeStr(cfg.clockEdge) << "\","
+     << "\"reset_polarity\":\"" << resetPolarityStr(cfg.resetPolarity) << "\","
+     << "\"reset_mode\":\"" << resetModeStr(cfg.resetMode) << "\","
+     << "\"target\":\"" << compileTargetStr(cfg.target) << "\","
+     << "\"clock_name\":\"" << jsonEscape(cfg.clockName) << "\","
+     << "\"reset_name\":\"" << jsonEscape(cfg.resetName) << "\""
+     << "}";
+}
 
-  os << "\"ports\":[";
-  for (size_t i = 0; i < mod.ports.size(); ++i) {
+void writePorts(std::ostringstream &os, const std::vector<CorePort> &ports) {
+  os << "[";
+  for (size_t i = 0; i < ports.size(); ++i) {
     if (i > 0)
       os << ",";
-    const auto &p = mod.ports[i];
-    const char *dirStr = (p.dir == CorePort::Dir::Input)
-                             ? "input"
-                             : (p.dir == CorePort::Dir::Output ? "output"
-                                                               : "inout");
-    os << "{\"name\":\"" << jsonEscape(p.name) << "\",\"dir\":\"" << dirStr
+    const auto &p = ports[i];
+    os << "{\"name\":\"" << jsonEscape(p.name)
+       << "\",\"dir\":\"" << portDirStr(p.dir)
        << "\",\"width\":" << p.width
-       << ",\"implicit\":" << (p.isImplicit ? "true" : "false")
+       << ",\"implicit\":" << boolStr(p.isImplicit)
        << ",\"role\":\"" << jsonEscape(p.role) << "\"}";
   }
-  os << "],";
+  os << "]";
+}
 
-  os << "\"wires\":[";
-  for (size_t i = 0; i < mod.wires.size(); ++i) {
+void writeWires(std::ostringstream &os, const std::vector<CoreWire> &wires) {
+  os << "[";
+  for (size_t i = 0; i < wires.size(); ++i) {
     if (i > 0)
       os << ",";
-    const auto &w = mod.wires[i];
+    const auto &w = wires[i];
     os << "{\"name\":\"" << jsonEscape(w.name) << "\",\"width\":" << w.width
        << ",\"drives\":";
     writeGuardedList(os, w.drives);
@@ -209,79 +218,115 @@ std::string coreModuleToJson(const CoreModule &mod) {
     writeStrList(os, w.reqIds);
     os << "}";
   }
-  os << "],";
+  os << "]";
+}
 
-  os << "\"registers\":[";
-  for (size_t i = 0; i < mod.registers.size(); ++i) {
+void writeRegister(std::ostringstream &os, const CoreReg &r,
+                   const CompileConfig &cfg) {
+  const std::string &clk =
+      r.clockSignal.empty() ? cfg.clockName : r.clockSignal;
+  const std::string &rst =
+      r.resetSignal.empty() ? cfg.resetName : r.resetSignal;
+  os << "{\"name\":\"" << jsonEscape(r.name) << "\",\"width\":" << r.width
+     << ",\"has_init\":" << boolStr(r.hasInit)
+     << ",\"init_hex\":\"" << jsonEscape(r.initHexVal) << "\""
+     << ",\"init_z_mask_hex\":\"" << jsonEscape(r.initZMaskHex) << "\""
+     << ",\"init_has_z\":" << boolStr(r.initHasZ)
+     << ",\"clock_signal\":\"" << jsonEscape(clk)
+     << "\",\"reset_signal\":\"" << jsonEscape(rst)
+     << "\",\"has_reset\":" << boolStr(r.hasReset)
+     << ",\"writes\":";
+  writeGuardedList(os, r.writes);
+  os << ",\"req_ids\":";
+  writeStrList(os, r.reqIds);
+  os << "}";
+}
+
+void writeRegisters(std::ostringstream &os,
+                    const std::vector<CoreReg> &registers,
+                    const CompileConfig &cfg) {
+  os << "[";
+  for (size_t i = 0; i < registers.size(); ++i) {
     if (i > 0)
       os << ",";
-    const auto &r = mod.registers[i];
-    os << "{\"name\":\"" << jsonEscape(r.name) << "\",\"width\":" << r.width
-       << ",\"has_init\":" << (r.hasInit ? "true" : "false")
-       << ",\"init_hex\":\"" << jsonEscape(r.initHexVal) << "\""
-       << ",\"init_z_mask_hex\":\"" << jsonEscape(r.initZMaskHex) << "\""
-       << ",\"init_has_z\":" << (r.initHasZ ? "true" : "false")
-       << ",\"clock_signal\":\""
-       << jsonEscape(r.clockSignal.empty() ? mod.config.clockName : r.clockSignal)
-       << "\",\"reset_signal\":\""
-       << jsonEscape(r.resetSignal.empty() ? mod.config.resetName : r.resetSignal)
-       << "\",\"has_reset\":" << (r.hasReset ? "true" : "false")
-       << ",\"writes\":";
-    writeGuardedList(os, r.writes);
-    os << ",\"req_ids\":";
-    writeStrList(os, r.reqIds);
+    writeRegister(os, registers[i], cfg);
+  }
+  os << "]";
+}
+
+void writeBoolList(std::ostringstream &os, const std::vector<bool> &vals) {
+  os << "[";
+  for (size_t i = 0; i < vals.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    os << boolStr(vals[i]);
+  }
+  os << "]";
+}
+
+void writeMemWrites(std::ostringstream &os,
+                    const std::vector<CoreMemWrite> &writes) {
+  os << "[";
+  for (size_t i = 0; i < writes.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    os << "{\"guard\":";
+    writeExpr(os, *writes[i].guard);
+    os << ",\"addr\":";
+    writeExpr(os, *writes[i].addr);
+    os << ",\"data\":";
+    writeExpr(os, *writes[i].data);
+    os << ",\"loc\":";
+    writeLoc(os, writes[i].loc);
     os << "}";
   }
-  os << "],";
+  os << "]";
+}
 
-  os << "\"memories\":[";
-  for (size_t i = 0; i < mod.memories.size(); ++i) {
+void writeMemory(std::ostringstream &os, const CoreMem &m,
+                 const CompileConfig &cfg) {
+  const std::string &clk =
+      m.clockSignal.empty() ? cfg.clockName : m.clockSignal;
+  const std::string &rst =
+      m.resetSignal.empty() ? cfg.resetName : m.resetSignal;
+  os << "{\"name\":\"" << jsonEscape(m.name) << "\",\"depth\":" << m.depth
+     << ",\"width\":" << m.width
+     << ",\"has_init\":" << boolStr(m.hasInit)
+     << ",\"clock_signal\":\"" << jsonEscape(clk)
+     << "\",\"reset_signal\":\"" << jsonEscape(rst)
+     << "\",\"has_reset\":" << boolStr(m.hasReset)
+     << ",\"init_hex\":";
+  writeStrList(os, m.initHexVals);
+  os << ",\"init_z_mask_hex\":";
+  writeStrList(os, m.initZMaskHexVals);
+  os << ",\"init_has_z\":";
+  writeBoolList(os, m.initHasZVals);
+  os << ",\"writes\":";
+  writeMemWrites(os, m.writes);
+  os << ",\"req_ids\":";
+  writeStrList(os, m.reqIds);
+  os << "}";
+}
+
+void writeMemories(std::ostringstream &os,
+                   const std::vector<CoreMem> &memories,
+                   const CompileConfig &cfg) {
+  os << "[";
+  for (size_t i = 0; i < memories.size(); ++i) {
     if (i > 0)
       os << ",";
-    const auto &m = mod.memories[i];
-    os << "{\"name\":\"" << jsonEscape(m.name) << "\",\"depth\":" << m.depth
-       << ",\"width\":" << m.width
-       << ",\"has_init\":" << (m.hasInit ? "true" : "false")
-       << ",\"clock_signal\":\""
-       << jsonEscape(m.clockSignal.empty() ? mod.config.clockName : m.clockSignal)
-       << "\",\"reset_signal\":\""
-       << jsonEscape(m.resetSignal.empty() ? mod.config.resetName : m.resetSignal)
-       << "\",\"has_reset\":" << (m.hasReset ? "true" : "false")
-       << ",\"init_hex\":";
-    writeStrList(os, m.initHexVals);
-    os << ",\"init_z_mask_hex\":";
-    writeStrList(os, m.initZMaskHexVals);
-    os << ",\"init_has_z\":[";
-    for (size_t k = 0; k < m.initHasZVals.size(); ++k) {
-      if (k > 0)
-        os << ",";
-      os << (m.initHasZVals[k] ? "true" : "false");
-    }
-    os << "],\"writes\":[";
-    for (size_t k = 0; k < m.writes.size(); ++k) {
-      if (k > 0)
-        os << ",";
-      os << "{\"guard\":";
-      writeExpr(os, *m.writes[k].guard);
-      os << ",\"addr\":";
-      writeExpr(os, *m.writes[k].addr);
-      os << ",\"data\":";
-      writeExpr(os, *m.writes[k].data);
-      os << ",\"loc\":";
-      writeLoc(os, m.writes[k].loc);
-      os << "}";
-    }
-    os << "],\"req_ids\":";
-    writeStrList(os, m.reqIds);
-    os << "}";
+    writeMemory(os, memories[i], cfg);
   }
-  os << "],";
+  os << "]";
+}
 
-  os << "\"outputs\":[";
-  for (size_t i = 0; i < mod.outputs.size(); ++i) {
+void writeOutputs(std::ostringstream &os,
+                  const std::vector<CoreOutput> &outputs) {
+  os << "[";
+  for (size_t i = 0; i < outputs.size(); ++i) {
     if (i > 0)
       os << ",";
-    const auto &o = mod.outputs[i];
+    const auto &o = outputs[i];
     os << "{\"name\":\"" << jsonEscape(o.name) << "\",\"width\":" << o.width
        << ",\"drives\":";
     writeGuardedList(os, o.drives);
@@ -289,49 +334,72 @@ std::string coreModuleToJson(const CoreModule &mod) {
     writeStrList(os, o.reqIds);
     os << "}";
   }
-  os << "],";
+  os << "]";
+}
 
-  os << "\"inouts\":[";
-  for (size_t i = 0; i < mod.inouts.size(); ++i) {
+void writeSimTask(std::ostringstream &os, const CoreSimTask &st) {
+  os << "{\"kind\":\"" << jsonEscape(st.kind) << "\""
+     << ",\"has_format\":" << boolStr(st.hasFormat)
+     << ",\"format\":\"" << jsonEscape(st.formatStr) << "\""
+     << ",\"guard\":";
+  writeExpr(os, *st.guard);
+  os << ",\"args\":";
+  writeExprList(os, st.args);
+  os << ",\"loc\":";
+  writeLoc(os, st.loc);
+  os << ",\"req_ids\":";
+  writeStrList(os, st.reqIds);
+  os << "}";
+}
+
+void writeSimTasks(std::ostringstream &os,
+                   const std::vector<CoreSimTask> &simTasks) {
+  os << "[";
+  for (size_t i = 0; i < simTasks.size(); ++i) {
     if (i > 0)
       os << ",";
-    const auto &io = mod.inouts[i];
-    os << "{\"name\":\"" << jsonEscape(io.name) << "\",\"width\":" << io.width
-       << ",\"drives\":";
-    writeGuardedList(os, io.drives);
-    os << ",\"req_ids\":";
-    writeStrList(os, io.reqIds);
-    os << "}";
+    writeSimTask(os, simTasks[i]);
   }
-  os << "],";
+  os << "]";
+}
 
-  os << "\"has_external_instances\":"
-     << (mod.externalInstances.empty() ? "false" : "true") << ",";
+} // namespace
+
+std::string coreModuleToJson(const CoreModule &mod) {
+  std::ostringstream os;
+  os << "{"
+     << "\"schema_version\":\"1.0\","
+     << "\"module\":\"" << jsonEscape(mod.name) << "\","
+     << "\"interface\":" << boolStr(mod.isInterface) << ","
+     << "\"is_simulation\":" << boolStr(mod.isSimulation) << ","
+     << "\"config\":";
+  writeConfig(os, mod.config);
+
+  os << ",\"ports\":";
+  writePorts(os, mod.ports);
+
+  os << ",\"wires\":";
+  writeWires(os, mod.wires);
+
+  os << ",\"registers\":";
+  writeRegisters(os, mod.registers, mod.config);
+
+  os << ",\"memories\":";
+  writeMemories(os, mod.memories, mod.config);
+
+  os << ",\"outputs\":";
+  writeOutputs(os, mod.outputs);
+
+  os << ",\"inouts\":";
+  writeOutputs(os, mod.inouts);
+
+  os << ",\"has_external_instances\":"
+     << boolStr(!mod.externalInstances.empty()) << ",";
 
   if (!mod.simTasks.empty()) {
-    os << "\"sim_tasks\":[";
-    for (size_t i = 0; i < mod.simTasks.size(); ++i) {
-      if (i > 0)
-        os << ",";
-      const auto &st = mod.simTasks[i];
-      os << "{\"kind\":\"" << jsonEscape(st.kind) << "\""
-         << ",\"has_format\":" << (st.hasFormat ? "true" : "false")
-         << ",\"format\":\"" << jsonEscape(st.formatStr) << "\""
-         << ",\"guard\":";
-      writeExpr(os, *st.guard);
-      os << ",\"args\":[";
-      for (size_t k = 0; k < st.args.size(); ++k) {
-        if (k > 0)
-          os << ",";
-        writeExpr(os, *st.args[k]);
-      }
-      os << "],\"loc\":";
-      writeLoc(os, st.loc);
-      os << ",\"req_ids\":";
-      writeStrList(os, st.reqIds);
-      os << "}";
-    }
-    os << "],";
+    os << "\"sim_tasks\":";
+    writeSimTasks(os, mod.simTasks);
+    os << ",";
   }
 
   os << "\"requirements\":";
