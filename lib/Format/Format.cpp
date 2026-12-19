@@ -202,7 +202,7 @@ struct FormatLexer {
         "<<", ">>", "&&", "||", "~&", "~|", "~^"};
     if (i + 1 >= n)
       return false;
-    const auto *it = std::find_if(kOps.begin(), kOps.end(), [&](const char *op) {
+    auto it = std::find_if(kOps.begin(), kOps.end(), [&](const char *op) {
       return srcNorm[i] == op[0] && srcNorm[i + 1] == op[1];
     });
     if (it == kOps.end())
