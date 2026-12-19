@@ -11,6 +11,7 @@ JOBS="$(nproc 2>/dev/null || echo 4)"
 QUIET=1
 COMPLEXITY_MODE=0
 COMPLEXITY_THRESHOLD=25
+WARNINGS_AS_ERRORS=0
 EXTRA_FLAGS=()
 FILE_PATTERNS=()
 
@@ -53,6 +54,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --warnings-as-errors)
+      WARNINGS_AS_ERRORS=1
       EXTRA_FLAGS+=("-warnings-as-errors=*")
       shift
       ;;
@@ -142,11 +144,28 @@ if [[ "${COMPLEXITY_MODE}" -eq 1 ]]; then
     "-config={CheckOptions: {readability-function-cognitive-complexity.Threshold: ${COMPLEXITY_THRESHOLD}, readability-function-cognitive-complexity.DescribeBasicIncrements: false}}"
   )
   RAW_OUT="$("${RUN_CLANG_TIDY_BIN}" "${RUNNER_ARGS[@]}" "${FILE_PATTERNS[@]}" 2>&1 || true)"
-  printf '%s\n' "${RAW_OUT}" \
-    | sed -nE "s|^${REPO_ROOT}/||; s|^(.+:[0-9]+):[0-9]+: warning: function '([^']+)' has cognitive complexity of ([0-9]+).*|\3\t\2\t\1|p" \
+  RANKED="$(printf '%s\n' "${RAW_OUT}" \
+    | sed -nE "s|^${REPO_ROOT}/||; s|^(.+:[0-9]+):[0-9]+: warning: function '([^']+)' has cognitive complexity of ([0-9]+).*|\3\t\2\t\1|p; s|^(.+:[0-9]+):[0-9]+: error: function '([^']+)' has cognitive complexity of ([0-9]+).*|\3\t\2\t\1|p" \
     | sort -u \
-    | sort -t$'\t' -k1,1rn -k3,3 \
-    | awk -F'\t' 'BEGIN { printf "%-8s %-36s %s\n", "SCORE", "FUNCTION", "LOCATION"; printf "%-8s %-36s %s\n", "-----", "--------", "--------" } { printf "%-8s %-36s %s\n", $1, $2, $3; count++ } END { printf "\nTotal functions exceeding threshold ('"${COMPLEXITY_THRESHOLD}"'): %d\n", count + 0 }'
+    | sort -t$'\t' -k1,1rn -k3,3)"
+  EXCEED_COUNT=0
+  if [[ -n "${RANKED}" ]]; then
+    EXCEED_COUNT="$(printf '%s\n' "${RANKED}" | wc -l | tr -d ' ')"
+  fi
+  printf '%s' "${RANKED}" \
+    | awk -F'\t' 'BEGIN { printf "%-8s %-36s %s\n", "SCORE", "FUNCTION", "LOCATION"; printf "%-8s %-36s %s\n", "-----", "--------", "--------" } NF >= 3 { printf "%-8s %-36s %s\n", $1, $2, $3 }'
+  printf '\nTotal functions exceeding threshold (%s): %d\n' "${COMPLEXITY_THRESHOLD}" "${EXCEED_COUNT}"
+  if [[ "${WARNINGS_AS_ERRORS}" -eq 1 && "${EXCEED_COUNT}" -gt 0 ]]; then
+    exit 1
+  fi
+  exit 0
+fi
+
+if [[ "${QUIET}" -eq 1 ]]; then
+  # Filter suppressed external-header counters ("NNNNN warnings generated.")
+  # that clang-tidy prints on stderr even when 0 user diagnostics remain.
+  "${RUN_CLANG_TIDY_BIN}" "${RUNNER_ARGS[@]}" "${FILE_PATTERNS[@]}" 2>&1 \
+    | sed -u -E '/^[0-9]+ warnings? generated\.$/d; /^$/d'
   exit 0
 fi
 
