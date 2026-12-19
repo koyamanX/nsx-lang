@@ -6,6 +6,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Sema.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -44,40 +45,38 @@ struct TempDirGuard {
 };
 
 bool hasDiagCode(const DiagnosticEngine &diag, const std::string &code) {
-  for (const auto &d : diag.diags) {
-    if (d.code == code)
-      return true;
-  }
-  return false;
+  return std::any_of(diag.diags.begin(), diag.diags.end(),
+                     [&code](const auto &d) { return d.code == code; });
 }
 
-bool testPreprocessorAndDriver() {
-  TempDirGuard tmp("nsx_unit_pp_driver");
-  std::string err;
-  CHECK(writeTextFile(tmp.dir / "defs.h", "#define WIDTH 8\n", err));
-
+bool testIncludeLocationRemapping(const fs::path &dir,
+                                  const PreprocessorOptions &ppOpts) {
   // Verify location remapping across #include back to main file line.
+  std::string err;
   std::string badSrc =
       "#include \"defs.h\"\n"
       "declare M {\n"
       "    input a[WIDTH];\n"
       "}\n"
       "/* unterminated\n";
-  fs::path badPath = tmp.dir / "bad.nsx";
+  fs::path badPath = dir / "bad.nsx";
   CHECK(writeTextFile(badPath, badSrc, err));
 
   DiagnosticEngine badDiag;
   std::vector<std::string> reqIds;
-  PreprocessorOptions ppOpts;
-  ppOpts.includeDirs.push_back(tmp.dir.string());
   (void)preprocessAndTokenizeSource(badPath.string(), badSrc, ppOpts, badDiag,
                                     reqIds);
   CHECK(badDiag.hasError);
   CHECK(!badDiag.diags.empty());
   CHECK(badDiag.diags.front().loc.file == badPath.string());
   CHECK(badDiag.diags.front().loc.line == 5);
+  return true;
+}
 
+bool testMultiFileParsingAndMacroIsolation(const fs::path &dir,
+                                           const PreprocessorOptions &ppOpts) {
   // Verify multi-file parsing and macro isolation across translation units.
+  std::string err;
   std::string unitA =
       "#define LOCAL_MACRO 1\n"
       "#include \"defs.h\"\n"
@@ -90,12 +89,13 @@ bool testPreprocessorAndDriver() {
       "#include \"defs.h\"\n"
       "declare Top { input a[WIDTH]; output y[WIDTH]; }\n"
       "module Top { Leaf u; u.a = a; y = u.y; }\n";
-  fs::path pA = tmp.dir / "leaf.nsx";
-  fs::path pB = tmp.dir / "top.nsx";
+  fs::path pA = dir / "leaf.nsx";
+  fs::path pB = dir / "top.nsx";
   CHECK(writeTextFile(pA, unitA, err));
   CHECK(writeTextFile(pB, unitB, err));
 
   DiagnosticEngine okDiag;
+  std::vector<std::string> reqIds;
   SourceUnitAST ast;
   CHECK(parseSourceFiles({pA.string(), pB.string()}, ppOpts, okDiag, reqIds,
                          ast, err));
@@ -105,7 +105,19 @@ bool testPreprocessorAndDriver() {
   return true;
 }
 
-bool testSemaWidthHierarchyControlAndChecks() {
+bool testPreprocessorAndDriver() {
+  TempDirGuard tmp("nsx_unit_pp_driver");
+  std::string err;
+  CHECK(writeTextFile(tmp.dir / "defs.h", "#define WIDTH 8\n", err));
+
+  PreprocessorOptions ppOpts;
+  ppOpts.includeDirs.push_back(tmp.dir.string());
+  CHECK(testIncludeLocationRemapping(tmp.dir, ppOpts));
+  CHECK(testMultiFileParsingAndMacroIsolation(tmp.dir, ppOpts));
+  return true;
+}
+
+bool testSemaWidthHierarchyAndControl() {
   // 1. Width inference, hierarchy param override, and control automata.
   std::string goodSrc =
       "declare Child {\n"
@@ -153,42 +165,45 @@ bool testSemaWidthHierarchyControlAndChecks() {
   CHECK(parent.name == "Parent");
   std::string json = coreModuleToJson(parent);
   CHECK(json.find("\"Parent\"") != std::string::npos);
+  return true;
+}
+
+bool expectSemaDiagnosticCode(const std::string &fileName,
+                              const std::string &src,
+                              const std::string &expectedCode) {
+  DiagnosticEngine diag;
+  std::vector<std::string> reqIds;
+  PreprocessorOptions ppOpts;
+  CompileConfig cfg;
+  SourceUnitAST ast =
+      parseSingleSourceSyntax(fileName, src, ppOpts, diag, reqIds);
+  CHECK(!diag.hasError);
+  (void)elaborateAndCheck(ast, cfg, diag, reqIds);
+  CHECK(diag.hasError);
+  CHECK(hasDiagCode(diag, expectedCode));
+  return true;
+}
+
+bool testSemaWidthHierarchyControlAndChecks() {
+  CHECK(testSemaWidthHierarchyAndControl());
 
   // 2. Combinational feedback loop (E4030).
   std::string loopSrc =
       "declare Loop { output y[4]; }\n"
       "module Loop { wire a[4], b[4]; a = b; b = a; y = a; }\n";
-  DiagnosticEngine loopDiag;
-  SourceUnitAST loopAst =
-      parseSingleSourceSyntax("loop.nsx", loopSrc, ppOpts, loopDiag, reqIds);
-  CHECK(!loopDiag.hasError);
-  (void)elaborateAndCheck(loopAst, cfg, loopDiag, reqIds);
-  CHECK(loopDiag.hasError);
-  CHECK(hasDiagCode(loopDiag, "E4030"));
+  CHECK(expectSemaDiagnosticCode("loop.nsx", loopSrc, "E4030"));
 
   // 3. Combinational multi-driver conflict (E4031).
   std::string combConfSrc =
       "declare CombConf { input a, b; output y; }\n"
       "module CombConf { y = a; y = b; }\n";
-  DiagnosticEngine combDiag;
-  SourceUnitAST combAst = parseSingleSourceSyntax("comb.nsx", combConfSrc,
-                                                  ppOpts, combDiag, reqIds);
-  CHECK(!combDiag.hasError);
-  (void)elaborateAndCheck(combAst, cfg, combDiag, reqIds);
-  CHECK(combDiag.hasError);
-  CHECK(hasDiagCode(combDiag, "E4031"));
+  CHECK(expectSemaDiagnosticCode("comb.nsx", combConfSrc, "E4031"));
 
   // 4. Unconditional parallel register write conflict (E4032).
   std::string regConfSrc =
       "declare RegConf { input a, b; output y; }\n"
       "module RegConf { reg r = 1'b0; r := a; r := b; y = r; }\n";
-  DiagnosticEngine regDiag;
-  SourceUnitAST regAst = parseSingleSourceSyntax("reg.nsx", regConfSrc,
-                                                 ppOpts, regDiag, reqIds);
-  CHECK(!regDiag.hasError);
-  (void)elaborateAndCheck(regAst, cfg, regDiag, reqIds);
-  CHECK(regDiag.hasError);
-  CHECK(hasDiagCode(regDiag, "E4032"));
+  CHECK(expectSemaDiagnosticCode("reg.nsx", regConfSrc, "E4032"));
 
   return true;
 }
