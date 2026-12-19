@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/Frontend/Diagnostic.h"
 
+#include <array>
 #include <cstdio>
 #include <sstream>
 
@@ -34,9 +35,9 @@ std::string jsonEscape(const std::string &s) {
       break;
     default:
       if (c < 0x20) {
-        char buf[8];
-        std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-        out += buf;
+        std::array<char, 8> buf{};
+        std::snprintf(buf.data(), buf.size(), "\\u%04x", c);
+        out += buf.data();
       } else {
         out.push_back(static_cast<char>(c));
       }
