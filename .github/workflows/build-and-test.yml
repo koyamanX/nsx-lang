@@ -11,7 +11,9 @@ on:
       - 'test/**'
       - 'specs/**'
       - 'scripts/**'
+      - 'cmake/**'
       - 'third_party/**'
+      - '.clang-tidy'
       - '.gitmodules'
       - 'CMakeLists.txt'
       - '.github/workflows/build-and-test.yml'
@@ -32,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       core: ${{ steps.filter.outputs.core }}
+      cpp: ${{ steps.filter.outputs.cpp }}
       submodules: ${{ steps.filter.outputs.submodules }}
     steps:
       - name: Detect changed components
@@ -47,18 +50,25 @@ jobs:
           import subprocess
 
           CORE_EXACT = {"CMakeLists.txt", ".github/workflows/build-and-test.yml"}
-          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/")
+          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/")
+
+          CPP_EXACT = {"CMakeLists.txt", ".clang-tidy", ".github/workflows/build-and-test.yml"}
+          CPP_PREFIXES = ("include/", "lib/", "tools/", "test/", "scripts/", "cmake/")
 
           SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "third_party"}
-          SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "third_party/")
+          SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "cmake/", "third_party/")
 
           def is_core(path):
               return path in CORE_EXACT or path.startswith(CORE_PREFIXES)
+
+          def is_cpp(path):
+              return path in CPP_EXACT or path.startswith(CPP_PREFIXES)
 
           def is_submodule(path):
               return path in SUB_EXACT or path.startswith(SUB_PREFIXES)
 
           run_core = True
+          run_cpp = True
           run_submodules = True
           if os.environ.get("EVENT_NAME") == "pull_request":
               repo = os.environ["GITHUB_REPOSITORY"]
@@ -78,15 +88,50 @@ jobs:
                           if p
                       ]
                       run_core = any(is_core(p) for p in changed)
+                      run_cpp = any(is_cpp(p) for p in changed)
                       run_submodules = any(is_submodule(p) for p in changed)
               except Exception as exc:
                   print(f"::warning::Failed to detect PR changed files ({exc}); running full checks.")
                   run_core = True
+                  run_cpp = True
                   run_submodules = True
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"core={'true' if run_core else 'false'}\n")
+              fh.write(f"cpp={'true' if run_cpp else 'false'}\n")
               fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
+
+  clang-tidy:
+    name: C++ static analysis (clang-tidy)
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install clang-tidy and build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang clang-tidy
+      - name: Cache CIRCT SDK
+        id: circt-cache
+        uses: actions/cache@v5
+        with:
+          path: .tools/circt/firtool-1.164.0
+          key: circt-sdk-linux-x64-1.164.0
+      - name: Install CIRCT SDK
+        if: steps.circt-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
+          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
+          mkdir -p .tools/circt
+          tar -xzf /tmp/circt.tar.gz -C .tools/circt
+          rm -f /tmp/circt.tar.gz
+      - name: Configure CMake and run clang-tidy (warnings and cognitive complexity <= 25)
+        run: |
+          source scripts/env.sh
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          ./scripts/run_clang_tidy.sh --warnings-as-errors
 
   compiler-and-compliance:
     name: Compiler, formal proofs, and compliance
@@ -246,7 +291,7 @@ jobs:
 
   build-and-tests:
     name: NSX build and tests
-    needs: [changes, compiler-and-compliance, submodule-regression]
+    needs: [changes, clang-tidy, compiler-and-compliance, submodule-regression]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -254,10 +299,14 @@ jobs:
         run: |
           set -euo pipefail
           changes_result="${{ needs.changes.result }}"
+          tidy_result="${{ needs.clang-tidy.result }}"
           core_result="${{ needs.compiler-and-compliance.result }}"
           sub_result="${{ needs.submodule-regression.result }}"
-          echo "changes=$changes_result compiler-and-compliance=$core_result submodule-regression=$sub_result"
+          echo "changes=$changes_result clang-tidy=$tidy_result compiler-and-compliance=$core_result submodule-regression=$sub_result"
           if [[ "$changes_result" != "success" ]]; then
+            exit 1
+          fi
+          if [[ "$tidy_result" != "success" && "$tidy_result" != "skipped" ]]; then
             exit 1
           fi
           if [[ "$core_result" != "success" && "$core_result" != "skipped" ]]; then

@@ -24,11 +24,14 @@ Checks: >
   -readability-braces-around-statements,
   -readability-convert-member-functions-to-static,
   -readability-else-after-return,
-  -readability-function-cognitive-complexity,
   -readability-identifier-length,
   -readability-implicit-bool-conversion,
   -readability-magic-numbers,
   -readability-qualified-auto
+
+CheckOptions:
+  readability-function-cognitive-complexity.Threshold: 25
+  readability-function-cognitive-complexity.DescribeBasicIncrements: false
 
 HeaderFilterRegex: '(^|/)(include/nsx/|lib/(CodeGen|Conversion|Dialect|Driver|Format|Frontend)/|tools/(nsx|nsxc|nsx-opt)/|test/unit/).*\.(h|hpp)$'
 FormatStyle: llvm
