@@ -95,4 +95,5 @@ enable_testing()
 add_subdirectory(test)
 
 include("${CMAKE_SOURCE_DIR}/cmake/NSXClangTidy.cmake")
+include("${CMAKE_SOURCE_DIR}/cmake/NSXLizard.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/NSXPackaging.cmake")

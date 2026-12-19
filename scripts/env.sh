@@ -27,5 +27,8 @@ fi
 if [[ -d "${_NSX_ROOT}/.tools/venv/bin" ]]; then
   export PATH="${_NSX_ROOT}/.tools/venv/bin:${PATH}"
 fi
+if [[ -d "${_NSX_ROOT}/.tools/lizard-venv/bin" ]]; then
+  export PATH="${_NSX_ROOT}/.tools/lizard-venv/bin:${PATH}"
+fi
 
 unset _NSX_ROOT

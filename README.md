@@ -36,9 +36,10 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
 
-# C++静的解析・認知的複雑度計測（build/compile_commands.json を使用）
+# C++静的解析・複雑度計測（build/compile_commands.json / lizard を使用）
 cmake --build build --target clang-tidy
 cmake --build build --target clang-tidy-complexity
+cmake --build build --target lizard
 
 # .nsx からのコンパイル（CoreIR・仕様トレース・SystemVerilog生成と構文検査）
 build/nsxc --emit-core-ir build/Acc.core.json --emit-trace build/Acc.trace.json \
