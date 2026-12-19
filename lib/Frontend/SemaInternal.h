@@ -623,10 +623,30 @@ private:
                std::vector<std::string> &order);
 
   // CoreIR lowering (Sema.cpp)
+  CoreWire buildCoreWire(
+      const std::string &wName, const SymbolEntry &sym,
+      const std::unordered_map<std::string, std::vector<CoreGuardedValue>>
+          &funcDrives);
+  void emitCoreWires(
+      CoreModule &out, const std::vector<std::string> &topoWires,
+      const std::unordered_map<std::string, std::vector<CoreGuardedValue>>
+          &funcDrives);
+  void flushCoreRegs(CoreModule &out, size_t &emittedRegIdx);
+  std::shared_ptr<CoreExpr> lowerMemWriteAddr(const RawMemWrite &mw,
+                                              unsigned minAddrW);
+  void emitCoreMemories(CoreModule &out);
+  void emitCoreOutputsAndInouts(
+      CoreModule &out,
+      const std::unordered_map<std::string, std::vector<CoreGuardedValue>>
+          &funcDrives);
+  void emitCoreExternInstances(CoreModule &out);
+  void emitCoreSimTasks(CoreModule &out);
   void remapCoreExpr(const std::shared_ptr<CoreExpr> &e);
   void remapOutputShadowInModule(CoreModule &out);
   std::shared_ptr<CoreExpr> ensureSimTimeReg(const SourceLoc &loc);
   std::shared_ptr<CoreExpr> ensureSimRandomReg(const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> lowerCondTerm(const CondTerm &ct,
+                                          const SourceLoc &loc);
   std::shared_ptr<CoreExpr> buildGuardExpr(const std::vector<CondTerm> &conds,
                                            const SourceLoc &loc);
   std::shared_ptr<CoreExpr> buildInoutDriverExpr(const RawGuardedStmt &gs,
@@ -636,6 +656,32 @@ private:
   std::shared_ptr<CoreExpr> makeScalarRefExpr(const std::string &fq,
                                               unsigned reqW,
                                               const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> lowerCallExpr(const ExprAST *e, unsigned scopeId,
+                                          unsigned reqW);
+  std::shared_ptr<CoreExpr> lowerIncDecExpr(const ExprAST *e, unsigned scopeId,
+                                            unsigned reqW);
+  std::shared_ptr<CoreExpr> lowerBitSelectExpr(const ExprAST *e,
+                                               unsigned scopeId,
+                                               unsigned reqW);
+  std::shared_ptr<CoreExpr> lowerSliceExpr(const ExprAST *e,
+                                           const ExprEvalInfo &info,
+                                           unsigned scopeId, unsigned reqW);
+  std::shared_ptr<CoreExpr> lowerWidthCastExpr(const ExprAST *e,
+                                               unsigned scopeId,
+                                               unsigned reqW);
+  std::shared_ptr<CoreExpr> lowerConcatExpr(const ExprAST *e,
+                                            const ExprEvalInfo &info,
+                                            unsigned scopeId, unsigned reqW);
+  std::shared_ptr<CoreExpr> lowerUnaryExpr(const ExprAST *e,
+                                           const ExprEvalInfo &info,
+                                           unsigned scopeId, unsigned reqW);
+  std::shared_ptr<CoreExpr> lowerShiftBinaryExpr(
+      const ExprAST *e, const ExprEvalInfo &info, const ExprAST *lAst,
+      const ExprAST *rAst, const ExprEvalInfo &rInfo, unsigned scopeId,
+      unsigned reqW);
+  std::shared_ptr<CoreExpr> lowerBinaryExpr(const ExprAST *e,
+                                            const ExprEvalInfo &info,
+                                            unsigned scopeId, unsigned reqW);
   std::shared_ptr<CoreExpr> lowerExpr(const ExprAST *e, unsigned scopeId,
                                       unsigned reqW);
 };
