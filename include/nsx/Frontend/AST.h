@@ -299,52 +299,43 @@ struct StmtAST {
     ReadMem,
   };
 
-  Kind kind;
-  SourceLoc loc;
-
-  // Decl
-  DeclItemAST declItem;
-
-  // Assign / Return / ProcBody / StateBody / Goto / Finish / LabelDef
-  std::string lhsName;
-  SourceLoc lhsLoc;
+  // Pointer and container fields (8-byte aligned) grouped ahead of narrow
+  // enums and booleans to minimize per-node struct padding.
   std::unique_ptr<ExprAST> lhsExpr;
-  bool lhsHasBitSelect = false;
-  bool lhsHasSingleIndex = false;
   std::unique_ptr<ExprAST> lhsIndex;
-  bool isLhsUnpack = false;
-  std::vector<std::unique_ptr<ExprAST>> lhsUnpackTargets;
-  bool isSync = false;
-  SourceLoc opLoc;
   std::unique_ptr<ExprAST> rhs;
-
-  // If / FuncBody / ProcBody / StateBody / While / For
   std::unique_ptr<ExprAST> cond;
   std::unique_ptr<StmtAST> thenBranch;
   std::unique_ptr<StmtAST> elseBranch;
-
-  // Alt / Any
-  std::vector<GuardedBranchAST> branches;
-
-  // FuncBody
-  std::string funcInstName;
-  SourceLoc funcInstLoc;
   std::unique_ptr<ExprAST> funcInstIndexExpr;
-  std::string funcName;
-  SourceLoc funcNameLoc;
-
-  // Block / Seq / While body / For body
-  std::vector<std::unique_ptr<StmtAST>> stmts;
-
-  // For header
-  std::vector<ForInitItemAST> forInits;
-  bool forHasSemicolons = false;
   std::unique_ptr<StmtAST> forUpdateStmt;
-
-  // IncDec / Call / SimTask / ReadMem
   std::unique_ptr<ExprAST> incDecExpr;
   std::unique_ptr<ExprAST> callExpr;
+
+  std::vector<std::unique_ptr<ExprAST>> lhsUnpackTargets;
+  std::vector<GuardedBranchAST> branches;
+  std::vector<std::unique_ptr<StmtAST>> stmts;
+  std::vector<ForInitItemAST> forInits;
   std::vector<std::unique_ptr<ExprAST>> simArgs;
+
+  std::string lhsName;
+  std::string funcInstName;
+  std::string funcName;
+
+  SourceLoc loc;
+  SourceLoc lhsLoc;
+  SourceLoc opLoc;
+  SourceLoc funcInstLoc;
+  SourceLoc funcNameLoc;
+
+  DeclItemAST declItem;
+
+  Kind kind;
+  bool lhsHasBitSelect = false;
+  bool lhsHasSingleIndex = false;
+  bool isLhsUnpack = false;
+  bool isSync = false;
+  bool forHasSemicolons = false;
   bool simHasArgsParen = false;
 };
 
