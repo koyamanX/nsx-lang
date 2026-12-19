@@ -542,18 +542,82 @@ private:
   void addUncondCtrlRegWrite(const std::string &regFq,
                              std::shared_ptr<CoreExpr> valExpr,
                              const SourceLoc &loc);
+  void finalizeProcHardware();
+  void finalizeSeqAndWaitHardware();
+  std::vector<FsmTransition> collectActiveFsmTransitions(const FsmInfo &fsm);
+  bool areFsmTransitionsAllMutex(
+      const std::vector<FsmTransition> &activeTrans) const;
+  void emitMutexFsmTransitions(
+      const FsmInfo &fsm, const std::vector<FsmTransition> &activeTrans);
+  void emitGroupedFsmTransitions(
+      const FsmInfo &fsm, const std::vector<FsmTransition> &activeTrans);
+  void finalizeSingleFsmHardware(FsmInfo &fsm);
   void finalizeControlHardware();
+  void recordProcFormalArgWrites(const ExprAST *callE,
+                                 const std::string &procFq, unsigned scopeId,
+                                 const std::vector<CondTerm> &condStack,
+                                 const GuardPathKey &pathKey,
+                                 bool isDeadBranch);
+  void recordProcCallEffects(const ExprAST *callE, const NonFuncCallInfo &nfc,
+                             unsigned scopeId,
+                             std::vector<CondTerm> &condStack,
+                             const GuardPathKey &pathKey, bool isDeadBranch);
+  void recordFuncCallEffects(const ExprAST *callE, const std::string &calleeFq,
+                             unsigned scopeId,
+                             std::vector<CondTerm> &condStack,
+                             const GuardPathKey &pathKey, bool isDeadBranch);
   void recordCallEffects(const ExprAST *callE, unsigned scopeId,
                          std::vector<CondTerm> &condStack,
                          const GuardPathKey &pathKey, bool isDeadBranch);
+  void collectIncDecSideEffects(const ExprAST *e, unsigned scopeId,
+                                const std::vector<CondTerm> &condStack,
+                                const GuardPathKey &pathKey, bool isDeadBranch);
   void collectExprSideEffects(const ExprAST *e, unsigned scopeId,
                               std::vector<CondTerm> &condStack,
                               const GuardPathKey &pathKey, bool isDeadBranch);
   bool stmtMayJumpSeqLabel(const StmtAST *st, const SeqScopeCtx &sctx) const;
   void collectExprRegReads(const ExprAST *e, unsigned scopeId,
                            std::set<std::string> &regsOut);
+  bool assignStmtWritesAnyRegInSet(const StmtAST *st, unsigned scopeId,
+                                   const std::set<std::string> &regs) const;
   bool stmtWritesAnyRegInSet(const StmtAST *st, unsigned scopeId,
                              const std::set<std::string> &regs) const;
+  struct SeqChainCtx {
+    unsigned scopeId;
+    const std::vector<CondTerm> &outerConds;
+    const GuardPathKey &outerPath;
+    bool isDeadBranch;
+    SeqScopeCtx &sctx;
+    std::vector<std::shared_ptr<CoreExpr>> &combEntryConds;
+    std::vector<std::shared_ptr<CoreExpr>> &ffIncoming;
+  };
+  std::vector<std::string> collectPendingSeqLabels(
+      const SeqScopeCtx &sctx) const;
+  std::shared_ptr<CoreExpr> lowerSeqBoolCond(const ExprAST *cond,
+                                             unsigned scopeId);
+  std::string allocSeqStepActivation(
+      const char *wireDisplay, const char *ffDisplay, const SourceLoc &loc,
+      bool isEntryCandidate, const std::vector<std::string> &attachedLabels,
+      SeqChainCtx &flow);
+  void handleSeqMisplacedDecl(const StmtAST *st, unsigned scopeId);
+  void handleSeqLabelDef(const StmtAST *st, SeqScopeCtx &sctx);
+  void buildSeqWhileItem(const StmtAST *st, bool isEntryCandidate,
+                         const std::vector<std::string> &attachedLabels,
+                         SeqChainCtx &flow);
+  void elaborateSeqForInits(const StmtAST *st, const std::string &initActW,
+                            SeqChainCtx &flow);
+  void emitSeqForUpdateAndLoopBack(
+      const StmtAST *st, size_t loop0FFIdx,
+      const std::shared_ptr<CoreExpr> &condExpr,
+      const std::vector<std::shared_ptr<CoreExpr>> &triggerExprs,
+      std::vector<std::shared_ptr<CoreExpr>> &outExits, SeqChainCtx &flow);
+  void buildSeqForItem(const StmtAST *st, bool isEntryCandidate,
+                       const std::vector<std::string> &attachedLabels,
+                       SeqChainCtx &flow);
+  void buildSeqSimDelayItem(const StmtAST *st, SeqChainCtx &flow);
+  void buildSeqSingleStepItem(const StmtAST *st, bool isEntryCandidate,
+                              const std::vector<std::string> &attachedLabels,
+                              SeqChainCtx &flow);
   std::vector<std::shared_ptr<CoreExpr>> buildSeqChain(
       const std::vector<const StmtAST *> &items, unsigned scopeId,
       const std::vector<CondTerm> &outerConds, const GuardPathKey &outerPath,
@@ -561,6 +625,8 @@ private:
       std::vector<std::shared_ptr<CoreExpr>> combEntryConds,
       std::vector<std::shared_ptr<CoreExpr>> ffIncoming,
       bool isTopEntryChain);
+  std::optional<std::string> resolveFuncBodyTargetFq(const StmtAST *st,
+                                                     unsigned scopeId);
   void collectSimInitStmt(const StmtAST *st, unsigned scopeId,
                           std::vector<CondTerm> &condStack,
                           GuardPathKey &pathKey, bool isDeadBranch,
