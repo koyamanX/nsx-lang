@@ -22,3 +22,5 @@ if(TARGET MLIRNSXIncGen)
   add_dependencies(clang-tidy MLIRNSXIncGen)
   add_dependencies(clang-tidy-complexity MLIRNSXIncGen)
 endif()
+
+include("${CMAKE_SOURCE_DIR}/cmake/NSXCppcheck.cmake")
