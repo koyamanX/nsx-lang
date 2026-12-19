@@ -36,6 +36,11 @@ struct CondFrame {
   SourceLoc openLoc;
 };
 
+struct ParsedDirective {
+  std::string keyword;
+  std::string rest;
+};
+
 bool isIdentStartCh(unsigned char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
@@ -44,14 +49,113 @@ bool isIdentContCh(unsigned char c) {
   return isIdentStartCh(c) || (c >= '0' && c <= '9');
 }
 
+bool isHorizSpace(char c) { return c == ' ' || c == '\t'; }
+
+bool isAsciiSpace(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+void skipHorizWs(const std::string &s, size_t &i) {
+  while (i < s.size() && isHorizSpace(s[i]))
+    ++i;
+}
+
+void trimTrailingHorizWs(std::string &s) {
+  while (!s.empty() && isHorizSpace(s.back()))
+    s.pop_back();
+}
+
 std::string trimHoriz(const std::string &s) {
   size_t b = 0;
-  while (b < s.size() && (s[b] == ' ' || s[b] == '\t'))
+  while (b < s.size() && isHorizSpace(s[b]))
     ++b;
   size_t e = s.size();
-  while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t'))
+  while (e > b && isHorizSpace(s[e - 1]))
     --e;
   return s.substr(b, e - b);
+}
+
+std::string trimAsciiWs(const std::string &s) {
+  size_t b = 0;
+  while (b < s.size() && isAsciiSpace(s[b]))
+    ++b;
+  size_t e = s.size();
+  while (e > b && isAsciiSpace(s[e - 1]))
+    --e;
+  return s.substr(b, e - b);
+}
+
+size_t scanIdentEnd(const std::string &s, size_t start) {
+  size_t j = start + 1;
+  while (j < s.size() && isIdentContCh(static_cast<unsigned char>(s[j])))
+    ++j;
+  return j;
+}
+
+std::string extractLeadingIdentCont(const std::string &s) {
+  size_t ni = 0;
+  while (ni < s.size() && isIdentContCh(static_cast<unsigned char>(s[ni])))
+    ++ni;
+  return s.substr(0, ni);
+}
+
+bool isLineCommentAt(const std::string &s, size_t i) {
+  return i + 1 < s.size() && s[i] == '/' && s[i + 1] == '/';
+}
+
+bool isBlockCommentStartAt(const std::string &s, size_t i) {
+  return i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*';
+}
+
+bool isBlockCommentEndAt(const std::string &s, size_t i) {
+  return i + 1 < s.size() && s[i] == '*' && s[i + 1] == '/';
+}
+
+bool isTokenPasteAt(const std::string &s, size_t i) {
+  return i + 1 < s.size() && s[i] == '#' && s[i + 1] == '#';
+}
+
+bool consumeBlockCommentBody(const std::string &s, size_t &i) {
+  while (i < s.size()) {
+    if (isBlockCommentEndAt(s, i)) {
+      i += 2;
+      return true;
+    }
+    ++i;
+  }
+  return false;
+}
+
+void appendRawStringLiteral(const std::string &s, size_t &i, std::string &out) {
+  out.push_back(s[i++]);
+  while (i < s.size()) {
+    char c = s[i++];
+    out.push_back(c);
+    if (c == '\\' && i < s.size()) {
+      out.push_back(s[i++]);
+    } else if (c == '"') {
+      break;
+    }
+  }
+}
+
+void skipRawStringLiteral(const std::string &s, size_t &i) {
+  ++i;
+  while (i < s.size()) {
+    char c = s[i++];
+    if (c == '\\' && i < s.size()) {
+      ++i;
+    } else if (c == '"') {
+      break;
+    }
+  }
+}
+
+void skipLineComment(const std::string &s, size_t &i) {
+  while (i < s.size() && s[i] != '\n')
+    ++i;
+  if (i < s.size())
+    ++i;
 }
 
 std::vector<LogicalLine> splitLogicalLines(const std::string &raw,
@@ -112,76 +216,57 @@ std::vector<LogicalLine> splitLogicalLines(const std::string &raw,
 std::string stripDirectiveComments(const std::string &s, bool &inBlockComment) {
   std::string out;
   out.reserve(s.size());
-  bool inString = false;
-  for (size_t i = 0; i < s.size();) {
-    if (inBlockComment) {
-      if (i + 1 < s.size() && s[i] == '*' && s[i + 1] == '/') {
-        inBlockComment = false;
-        i += 2;
-        out.push_back(' ');
-      } else {
-        ++i;
-      }
-      continue;
-    }
-    if (inString) {
-      out.push_back(s[i]);
-      if (s[i] == '\\' && i + 1 < s.size()) {
-        out.push_back(s[i + 1]);
-        i += 2;
-      } else {
-        if (s[i] == '"')
-          inString = false;
-        ++i;
-      }
-      continue;
-    }
-    if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '/')
+  size_t i = 0;
+  if (inBlockComment) {
+    if (!consumeBlockCommentBody(s, i))
+      return out;
+    inBlockComment = false;
+    out.push_back(' ');
+  }
+  while (i < s.size()) {
+    if (isLineCommentAt(s, i))
       break;
-    if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*') {
-      inBlockComment = true;
+    if (isBlockCommentStartAt(s, i)) {
       i += 2;
+      if (!consumeBlockCommentBody(s, i)) {
+        inBlockComment = true;
+        break;
+      }
+      out.push_back(' ');
       continue;
     }
-    if (s[i] == '"')
-      inString = true;
-    out.push_back(s[i]);
-    ++i;
+    if (s[i] == '"') {
+      appendRawStringLiteral(s, i, out);
+      continue;
+    }
+    out.push_back(s[i++]);
   }
   return out;
 }
 
-void advanceCommentStateOverCodeLine(const std::string &s, bool &inBlockComment) {
-  bool inString = false;
-  for (size_t i = 0; i < s.size();) {
-    if (inBlockComment) {
-      if (i + 1 < s.size() && s[i] == '*' && s[i + 1] == '/') {
-        inBlockComment = false;
-        i += 2;
-      } else {
-        ++i;
-      }
-      continue;
-    }
-    if (inString) {
-      if (s[i] == '\\' && i + 1 < s.size()) {
-        i += 2;
-      } else {
-        if (s[i] == '"')
-          inString = false;
-        ++i;
-      }
-      continue;
-    }
-    if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '/')
+void advanceCommentStateOverCodeLine(const std::string &s,
+                                     bool &inBlockComment) {
+  size_t i = 0;
+  if (inBlockComment) {
+    if (!consumeBlockCommentBody(s, i))
+      return;
+    inBlockComment = false;
+  }
+  while (i < s.size()) {
+    if (isLineCommentAt(s, i))
       break;
-    if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*') {
-      inBlockComment = true;
+    if (isBlockCommentStartAt(s, i)) {
       i += 2;
+      if (!consumeBlockCommentBody(s, i)) {
+        inBlockComment = true;
+        break;
+      }
       continue;
     }
-    if (s[i] == '"')
-      inString = true;
+    if (s[i] == '"') {
+      skipRawStringLiteral(s, i);
+      continue;
+    }
     ++i;
   }
 }
@@ -190,8 +275,7 @@ bool lineStartsWithHash(const std::string &s, bool inBlockComment) {
   if (inBlockComment)
     return false;
   size_t i = 0;
-  while (i < s.size() && (s[i] == ' ' || s[i] == '\t'))
-    ++i;
+  skipHorizWs(s, i);
   return i < s.size() && s[i] == '#';
 }
 
@@ -220,6 +304,250 @@ std::string canonicalFileKey(const std::string &path) {
   return std::filesystem::path(path).lexically_normal().string();
 }
 
+unsigned hexDigitVal(char c) {
+  auto uc = static_cast<unsigned char>(c);
+  if (std::isdigit(uc))
+    return static_cast<unsigned>(c - '0');
+  return static_cast<unsigned>((std::tolower(uc) - 'a') + 10);
+}
+
+// Recursive-descent integer expression parser for `#if` / `#elif`.
+struct IfExprParser {
+  const std::string &s;
+  size_t p = 0;
+  DiagnosticEngine &diag;
+  const SourceLoc &loc;
+
+  void skipWs() { skipHorizWs(s, p); }
+
+  bool consume(const char *op) {
+    skipWs();
+    size_t n = std::char_traits<char>::length(op);
+    if (s.compare(p, n, op) == 0) {
+      if (n == 1 &&
+          (op[0] == '<' || op[0] == '>' || op[0] == '=' || op[0] == '!' ||
+           op[0] == '&' || op[0] == '|') &&
+          p + 1 < s.size() && (s[p + 1] == op[0] || s[p + 1] == '='))
+        return false;
+      p += n;
+      return true;
+    }
+    return false;
+  }
+
+  int64_t parseExpr() { return parseTernary(); }
+
+  int64_t parseTernary() {
+    int64_t c = parseLogOr();
+    if (consume("?")) {
+      int64_t t = parseExpr();
+      consume(":");
+      int64_t f = parseTernary();
+      return c ? t : f;
+    }
+    return c;
+  }
+
+  int64_t parseLogOr() {
+    int64_t v = parseLogAnd();
+    while (consume("||")) {
+      int64_t r = parseLogAnd();
+      v = (v || r) ? 1 : 0;
+    }
+    return v;
+  }
+
+  int64_t parseLogAnd() {
+    int64_t v = parseBitOr();
+    while (consume("&&")) {
+      int64_t r = parseBitOr();
+      v = (v && r) ? 1 : 0;
+    }
+    return v;
+  }
+
+  int64_t parseBitOr() {
+    int64_t v = parseBitXor();
+    while (consume("|"))
+      v |= parseBitXor();
+    return v;
+  }
+
+  int64_t parseBitXor() {
+    int64_t v = parseBitAnd();
+    while (consume("^"))
+      v ^= parseBitAnd();
+    return v;
+  }
+
+  int64_t parseBitAnd() {
+    int64_t v = parseEq();
+    while (consume("&"))
+      v &= parseEq();
+    return v;
+  }
+
+  int64_t parseEq() {
+    int64_t v = parseRel();
+    for (;;) {
+      if (consume("=="))
+        v = (v == parseRel()) ? 1 : 0;
+      else if (consume("!="))
+        v = (v != parseRel()) ? 1 : 0;
+      else
+        break;
+    }
+    return v;
+  }
+
+  int64_t parseRel() {
+    int64_t v = parseShift();
+    for (;;) {
+      if (consume("<="))
+        v = (v <= parseShift()) ? 1 : 0;
+      else if (consume(">="))
+        v = (v >= parseShift()) ? 1 : 0;
+      else if (consume("<"))
+        v = (v < parseShift()) ? 1 : 0;
+      else if (consume(">"))
+        v = (v > parseShift()) ? 1 : 0;
+      else
+        break;
+    }
+    return v;
+  }
+
+  int64_t parseShift() {
+    int64_t v = parseAdd();
+    for (;;) {
+      if (consume("<<")) {
+        int64_t sh = parseAdd();
+        v = (sh >= 0 && sh < 64)
+                ? static_cast<int64_t>(static_cast<uint64_t>(v) << sh)
+                : 0;
+      } else if (consume(">>")) {
+        int64_t sh = parseAdd();
+        v = (sh >= 0 && sh < 64) ? (v >> sh) : 0;
+      } else {
+        break;
+      }
+    }
+    return v;
+  }
+
+  int64_t parseAdd() {
+    int64_t v = parseMul();
+    for (;;) {
+      if (consume("+"))
+        v += parseMul();
+      else if (consume("-"))
+        v -= parseMul();
+      else
+        break;
+    }
+    return v;
+  }
+
+  int64_t parseMul() {
+    int64_t v = parseUnary();
+    for (;;) {
+      if (consume("*")) {
+        v *= parseUnary();
+      } else if (consume("/")) {
+        int64_t r = parseUnary();
+        if (r == 0) {
+          diag.error("E1012", "preprocess", loc,
+                     "division by zero in '#if' expression");
+          v = 0;
+        } else {
+          v /= r;
+        }
+      } else if (consume("%")) {
+        int64_t r = parseUnary();
+        if (r == 0) {
+          diag.error("E1012", "preprocess", loc,
+                     "modulo by zero in '#if' expression");
+          v = 0;
+        } else {
+          v %= r;
+        }
+      } else {
+        break;
+      }
+    }
+    return v;
+  }
+
+  int64_t parseUnary() {
+    skipWs();
+    if (consume("!"))
+      return parseUnary() ? 0 : 1;
+    if (consume("~"))
+      return ~parseUnary();
+    if (consume("-"))
+      return -parseUnary();
+    if (consume("+"))
+      return parseUnary();
+    return parsePrimary();
+  }
+
+  int64_t parseHexNumber() {
+    p += 2;
+    uint64_t acc = 0;
+    while (p < s.size() &&
+           (std::isxdigit(static_cast<unsigned char>(s[p])) || s[p] == '_')) {
+      if (s[p] != '_')
+        acc = (acc << 4) | hexDigitVal(s[p]);
+      ++p;
+    }
+    return static_cast<int64_t>(acc);
+  }
+
+  int64_t parseBinNumber() {
+    p += 2;
+    uint64_t acc = 0;
+    while (p < s.size() && (s[p] == '0' || s[p] == '1' || s[p] == '_')) {
+      if (s[p] != '_')
+        acc = (acc << 1) | static_cast<uint64_t>(s[p] - '0');
+      ++p;
+    }
+    return static_cast<int64_t>(acc);
+  }
+
+  int64_t parseNumber() {
+    if (s[p] == '0' && p + 1 < s.size() &&
+        (s[p + 1] == 'x' || s[p + 1] == 'X'))
+      return parseHexNumber();
+    if (s[p] == '0' && p + 1 < s.size() &&
+        (s[p + 1] == 'b' || s[p + 1] == 'B'))
+      return parseBinNumber();
+    uint64_t acc = 0;
+    while (p < s.size() && std::isdigit(static_cast<unsigned char>(s[p])))
+      acc = (acc * 10) + static_cast<uint64_t>(s[p++] - '0');
+    return static_cast<int64_t>(acc);
+  }
+
+  int64_t parsePrimary() {
+    skipWs();
+    if (p < s.size() && s[p] == '(') {
+      ++p;
+      int64_t v = parseExpr();
+      consume(")");
+      return v;
+    }
+    if (p < s.size() && std::isdigit(static_cast<unsigned char>(s[p])))
+      return parseNumber();
+    if (p < s.size() && isIdentStartCh(static_cast<unsigned char>(s[p]))) {
+      p = scanIdentEnd(s, p);
+      return 0; // Unresolved identifier in #if evaluates to 0.
+    }
+    diag.error("E1012", "preprocess", loc, "invalid token in '#if' expression");
+    if (p < s.size())
+      ++p;
+    return 0;
+  }
+};
+
 class PreprocessorEngine {
 public:
   PreprocessorEngine(const PreprocessorOptions &opts, DiagnosticEngine &diag,
@@ -246,7 +574,7 @@ public:
     }
 
     // @req NSX-1.1-021
-    reqIds_.push_back("NSX-1.1-021");
+    reqIds_.emplace_back("NSX-1.1-021");
     res.used = true;
     processBuffer(filename, source, /*depth=*/0, /*stripBom=*/true,
                   SourceLoc{filename, 1, 1}, res);
@@ -254,6 +582,17 @@ public:
   }
 
 private:
+  struct MacroPiece {
+    std::string text;
+    bool isPasteMarker = false;
+    bool preSubstituted = false;
+  };
+
+  struct MacroArgMaps {
+    std::unordered_map<std::string, std::string> raw;
+    std::unordered_map<std::string, std::string> expanded;
+  };
+
   const PreprocessorOptions &opts_;
   DiagnosticEngine &diag_;
   std::vector<std::string> &reqIds_;
@@ -266,59 +605,47 @@ private:
     return stack.empty() ? true : stack.back().currentActive;
   }
 
+  static void appendEscapedStringChar(std::string &out, char c) {
+    if (c == '\\')
+      out += "\\\\";
+    else if (c == '"')
+      out += "\\\"";
+    else
+      out.push_back(c);
+  }
+
   static std::string escapeStringLiteral(const std::string &s) {
     std::string out = "\"";
-    for (char c : s) {
-      if (c == '\\')
-        out += "\\\\";
-      else if (c == '"')
-        out += "\\\"";
-      else
-        out.push_back(c);
-    }
+    for (char c : s)
+      appendEscapedStringChar(out, c);
     out.push_back('"');
     return out;
   }
 
-  static std::string stringifyMacroArg(const std::string &raw) {
-    size_t b = 0;
-    while (b < raw.size() &&
-           (raw[b] == ' ' || raw[b] == '\t' || raw[b] == '\n' || raw[b] == '\r'))
-      ++b;
-    size_t e = raw.size();
-    while (e > b &&
-           (raw[e - 1] == ' ' || raw[e - 1] == '\t' ||
-            raw[e - 1] == '\n' || raw[e - 1] == '\r'))
-      --e;
-    std::string trimmed = raw.substr(b, e - b);
-    std::string out = "\"";
-    bool inStr = false;
-    bool pendingWs = false;
-    for (size_t i = 0; i < trimmed.size(); ++i) {
-      char c = trimmed[i];
-      if (inStr) {
-        if (c == '\\')
-          out += "\\\\";
-        else if (c == '"')
-          out += "\\\"";
-        else
-          out.push_back(c);
-        if (c == '\\' && i + 1 < trimmed.size()) {
-          ++i;
-          char nch = trimmed[i];
-          if (nch == '\\')
-            out += "\\\\";
-          else if (nch == '"')
-            out += "\\\"";
-          else
-            out.push_back(nch);
-        } else if (c == '"') {
-          inStr = false;
-        }
-        continue;
+  static void appendStringifiedQuotedToken(const std::string &s, size_t &i,
+                                           std::string &out) {
+    out += "\\\"";
+    ++i;
+    while (i < s.size()) {
+      char c = s[i++];
+      appendEscapedStringChar(out, c);
+      if (c == '\\' && i < s.size()) {
+        appendEscapedStringChar(out, s[i++]);
+      } else if (c == '"') {
+        break;
       }
-      if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+    }
+  }
+
+  static std::string stringifyMacroArg(const std::string &raw) {
+    std::string trimmed = trimAsciiWs(raw);
+    std::string out = "\"";
+    bool pendingWs = false;
+    for (size_t i = 0; i < trimmed.size();) {
+      char c = trimmed[i];
+      if (isAsciiSpace(c)) {
         pendingWs = true;
+        ++i;
         continue;
       }
       if (pendingWs) {
@@ -326,13 +653,11 @@ private:
         pendingWs = false;
       }
       if (c == '"') {
-        inStr = true;
-        out += "\\\"";
-      } else if (c == '\\') {
-        out += "\\\\";
-      } else {
-        out.push_back(c);
+        appendStringifiedQuotedToken(trimmed, i, out);
+        continue;
       }
+      appendEscapedStringChar(out, c);
+      ++i;
     }
     out.push_back('"');
     return out;
@@ -342,32 +667,16 @@ private:
     if (body.find("##") == std::string::npos)
       return body;
     std::string out;
-    bool inStr = false;
     bool pasted = false;
     for (size_t i = 0; i < body.size();) {
-      if (inStr) {
-        out.push_back(body[i]);
-        if (body[i] == '\\' && i + 1 < body.size()) {
-          out.push_back(body[i + 1]);
-          i += 2;
-        } else {
-          if (body[i] == '"')
-            inStr = false;
-          ++i;
-        }
-        continue;
-      }
       if (body[i] == '"') {
-        inStr = true;
-        out.push_back(body[i++]);
+        appendRawStringLiteral(body, i, out);
         continue;
       }
-      if (i + 1 < body.size() && body[i] == '#' && body[i + 1] == '#') {
-        while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
-          out.pop_back();
+      if (isTokenPasteAt(body, i)) {
+        trimTrailingHorizWs(out);
         i += 2;
-        while (i < body.size() && (body[i] == ' ' || body[i] == '\t'))
-          ++i;
+        skipHorizWs(body, i);
         pasted = true;
         continue;
       }
@@ -378,204 +687,227 @@ private:
     return out;
   }
 
+  static void appendBlockCommentTrackingLines(const std::string &text,
+                                              size_t &i, int &curLine,
+                                              std::string &out) {
+    out.append("/*");
+    i += 2;
+    while (i < text.size()) {
+      if (isBlockCommentEndAt(text, i)) {
+        out.append("*/");
+        i += 2;
+        return;
+      }
+      if (text[i] == '\n')
+        ++curLine;
+      out.push_back(text[i++]);
+    }
+  }
+
+  static void appendStringLiteralTrackingLines(const std::string &text,
+                                               size_t &i, int &curLine,
+                                               std::string &out) {
+    out.push_back(text[i++]);
+    while (i < text.size()) {
+      char c = text[i++];
+      if (c == '\n')
+        ++curLine;
+      out.push_back(c);
+      if (c == '\\' && i < text.size()) {
+        char next = text[i++];
+        if (next == '\n')
+          ++curLine;
+        out.push_back(next);
+      } else if (c == '"') {
+        return;
+      }
+    }
+  }
+
+  static int countNewlinesInRange(const std::string &text, size_t begin,
+                                  size_t end) {
+    int count = 0;
+    for (size_t k = begin; k < end; ++k) {
+      if (text[k] == '\n')
+        ++count;
+    }
+    return count;
+  }
+
+  static bool normalizeMacroCallArgs(const MacroDef &def,
+                                     std::vector<std::string> &rawArgs) {
+    if (def.params.empty() && rawArgs.size() == 1 &&
+        trimHoriz(rawArgs[0]).empty()) {
+      rawArgs.clear();
+    }
+    return def.isVariadic && rawArgs.size() <= def.params.size();
+  }
+
+  bool validateMacroArgCount(const std::string &ident, const MacroDef &def,
+                             size_t actualCount, const std::string &curFile,
+                             int callLine) {
+    if (!def.isVariadic && actualCount != def.params.size()) {
+      diag_.error("E1012", "preprocess", SourceLoc{curFile, callLine, 1},
+                  "macro '" + ident + "' expects " +
+                      std::to_string(def.params.size()) +
+                      " argument(s), got " + std::to_string(actualCount));
+      return false;
+    }
+    if (def.isVariadic && actualCount < def.params.size()) {
+      diag_.error("E1012", "preprocess", SourceLoc{curFile, callLine, 1},
+                  "variadic macro '" + ident + "' expects at least " +
+                      std::to_string(def.params.size()) + " argument(s)");
+      return false;
+    }
+    return true;
+  }
+
+  bool tryExpandPercentMacro(const std::string &text, size_t &i,
+                             std::set<std::string> &expanding, unsigned depth,
+                             const std::string &curFile, int curLine,
+                             std::string &out) {
+    // Token concatenation `%MACRO_NAME%`
+    // @req NSX-1.1-025
+    if (text[i] != '%' || i + 2 >= text.size() ||
+        !isIdentStartCh(static_cast<unsigned char>(text[i + 1])))
+      return false;
+    size_t j = scanIdentEnd(text, i + 1);
+    if (j >= text.size() || text[j] != '%')
+      return false;
+    std::string mname = text.substr(i + 1, j - (i + 1));
+    auto it = macros_.find(mname);
+    if (it == macros_.end() || it->second.isFunctionLike ||
+        expanding.count(mname))
+      return false;
+    addReq("NSX-1.1-025");
+    expanding.insert(mname);
+    std::string bodyReady = pasteObjectMacroBody(it->second.body);
+    std::string rep = trimHoriz(
+        expandCode(bodyReady, expanding, depth + 1, curFile, curLine));
+    expanding.erase(mname);
+    out += rep;
+    i = j + 1;
+    return true;
+  }
+
+  void expandFunctionMacroCall(const std::string &ident, const MacroDef &def,
+                               const std::string &text, size_t &i,
+                               size_t identEnd, int &curLine,
+                               std::set<std::string> &expanding, unsigned depth,
+                               const std::string &curFile, std::string &out) {
+    // Function-like macro invocation: allow whitespace before `(`.
+    int callLine = curLine;
+    size_t p = identEnd;
+    while (p < text.size() &&
+           (text[p] == ' ' || text[p] == '\t' || text[p] == '\n'))
+      ++p;
+    if (p >= text.size() || text[p] != '(') {
+      out += ident;
+      i = identEnd;
+      return;
+    }
+
+    std::vector<std::string> rawArgs;
+    size_t closePos = 0;
+    if (!parseMacroCallArgs(text, p, rawArgs, closePos)) {
+      out += ident;
+      i = identEnd;
+      return;
+    }
+
+    bool vaEmpty = normalizeMacroCallArgs(def, rawArgs);
+    if (!validateMacroArgCount(ident, def, rawArgs.size(), curFile, callLine)) {
+      out += text.substr(i, closePos + 1 - i);
+      curLine += countNewlinesInRange(text, i, closePos + 1);
+      i = closePos + 1;
+      return;
+    }
+
+    addReq("NSX-1.1-023");
+    if (def.isVariadic) {
+      // @req NSX-1.1-028
+      addReq("NSX-1.1-028");
+    }
+    std::string sub = substituteFunctionMacro(
+        def, rawArgs, vaEmpty, expanding, depth + 1, curFile, callLine);
+    expanding.insert(ident);
+    out += expandCode(sub, expanding, depth + 1, curFile, callLine);
+    expanding.erase(ident);
+    curLine += countNewlinesInRange(text, i, closePos + 1);
+    i = closePos + 1;
+  }
+
+  void expandIdentifierOrMacro(const std::string &text, size_t &i, int &curLine,
+                               std::set<std::string> &expanding, unsigned depth,
+                               const std::string &curFile, std::string &out) {
+    size_t j = scanIdentEnd(text, i);
+    std::string ident = text.substr(i, j - i);
+    auto it = macros_.find(ident);
+    if (it == macros_.end()) {
+      if (ident == "__FILE__") {
+        // @req NSX-1.1-029
+        addReq("NSX-1.1-029");
+        out += escapeStringLiteral(curFile);
+      } else if (ident == "__LINE__") {
+        // @req NSX-1.1-029
+        addReq("NSX-1.1-029");
+        out += std::to_string(curLine);
+      } else {
+        out += ident;
+      }
+      i = j;
+      return;
+    }
+    if (expanding.count(ident)) {
+      out += ident;
+      i = j;
+      return;
+    }
+    if (!it->second.isFunctionLike) {
+      // @req NSX-1.1-023
+      addReq("NSX-1.1-023");
+      expanding.insert(ident);
+      std::string bodyReady = pasteObjectMacroBody(it->second.body);
+      out += expandCode(bodyReady, expanding, depth + 1, curFile, curLine);
+      expanding.erase(ident);
+      i = j;
+      return;
+    }
+    expandFunctionMacroCall(ident, it->second, text, i, j, curLine, expanding,
+                            depth, curFile, out);
+  }
+
   std::string expandCode(const std::string &text,
-                         std::set<std::string> &expanding,
-                         unsigned depth,
-                         const std::string &curFile,
-                         int startLine) {
+                         std::set<std::string> &expanding, unsigned depth,
+                         const std::string &curFile, int startLine) {
     if (depth > kMaxExpandDepth)
       return text;
     std::string out;
     out.reserve(text.size());
-    bool inBlock = false;
-    bool inString = false;
     int curLine = startLine;
 
     for (size_t i = 0; i < text.size();) {
-      if (inBlock) {
-        if (i + 1 < text.size() && text[i] == '*' && text[i + 1] == '/') {
-          out.append("*/");
-          inBlock = false;
-          i += 2;
-        } else {
-          if (text[i] == '\n')
-            ++curLine;
-          out.push_back(text[i++]);
-        }
-        continue;
-      }
-      if (inString) {
-        if (text[i] == '\n')
-          ++curLine;
-        out.push_back(text[i]);
-        if (text[i] == '\\' && i + 1 < text.size()) {
-          if (text[i + 1] == '\n')
-            ++curLine;
-          out.push_back(text[i + 1]);
-          i += 2;
-        } else {
-          if (text[i] == '"')
-            inString = false;
-          ++i;
-        }
-        continue;
-      }
-      if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '/') {
+      if (isLineCommentAt(text, i)) {
         out.append(text, i, std::string::npos);
         break;
       }
-      if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '*') {
-        out.append("/*");
-        inBlock = true;
-        i += 2;
+      if (isBlockCommentStartAt(text, i)) {
+        appendBlockCommentTrackingLines(text, i, curLine, out);
         continue;
       }
       if (text[i] == '"') {
-        out.push_back('"');
-        inString = true;
-        ++i;
+        appendStringLiteralTrackingLines(text, i, curLine, out);
         continue;
       }
-
-      // Token concatenation `%MACRO_NAME%`
-      // @req NSX-1.1-025
-      if (text[i] == '%' && i + 2 < text.size() &&
-          isIdentStartCh(static_cast<unsigned char>(text[i + 1]))) {
-        size_t j = i + 1;
-        while (j < text.size() &&
-               isIdentContCh(static_cast<unsigned char>(text[j])))
-          ++j;
-        if (j < text.size() && text[j] == '%') {
-          std::string mname = text.substr(i + 1, j - (i + 1));
-          auto it = macros_.find(mname);
-          if (it != macros_.end() && !it->second.isFunctionLike &&
-              !expanding.count(mname)) {
-            addReq("NSX-1.1-025");
-            expanding.insert(mname);
-            std::string bodyReady = pasteObjectMacroBody(it->second.body);
-            std::string rep = trimHoriz(
-                expandCode(bodyReady, expanding, depth + 1, curFile, curLine));
-            expanding.erase(mname);
-            out += rep;
-            i = j + 1;
-            continue;
-          }
-        }
+      if (tryExpandPercentMacro(text, i, expanding, depth, curFile, curLine,
+                                out)) {
+        continue;
       }
-
       if (isIdentStartCh(static_cast<unsigned char>(text[i]))) {
-        size_t j = i + 1;
-        while (j < text.size() &&
-               isIdentContCh(static_cast<unsigned char>(text[j])))
-          ++j;
-        std::string ident = text.substr(i, j - i);
-        auto it = macros_.find(ident);
-        if (it == macros_.end()) {
-          if (ident == "__FILE__") {
-            // @req NSX-1.1-029
-            addReq("NSX-1.1-029");
-            out += escapeStringLiteral(curFile);
-            i = j;
-            continue;
-          }
-          if (ident == "__LINE__") {
-            // @req NSX-1.1-029
-            addReq("NSX-1.1-029");
-            out += std::to_string(curLine);
-            i = j;
-            continue;
-          }
-          out += ident;
-          i = j;
-          continue;
-        }
-        if (expanding.count(ident)) {
-          out += ident;
-          i = j;
-          continue;
-        }
-        if (!it->second.isFunctionLike) {
-          // @req NSX-1.1-023
-          addReq("NSX-1.1-023");
-          expanding.insert(ident);
-          std::string bodyReady = pasteObjectMacroBody(it->second.body);
-          std::string rep =
-              expandCode(bodyReady, expanding, depth + 1, curFile, curLine);
-          expanding.erase(ident);
-          out += rep;
-          i = j;
-          continue;
-        }
-
-        // Function-like macro invocation: allow whitespace before `(`.
-        int callLine = curLine;
-        size_t p = j;
-        while (p < text.size() &&
-               (text[p] == ' ' || text[p] == '\t' || text[p] == '\n'))
-          ++p;
-        if (p >= text.size() || text[p] != '(') {
-          out += ident;
-          i = j;
-          continue;
-        }
-
-        std::vector<std::string> rawArgs;
-        size_t closePos = 0;
-        if (!parseMacroCallArgs(text, p, rawArgs, closePos)) {
-          out += ident;
-          i = j;
-          continue;
-        }
-        // Handle 0-argument invocation `F()` cleanly.
-        bool vaEmpty = it->second.isVariadic &&
-                       (rawArgs.size() <= it->second.params.size() ||
-                        (it->second.params.empty() && rawArgs.size() == 1 &&
-                         trimHoriz(rawArgs[0]).empty()));
-        if (it->second.params.empty() && rawArgs.size() == 1 &&
-            trimHoriz(rawArgs[0]).empty()) {
-          rawArgs.clear();
-        }
-        if (!it->second.isVariadic && rawArgs.size() != it->second.params.size()) {
-          diag_.error("E1012", "preprocess", SourceLoc{curFile, callLine, 1},
-                      "macro '" + ident + "' expects " +
-                          std::to_string(it->second.params.size()) +
-                          " argument(s), got " + std::to_string(rawArgs.size()));
-          out += text.substr(i, closePos + 1 - i);
-          for (size_t k = i; k <= closePos; ++k)
-            if (text[k] == '\n') ++curLine;
-          i = closePos + 1;
-          continue;
-        }
-        if (it->second.isVariadic && rawArgs.size() < it->second.params.size()) {
-          diag_.error("E1012", "preprocess", SourceLoc{curFile, callLine, 1},
-                      "variadic macro '" + ident + "' expects at least " +
-                          std::to_string(it->second.params.size()) +
-                          " argument(s)");
-          out += text.substr(i, closePos + 1 - i);
-          for (size_t k = i; k <= closePos; ++k)
-            if (text[k] == '\n') ++curLine;
-          i = closePos + 1;
-          continue;
-        }
-        addReq("NSX-1.1-023");
-        if (it->second.isVariadic) {
-          // @req NSX-1.1-028
-          addReq("NSX-1.1-028");
-        }
-        std::string sub = substituteFunctionMacro(
-            it->second, rawArgs, vaEmpty, expanding, depth + 1, curFile, callLine);
-        expanding.insert(ident);
-        std::string rep =
-            expandCode(sub, expanding, depth + 1, curFile, callLine);
-        expanding.erase(ident);
-        out += rep;
-        for (size_t k = i; k <= closePos; ++k)
-          if (text[k] == '\n')
-            ++curLine;
-        i = closePos + 1;
+        expandIdentifierOrMacro(text, i, curLine, expanding, depth, curFile,
+                                out);
         continue;
       }
-
       if (text[i] == '\n')
         ++curLine;
       out.push_back(text[i++]);
@@ -588,36 +920,20 @@ private:
                           size_t &rparenOut) {
     argsOut.clear();
     int parenDepth = 0;
-    bool inStr = false;
-    bool inBlk = false;
     size_t argStart = lparenPos + 1;
-    for (size_t i = lparenPos; i < text.size(); ++i) {
-      if (inBlk) {
-        if (i + 1 < text.size() && text[i] == '*' && text[i + 1] == '/') {
-          inBlk = false;
-          ++i;
-        }
+    for (size_t i = lparenPos; i < text.size();) {
+      if (isBlockCommentStartAt(text, i)) {
+        i += 2;
+        if (!consumeBlockCommentBody(text, i))
+          return false;
         continue;
       }
-      if (inStr) {
-        if (text[i] == '\\' && i + 1 < text.size())
-          ++i;
-        else if (text[i] == '"')
-          inStr = false;
-        continue;
-      }
-      if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '*') {
-        inBlk = true;
-        ++i;
-        continue;
-      }
-      if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '/') {
-        while (i < text.size() && text[i] != '\n')
-          ++i;
+      if (isLineCommentAt(text, i)) {
+        skipLineComment(text, i);
         continue;
       }
       if (text[i] == '"') {
-        inStr = true;
+        skipRawStringLiteral(text, i);
         continue;
       }
       if (text[i] == '(') {
@@ -633,138 +949,131 @@ private:
         argsOut.push_back(text.substr(argStart, i - argStart));
         argStart = i + 1;
       }
+      ++i;
     }
     return false;
   }
 
-  std::string substituteFunctionMacro(const MacroDef &def,
-                                      const std::vector<std::string> &rawArgs,
-                                      bool vaEmpty,
-                                      std::set<std::string> &expanding,
-                                      unsigned depth,
-                                      const std::string &curFile,
-                                      int callLine) {
-    std::unordered_map<std::string, std::string> rawMap;
-    std::unordered_map<std::string, std::string> expMap;
+  MacroArgMaps buildMacroArgMaps(const MacroDef &def,
+                                 const std::vector<std::string> &rawArgs,
+                                 std::set<std::string> &expanding,
+                                 unsigned depth, const std::string &curFile,
+                                 int callLine) {
+    MacroArgMaps maps;
     for (size_t idx = 0; idx < def.params.size(); ++idx) {
       std::string rv = (idx < rawArgs.size()) ? trimHoriz(rawArgs[idx]) : "";
-      rawMap[def.params[idx]] = rv;
-      expMap[def.params[idx]] = expandCode(rv, expanding, depth, curFile, callLine);
+      maps.raw[def.params[idx]] = rv;
+      maps.expanded[def.params[idx]] =
+          expandCode(rv, expanding, depth, curFile, callLine);
     }
-    if (def.isVariadic) {
-      std::string vaRaw;
-      std::string vaExp;
-      for (size_t idx = def.params.size(); idx < rawArgs.size(); ++idx) {
-        std::string rv = trimHoriz(rawArgs[idx]);
-        if (idx > def.params.size()) {
-          vaRaw += ", ";
-          vaExp += ", ";
-        }
-        vaRaw += rv;
-        vaExp += expandCode(rv, expanding, depth, curFile, callLine);
+    if (!def.isVariadic)
+      return maps;
+    std::string vaRaw;
+    std::string vaExp;
+    for (size_t idx = def.params.size(); idx < rawArgs.size(); ++idx) {
+      std::string rv = trimHoriz(rawArgs[idx]);
+      if (idx > def.params.size()) {
+        vaRaw += ", ";
+        vaExp += ", ";
       }
-      rawMap["__VA_ARGS__"] = std::move(vaRaw);
-      expMap["__VA_ARGS__"] = std::move(vaExp);
+      vaRaw += rv;
+      vaExp += expandCode(rv, expanding, depth, curFile, callLine);
     }
+    maps.raw["__VA_ARGS__"] = std::move(vaRaw);
+    maps.expanded["__VA_ARGS__"] = std::move(vaExp);
+    return maps;
+  }
 
-    // Substitute identifiers in body, handling `#param` stringification,
-    // `##` token pasting (including `, ## __VA_ARGS__` comma elision),
-    // and `#` NSX signed width casts (`W#(expr)`).
-    struct MacroPiece {
-      std::string text;
-      bool isPasteMarker = false;
-      bool preSubstituted = false;
-    };
+  static bool tryElideVariadicComma(const MacroDef &def, bool vaEmpty,
+                                    const std::string &b, size_t &i,
+                                    std::vector<MacroPiece> &pieces) {
+    if (!def.isVariadic || !vaEmpty || pieces.empty() ||
+        pieces.back().isPasteMarker || pieces.back().text != ",")
+      return false;
+    if (i >= b.size() || !isIdentStartCh(static_cast<unsigned char>(b[i])))
+      return false;
+    size_t e = scanIdentEnd(b, i);
+    if (b.substr(i, e - i) != "__VA_ARGS__")
+      return false;
+    pieces.pop_back();
+    i = e;
+    return true;
+  }
+
+  void handleMacroBodyPaste(const MacroDef &def, bool vaEmpty,
+                            const std::string &b, size_t &i,
+                            std::vector<MacroPiece> &pieces) {
+    // @req NSX-1.1-027
+    addReq("NSX-1.1-027");
+    while (!pieces.empty() && !pieces.back().isPasteMarker &&
+           trimHoriz(pieces.back().text).empty()) {
+      pieces.pop_back();
+    }
+    i += 2;
+    skipHorizWs(b, i);
+    if (tryElideVariadicComma(def, vaEmpty, b, i, pieces))
+      return;
+    if (!pieces.empty())
+      pieces.push_back({"##MARKER##", true, false});
+  }
+
+  bool tryStringifyMacroParam(
+      const std::string &b, size_t &i,
+      const std::unordered_map<std::string, std::string> &rawMap,
+      std::vector<MacroPiece> &pieces) {
+    size_t p = i + 1;
+    skipHorizWs(b, p);
+    if (p >= b.size() || !isIdentStartCh(static_cast<unsigned char>(b[p])))
+      return false;
+    size_t e = scanIdentEnd(b, p);
+    std::string pname = b.substr(p, e - p);
+    auto rit = rawMap.find(pname);
+    if (rit == rawMap.end())
+      return false;
+    // @req NSX-1.1-026
+    addReq("NSX-1.1-026");
+    pieces.push_back({stringifyMacroArg(rit->second), false, true});
+    i = e;
+    return true;
+  }
+
+  // Tokenize macro body, handling `#param` stringification, `##` token pasting
+  // (including `, ## __VA_ARGS__` comma elision), and `#` NSX signed width
+  // casts (`W#(expr)`).
+  std::vector<MacroPiece> tokenizeMacroBody(const MacroDef &def, bool vaEmpty,
+                                            const MacroArgMaps &maps) {
     const std::string &b = def.body;
     std::vector<MacroPiece> pieces;
-    bool inStr = false;
     for (size_t i = 0; i < b.size();) {
-      if (inStr) {
+      if (b[i] == '"') {
         std::string s;
-        s.push_back(b[i++]);
-        while (i < b.size()) {
-          s.push_back(b[i]);
-          if (b[i] == '\\' && i + 1 < b.size()) {
-            ++i;
-            s.push_back(b[i++]);
-          } else if (b[i] == '"') {
-            ++i;
-            break;
-          } else {
-            ++i;
-          }
-        }
-        inStr = false;
+        appendRawStringLiteral(b, i, s);
         pieces.push_back({std::move(s), false, true});
         continue;
       }
-      if (b[i] == '"') {
-        inStr = true;
+      if (isTokenPasteAt(b, i)) {
+        handleMacroBodyPaste(def, vaEmpty, b, i, pieces);
         continue;
       }
-      if (i + 1 < b.size() && b[i] == '#' && b[i + 1] == '#') {
-        // @req NSX-1.1-027
-        addReq("NSX-1.1-027");
-        while (!pieces.empty() && !pieces.back().isPasteMarker &&
-               trimHoriz(pieces.back().text).empty()) {
-          pieces.pop_back();
-        }
-        i += 2;
-        while (i < b.size() && (b[i] == ' ' || b[i] == '\t'))
-          ++i;
-        if (def.isVariadic && vaEmpty && !pieces.empty() &&
-            !pieces.back().isPasteMarker && pieces.back().text == "," &&
-            i < b.size() && isIdentStartCh(static_cast<unsigned char>(b[i]))) {
-          size_t e = i + 1;
-          while (e < b.size() && isIdentContCh(static_cast<unsigned char>(b[e])))
-            ++e;
-          if (b.substr(i, e - i) == "__VA_ARGS__") {
-            pieces.pop_back();
-            i = e;
-            continue;
-          }
-        }
-        if (!pieces.empty())
-          pieces.push_back({"##MARKER##", true, false});
+      if (b[i] == '#' && tryStringifyMacroParam(b, i, maps.raw, pieces))
         continue;
-      }
-      if (b[i] == '#') {
-        size_t p = i + 1;
-        while (p < b.size() && (b[p] == ' ' || b[p] == '\t'))
-          ++p;
-        if (p < b.size() && isIdentStartCh(static_cast<unsigned char>(b[p]))) {
-          size_t e = p + 1;
-          while (e < b.size() && isIdentContCh(static_cast<unsigned char>(b[e])))
-            ++e;
-          std::string pname = b.substr(p, e - p);
-          auto rit = rawMap.find(pname);
-          if (rit != rawMap.end()) {
-            // @req NSX-1.1-026
-            addReq("NSX-1.1-026");
-            pieces.push_back({stringifyMacroArg(rit->second), false, true});
-            i = e;
-            continue;
-          }
-        }
-      }
       if (isIdentStartCh(static_cast<unsigned char>(b[i]))) {
-        size_t j = i + 1;
-        while (j < b.size() &&
-               isIdentContCh(static_cast<unsigned char>(b[j])))
-          ++j;
+        size_t j = scanIdentEnd(b, i);
         pieces.push_back({b.substr(i, j - i), false, false});
         i = j;
         continue;
       }
       size_t j = i + 1;
-      if (b[i] == ' ' || b[i] == '\t') {
-        while (j < b.size() && (b[j] == ' ' || b[j] == '\t'))
-          ++j;
-      }
+      if (isHorizSpace(b[i]))
+        skipHorizWs(b, j);
       pieces.push_back({b.substr(i, j - i), false, false});
       i = j;
     }
+    return pieces;
+  }
 
+  static std::string assembleMacroPieces(const std::vector<MacroPiece> &pieces,
+                                         const MacroArgMaps &maps) {
     std::string out;
     for (size_t i = 0; i < pieces.size(); ++i) {
       if (pieces[i].isPasteMarker)
@@ -776,9 +1085,10 @@ private:
       bool adjacentToPaste =
           (i > 0 && pieces[i - 1].isPasteMarker) ||
           (i + 1 < pieces.size() && pieces[i + 1].isPasteMarker);
-      auto rit = rawMap.find(pieces[i].text);
-      if (rit != rawMap.end()) {
-        out += adjacentToPaste ? rit->second : expMap[pieces[i].text];
+      auto rit = maps.raw.find(pieces[i].text);
+      if (rit != maps.raw.end()) {
+        auto eit = maps.expanded.find(pieces[i].text);
+        out += adjacentToPaste ? rit->second : eit->second;
       } else {
         out += pieces[i].text;
       }
@@ -786,293 +1096,76 @@ private:
     return out;
   }
 
-  // Evaluate `#if` / `#elif` constant integer expressions.
-  int64_t evalIfExpr(const std::string &rawExpr, const SourceLoc &loc) {
-    // 1. Replace `defined(NAME)` and `defined NAME` before macro expansion.
+  std::string substituteFunctionMacro(const MacroDef &def,
+                                      const std::vector<std::string> &rawArgs,
+                                      bool vaEmpty,
+                                      std::set<std::string> &expanding,
+                                      unsigned depth,
+                                      const std::string &curFile,
+                                      int callLine) {
+    MacroArgMaps maps =
+        buildMacroArgMaps(def, rawArgs, expanding, depth, curFile, callLine);
+    std::vector<MacroPiece> pieces = tokenizeMacroBody(def, vaEmpty, maps);
+    return assembleMacroPieces(pieces, maps);
+  }
+
+  std::string consumeDefinedOperator(const std::string &rawExpr, size_t &i,
+                                     size_t afterKw) const {
+    size_t p = afterKw;
+    skipHorizWs(rawExpr, p);
+    bool hasParen = false;
+    if (p < rawExpr.size() && rawExpr[p] == '(') {
+      hasParen = true;
+      ++p;
+      skipHorizWs(rawExpr, p);
+    }
+    size_t nStart = p;
+    while (p < rawExpr.size() &&
+           isIdentContCh(static_cast<unsigned char>(rawExpr[p])))
+      ++p;
+    std::string target = rawExpr.substr(nStart, p - nStart);
+    if (hasParen) {
+      skipHorizWs(rawExpr, p);
+      if (p < rawExpr.size() && rawExpr[p] == ')')
+        ++p;
+    }
+    i = p;
+    return macros_.count(target) ? "1" : "0";
+  }
+
+  std::string replaceDefinedOperators(const std::string &rawExpr) const {
     std::string pre;
-    bool inStr = false;
     for (size_t i = 0; i < rawExpr.size();) {
-      if (inStr) {
-        pre.push_back(rawExpr[i]);
-        if (rawExpr[i] == '\\' && i + 1 < rawExpr.size()) {
-          pre.push_back(rawExpr[i + 1]);
-          i += 2;
-        } else {
-          if (rawExpr[i] == '"')
-            inStr = false;
-          ++i;
-        }
-        continue;
-      }
       if (rawExpr[i] == '"') {
-        inStr = true;
-        pre.push_back(rawExpr[i++]);
+        appendRawStringLiteral(rawExpr, i, pre);
         continue;
       }
       if (isIdentStartCh(static_cast<unsigned char>(rawExpr[i]))) {
-        size_t j = i + 1;
-        while (j < rawExpr.size() &&
-               isIdentContCh(static_cast<unsigned char>(rawExpr[j])))
-          ++j;
+        size_t j = scanIdentEnd(rawExpr, i);
         std::string id = rawExpr.substr(i, j - i);
         if (id == "defined") {
-          size_t p = j;
-          while (p < rawExpr.size() && (rawExpr[p] == ' ' || rawExpr[p] == '\t'))
-            ++p;
-          bool hasParen = false;
-          if (p < rawExpr.size() && rawExpr[p] == '(') {
-            hasParen = true;
-            ++p;
-            while (p < rawExpr.size() &&
-                   (rawExpr[p] == ' ' || rawExpr[p] == '\t'))
-              ++p;
-          }
-          size_t nStart = p;
-          while (p < rawExpr.size() &&
-                 isIdentContCh(static_cast<unsigned char>(rawExpr[p])))
-            ++p;
-          std::string target = rawExpr.substr(nStart, p - nStart);
-          if (hasParen) {
-            while (p < rawExpr.size() &&
-                   (rawExpr[p] == ' ' || rawExpr[p] == '\t'))
-              ++p;
-            if (p < rawExpr.size() && rawExpr[p] == ')')
-              ++p;
-          }
-          pre += macros_.count(target) ? "1" : "0";
-          i = p;
-          continue;
+          pre += consumeDefinedOperator(rawExpr, i, j);
+        } else {
+          pre += id;
+          i = j;
         }
-        pre += id;
-        i = j;
         continue;
       }
       pre.push_back(rawExpr[i++]);
     }
+    return pre;
+  }
+
+  // Evaluate `#if` / `#elif` constant integer expressions.
+  int64_t evalIfExpr(const std::string &rawExpr, const SourceLoc &loc) {
+    // 1. Replace `defined(NAME)` and `defined NAME` before macro expansion.
+    std::string pre = replaceDefinedOperators(rawExpr);
 
     std::set<std::string> exp;
     std::string expanded = expandCode(pre, exp, 0, loc.file, loc.line);
 
     // 2. Recursive-descent integer expression parser.
-    struct EvalParser {
-      const std::string &s;
-      size_t p = 0;
-      DiagnosticEngine &diag;
-      SourceLoc loc;
-
-      void skipWs() {
-        while (p < s.size() && (s[p] == ' ' || s[p] == '\t'))
-          ++p;
-      }
-      bool consume(const char *op) {
-        skipWs();
-        size_t n = std::char_traits<char>::length(op);
-        if (s.compare(p, n, op) == 0) {
-          if (n == 1 && (op[0] == '<' || op[0] == '>' || op[0] == '=' ||
-                         op[0] == '!' || op[0] == '&' || op[0] == '|') &&
-              p + 1 < s.size() &&
-              (s[p + 1] == op[0] || s[p + 1] == '='))
-            return false;
-          p += n;
-          return true;
-        }
-        return false;
-      }
-      int64_t parseExpr() { return parseTernary(); }
-      int64_t parseTernary() {
-        int64_t c = parseLogOr();
-        if (consume("?")) {
-          int64_t t = parseExpr();
-          consume(":");
-          int64_t f = parseTernary();
-          return c ? t : f;
-        }
-        return c;
-      }
-      int64_t parseLogOr() {
-        int64_t v = parseLogAnd();
-        while (consume("||")) {
-          int64_t r = parseLogAnd();
-          v = (v || r) ? 1 : 0;
-        }
-        return v;
-      }
-      int64_t parseLogAnd() {
-        int64_t v = parseBitOr();
-        while (consume("&&")) {
-          int64_t r = parseBitOr();
-          v = (v && r) ? 1 : 0;
-        }
-        return v;
-      }
-      int64_t parseBitOr() {
-        int64_t v = parseBitXor();
-        while (consume("|"))
-          v |= parseBitXor();
-        return v;
-      }
-      int64_t parseBitXor() {
-        int64_t v = parseBitAnd();
-        while (consume("^"))
-          v ^= parseBitAnd();
-        return v;
-      }
-      int64_t parseBitAnd() {
-        int64_t v = parseEq();
-        while (consume("&"))
-          v &= parseEq();
-        return v;
-      }
-      int64_t parseEq() {
-        int64_t v = parseRel();
-        for (;;) {
-          if (consume("=="))
-            v = (v == parseRel()) ? 1 : 0;
-          else if (consume("!="))
-            v = (v != parseRel()) ? 1 : 0;
-          else
-            break;
-        }
-        return v;
-      }
-      int64_t parseRel() {
-        int64_t v = parseShift();
-        for (;;) {
-          if (consume("<="))
-            v = (v <= parseShift()) ? 1 : 0;
-          else if (consume(">="))
-            v = (v >= parseShift()) ? 1 : 0;
-          else if (consume("<"))
-            v = (v < parseShift()) ? 1 : 0;
-          else if (consume(">"))
-            v = (v > parseShift()) ? 1 : 0;
-          else
-            break;
-        }
-        return v;
-      }
-      int64_t parseShift() {
-        int64_t v = parseAdd();
-        for (;;) {
-          if (consume("<<")) {
-            int64_t sh = parseAdd();
-            v = (sh >= 0 && sh < 64) ? static_cast<int64_t>(static_cast<uint64_t>(v) << sh) : 0;
-          } else if (consume(">>")) {
-            int64_t sh = parseAdd();
-            v = (sh >= 0 && sh < 64) ? (v >> sh) : 0;
-          } else {
-            break;
-          }
-        }
-        return v;
-      }
-      int64_t parseAdd() {
-        int64_t v = parseMul();
-        for (;;) {
-          if (consume("+"))
-            v += parseMul();
-          else if (consume("-"))
-            v -= parseMul();
-          else
-            break;
-        }
-        return v;
-      }
-      int64_t parseMul() {
-        int64_t v = parseUnary();
-        for (;;) {
-          if (consume("*"))
-            v *= parseUnary();
-          else if (consume("/")) {
-            int64_t r = parseUnary();
-            if (r == 0) {
-              diag.error("E1012", "preprocess", loc,
-                         "division by zero in '#if' expression");
-              v = 0;
-            } else {
-              v /= r;
-            }
-          } else if (consume("%")) {
-            int64_t r = parseUnary();
-            if (r == 0) {
-              diag.error("E1012", "preprocess", loc,
-                         "modulo by zero in '#if' expression");
-              v = 0;
-            } else {
-              v %= r;
-            }
-          } else {
-            break;
-          }
-        }
-        return v;
-      }
-      int64_t parseUnary() {
-        skipWs();
-        if (consume("!"))
-          return parseUnary() ? 0 : 1;
-        if (consume("~"))
-          return ~parseUnary();
-        if (consume("-"))
-          return -parseUnary();
-        if (consume("+"))
-          return parseUnary();
-        return parsePrimary();
-      }
-      int64_t parsePrimary() {
-        skipWs();
-        if (p < s.size() && s[p] == '(') {
-          ++p;
-          int64_t v = parseExpr();
-          consume(")");
-          return v;
-        }
-        if (p < s.size() && std::isdigit(static_cast<unsigned char>(s[p]))) {
-          if (s[p] == '0' && p + 1 < s.size() &&
-              (s[p + 1] == 'x' || s[p + 1] == 'X')) {
-            p += 2;
-            uint64_t acc = 0;
-            while (p < s.size() &&
-                   (std::isxdigit(static_cast<unsigned char>(s[p])) ||
-                    s[p] == '_')) {
-              if (s[p] != '_') {
-                unsigned d = std::isdigit(static_cast<unsigned char>(s[p]))
-                                 ? (s[p] - '0')
-                                 : (std::tolower(static_cast<unsigned char>(s[p])) - 'a' + 10);
-                acc = (acc << 4) | d;
-              }
-              ++p;
-            }
-            return static_cast<int64_t>(acc);
-          }
-          if (s[p] == '0' && p + 1 < s.size() &&
-              (s[p + 1] == 'b' || s[p + 1] == 'B')) {
-            p += 2;
-            uint64_t acc = 0;
-            while (p < s.size() && (s[p] == '0' || s[p] == '1' || s[p] == '_')) {
-              if (s[p] != '_')
-                acc = (acc << 1) | static_cast<uint64_t>(s[p] - '0');
-              ++p;
-            }
-            return static_cast<int64_t>(acc);
-          }
-          uint64_t acc = 0;
-          while (p < s.size() && std::isdigit(static_cast<unsigned char>(s[p])))
-            acc = acc * 10 + static_cast<uint64_t>(s[p++] - '0');
-          return static_cast<int64_t>(acc);
-        }
-        if (p < s.size() && isIdentStartCh(static_cast<unsigned char>(s[p]))) {
-          while (p < s.size() && isIdentContCh(static_cast<unsigned char>(s[p])))
-            ++p;
-          return 0; // Unresolved identifier in #if evaluates to 0.
-        }
-        diag.error("E1012", "preprocess", loc, "invalid token in '#if' expression");
-        if (p < s.size())
-          ++p;
-        return 0;
-      }
-    } ep{expanded, 0, diag_, loc};
-
+    IfExprParser ep{expanded, 0, diag_, loc};
     int64_t val = ep.parseExpr();
     ep.skipWs();
     if (ep.p < expanded.size() && !diag_.hasError)
@@ -1119,6 +1212,366 @@ private:
     return "";
   }
 
+  static ParsedDirective parseDirectiveLine(const std::string &rawLine,
+                                            bool &inBlockComment) {
+    std::string cleaned = stripDirectiveComments(rawLine, inBlockComment);
+    size_t pos = 0;
+    skipHorizWs(cleaned, pos);
+    if (pos < cleaned.size() && cleaned[pos] == '#')
+      ++pos;
+    skipHorizWs(cleaned, pos);
+    size_t kwStart = pos;
+    while (pos < cleaned.size() &&
+           isIdentContCh(static_cast<unsigned char>(cleaned[pos])))
+      ++pos;
+    std::string dir = cleaned.substr(kwStart, pos - kwStart);
+    skipHorizWs(cleaned, pos);
+    return ParsedDirective{std::move(dir), cleaned.substr(pos)};
+  }
+
+  void handleIfdefDirective(const std::string &dir, const std::string &rest,
+                            const SourceLoc &curLoc,
+                            std::vector<CondFrame> &condStack) {
+    // @req NSX-1.1-024
+    addReq("NSX-1.1-024");
+    bool active = isCondActive(condStack);
+    std::string name = extractLeadingIdentCont(trimHoriz(rest));
+    bool cond = !name.empty() && macros_.count(name) > 0;
+    if (dir == "ifndef")
+      cond = !cond;
+    CondFrame cf;
+    cf.parentActive = active;
+    cf.anyTaken = active && cond;
+    cf.currentActive = active && cond;
+    cf.openLoc = curLoc;
+    condStack.push_back(std::move(cf));
+  }
+
+  void handleIfDirective(const std::string &rest, const SourceLoc &curLoc,
+                         std::vector<CondFrame> &condStack) {
+    // @req NSX-1.1-024
+    addReq("NSX-1.1-024");
+    bool active = isCondActive(condStack);
+    bool cond = active && (evalIfExpr(rest, curLoc) != 0);
+    CondFrame cf;
+    cf.parentActive = active;
+    cf.anyTaken = active && cond;
+    cf.currentActive = active && cond;
+    cf.openLoc = curLoc;
+    condStack.push_back(std::move(cf));
+  }
+
+  void handleElifDirective(const std::string &rest, const SourceLoc &curLoc,
+                           std::vector<CondFrame> &condStack) {
+    addReq("NSX-1.1-024");
+    if (condStack.empty() || condStack.back().seenElse) {
+      diag_.error("E1012", "preprocess", curLoc,
+                  "unexpected '#elif' directive");
+      return;
+    }
+    CondFrame &cf = condStack.back();
+    if (cf.parentActive && !cf.anyTaken) {
+      bool cond = (evalIfExpr(rest, curLoc) != 0);
+      cf.anyTaken = cond;
+      cf.currentActive = cond;
+    } else {
+      cf.currentActive = false;
+    }
+  }
+
+  void handleElseDirective(const SourceLoc &curLoc,
+                           std::vector<CondFrame> &condStack) {
+    addReq("NSX-1.1-024");
+    if (condStack.empty() || condStack.back().seenElse) {
+      diag_.error("E1012", "preprocess", curLoc,
+                  "unexpected '#else' directive");
+      return;
+    }
+    CondFrame &cf = condStack.back();
+    cf.seenElse = true;
+    cf.currentActive = cf.parentActive && !cf.anyTaken;
+    cf.anyTaken = true;
+  }
+
+  void handleEndifDirective(const SourceLoc &curLoc,
+                            std::vector<CondFrame> &condStack) {
+    addReq("NSX-1.1-024");
+    if (condStack.empty()) {
+      diag_.error("E1012", "preprocess", curLoc,
+                  "unexpected '#endif' directive");
+      return;
+    }
+    condStack.pop_back();
+  }
+
+  bool tryHandleConditionalDirective(const std::string &dir,
+                                     const std::string &rest,
+                                     const SourceLoc &curLoc,
+                                     std::vector<CondFrame> &condStack) {
+    if (dir == "ifdef" || dir == "ifndef") {
+      handleIfdefDirective(dir, rest, curLoc, condStack);
+      return true;
+    }
+    if (dir == "if") {
+      handleIfDirective(rest, curLoc, condStack);
+      return true;
+    }
+    if (dir == "elif") {
+      handleElifDirective(rest, curLoc, condStack);
+      return true;
+    }
+    if (dir == "else") {
+      handleElseDirective(curLoc, condStack);
+      return true;
+    }
+    if (dir == "endif") {
+      handleEndifDirective(curLoc, condStack);
+      return true;
+    }
+    return false;
+  }
+
+  bool parseFunctionMacroParams(const std::string &plist,
+                                const SourceLoc &curLoc, MacroDef &md) {
+    std::vector<std::string> rawP;
+    std::stringstream ss(plist);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+      std::string pt = trimHoriz(item);
+      if (!pt.empty())
+        rawP.push_back(std::move(pt));
+    }
+    for (size_t pi = 0; pi < rawP.size(); ++pi) {
+      if (rawP[pi] == "...") {
+        if (pi + 1 != rawP.size()) {
+          diag_.error("E1012", "preprocess", curLoc,
+                      "'...' must be the last macro parameter");
+          return false;
+        }
+        md.isVariadic = true;
+      } else {
+        md.params.push_back(rawP[pi]);
+      }
+    }
+    return true;
+  }
+
+  void handleDefineDirective(const std::string &rest, const SourceLoc &curLoc) {
+    // @req NSX-1.1-023
+    addReq("NSX-1.1-023");
+    size_t di = 0;
+    while (di < rest.size() &&
+           isIdentContCh(static_cast<unsigned char>(rest[di])))
+      ++di;
+    if (di == 0 || !isIdentStartCh(static_cast<unsigned char>(rest[0]))) {
+      diag_.error("E1012", "preprocess", curLoc,
+                  "expected macro identifier after '#define'");
+      return;
+    }
+    std::string mname = rest.substr(0, di);
+    MacroDef md;
+    if (di < rest.size() && rest[di] == '(') {
+      md.isFunctionLike = true;
+      size_t closeP = rest.find(')', di + 1);
+      if (closeP == std::string::npos) {
+        diag_.error("E1012", "preprocess", curLoc,
+                    "unterminated macro parameter list");
+        return;
+      }
+      std::string plist = rest.substr(di + 1, closeP - (di + 1));
+      if (!parseFunctionMacroParams(plist, curLoc, md))
+        return;
+      md.body = trimHoriz(rest.substr(closeP + 1));
+    } else {
+      md.body = trimHoriz(rest.substr(di));
+    }
+    macros_[mname] = std::move(md);
+  }
+
+  static bool isValidIncludeHeaderSpec(const std::string &r) {
+    if (r.size() < 2)
+      return false;
+    if (r.front() == '"')
+      return r.find('"', 1) != std::string::npos;
+    if (r.front() == '<')
+      return r.find('>', 1) != std::string::npos;
+    return false;
+  }
+
+  void handleIncludeDirective(const std::string &filename, int physLine,
+                              const std::string &rest, unsigned depth,
+                              const SourceLoc &curLoc, PreprocessResult &out) {
+    // @req NSX-1.1-022
+    addReq("NSX-1.1-022");
+    std::string r = trimHoriz(rest);
+    if (r.size() < 2 || (r.front() != '"' && r.front() != '<')) {
+      std::set<std::string> exp;
+      r = trimHoriz(expandCode(r, exp, 0, filename, physLine));
+    }
+    if (!isValidIncludeHeaderSpec(r)) {
+      diag_.error("E1011", "preprocess", curLoc,
+                  "expected \"filename\" or <filename> after '#include'");
+      return;
+    }
+    bool isSys = (r.front() == '<');
+    char closeCh = isSys ? '>' : '"';
+    size_t endQ = r.find(closeCh, 1);
+    std::string incTarget = r.substr(1, endQ - 1);
+    std::string resolved = resolveIncludePath(filename, incTarget, isSys);
+    if (resolved.empty()) {
+      diag_.error("E1011", "preprocess", curLoc,
+                  "cannot find included file '" + incTarget + "'");
+      return;
+    }
+    std::string key = canonicalFileKey(resolved);
+    if (pragmaOnceSet_.count(key))
+      return;
+    std::ifstream ifs(resolved, std::ios::binary);
+    if (!ifs) {
+      diag_.error("E1011", "preprocess", curLoc,
+                  "cannot open included file '" + resolved + "'");
+      return;
+    }
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    processBuffer(resolved, ss.str(), depth + 1, /*stripBom=*/true, curLoc,
+                  out);
+  }
+
+  void handleDirectiveLine(const std::string &filename, const LogicalLine &ll,
+                           unsigned depth, const SourceLoc &curLoc,
+                           bool &inBlockComment,
+                           std::vector<CondFrame> &condStack,
+                           PreprocessResult &out) {
+    ParsedDirective pd = parseDirectiveLine(ll.text, inBlockComment);
+    if (pd.keyword.empty())
+      return;
+    if (tryHandleConditionalDirective(pd.keyword, pd.rest, curLoc, condStack))
+      return;
+    if (!isCondActive(condStack))
+      return;
+    if (pd.keyword == "define") {
+      handleDefineDirective(pd.rest, curLoc);
+      return;
+    }
+    if (pd.keyword == "undef") {
+      macros_.erase(extractLeadingIdentCont(trimHoriz(pd.rest)));
+      return;
+    }
+    if (pd.keyword == "pragma") {
+      if (trimHoriz(pd.rest) == "once")
+        pragmaOnceSet_.insert(canonicalFileKey(filename));
+      return;
+    }
+    if (pd.keyword == "include") {
+      handleIncludeDirective(filename, ll.physLine, pd.rest, depth, curLoc,
+                             out);
+      return;
+    }
+    diag_.error("E1012", "preprocess", curLoc,
+                "unknown preprocessor directive '#" + pd.keyword + "'");
+  }
+
+  void updateMacroParenState(char ch, const std::string &lastIdent,
+                             int &parenDepth,
+                             bool &awaitingCloseForMacro) const {
+    if (ch == '(') {
+      if (parenDepth > 0) {
+        ++parenDepth;
+        return;
+      }
+      auto mit = macros_.find(lastIdent);
+      if (mit != macros_.end() && mit->second.isFunctionLike) {
+        awaitingCloseForMacro = true;
+        parenDepth = 1;
+      }
+      return;
+    }
+    if (ch == ')' && parenDepth > 0) {
+      --parenDepth;
+      if (parenDepth == 0)
+        awaitingCloseForMacro = false;
+    }
+  }
+
+  bool hasUnclosedMacroCall(const std::string &buf) const {
+    int parenDepth = 0;
+    std::string lastIdent;
+    bool awaitingCloseForMacro = false;
+    for (size_t k = 0; k < buf.size();) {
+      if (isLineCommentAt(buf, k))
+        break;
+      if (isBlockCommentStartAt(buf, k)) {
+        k += 2;
+        if (!consumeBlockCommentBody(buf, k))
+          break;
+        continue;
+      }
+      if (buf[k] == '"') {
+        lastIdent.clear();
+        skipRawStringLiteral(buf, k);
+        continue;
+      }
+      if (isIdentStartCh(static_cast<unsigned char>(buf[k]))) {
+        size_t e = scanIdentEnd(buf, k);
+        lastIdent = buf.substr(k, e - k);
+        k = e;
+        continue;
+      }
+      if (buf[k] == ' ' || buf[k] == '\t' || buf[k] == '\n') {
+        ++k;
+        continue;
+      }
+      updateMacroParenState(buf[k], lastIdent, parenDepth,
+                            awaitingCloseForMacro);
+      lastIdent.clear();
+      ++k;
+    }
+    return awaitingCloseForMacro && parenDepth > 0;
+  }
+
+  static void appendExpandedLines(const std::string &expanded,
+                                  const std::string &filename, int startPhys,
+                                  PreprocessResult &out) {
+    size_t pos = 0;
+    while (true) {
+      size_t nl = expanded.find('\n', pos);
+      std::string piece = (nl == std::string::npos)
+                              ? expanded.substr(pos)
+                              : expanded.substr(pos, nl - pos);
+      out.text += piece;
+      out.text.push_back('\n');
+      out.lineOrigins.push_back(SourceLineOrigin{filename, startPhys});
+      if (nl == std::string::npos)
+        break;
+      pos = nl + 1;
+    }
+  }
+
+  // Active non-directive line. If this line opens an unclosed function-like
+  // macro call across lines (inside active code), join lines cleanly.
+  void handleActiveCodeLine(const std::string &filename,
+                            const std::vector<LogicalLine> &lines, size_t &li,
+                            bool &inBlockComment, PreprocessResult &out) {
+    std::string chunk = lines[li].text;
+    int startPhys = lines[li].physLine;
+    advanceCommentStateOverCodeLine(chunk, inBlockComment);
+    if (!inBlockComment && !macros_.empty()) {
+      while (li + 1 < lines.size() &&
+             !lineStartsWithHash(lines[li + 1].text, inBlockComment) &&
+             hasUnclosedMacroCall(chunk)) {
+        ++li;
+        chunk.push_back('\n');
+        chunk += lines[li].text;
+        advanceCommentStateOverCodeLine(lines[li].text, inBlockComment);
+      }
+    }
+
+    std::set<std::string> exp;
+    std::string expanded = expandCode(chunk, exp, 0, filename, startPhys);
+    appendExpandedLines(expanded, filename, startPhys, out);
+  }
+
   void processBuffer(const std::string &filename, const std::string &source,
                      unsigned depth, bool stripBom, const SourceLoc &incLoc,
                      PreprocessResult &out) {
@@ -1138,218 +1591,8 @@ private:
       SourceLoc curLoc{filename, ll.physLine, 1};
 
       if (lineStartsWithHash(ll.text, inBlockComment)) {
-        std::string cleaned = stripDirectiveComments(ll.text, inBlockComment);
-        size_t pos = 0;
-        while (pos < cleaned.size() &&
-               (cleaned[pos] == ' ' || cleaned[pos] == '\t'))
-          ++pos;
-        if (pos < cleaned.size() && cleaned[pos] == '#')
-          ++pos;
-        while (pos < cleaned.size() &&
-               (cleaned[pos] == ' ' || cleaned[pos] == '\t'))
-          ++pos;
-        size_t kwStart = pos;
-        while (pos < cleaned.size() &&
-               isIdentContCh(static_cast<unsigned char>(cleaned[pos])))
-          ++pos;
-        std::string dir = cleaned.substr(kwStart, pos - kwStart);
-        while (pos < cleaned.size() &&
-               (cleaned[pos] == ' ' || cleaned[pos] == '\t'))
-          ++pos;
-        std::string rest = cleaned.substr(pos);
-        bool active = isCondActive(condStack);
-
-        if (dir.empty())
-          continue;
-
-        if (dir == "ifdef" || dir == "ifndef") {
-          // @req NSX-1.1-024
-          addReq("NSX-1.1-024");
-          std::string name = trimHoriz(rest);
-          size_t ni = 0;
-          while (ni < name.size() &&
-                 isIdentContCh(static_cast<unsigned char>(name[ni])))
-            ++ni;
-          name = name.substr(0, ni);
-          bool cond = !name.empty() && macros_.count(name) > 0;
-          if (dir == "ifndef")
-            cond = !cond;
-          CondFrame cf;
-          cf.parentActive = active;
-          cf.anyTaken = active && cond;
-          cf.currentActive = active && cond;
-          cf.openLoc = curLoc;
-          condStack.push_back(cf);
-          continue;
-        }
-        if (dir == "if") {
-          // @req NSX-1.1-024
-          addReq("NSX-1.1-024");
-          bool cond = active ? (evalIfExpr(rest, curLoc) != 0) : false;
-          CondFrame cf;
-          cf.parentActive = active;
-          cf.anyTaken = active && cond;
-          cf.currentActive = active && cond;
-          cf.openLoc = curLoc;
-          condStack.push_back(cf);
-          continue;
-        }
-        if (dir == "elif") {
-          addReq("NSX-1.1-024");
-          if (condStack.empty() || condStack.back().seenElse) {
-            diag_.error("E1012", "preprocess", curLoc,
-                        "unexpected '#elif' directive");
-            continue;
-          }
-          CondFrame &cf = condStack.back();
-          if (cf.parentActive && !cf.anyTaken) {
-            bool cond = (evalIfExpr(rest, curLoc) != 0);
-            cf.anyTaken = cond;
-            cf.currentActive = cond;
-          } else {
-            cf.currentActive = false;
-          }
-          continue;
-        }
-        if (dir == "else") {
-          addReq("NSX-1.1-024");
-          if (condStack.empty() || condStack.back().seenElse) {
-            diag_.error("E1012", "preprocess", curLoc,
-                        "unexpected '#else' directive");
-            continue;
-          }
-          CondFrame &cf = condStack.back();
-          cf.seenElse = true;
-          cf.currentActive = cf.parentActive && !cf.anyTaken;
-          cf.anyTaken = true;
-          continue;
-        }
-        if (dir == "endif") {
-          addReq("NSX-1.1-024");
-          if (condStack.empty()) {
-            diag_.error("E1012", "preprocess", curLoc,
-                        "unexpected '#endif' directive");
-            continue;
-          }
-          condStack.pop_back();
-          continue;
-        }
-
-        if (!active)
-          continue;
-
-        if (dir == "define") {
-          // @req NSX-1.1-023
-          addReq("NSX-1.1-023");
-          size_t di = 0;
-          while (di < rest.size() &&
-                 isIdentContCh(static_cast<unsigned char>(rest[di])))
-            ++di;
-          if (di == 0 || !isIdentStartCh(static_cast<unsigned char>(rest[0]))) {
-            diag_.error("E1012", "preprocess", curLoc,
-                        "expected macro identifier after '#define'");
-            continue;
-          }
-          std::string mname = rest.substr(0, di);
-          MacroDef md;
-          if (di < rest.size() && rest[di] == '(') {
-            md.isFunctionLike = true;
-            size_t closeP = rest.find(')', di + 1);
-            if (closeP == std::string::npos) {
-              diag_.error("E1012", "preprocess", curLoc,
-                          "unterminated macro parameter list");
-              continue;
-            }
-            std::string plist = rest.substr(di + 1, closeP - (di + 1));
-            std::vector<std::string> rawP;
-            std::stringstream ss(plist);
-            std::string item;
-            while (std::getline(ss, item, ',')) {
-              std::string pt = trimHoriz(item);
-              if (!pt.empty())
-                rawP.push_back(std::move(pt));
-            }
-            bool badParam = false;
-            for (size_t pi = 0; pi < rawP.size(); ++pi) {
-              if (rawP[pi] == "...") {
-                if (pi + 1 != rawP.size()) {
-                  diag_.error("E1012", "preprocess", curLoc,
-                              "'...' must be the last macro parameter");
-                  badParam = true;
-                  break;
-                }
-                md.isVariadic = true;
-              } else {
-                md.params.push_back(rawP[pi]);
-              }
-            }
-            if (badParam)
-              continue;
-            md.body = trimHoriz(rest.substr(closeP + 1));
-          } else {
-            md.body = trimHoriz(rest.substr(di));
-          }
-          macros_[mname] = std::move(md);
-          continue;
-        }
-        if (dir == "undef") {
-          std::string mname = trimHoriz(rest);
-          size_t ni = 0;
-          while (ni < mname.size() &&
-                 isIdentContCh(static_cast<unsigned char>(mname[ni])))
-            ++ni;
-          macros_.erase(mname.substr(0, ni));
-          continue;
-        }
-        if (dir == "pragma") {
-          std::string pArg = trimHoriz(rest);
-          if (pArg == "once")
-            pragmaOnceSet_.insert(canonicalFileKey(filename));
-          continue;
-        }
-        if (dir == "include") {
-          // @req NSX-1.1-022
-          addReq("NSX-1.1-022");
-          std::string r = trimHoriz(rest);
-          if (r.size() < 2 || (r.front() != '"' && r.front() != '<')) {
-            std::set<std::string> exp;
-            r = trimHoriz(expandCode(r, exp, 0, filename, ll.physLine));
-          }
-          if (r.size() < 2 ||
-              !((r.front() == '"' && r.find('"', 1) != std::string::npos) ||
-                (r.front() == '<' && r.find('>', 1) != std::string::npos))) {
-            diag_.error("E1011", "preprocess", curLoc,
-                        "expected \"filename\" or <filename> after '#include'");
-            continue;
-          }
-          bool isSys = (r.front() == '<');
-          char closeCh = isSys ? '>' : '"';
-          size_t endQ = r.find(closeCh, 1);
-          std::string incTarget = r.substr(1, endQ - 1);
-          std::string resolved = resolveIncludePath(filename, incTarget, isSys);
-          if (resolved.empty()) {
-            diag_.error("E1011", "preprocess", curLoc,
-                        "cannot find included file '" + incTarget + "'");
-            continue;
-          }
-          std::string key = canonicalFileKey(resolved);
-          if (pragmaOnceSet_.count(key))
-            continue;
-          std::ifstream ifs(resolved, std::ios::binary);
-          if (!ifs) {
-            diag_.error("E1011", "preprocess", curLoc,
-                        "cannot open included file '" + resolved + "'");
-            continue;
-          }
-          std::ostringstream ss;
-          ss << ifs.rdbuf();
-          processBuffer(resolved, ss.str(), depth + 1, /*stripBom=*/true,
-                        curLoc, out);
-          continue;
-        }
-
-        diag_.error("E1012", "preprocess", curLoc,
-                    "unknown preprocessor directive '#" + dir + "'");
+        handleDirectiveLine(filename, ll, depth, curLoc, inBlockComment,
+                            condStack, out);
         continue;
       }
 
@@ -1358,117 +1601,7 @@ private:
         continue;
       }
 
-      // Active non-directive line. If this line opens an unclosed function-like
-      // macro call across lines (inside active code), join lines cleanly.
-      std::string chunk = ll.text;
-      int startPhys = ll.physLine;
-      advanceCommentStateOverCodeLine(chunk, inBlockComment);
-      if (!inBlockComment && !macros_.empty()) {
-        auto needsMoreLines = [&](const std::string &buf) -> bool {
-          bool blk = false, str = false;
-          int parenDepth = 0;
-          std::string lastIdent;
-          bool awaitingCloseForMacro = false;
-          for (size_t k = 0; k < buf.size();) {
-            if (blk) {
-              if (k + 1 < buf.size() && buf[k] == '*' && buf[k + 1] == '/') {
-                blk = false;
-                k += 2;
-              } else {
-                ++k;
-              }
-              continue;
-            }
-            if (str) {
-              if (buf[k] == '\\' && k + 1 < buf.size())
-                k += 2;
-              else if (buf[k] == '"') {
-                str = false;
-                ++k;
-              } else {
-                ++k;
-              }
-              continue;
-            }
-            if (k + 1 < buf.size() && buf[k] == '/' && buf[k + 1] == '/')
-              break;
-            if (k + 1 < buf.size() && buf[k] == '/' && buf[k + 1] == '*') {
-              blk = true;
-              k += 2;
-              continue;
-            }
-            if (buf[k] == '"') {
-              str = true;
-              lastIdent.clear();
-              ++k;
-              continue;
-            }
-            if (isIdentStartCh(static_cast<unsigned char>(buf[k]))) {
-              size_t e = k + 1;
-              while (e < buf.size() &&
-                     isIdentContCh(static_cast<unsigned char>(buf[e])))
-                ++e;
-              lastIdent = buf.substr(k, e - k);
-              k = e;
-              continue;
-            }
-            if (buf[k] == ' ' || buf[k] == '\t' || buf[k] == '\n') {
-              ++k;
-              continue;
-            }
-            if (buf[k] == '(') {
-              if (parenDepth == 0) {
-                auto mit = macros_.find(lastIdent);
-                if (mit != macros_.end() && mit->second.isFunctionLike) {
-                  awaitingCloseForMacro = true;
-                  parenDepth = 1;
-                }
-              } else {
-                ++parenDepth;
-              }
-              lastIdent.clear();
-              ++k;
-              continue;
-            }
-            if (buf[k] == ')' && parenDepth > 0) {
-              --parenDepth;
-              if (parenDepth == 0)
-                awaitingCloseForMacro = false;
-              lastIdent.clear();
-              ++k;
-              continue;
-            }
-            lastIdent.clear();
-            ++k;
-          }
-          return awaitingCloseForMacro && parenDepth > 0;
-        };
-
-        while (li + 1 < lines.size() &&
-               !lineStartsWithHash(lines[li + 1].text, inBlockComment) &&
-               needsMoreLines(chunk)) {
-          ++li;
-          chunk.push_back('\n');
-          chunk += lines[li].text;
-          advanceCommentStateOverCodeLine(lines[li].text, inBlockComment);
-        }
-      }
-
-      std::set<std::string> exp;
-      std::string expanded = expandCode(chunk, exp, 0, filename, startPhys);
-      size_t pos = 0;
-      while (true) {
-        size_t nl = expanded.find('\n', pos);
-        std::string piece = (nl == std::string::npos)
-                                ? expanded.substr(pos)
-                                : expanded.substr(pos, nl - pos);
-        out.text += piece;
-        out.text.push_back('\n');
-        out.lineOrigins.push_back(SourceLineOrigin{filename, startPhys});
-        if (nl == std::string::npos)
-          break;
-        pos = nl + 1;
-      }
+      handleActiveCodeLine(filename, lines, li, inBlockComment, out);
     }
 
     for (auto it = condStack.rbegin(); it != condStack.rend(); ++it) {
