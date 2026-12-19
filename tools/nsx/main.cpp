@@ -103,9 +103,9 @@ int runNsxcWithManifest(const char *argv0, const Manifest &m, bool checkMode) {
     ownedArgs.push_back(opt);
   std::string relOut = (fs::path("target") / (m.packageName + ".sv")).string();
   if (checkMode) {
-    ownedArgs.push_back("--check");
+    ownedArgs.emplace_back("--check");
   } else {
-    ownedArgs.push_back("--output");
+    ownedArgs.emplace_back("--output");
     ownedArgs.push_back(relOut);
   }
   for (const auto &src : m.sources)
@@ -190,8 +190,15 @@ int cmdNew(const std::vector<std::string> &args) {
   return 0;
 }
 
-int cmdFmt(const std::vector<std::string> &args) {
-  bool checkOnly = false;
+struct FmtFile {
+  std::string relPath;
+  fs::path absPath;
+  std::string original;
+  std::string formatted;
+};
+
+bool parseFmtArgs(const std::vector<std::string> &args, bool &checkOnly) {
+  checkOnly = false;
   for (const auto &a : args) {
     if (a == "--check") {
       // @req CLI-1.0-003
@@ -199,31 +206,21 @@ int cmdFmt(const std::vector<std::string> &args) {
     } else {
       // @req CLI-3.0-002
       std::cerr << "nsx fmt: unknown option '" << a << "'\n";
-      return checkOnly || a.rfind("--", 0) == 0 ? 2 : 2;
+      return false;
     }
   }
+  return true;
+}
 
-  Manifest m;
-  std::string err;
-  if (!findAndLoadManifest(m, err)) {
-    std::cerr << "nsx fmt: " << err << "\n";
-    return 2;
-  }
-
-  struct FmtFile {
-    std::string relPath;
-    fs::path absPath;
-    std::string original;
-    std::string formatted;
-  };
-  std::vector<FmtFile> files;
+// @req CLI-1.2-003
+bool loadAndCheckFmtSources(const Manifest &m, std::vector<FmtFile> &files) {
   files.reserve(m.sources.size());
 
   PreprocessorOptions ppOpts;
   ppOpts.includeDirs.push_back(m.rootDir.string());
   DiagnosticEngine diag;
+  std::string err;
 
-  // @req CLI-1.2-003
   // Pass 1: Read & syntax-check ALL sources before modifying anything
   for (const auto &rel : m.sources) {
     fs::path absP = (m.rootDir / rel).lexically_normal();
@@ -231,7 +228,7 @@ int cmdFmt(const std::vector<std::string> &args) {
     if (!readTextFile(absP, orig, err)) {
       // @req CLI-1.2-004
       std::cerr << "nsx fmt: " << err << "\n";
-      return 2;
+      return false;
     }
 
     PreprocessorOptions filePpOpts = ppOpts;
@@ -254,13 +251,16 @@ int cmdFmt(const std::vector<std::string> &args) {
       std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
                 << ": error [" << d.code << "]: " << d.reason << "\n";
     }
-    return 2;
+    return false;
   }
+  return true;
+}
 
-  // @req CLI-1.2-001
-  // @req CLI-1.2-002
+// @req CLI-1.2-001
+// @req CLI-1.2-002
+bool formatAndCollectChanges(std::vector<FmtFile> &files,
+                             std::vector<size_t> &changedIndices) {
   // Pass 2: Format and verify idempotence
-  std::vector<size_t> changedIndices;
   for (size_t i = 0; i < files.size(); ++i) {
     files[i].formatted = formatNsxSource(files[i].original);
     std::string second = formatNsxSource(files[i].formatted);
@@ -268,11 +268,33 @@ int cmdFmt(const std::vector<std::string> &args) {
       // Fall back carefully or report internal non-idempotence bug
       std::cerr << "nsx fmt: internal error: non-idempotent format on '"
                 << files[i].relPath << "'\n";
-      return 2;
+      return false;
     }
     if (files[i].formatted != files[i].original)
       changedIndices.push_back(i);
   }
+  return true;
+}
+
+int cmdFmt(const std::vector<std::string> &args) {
+  bool checkOnly = false;
+  if (!parseFmtArgs(args, checkOnly))
+    return 2;
+
+  Manifest m;
+  std::string err;
+  if (!findAndLoadManifest(m, err)) {
+    std::cerr << "nsx fmt: " << err << "\n";
+    return 2;
+  }
+
+  std::vector<FmtFile> files;
+  if (!loadAndCheckFmtSources(m, files))
+    return 2;
+
+  std::vector<size_t> changedIndices;
+  if (!formatAndCollectChanges(files, changedIndices))
+    return 2;
 
   // Pass 3: Check or selective write-back
   if (checkOnly) {
