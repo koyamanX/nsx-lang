@@ -66,6 +66,10 @@ bool isAllDigits(const std::string &s, size_t start = 0) {
   return true;
 }
 
+bool isSingleUpperAlpha(const std::string &s) {
+  return s.size() == 1 && s[0] >= 'A' && s[0] <= 'Z';
+}
+
 /// Validates NSX-*, CLI-*, and EBNF-* requirement IDs matching specs/tools/rtm.py.
 bool isValidReqId(const std::string &id) {
   if (id.compare(0, 5, "EBNF-") == 0)
@@ -88,10 +92,9 @@ bool isValidReqId(const std::string &id) {
   if (dot == std::string::npos || dot == 0)
     return false;
   std::string firstSeg = sec.substr(0, dot);
-  if (!(firstSeg.size() == 1 && firstSeg[0] >= 'A' && firstSeg[0] <= 'Z') &&
-      !isAllDigits(firstSeg)) {
+  if (!isSingleUpperAlpha(firstSeg) && !isAllDigits(firstSeg))
     return false;
-  }
+
   size_t cur = dot + 1;
   while (cur < sec.size()) {
     size_t nextDot = sec.find('.', cur);
@@ -159,6 +162,43 @@ struct SVTok {
   std::string text;
 };
 
+size_t skipSVStringLiteral(const std::string &code, size_t i) {
+  const size_t n = code.size();
+  ++i;
+  while (i < n) {
+    if (code[i] == '\\' && i + 1 < n) {
+      i += 2;
+    } else if (code[i] == '"') {
+      ++i;
+      break;
+    } else {
+      ++i;
+    }
+  }
+  return i;
+}
+
+size_t readSVIdentEnd(const std::string &code, size_t start) {
+  const size_t n = code.size();
+  size_t i = start + 1;
+  while (i < n && isSVIdentCont(code[i]))
+    ++i;
+  return i;
+}
+
+size_t skipSVNumberLiteral(const std::string &code, size_t i) {
+  const size_t n = code.size();
+  while (i < n && (std::isalnum(static_cast<unsigned char>(code[i])) ||
+                   code[i] == '\'' || code[i] == '_')) {
+    ++i;
+  }
+  return i;
+}
+
+bool isTwoCharEqOpStart(char c) {
+  return c == '<' || c == '=' || c == '!' || c == '>';
+}
+
 std::vector<SVTok> tokenizeSVCode(const std::string &code) {
   std::vector<SVTok> toks;
   size_t i = 0;
@@ -170,39 +210,20 @@ std::vector<SVTok> tokenizeSVCode(const std::string &code) {
       continue;
     }
     if (c == '"') {
-      ++i;
-      while (i < n) {
-        if (code[i] == '\\' && i + 1 < n)
-          i += 2;
-        else if (code[i] == '"') {
-          ++i;
-          break;
-        } else
-          ++i;
-      }
+      i = skipSVStringLiteral(code, i);
       continue;
     }
     if (isSVIdentStart(c)) {
-      size_t start = i++;
-      while (i < n && isSVIdentCont(code[i]))
-        ++i;
-      toks.push_back({SVTok::Kind::Ident, code.substr(start, i - start)});
+      size_t end = readSVIdentEnd(code, i);
+      toks.push_back({SVTok::Kind::Ident, code.substr(i, end - i)});
+      i = end;
       continue;
     }
     if (std::isdigit(static_cast<unsigned char>(c))) {
-      while (i < n && (std::isalnum(static_cast<unsigned char>(code[i])) ||
-                       code[i] == '\'' || code[i] == '_'))
-        ++i;
+      i = skipSVNumberLiteral(code, i);
       continue;
     }
-    if (i + 1 < n && code[i] == '<' && code[i + 1] == '=') {
-      toks.push_back({SVTok::Kind::Sym, "<="});
-      i += 2;
-      continue;
-    }
-    if (i + 1 < n && (code[i] == '=' || code[i] == '!' || code[i] == '>' ||
-                      code[i] == '<') &&
-        code[i + 1] == '=') {
+    if (i + 1 < n && isTwoCharEqOpStart(c) && code[i + 1] == '=') {
       toks.push_back({SVTok::Kind::Sym, code.substr(i, 2)});
       i += 2;
       continue;
@@ -215,9 +236,9 @@ std::vector<SVTok> tokenizeSVCode(const std::string &code) {
 
 bool isPortKeywordOrType(const std::string &tok, const std::string &modName) {
   static const std::set<std::string> kws = {
-      "module",   "input",     "output", "inout",    "wire",
-      "reg",      "logic",     "var",    "signed",   "unsigned",
-      "bit",      "int",       "integer","parameter","localparam",
+      "module",   "input",     "output", "inout",     "wire",
+      "reg",      "logic",     "var",    "signed",    "unsigned",
+      "bit",      "int",       "integer","parameter", "localparam",
       "ref"};
   return tok == modName || kws.count(tok) > 0;
 }
@@ -237,6 +258,24 @@ bool isNonInstanceStmtKeyword(const std::string &tok) {
       "supply0",   "supply1",     "tri",         "signed",
       "unsigned"};
   return kws.count(tok) > 0;
+}
+
+bool isSkippedDeclKeyword(const std::string &tok) {
+  return isPortKeywordOrType(tok, "") || tok == "automatic" ||
+         tok == "supply0" || tok == "supply1" || tok == "tri";
+}
+
+bool isAlwaysCondKeyword(const std::string &tok) {
+  return tok == "if" || tok == "for" || tok == "while" || tok == "case" ||
+         tok == "casex" || tok == "casez";
+}
+
+bool hasSemicolonFrom(const std::vector<SVTok> &toks, size_t startIdx = 0) {
+  for (size_t i = startIdx; i < toks.size(); ++i) {
+    if (toks[i].kind == SVTok::Kind::Sym && toks[i].text == ";")
+      return true;
+  }
+  return false;
 }
 
 struct AlwaysSpan {
@@ -260,18 +299,17 @@ struct ParsedSVModule {
   std::vector<AlwaysSpan> alwaysBlocks;
 };
 
-/// Parses generated SystemVerilog lines strictly within `module <modName>..endmodule`.
-ParsedSVModule parseSVModule(const std::string &svText,
-                             const std::string &modName,
-                             std::set<std::string> &allReqs) {
+struct SVModuleParser {
+  enum class InstStage {
+    None,
+    WaitParamOrName,
+    InParams,
+    WaitPortOpen,
+    InPorts
+  };
+
+  std::string modName;
   ParsedSVModule out;
-  std::vector<std::string> lines;
-  {
-    std::istringstream iss(svText);
-    std::string l;
-    while (std::getline(iss, l))
-      lines.push_back(l);
-  }
 
   bool inTargetModule = false;
   bool inHeader = false;
@@ -288,7 +326,6 @@ ParsedSVModule parseSVModule(const std::string &svText,
   int assignBracketDepth = 0;
   int assignStartLine = 0;
 
-  enum class InstStage { None, WaitParamOrName, InParams, WaitPortOpen, InPorts };
   InstStage instStage = InstStage::None;
   int instStartLine = 0;
   int instParamDepth = 0;
@@ -314,17 +351,20 @@ ParsedSVModule parseSVModule(const std::string &svText,
   bool alwaysPendingElseCheck = false;
   int alwaysPendingEndLine = 0;
 
-  auto flushPendingAlways = [&]() {
-    if (inAlways && alwaysPendingElseCheck) {
-      curAlways.endLine = alwaysPendingEndLine;
-      out.alwaysBlocks.push_back(std::move(curAlways));
-      curAlways = AlwaysSpan{};
-      inAlways = false;
-      alwaysPendingElseCheck = false;
-    }
-  };
+  void finishAlways(int endLine) {
+    curAlways.endLine = endLine;
+    out.alwaysBlocks.push_back(std::move(curAlways));
+    curAlways = AlwaysSpan{};
+    inAlways = false;
+    alwaysPendingElseCheck = false;
+  }
 
-  auto recordAlwaysTarget = [&](const std::string &lhs, int ln) {
+  void flushPendingAlways() {
+    if (inAlways && alwaysPendingElseCheck)
+      finishAlways(alwaysPendingEndLine);
+  }
+
+  void recordAlwaysTarget(const std::string &lhs, int ln) {
     if (lhs.empty())
       return;
     if (std::find(curAlways.targets.begin(), curAlways.targets.end(), lhs) ==
@@ -334,9 +374,49 @@ ParsedSVModule parseSVModule(const std::string &svText,
     auto &al = out.regAssignLines[lhs];
     if (std::find(al.begin(), al.end(), ln) == al.end())
       al.push_back(ln);
-  };
+  }
 
-  auto parseHeaderTokens = [&](const std::vector<SVTok> &toks, int ln) {
+  void stepHeaderPortParenSym(const std::string &sym) {
+    if (sym == "[") {
+      ++headerBracketDepth;
+    } else if (sym == "]") {
+      if (headerBracketDepth > 0)
+        --headerBracketDepth;
+    } else if (sym == "(") {
+      ++portParenDepth;
+    } else if (sym == ")") {
+      --portParenDepth;
+    }
+  }
+
+  void stepHeaderSym(const std::string &sym) {
+    if (paramParenDepth > 0) {
+      if (sym == "(")
+        ++paramParenDepth;
+      else if (sym == ")")
+        --paramParenDepth;
+      return;
+    }
+    if (portParenDepth > 0) {
+      stepHeaderPortParenSym(sym);
+      return;
+    }
+    if (sym == "#" && !enteredPortParens) {
+      expectParamParen = true;
+    } else if (sym == "(") {
+      if (expectParamParen) {
+        paramParenDepth = 1;
+        expectParamParen = false;
+      } else {
+        portParenDepth = 1;
+        enteredPortParens = true;
+      }
+    } else if (sym == ";") {
+      inHeader = false;
+    }
+  }
+
+  void parseHeaderTokens(const std::vector<SVTok> &toks, int ln) {
     for (const auto &t : toks) {
       if (!seenModuleName) {
         if (t.kind == SVTok::Kind::Ident && t.text == modName)
@@ -344,97 +424,62 @@ ParsedSVModule parseSVModule(const std::string &svText,
         continue;
       }
       if (t.kind == SVTok::Kind::Sym) {
-        if (paramParenDepth > 0) {
-          if (t.text == "(")
-            ++paramParenDepth;
-          else if (t.text == ")")
-            --paramParenDepth;
-          continue;
-        }
-        if (portParenDepth > 0) {
-          if (t.text == "[") {
-            ++headerBracketDepth;
-          } else if (t.text == "]") {
-            if (headerBracketDepth > 0)
-              --headerBracketDepth;
-          } else if (t.text == "(") {
-            ++portParenDepth;
-          } else if (t.text == ")") {
-            --portParenDepth;
-          }
-          continue;
-        }
-        if (t.text == "#" && !enteredPortParens) {
-          expectParamParen = true;
-        } else if (t.text == "(") {
-          if (expectParamParen) {
-            paramParenDepth = 1;
-            expectParamParen = false;
-          } else {
-            portParenDepth = 1;
-            enteredPortParens = true;
-          }
-        } else if (t.text == ";") {
-          inHeader = false;
+        stepHeaderSym(t.text);
+        if (!inHeader)
           return;
-        }
         continue;
       }
-
       if (paramParenDepth == 0 && portParenDepth == 1 &&
-          headerBracketDepth == 0 &&
-          !isPortKeywordOrType(t.text, modName)) {
+          headerBracketDepth == 0 && !isPortKeywordOrType(t.text, modName)) {
         out.portLine.try_emplace(t.text, ln);
       }
     }
-  };
+  }
 
-  auto parseDeclLine = [&](const std::vector<SVTok> &toks, int ln) {
+  bool stepDeclSym(const std::string &sym, int ln, int &bracketDepth,
+                   bool &expectingName, std::string &lastDeclName) {
+    if (sym == "[") {
+      ++bracketDepth;
+      if (!lastDeclName.empty() && bracketDepth == 1) {
+        // Unpacked array dimensions after signal name denote memory.
+        out.regDeclLine.erase(lastDeclName);
+        out.wireDeclLine.erase(lastDeclName);
+        out.memDeclLine.try_emplace(lastDeclName, ln);
+        lastDeclName.clear();
+      }
+      return true;
+    }
+    if (sym == "]") {
+      if (bracketDepth > 0)
+        --bracketDepth;
+      return true;
+    }
+    if (bracketDepth > 0)
+      return true;
+    if (sym == ";" || sym == "=")
+      return false;
+    if (sym == ",") {
+      expectingName = true;
+      lastDeclName.clear();
+    }
+    return true;
+  }
+
+  void parseDeclLine(const std::vector<SVTok> &toks, int ln) {
     if (toks.empty())
       return;
     bool isWireDecl = (toks[0].text == "wire");
     int bracketDepth = 0;
-    bool seenSemi = false;
     bool expectingName = true;
     std::string lastDeclName;
-    for (size_t i = 0; i < toks.size(); ++i) {
-      const auto &t = toks[i];
+    for (const auto &t : toks) {
       if (t.kind == SVTok::Kind::Sym) {
-        if (t.text == "[") {
-          ++bracketDepth;
-          if (!lastDeclName.empty() && bracketDepth == 1) {
-            // Unpacked array dimensions after signal name denote memory.
-            out.regDeclLine.erase(lastDeclName);
-            out.wireDeclLine.erase(lastDeclName);
-            out.memDeclLine.try_emplace(lastDeclName, ln);
-            lastDeclName.clear();
-          }
-        } else if (t.text == "]") {
-          if (bracketDepth > 0)
-            --bracketDepth;
-        } else if (bracketDepth == 0) {
-          if (t.text == ";") {
-            seenSemi = true;
-            break;
-          }
-          if (t.text == "=") {
-            // Stop at initializer RHS; wait for semicolon if unwrapped.
-            break;
-          }
-          if (t.text == ",") {
-            expectingName = true;
-            lastDeclName.clear();
-          }
-        }
+        if (!stepDeclSym(t.text, ln, bracketDepth, expectingName, lastDeclName))
+          break;
         continue;
       }
-
-      if (bracketDepth > 0 || !expectingName)
+      if (bracketDepth > 0 || !expectingName || isSkippedDeclKeyword(t.text))
         continue;
-      if (isPortKeywordOrType(t.text, "") || t.text == "automatic" ||
-          t.text == "supply0" || t.text == "supply1" || t.text == "tri") {
-        continue;
-      }
       if (isWireDecl)
         out.wireDeclLine.try_emplace(t.text, ln);
       else
@@ -442,306 +487,393 @@ ParsedSVModule parseSVModule(const std::string &svText,
       lastDeclName = t.text;
       expectingName = false;
     }
-    for (const auto &t : toks) {
-      if (t.kind == SVTok::Kind::Sym && t.text == ";")
-        seenSemi = true;
-    }
-    if (!seenSemi)
+    if (!hasSemicolonFrom(toks))
       skippingToSemi = true;
-  };
+  }
 
-  auto stepAlwaysTokens = [&](const std::vector<SVTok> &toks, size_t startIdx,
-                              int ln) {
-    for (size_t i = startIdx; i < toks.size(); ++i) {
-      const auto &t = toks[i];
-      if (!alwaysHeaderDone) {
-        if (alwaysSensParenDepth > 0) {
-          if (t.kind == SVTok::Kind::Sym) {
-            if (t.text == "(")
-              ++alwaysSensParenDepth;
-            else if (t.text == ")") {
-              --alwaysSensParenDepth;
-              if (alwaysSensParenDepth == 0) {
-                alwaysHeaderDone = true;
-                alwaysExpectLhsIdent = true;
-              }
-            }
-          }
-          continue;
-        }
-        if (t.kind == SVTok::Kind::Sym) {
-          if (t.text == "@") {
-            alwaysExpectSensParen = true;
-            continue;
-          }
-          if (alwaysExpectSensParen) {
-            if (t.text == "(") {
-              alwaysSensParenDepth = 1;
-              alwaysExpectSensParen = false;
-            } else if (t.text == "*") {
-              alwaysExpectSensParen = false;
-              alwaysHeaderDone = true;
-              alwaysExpectLhsIdent = true;
-            }
-            continue;
-          }
-        } else if (alwaysExpectSensParen) {
-          alwaysExpectSensParen = false;
-          alwaysHeaderDone = true;
-          alwaysExpectLhsIdent = true;
-          continue;
-        }
+  void stepAlwaysSensParenSym(const SVTok &t) {
+    if (t.kind != SVTok::Kind::Sym)
+      return;
+    if (t.text == "(") {
+      ++alwaysSensParenDepth;
+    } else if (t.text == ")") {
+      --alwaysSensParenDepth;
+      if (alwaysSensParenDepth == 0) {
         alwaysHeaderDone = true;
         alwaysExpectLhsIdent = true;
       }
+    }
+  }
 
-      if (t.kind == SVTok::Kind::Sym) {
+  bool consumeAlwaysHeaderToken(const SVTok &t) {
+    if (alwaysSensParenDepth > 0) {
+      stepAlwaysSensParenSym(t);
+      return true;
+    }
+    if (t.kind == SVTok::Kind::Sym) {
+      if (t.text == "@") {
+        alwaysExpectSensParen = true;
+        return true;
+      }
+      if (alwaysExpectSensParen) {
         if (t.text == "(") {
-          ++alwaysExprParenDepth;
-          if (alwaysExpectCondParen && alwaysExprParenDepth == 1)
-            alwaysExpectLhsIdent = false;
-        } else if (t.text == ")") {
-          if (alwaysExprParenDepth > 0)
-            --alwaysExprParenDepth;
-          if (alwaysExprParenDepth == 0 && alwaysExpectCondParen) {
-            alwaysExpectCondParen = false;
-            alwaysExpectLhsIdent = true;
-            alwaysCandidateValid = false;
-          }
-        } else if (t.text == "[") {
-          ++alwaysBracketDepth;
-        } else if (t.text == "]") {
-          if (alwaysBracketDepth > 0)
-            --alwaysBracketDepth;
-        } else if (t.text == "<=" && alwaysExprParenDepth == 0 &&
-                   alwaysBracketDepth == 0 && alwaysCandidateValid) {
-          recordAlwaysTarget(alwaysCandidateLhs, ln);
-          alwaysCandidateValid = false;
-        } else if (t.text == ";") {
-          alwaysExprParenDepth = 0;
-          alwaysBracketDepth = 0;
-          alwaysCandidateValid = false;
+          alwaysSensParenDepth = 1;
+          alwaysExpectSensParen = false;
+        } else if (t.text == "*") {
+          alwaysExpectSensParen = false;
+          alwaysHeaderDone = true;
           alwaysExpectLhsIdent = true;
-          if (!alwaysSeenBegin) {
-            alwaysPendingElseCheck = true;
-            alwaysPendingEndLine = ln;
-          }
         }
-        continue;
+        return true;
       }
+    } else if (alwaysExpectSensParen) {
+      alwaysExpectSensParen = false;
+      alwaysHeaderDone = true;
+      alwaysExpectLhsIdent = true;
+      return true;
+    }
+    alwaysHeaderDone = true;
+    alwaysExpectLhsIdent = true;
+    return false;
+  }
 
-      if (t.text == "begin") {
-        alwaysSeenBegin = true;
-        ++alwaysBeginDepth;
-        alwaysExpectLhsIdent = true;
-        alwaysCandidateValid = false;
-        alwaysPendingElseCheck = false;
-        continue;
-      }
-      if (t.text == "end") {
-        if (alwaysBeginDepth > 0)
-          --alwaysBeginDepth;
-        alwaysExpectLhsIdent = true;
-        alwaysCandidateValid = false;
-        if (alwaysSeenBegin && alwaysBeginDepth == 0) {
-          curAlways.endLine = ln;
-          out.alwaysBlocks.push_back(std::move(curAlways));
-          curAlways = AlwaysSpan{};
-          inAlways = false;
-          break;
-        }
-        continue;
-      }
-      if (t.text == "if" || t.text == "for" || t.text == "while" ||
-          t.text == "case" || t.text == "casex" || t.text == "casez") {
-        alwaysExpectCondParen = true;
+  bool stepAlwaysParenOrBracket(const std::string &sym) {
+    if (sym == "(") {
+      ++alwaysExprParenDepth;
+      if (alwaysExpectCondParen && alwaysExprParenDepth == 1)
         alwaysExpectLhsIdent = false;
-        alwaysCandidateValid = false;
-        continue;
-      }
-      if (t.text == "else") {
+      return true;
+    }
+    if (sym == ")") {
+      if (alwaysExprParenDepth > 0)
+        --alwaysExprParenDepth;
+      if (alwaysExprParenDepth == 0 && alwaysExpectCondParen) {
+        alwaysExpectCondParen = false;
         alwaysExpectLhsIdent = true;
         alwaysCandidateValid = false;
-        alwaysPendingElseCheck = false;
-        continue;
       }
-      if (alwaysExpectLhsIdent && alwaysExprParenDepth == 0 &&
-          alwaysBracketDepth == 0) {
-        alwaysCandidateLhs = t.text;
-        alwaysCandidateValid = true;
-        alwaysExpectLhsIdent = false;
+      return true;
+    }
+    if (sym == "[") {
+      ++alwaysBracketDepth;
+      return true;
+    }
+    if (sym == "]") {
+      if (alwaysBracketDepth > 0)
+        --alwaysBracketDepth;
+      return true;
+    }
+    return false;
+  }
+
+  void stepAlwaysBodySym(const std::string &sym, int ln) {
+    if (stepAlwaysParenOrBracket(sym))
+      return;
+    if (sym == "<=" && alwaysExprParenDepth == 0 && alwaysBracketDepth == 0 &&
+        alwaysCandidateValid) {
+      recordAlwaysTarget(alwaysCandidateLhs, ln);
+      alwaysCandidateValid = false;
+    } else if (sym == ";") {
+      alwaysExprParenDepth = 0;
+      alwaysBracketDepth = 0;
+      alwaysCandidateValid = false;
+      alwaysExpectLhsIdent = true;
+      if (!alwaysSeenBegin) {
+        alwaysPendingElseCheck = true;
+        alwaysPendingEndLine = ln;
       }
     }
-  };
+  }
 
-  auto stepAssignLhsTokens = [&](const std::vector<SVTok> &toks,
-                                 size_t startIdx) {
+  bool stepAlwaysBodyIdent(const std::string &ident, int ln) {
+    if (ident == "begin") {
+      alwaysSeenBegin = true;
+      ++alwaysBeginDepth;
+      alwaysExpectLhsIdent = true;
+      alwaysCandidateValid = false;
+      alwaysPendingElseCheck = false;
+      return true;
+    }
+    if (ident == "end") {
+      if (alwaysBeginDepth > 0)
+        --alwaysBeginDepth;
+      alwaysExpectLhsIdent = true;
+      alwaysCandidateValid = false;
+      if (alwaysSeenBegin && alwaysBeginDepth == 0) {
+        finishAlways(ln);
+        return false;
+      }
+      return true;
+    }
+    if (isAlwaysCondKeyword(ident)) {
+      alwaysExpectCondParen = true;
+      alwaysExpectLhsIdent = false;
+      alwaysCandidateValid = false;
+      return true;
+    }
+    if (ident == "else") {
+      alwaysExpectLhsIdent = true;
+      alwaysCandidateValid = false;
+      alwaysPendingElseCheck = false;
+      return true;
+    }
+    if (alwaysExpectLhsIdent && alwaysExprParenDepth == 0 &&
+        alwaysBracketDepth == 0) {
+      alwaysCandidateLhs = ident;
+      alwaysCandidateValid = true;
+      alwaysExpectLhsIdent = false;
+    }
+    return true;
+  }
+
+  void stepAlwaysTokens(const std::vector<SVTok> &toks, size_t startIdx,
+                        int ln) {
+    for (size_t i = startIdx; i < toks.size(); ++i) {
+      const auto &t = toks[i];
+      if (!alwaysHeaderDone && consumeAlwaysHeaderToken(t))
+        continue;
+      if (t.kind == SVTok::Kind::Sym) {
+        stepAlwaysBodySym(t.text, ln);
+        continue;
+      }
+      if (!stepAlwaysBodyIdent(t.text, ln))
+        break;
+    }
+  }
+
+  bool stepAssignLhsSym(const std::vector<SVTok> &toks, size_t idx) {
+    const std::string &sym = toks[idx].text;
+    if (sym == "[") {
+      ++assignBracketDepth;
+      return true;
+    }
+    if (sym == "]" && assignBracketDepth > 0) {
+      --assignBracketDepth;
+      return true;
+    }
+    if (assignBracketDepth > 0)
+      return true;
+    if (sym == "=") {
+      inAssignLhs = false;
+      if (!hasSemicolonFrom(toks, idx + 1))
+        skippingToSemi = true;
+      return false;
+    }
+    if (sym == ";") {
+      inAssignLhs = false;
+      return false;
+    }
+    return true;
+  }
+
+  void stepAssignLhsTokens(const std::vector<SVTok> &toks, size_t startIdx) {
     for (size_t i = startIdx; i < toks.size(); ++i) {
       const auto &t = toks[i];
       if (t.kind == SVTok::Kind::Sym) {
-        if (t.text == "[") {
-          ++assignBracketDepth;
-        } else if (t.text == "]" && assignBracketDepth > 0) {
-          --assignBracketDepth;
-        } else if (t.text == "=" && assignBracketDepth == 0) {
-          inAssignLhs = false;
-          bool hasSemi = false;
-          for (size_t j = i + 1; j < toks.size(); ++j) {
-            if (toks[j].kind == SVTok::Kind::Sym && toks[j].text == ";")
-              hasSemi = true;
-          }
-          if (!hasSemi)
-            skippingToSemi = true;
+        if (!stepAssignLhsSym(toks, i))
           break;
-        } else if (t.text == ";" && assignBracketDepth == 0) {
-          inAssignLhs = false;
-          break;
-        }
       } else if (assignBracketDepth == 0) {
         out.assignLine.try_emplace(t.text, assignStartLine);
         out.assignAllLines[t.text].push_back(assignStartLine);
       }
     }
-  };
+  }
 
-  auto stepInstTokens = [&](const std::vector<SVTok> &toks, size_t startIdx,
-                            int ln) {
+  bool stepInstInPortsSym(const std::string &sym) {
+    if (sym == ".") {
+      if (instArgConnDepth == 0) {
+        instSawDot = true;
+        instExpectConnExpr = false;
+        instCapturedConnIdent = false;
+      }
+      return true;
+    }
+    if (sym == "(") {
+      ++instPortDepth;
+      if (instExpectConnExpr && instArgConnDepth == 0) {
+        instArgConnDepth = 1;
+        instExpectConnExpr = false;
+        instCapturedConnIdent = false;
+      } else if (instArgConnDepth > 0) {
+        ++instArgConnDepth;
+      }
+      return true;
+    }
+    if (sym == ")") {
+      if (instPortDepth > 0)
+        --instPortDepth;
+      if (instArgConnDepth > 0)
+        --instArgConnDepth;
+      if (instPortDepth == 0)
+        instStage = InstStage::WaitPortOpen;
+      return true;
+    }
+    if (sym == ";") {
+      instStage = InstStage::None;
+      return false;
+    }
+    return true;
+  }
+
+  bool stepInstSym(const std::string &sym) {
+    if (instStage == InstStage::WaitParamOrName) {
+      if (sym == "(") {
+        instStage = InstStage::InParams;
+        instParamDepth = 1;
+      }
+      return true;
+    }
+    if (instStage == InstStage::InParams) {
+      if (sym == "(") {
+        ++instParamDepth;
+      } else if (sym == ")") {
+        --instParamDepth;
+        if (instParamDepth == 0)
+          instStage = InstStage::WaitPortOpen;
+      }
+      return true;
+    }
+    if (instStage == InstStage::WaitPortOpen) {
+      if (sym == "(") {
+        instStage = InstStage::InPorts;
+        instPortDepth = 1;
+        instArgConnDepth = 0;
+        instSawDot = false;
+        instExpectConnExpr = false;
+        instCapturedConnIdent = false;
+      } else if (sym == ";") {
+        instStage = InstStage::None;
+        return false;
+      }
+      return true;
+    }
+    if (instStage == InstStage::InPorts)
+      return stepInstInPortsSym(sym);
+    return true;
+  }
+
+  void stepInstIdent(const std::string &ident, int ln) {
+    if (instStage == InstStage::WaitParamOrName ||
+        instStage == InstStage::WaitPortOpen) {
+      out.instLine.try_emplace(ident, instStartLine);
+      instStage = InstStage::WaitPortOpen;
+    } else if (instStage == InstStage::InPorts) {
+      if (instSawDot && instArgConnDepth == 0) {
+        instSawDot = false;
+        instExpectConnExpr = true;
+      } else if (instArgConnDepth == 1 && !instCapturedConnIdent) {
+        out.instConnLine.try_emplace(ident, ln);
+        instCapturedConnIdent = true;
+      }
+    }
+  }
+
+  void stepInstTokens(const std::vector<SVTok> &toks, size_t startIdx, int ln) {
     for (size_t i = startIdx; i < toks.size(); ++i) {
       const auto &t = toks[i];
       if (t.kind == SVTok::Kind::Sym) {
-        if (instStage == InstStage::WaitParamOrName) {
-          if (t.text == "#")
-            continue;
-          if (t.text == "(") {
-            instStage = InstStage::InParams;
-            instParamDepth = 1;
-          }
-        } else if (instStage == InstStage::InParams) {
-          if (t.text == "(")
-            ++instParamDepth;
-          else if (t.text == ")") {
-            --instParamDepth;
-            if (instParamDepth == 0)
-              instStage = InstStage::WaitPortOpen;
-          }
-        } else if (instStage == InstStage::WaitPortOpen) {
-          if (t.text == "(") {
-            instStage = InstStage::InPorts;
-            instPortDepth = 1;
-            instArgConnDepth = 0;
-            instSawDot = false;
-            instExpectConnExpr = false;
-            instCapturedConnIdent = false;
-          } else if (t.text == ";") {
-            instStage = InstStage::None;
-            break;
-          }
-        } else if (instStage == InstStage::InPorts) {
-          if (t.text == ".") {
-            if (instArgConnDepth == 0) {
-              instSawDot = true;
-              instExpectConnExpr = false;
-              instCapturedConnIdent = false;
-            }
-          } else if (t.text == "(") {
-            ++instPortDepth;
-            if (instExpectConnExpr && instArgConnDepth == 0) {
-              instArgConnDepth = 1;
-              instExpectConnExpr = false;
-              instCapturedConnIdent = false;
-            } else if (instArgConnDepth > 0) {
-              ++instArgConnDepth;
-            }
-          } else if (t.text == ")") {
-            if (instPortDepth > 0)
-              --instPortDepth;
-            if (instArgConnDepth > 0)
-              --instArgConnDepth;
-            if (instPortDepth == 0)
-              instStage = InstStage::WaitPortOpen;
-          } else if (t.text == ";") {
-            instStage = InstStage::None;
-            break;
-          }
-        }
+        if (!stepInstSym(t.text))
+          break;
       } else {
-        if (instStage == InstStage::WaitParamOrName ||
-            instStage == InstStage::WaitPortOpen) {
-          out.instLine.try_emplace(t.text, instStartLine);
-          instStage = InstStage::WaitPortOpen;
-        } else if (instStage == InstStage::InPorts) {
-          if (instSawDot && instArgConnDepth == 0) {
-            instSawDot = false;
-            instExpectConnExpr = true;
-          } else if (instArgConnDepth == 1 && !instCapturedConnIdent) {
-            out.instConnLine.try_emplace(t.text, ln);
-            instCapturedConnIdent = true;
-          }
-        }
+        stepInstIdent(t.text, ln);
       }
     }
-  };
+  }
 
-  for (size_t idx = 0; idx < lines.size(); ++idx) {
-    int ln = static_cast<int>(idx + 1);
-    auto [code, comment] = splitCodeAndComment(lines[idx]);
+  bool isTargetModuleStart(const std::vector<SVTok> &toks) const {
+    return toks.size() >= 2 && toks[0].kind == SVTok::Kind::Ident &&
+           toks[0].text == "module" && toks[1].kind == SVTok::Kind::Ident &&
+           toks[1].text == modName;
+  }
 
-    if (!inTargetModule) {
-      auto toks = tokenizeSVCode(code);
-      if (toks.size() >= 2 && toks[0].kind == SVTok::Kind::Ident &&
-          toks[0].text == "module" && toks[1].kind == SVTok::Kind::Ident &&
-          toks[1].text == modName) {
-        inTargetModule = true;
-        inHeader = true;
-        seenModuleName = false;
-        extractCommentReqs(comment, out.lineReqs[ln], allReqs);
-        parseHeaderTokens(toks, ln);
-      }
-      continue;
-    }
-
-    extractCommentReqs(comment, out.lineReqs[ln], allReqs);
-
-    if (inHeader) {
-      auto toks = tokenizeSVCode(code);
-      parseHeaderTokens(toks, ln);
-      continue;
-    }
-
+  bool handleDirectiveAndIfdef(const std::string &code) {
     if (!code.empty() && code[0] == '`') {
       if (code.compare(0, 6, "`ifdef") == 0 ||
           code.compare(0, 7, "`ifndef") == 0) {
         ++ifdefDepth;
-      } else if (code.compare(0, 6, "`endif") == 0) {
-        if (ifdefDepth > 0)
-          --ifdefDepth;
+      } else if (code.compare(0, 6, "`endif") == 0 && ifdefDepth > 0) {
+        --ifdefDepth;
       }
-      continue;
+      return true;
     }
-    if (ifdefDepth > 0)
-      continue;
+    return ifdefDepth > 0;
+  }
 
-    auto toks = tokenizeSVCode(code);
-    if (toks.empty())
-      continue;
+  void startAlwaysBlock(const std::string &kw, const std::vector<SVTok> &toks,
+                        int ln) {
+    inAlways = true;
+    curAlways = AlwaysSpan{};
+    curAlways.startLine = ln;
+    curAlways.endLine = ln;
+    curAlways.reqs = out.lineReqs[ln];
+    alwaysExpectSensParen = false;
+    alwaysSensParenDepth = 0;
+    alwaysHeaderDone = (kw == "always_comb" || kw == "always_latch");
+    alwaysSeenBegin = false;
+    alwaysBeginDepth = 0;
+    alwaysExprParenDepth = 0;
+    alwaysBracketDepth = 0;
+    alwaysExpectLhsIdent = alwaysHeaderDone;
+    alwaysExpectCondParen = false;
+    alwaysCandidateValid = false;
+    alwaysPendingElseCheck = false;
+    stepAlwaysTokens(toks, 1, ln);
+  }
 
+  void startInstStmt(const std::vector<SVTok> &toks, int ln) {
+    instStage = InstStage::WaitParamOrName;
+    instStartLine = ln;
+    instParamDepth = 0;
+    instPortDepth = 0;
+    instArgConnDepth = 0;
+    instSawDot = false;
+    instExpectConnExpr = false;
+    instCapturedConnIdent = false;
+    stepInstTokens(toks, 1, ln);
+  }
+
+  void dispatchBodyIdentStmt(const std::vector<SVTok> &toks, int ln) {
+    const std::string &kw = toks[0].text;
+    if (kw == "always" || kw == "always_ff" || kw == "always_comb" ||
+        kw == "always_latch") {
+      startAlwaysBlock(kw, toks, ln);
+      return;
+    }
+    if (kw == "wire" || kw == "reg" || kw == "logic" || kw == "var") {
+      parseDeclLine(toks, ln);
+      return;
+    }
+    if (kw == "assign") {
+      inAssignLhs = true;
+      assignBracketDepth = 0;
+      assignStartLine = ln;
+      stepAssignLhsTokens(toks, 1);
+      return;
+    }
+    if (!isNonInstanceStmtKeyword(kw)) {
+      startInstStmt(toks, ln);
+      return;
+    }
+    if (!hasSemicolonFrom(toks) && kw != "begin" && kw != "end" &&
+        kw != "endgenerate") {
+      // Ignore begin..end initial/generate bodies if any appear outside ifdef.
+      skippingToSemi = true;
+    }
+  }
+
+  bool processBodyTokens(const std::vector<SVTok> &toks, int ln) {
     if (toks[0].kind == SVTok::Kind::Ident && toks[0].text == "endmodule") {
       flushPendingAlways();
-      if (inAlways) {
-        curAlways.endLine = ln;
-        out.alwaysBlocks.push_back(std::move(curAlways));
-        curAlways = AlwaysSpan{};
-        inAlways = false;
-      }
-      break;
+      if (inAlways)
+        finishAlways(ln);
+      return false;
     }
 
     if (inAlways && alwaysPendingElseCheck) {
-      if (toks[0].kind == SVTok::Kind::Ident && toks[0].text == "else") {
+      if (toks[0].kind == SVTok::Kind::Ident && toks[0].text == "else")
         alwaysPendingElseCheck = false;
-      } else {
+      else
         flushPendingAlways();
-      }
     }
 
     if (inAlways) {
@@ -749,97 +881,83 @@ ParsedSVModule parseSVModule(const std::string &svText,
         curAlways.reqs.insert(r);
       curAlways.endLine = ln;
       stepAlwaysTokens(toks, 0, ln);
-      continue;
+      return true;
     }
 
     if (skippingToSemi) {
-      for (const auto &t : toks) {
-        if (t.kind == SVTok::Kind::Sym && t.text == ";") {
-          skippingToSemi = false;
-          break;
-        }
-      }
-      continue;
+      if (hasSemicolonFrom(toks))
+        skippingToSemi = false;
+      return true;
     }
 
     if (inAssignLhs) {
       stepAssignLhsTokens(toks, 0);
-      continue;
+      return true;
     }
 
     if (instStage != InstStage::None) {
       stepInstTokens(toks, 0, ln);
-      continue;
+      return true;
     }
 
-    if (toks[0].kind == SVTok::Kind::Ident) {
-      const std::string &kw = toks[0].text;
-      if (kw == "always" || kw == "always_ff" || kw == "always_comb" ||
-          kw == "always_latch") {
-        inAlways = true;
-        curAlways = AlwaysSpan{};
-        curAlways.startLine = ln;
-        curAlways.endLine = ln;
-        curAlways.reqs = out.lineReqs[ln];
-        alwaysExpectSensParen = false;
-        alwaysSensParenDepth = 0;
-        alwaysHeaderDone = (kw == "always_comb" || kw == "always_latch");
-        alwaysSeenBegin = false;
-        alwaysBeginDepth = 0;
-        alwaysExprParenDepth = 0;
-        alwaysBracketDepth = 0;
-        alwaysExpectLhsIdent = alwaysHeaderDone;
-        alwaysExpectCondParen = false;
-        alwaysCandidateValid = false;
-        alwaysPendingElseCheck = false;
-        stepAlwaysTokens(toks, 1, ln);
-        continue;
-      }
+    if (toks[0].kind == SVTok::Kind::Ident)
+      dispatchBodyIdentStmt(toks, ln);
+    return true;
+  }
 
-      if (kw == "wire" || kw == "reg" || kw == "logic" || kw == "var") {
-        parseDeclLine(toks, ln);
-        continue;
+  bool processLine(const std::string &rawLine, int ln,
+                   std::set<std::string> &allReqs) {
+    auto [code, comment] = splitCodeAndComment(rawLine);
+    if (!inTargetModule) {
+      auto toks = tokenizeSVCode(code);
+      if (isTargetModuleStart(toks)) {
+        inTargetModule = true;
+        inHeader = true;
+        seenModuleName = false;
+        extractCommentReqs(comment, out.lineReqs[ln], allReqs);
+        parseHeaderTokens(toks, ln);
       }
-
-      if (kw == "assign") {
-        inAssignLhs = true;
-        assignBracketDepth = 0;
-        assignStartLine = ln;
-        stepAssignLhsTokens(toks, 1);
-        continue;
-      }
-
-      if (!isNonInstanceStmtKeyword(kw)) {
-        instStage = InstStage::WaitParamOrName;
-        instStartLine = ln;
-        instParamDepth = 0;
-        instPortDepth = 0;
-        instArgConnDepth = 0;
-        instSawDot = false;
-        instExpectConnExpr = false;
-        instCapturedConnIdent = false;
-        stepInstTokens(toks, 1, ln);
-        continue;
-      }
-
-      bool hasSemi = false;
-      for (const auto &t : toks) {
-        if (t.kind == SVTok::Kind::Sym && t.text == ";")
-          hasSemi = true;
-      }
-      if (!hasSemi && kw != "begin" && kw != "end" && kw != "endgenerate") {
-        // Ignore begin..end initial/generate bodies if any appear outside ifdef.
-        skippingToSemi = true;
-      }
+      return true;
     }
+
+    extractCommentReqs(comment, out.lineReqs[ln], allReqs);
+    if (inHeader) {
+      parseHeaderTokens(tokenizeSVCode(code), ln);
+      return true;
+    }
+    if (handleDirectiveAndIfdef(code))
+      return true;
+
+    auto toks = tokenizeSVCode(code);
+    if (toks.empty())
+      return true;
+    return processBodyTokens(toks, ln);
+  }
+};
+
+/// Parses generated SystemVerilog lines strictly within `module <modName>..endmodule`.
+ParsedSVModule parseSVModule(const std::string &svText,
+                             const std::string &modName,
+                             std::set<std::string> &allReqs) {
+  std::vector<std::string> lines;
+  {
+    std::istringstream iss(svText);
+    std::string l;
+    while (std::getline(iss, l))
+      lines.push_back(l);
   }
 
-  flushPendingAlways();
-  if (inAlways) {
-    curAlways.endLine = static_cast<int>(lines.size());
-    out.alwaysBlocks.push_back(std::move(curAlways));
+  SVModuleParser parser;
+  parser.modName = modName;
+  for (size_t idx = 0; idx < lines.size(); ++idx) {
+    if (!parser.processLine(lines[idx], static_cast<int>(idx + 1), allReqs))
+      break;
   }
-  return out;
+
+  parser.flushPendingAlways();
+  if (parser.inAlways)
+    parser.finishAlways(static_cast<int>(lines.size()));
+  return std::move(parser.out);
 }
 
 std::string resolveSVName(const std::string &coreName,
@@ -884,77 +1002,76 @@ std::string joinTargets(const std::vector<std::string> &targets,
   return joined;
 }
 
-} // namespace
+void insertReqs(const std::vector<std::string> &ids,
+                std::set<std::string> &out) {
+  out.insert(ids.begin(), ids.end());
+}
 
-// @req NSX-A.3-001
-// @req NSX-A.3-002
-std::string generateTraceJson(const CoreModule &mod,
-                              const std::vector<std::string> &sourceFiles,
-                              const std::string &svFile,
-                              const std::string &svText,
-                              const std::vector<std::string> &allReqIds) {
-  std::set<std::string> reqSet(allReqIds.begin(), allReqIds.end());
-  for (const auto &r : mod.requirements)
-    reqSet.insert(r);
-  for (const auto &p : mod.ports)
-    for (const auto &r : p.reqIds)
-      reqSet.insert(r);
-  for (const auto &w : mod.wires) {
-    for (const auto &r : w.reqIds)
-      reqSet.insert(r);
-    for (const auto &d : w.drives) {
-      collectReqs(*d.guard, reqSet);
-      collectReqs(*d.value, reqSet);
-    }
+void collectGuardedValuesReqs(const std::vector<CoreGuardedValue> &gvs,
+                              std::set<std::string> &out) {
+  for (const auto &gv : gvs) {
+    collectReqs(*gv.guard, out);
+    collectReqs(*gv.value, out);
   }
+}
+
+void collectRegistersReqs(const CoreModule &mod,
+                          std::set<std::string> &reqSet) {
   for (const auto &reg : mod.registers) {
-    for (const auto &r : reg.reqIds)
-      reqSet.insert(r);
-    for (const auto &wr : reg.writes) {
-      collectReqs(*wr.guard, reqSet);
-      collectReqs(*wr.value, reqSet);
-    }
+    insertReqs(reg.reqIds, reqSet);
+    collectGuardedValuesReqs(reg.writes, reqSet);
     if (reg.hasInit && !mod.isInterface) {
       reqSet.insert(mod.config.resetMode == ResetMode::Async ? "NSX-6.1-009"
                                                              : "NSX-6.1-010");
     }
   }
-  for (const auto &m : mod.memories) {
-    for (const auto &r : m.reqIds)
-      reqSet.insert(r);
+}
+
+void collectMemoriesReqs(const std::vector<CoreMem> &memories,
+                         std::set<std::string> &reqSet) {
+  for (const auto &m : memories) {
+    insertReqs(m.reqIds, reqSet);
     for (const auto &wr : m.writes) {
       collectReqs(*wr.guard, reqSet);
       collectReqs(*wr.addr, reqSet);
       collectReqs(*wr.data, reqSet);
     }
   }
-  for (const auto &o : mod.outputs) {
-    for (const auto &r : o.reqIds)
-      reqSet.insert(r);
-    for (const auto &d : o.drives) {
-      collectReqs(*d.guard, reqSet);
-      collectReqs(*d.value, reqSet);
-    }
+}
+
+void collectOutputsReqs(const std::vector<CoreOutput> &outputs,
+                        std::set<std::string> &reqSet) {
+  for (const auto &o : outputs) {
+    insertReqs(o.reqIds, reqSet);
+    collectGuardedValuesReqs(o.drives, reqSet);
   }
-  for (const auto &io : mod.inouts) {
-    for (const auto &r : io.reqIds)
-      reqSet.insert(r);
-    for (const auto &d : io.drives) {
-      collectReqs(*d.guard, reqSet);
-      collectReqs(*d.value, reqSet);
-    }
+}
+
+std::set<std::string>
+collectModuleReqs(const CoreModule &mod,
+                  const std::vector<std::string> &allReqIds) {
+  std::set<std::string> reqSet(allReqIds.begin(), allReqIds.end());
+  insertReqs(mod.requirements, reqSet);
+  for (const auto &p : mod.ports)
+    insertReqs(p.reqIds, reqSet);
+  for (const auto &w : mod.wires) {
+    insertReqs(w.reqIds, reqSet);
+    collectGuardedValuesReqs(w.drives, reqSet);
   }
-  for (const auto &ext : mod.externalInstances) {
-    for (const auto &r : ext.reqIds)
-      reqSet.insert(r);
-  }
+  collectRegistersReqs(mod, reqSet);
+  collectMemoriesReqs(mod.memories, reqSet);
+  collectOutputsReqs(mod.outputs, reqSet);
+  collectOutputsReqs(mod.inouts, reqSet);
+  for (const auto &ext : mod.externalInstances)
+    insertReqs(ext.reqIds, reqSet);
   if (mod.name == "Acc") {
     reqSet.insert("NSX-A.3-001");
     reqSet.insert("NSX-A.3-002");
   }
+  return reqSet;
+}
 
-  ParsedSVModule sv = parseSVModule(svText, mod.name, reqSet);
-
+std::set<std::string> collectAllCoreNames(const CoreModule &mod) {
   std::set<std::string> allCoreNames;
   for (const auto &p : mod.ports)
     allCoreNames.insert(p.name);
@@ -964,7 +1081,173 @@ std::string generateTraceJson(const CoreModule &mod,
     allCoreNames.insert(w.name);
   for (const auto &m : mod.memories)
     allCoreNames.insert(m.name);
+  return allCoreNames;
+}
 
+struct TraceJsonEmitter {
+  std::ostringstream &os;
+  const ParsedSVModule &sv;
+  const std::set<std::string> &allCoreNames;
+  bool firstEl = true;
+
+  void emitComma() {
+    if (!firstEl)
+      os << ",";
+    firstEl = false;
+  }
+
+  std::set<std::string> gatherLineReqs(int ln) const {
+    auto it = sv.lineReqs.find(ln);
+    if (it != sv.lineReqs.end())
+      return it->second;
+    return {};
+  }
+
+  void emitPorts(const std::vector<CorePort> &ports) {
+    for (const auto &p : ports) {
+      emitComma();
+      int svLine = lookupLine(sv.portLine, p.name);
+      auto mergedReqs = mergeReqs(p.reqIds, gatherLineReqs(svLine));
+      os << "{\"kind\":\"port\",\"name\":\"" << jsonEscape(p.name)
+         << "\",\"width\":" << p.width
+         << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
+         << ",\"sv_line\":" << svLine << ",\"loc\":";
+      writeLoc(os, p.loc);
+      os << ",\"requirements\":";
+      writeStrList(os, mergedReqs);
+      os << "}";
+    }
+  }
+
+  void emitMemories(const std::vector<CoreMem> &memories) {
+    for (const auto &m : memories) {
+      emitComma();
+      std::string svName = resolveSVName(m.name, sv.memDeclLine, allCoreNames);
+      int svLine = lookupLine(sv.memDeclLine, svName);
+      auto mergedReqs = mergeReqs(m.reqIds, gatherLineReqs(svLine));
+      os << "{\"kind\":\"mem\",\"name\":\"" << jsonEscape(m.name)
+         << "\",\"sv_name\":\"" << jsonEscape(svName)
+         << "\",\"width\":" << m.width << ",\"depth\":" << m.depth
+         << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
+         << ",\"sv_line\":" << svLine << ",\"loc\":";
+      writeLoc(os, m.loc);
+      os << ",\"requirements\":";
+      writeStrList(os, mergedReqs);
+      os << "}";
+    }
+  }
+
+  void emitRegisters(const std::vector<CoreReg> &registers) {
+    for (const auto &r : registers) {
+      emitComma();
+      std::string svName = resolveSVName(r.name, sv.regDeclLine, allCoreNames);
+      int svLine = lookupLine(sv.regDeclLine, svName);
+      int alwaysSvLine = 0;
+      std::set<std::string> extra = gatherLineReqs(svLine);
+      if (auto it = sv.regAssignLines.find(svName);
+          it != sv.regAssignLines.end() && !it->second.empty()) {
+        alwaysSvLine = it->second.front();
+        for (int aln : it->second) {
+          auto lr = gatherLineReqs(aln);
+          extra.insert(lr.begin(), lr.end());
+        }
+      }
+      auto mergedReqs = mergeReqs(r.reqIds, extra);
+      os << "{\"kind\":\"reg\",\"name\":\"" << jsonEscape(r.name)
+         << "\",\"sv_name\":\"" << jsonEscape(svName)
+         << "\",\"width\":" << r.width
+         << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
+         << ",\"sv_line\":" << svLine
+         << ",\"always_sv_line\":" << alwaysSvLine << ",\"loc\":";
+      writeLoc(os, r.loc);
+      os << ",\"requirements\":";
+      writeStrList(os, mergedReqs);
+      os << "}";
+    }
+  }
+
+  void emitWires(const std::vector<CoreWire> &wires) {
+    for (const auto &w : wires) {
+      emitComma();
+      std::string svName = resolveSVName(w.name, sv.wireDeclLine, allCoreNames);
+      int svLine = lookupLine(sv.wireDeclLine, svName);
+      auto mergedReqs = mergeReqs(w.reqIds, gatherLineReqs(svLine));
+      os << "{\"kind\":\"wire\",\"name\":\"" << jsonEscape(w.name)
+         << "\",\"sv_name\":\"" << jsonEscape(svName)
+         << "\",\"width\":" << w.width
+         << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
+         << ",\"sv_line\":" << svLine << ",\"loc\":";
+      writeLoc(os, w.loc);
+      os << ",\"requirements\":";
+      writeStrList(os, mergedReqs);
+      os << "}";
+    }
+  }
+
+  void emitAssignLikeList(const std::vector<CoreOutput> &outputs) {
+    for (const auto &o : outputs) {
+      emitComma();
+      int svLine = lookupLine(sv.assignLine, o.name);
+      if (svLine == 0)
+        svLine = lookupLine(sv.instConnLine, o.name);
+      auto mergedReqs = mergeReqs(o.reqIds, gatherLineReqs(svLine));
+      os << "{\"kind\":\"assign\",\"name\":\"" << jsonEscape(o.name)
+         << "\",\"width\":" << o.width
+         << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
+         << ",\"sv_line\":" << svLine << ",\"loc\":";
+      writeLoc(os, o.loc);
+      os << ",\"requirements\":";
+      writeStrList(os, mergedReqs);
+      os << "}";
+    }
+  }
+
+  void emitAlwaysBlocks() {
+    for (const auto &ab : sv.alwaysBlocks) {
+      emitComma();
+      std::string nm = joinTargets(ab.targets, ab.startLine);
+      std::vector<std::string> abReqs(ab.reqs.begin(), ab.reqs.end());
+      os << "{\"kind\":\"always\",\"name\":\"" << jsonEscape(nm)
+         << "\",\"present_in_sv\":true,\"sv_line\":" << ab.startLine
+         << ",\"sv_end_line\":" << ab.endLine << ",\"targets\":";
+      writeStrList(os, ab.targets);
+      os << ",\"requirements\":";
+      writeStrList(os, abReqs);
+      os << "}";
+    }
+  }
+
+  void emitExternalInstances(const std::vector<CoreExternInstance> &instances) {
+    for (const auto &ext : instances) {
+      emitComma();
+      std::string svInstName =
+          resolveSVName(ext.instName, sv.instLine, allCoreNames);
+      int svLine = lookupLine(sv.instLine, svInstName);
+      auto mergedReqs = mergeReqs(ext.reqIds, gatherLineReqs(svLine));
+      os << "{\"kind\":\"instance\",\"name\":\"" << jsonEscape(ext.instName)
+         << "\",\"module_name\":\"" << jsonEscape(ext.moduleName)
+         << "\",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
+         << ",\"sv_line\":" << svLine << ",\"loc\":";
+      writeLoc(os, ext.loc);
+      os << ",\"requirements\":";
+      writeStrList(os, mergedReqs);
+      os << "}";
+    }
+  }
+};
+
+} // namespace
+
+// @req NSX-A.3-001
+// @req NSX-A.3-002
+std::string generateTraceJson(const CoreModule &mod,
+                              const std::vector<std::string> &sourceFiles,
+                              const std::string &svFile,
+                              const std::string &svText,
+                              const std::vector<std::string> &allReqIds) {
+  std::set<std::string> reqSet = collectModuleReqs(mod, allReqIds);
+  ParsedSVModule sv = parseSVModule(svText, mod.name, reqSet);
+  std::set<std::string> allCoreNames = collectAllCoreNames(mod);
   std::vector<std::string> sortedReqs(reqSet.begin(), reqSet.end());
 
   std::ostringstream os;
@@ -978,140 +1261,15 @@ std::string generateTraceJson(const CoreModule &mod,
   writeStrList(os, sortedReqs);
 
   os << ",\"sv_elements\":[";
-  bool firstEl = true;
-  auto emitComma = [&]() {
-    if (!firstEl)
-      os << ",";
-    firstEl = false;
-  };
-  auto gatherLineReqs = [&](int ln) -> std::set<std::string> {
-    auto it = sv.lineReqs.find(ln);
-    if (it != sv.lineReqs.end())
-      return it->second;
-    return {};
-  };
-
-  for (const auto &p : mod.ports) {
-    emitComma();
-    int svLine = lookupLine(sv.portLine, p.name);
-    auto mergedReqs = mergeReqs(p.reqIds, gatherLineReqs(svLine));
-    os << "{\"kind\":\"port\",\"name\":\"" << jsonEscape(p.name)
-       << "\",\"width\":" << p.width
-       << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
-       << ",\"sv_line\":" << svLine << ",\"loc\":";
-    writeLoc(os, p.loc);
-    os << ",\"requirements\":";
-    writeStrList(os, mergedReqs);
-    os << "}";
-  }
-
-  for (const auto &m : mod.memories) {
-    emitComma();
-    std::string svName = resolveSVName(m.name, sv.memDeclLine, allCoreNames);
-    int svLine = lookupLine(sv.memDeclLine, svName);
-    auto mergedReqs = mergeReqs(m.reqIds, gatherLineReqs(svLine));
-    os << "{\"kind\":\"mem\",\"name\":\"" << jsonEscape(m.name)
-       << "\",\"sv_name\":\"" << jsonEscape(svName)
-       << "\",\"width\":" << m.width << ",\"depth\":" << m.depth
-       << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
-       << ",\"sv_line\":" << svLine << ",\"loc\":";
-    writeLoc(os, m.loc);
-    os << ",\"requirements\":";
-    writeStrList(os, mergedReqs);
-    os << "}";
-  }
-
-  for (const auto &r : mod.registers) {
-    emitComma();
-    std::string svName = resolveSVName(r.name, sv.regDeclLine, allCoreNames);
-    int svLine = lookupLine(sv.regDeclLine, svName);
-    int alwaysSvLine = 0;
-    std::set<std::string> extra = gatherLineReqs(svLine);
-    if (auto it = sv.regAssignLines.find(svName);
-        it != sv.regAssignLines.end() && !it->second.empty()) {
-      alwaysSvLine = it->second.front();
-      for (int aln : it->second) {
-        auto lr = gatherLineReqs(aln);
-        extra.insert(lr.begin(), lr.end());
-      }
-    }
-    auto mergedReqs = mergeReqs(r.reqIds, extra);
-    os << "{\"kind\":\"reg\",\"name\":\"" << jsonEscape(r.name)
-       << "\",\"sv_name\":\"" << jsonEscape(svName)
-       << "\",\"width\":" << r.width
-       << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
-       << ",\"sv_line\":" << svLine
-       << ",\"always_sv_line\":" << alwaysSvLine << ",\"loc\":";
-    writeLoc(os, r.loc);
-    os << ",\"requirements\":";
-    writeStrList(os, mergedReqs);
-    os << "}";
-  }
-
-  for (const auto &w : mod.wires) {
-    emitComma();
-    std::string svName = resolveSVName(w.name, sv.wireDeclLine, allCoreNames);
-    int svLine = lookupLine(sv.wireDeclLine, svName);
-    auto mergedReqs = mergeReqs(w.reqIds, gatherLineReqs(svLine));
-    os << "{\"kind\":\"wire\",\"name\":\"" << jsonEscape(w.name)
-       << "\",\"sv_name\":\"" << jsonEscape(svName)
-       << "\",\"width\":" << w.width
-       << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
-       << ",\"sv_line\":" << svLine << ",\"loc\":";
-    writeLoc(os, w.loc);
-    os << ",\"requirements\":";
-    writeStrList(os, mergedReqs);
-    os << "}";
-  }
-
-  auto emitAssignLike = [&](const CoreOutput &o) {
-    emitComma();
-    int svLine = lookupLine(sv.assignLine, o.name);
-    if (svLine == 0)
-      svLine = lookupLine(sv.instConnLine, o.name);
-    auto mergedReqs = mergeReqs(o.reqIds, gatherLineReqs(svLine));
-    os << "{\"kind\":\"assign\",\"name\":\"" << jsonEscape(o.name)
-       << "\",\"width\":" << o.width
-       << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
-       << ",\"sv_line\":" << svLine << ",\"loc\":";
-    writeLoc(os, o.loc);
-    os << ",\"requirements\":";
-    writeStrList(os, mergedReqs);
-    os << "}";
-  };
-  for (const auto &o : mod.outputs)
-    emitAssignLike(o);
-  for (const auto &io : mod.inouts)
-    emitAssignLike(io);
-
-  for (const auto &ab : sv.alwaysBlocks) {
-    emitComma();
-    std::string nm = joinTargets(ab.targets, ab.startLine);
-    std::vector<std::string> abReqs(ab.reqs.begin(), ab.reqs.end());
-    os << "{\"kind\":\"always\",\"name\":\"" << jsonEscape(nm)
-       << "\",\"present_in_sv\":true,\"sv_line\":" << ab.startLine
-       << ",\"sv_end_line\":" << ab.endLine << ",\"targets\":";
-    writeStrList(os, ab.targets);
-    os << ",\"requirements\":";
-    writeStrList(os, abReqs);
-    os << "}";
-  }
-
-  for (const auto &ext : mod.externalInstances) {
-    emitComma();
-    std::string svInstName =
-        resolveSVName(ext.instName, sv.instLine, allCoreNames);
-    int svLine = lookupLine(sv.instLine, svInstName);
-    auto mergedReqs = mergeReqs(ext.reqIds, gatherLineReqs(svLine));
-    os << "{\"kind\":\"instance\",\"name\":\"" << jsonEscape(ext.instName)
-       << "\",\"module_name\":\"" << jsonEscape(ext.moduleName)
-       << "\",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
-       << ",\"sv_line\":" << svLine << ",\"loc\":";
-    writeLoc(os, ext.loc);
-    os << ",\"requirements\":";
-    writeStrList(os, mergedReqs);
-    os << "}";
-  }
+  TraceJsonEmitter emitter{os, sv, allCoreNames};
+  emitter.emitPorts(mod.ports);
+  emitter.emitMemories(mod.memories);
+  emitter.emitRegisters(mod.registers);
+  emitter.emitWires(mod.wires);
+  emitter.emitAssignLikeList(mod.outputs);
+  emitter.emitAssignLikeList(mod.inouts);
+  emitter.emitAlwaysBlocks();
+  emitter.emitExternalInstances(mod.externalInstances);
 
   os << "]}\n";
   return os.str();
