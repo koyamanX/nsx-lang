@@ -3,92 +3,76 @@
 
 #include "nsx/Driver/SourceDriver.h"
 
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
 
 namespace nsx::driver {
 
-// @req CLI-1.1-003
-// @req CLI-3.0-002
-bool validateCircuitOptions(const std::vector<std::string> &opts,
-                            std::string &errOut) {
-  for (size_t i = 0; i < opts.size(); ++i) {
-    const std::string &opt = opts[i];
-    auto needVal = [&](const std::string &flag) -> const std::string * {
-      if (i + 1 >= opts.size()) {
-        errOut = "build.options: option '" + flag + "' requires a value";
-        return nullptr;
-      }
-      return &opts[++i];
-    };
-    if (opt == "--clock-edge") {
-      const std::string *v = needVal(opt);
-      if (!v)
-        return false;
-      if (*v != "rising" && *v != "falling") {
-        errOut = "build.options: invalid --clock-edge '" + *v + "'";
-        return false;
-      }
-    } else if (opt == "--reset-polarity") {
-      const std::string *v = needVal(opt);
-      if (!v)
-        return false;
-      if (*v != "active-high" && *v != "active-low") {
-        errOut = "build.options: invalid --reset-polarity '" + *v + "'";
-        return false;
-      }
-    } else if (opt == "--reset-mode") {
-      const std::string *v = needVal(opt);
-      if (!v)
-        return false;
-      if (*v != "async" && *v != "sync") {
-        errOut = "build.options: invalid --reset-mode '" + *v + "'";
-        return false;
-      }
-    } else if (opt == "--clock-name") {
-      const std::string *v = needVal(opt);
-      if (!v)
-        return false;
-      if (!isValidNsxIdentifier(*v)) {
-        errOut = "build.options: invalid --clock-name identifier '" + *v + "'";
-        return false;
-      }
-    } else if (opt == "--reset-name") {
-      const std::string *v = needVal(opt);
-      if (!v)
-        return false;
-      if (!isValidNsxIdentifier(*v)) {
-        errOut = "build.options: invalid --reset-name identifier '" + *v + "'";
-        return false;
-      }
-    } else if (opt == "--target") {
-      const std::string *v = needVal(opt);
-      if (!v)
-        return false;
-      if (*v != "synth" && *v != "sim") {
-        errOut = "build.options: invalid --target '" + *v + "'";
-        return false;
-      }
-    } else {
-      errOut = "build.options: disallowed or unknown option '" + opt + "'";
-      return false;
-    }
+namespace {
+
+struct CircuitOptionRule {
+  std::string_view flag;
+  std::string_view allowed1;
+  std::string_view allowed2;
+  bool isIdentifier;
+};
+
+constexpr std::array<CircuitOptionRule, 6> kCircuitOptionRules = {{
+    {"--clock-edge", "rising", "falling", false},
+    {"--reset-polarity", "active-high", "active-low", false},
+    {"--reset-mode", "async", "sync", false},
+    {"--clock-name", "", "", true},
+    {"--reset-name", "", "", true},
+    {"--target", "synth", "sim", false},
+}};
+
+const CircuitOptionRule *findCircuitOptionRule(std::string_view opt) {
+  for (const auto &rule : kCircuitOptionRules) {
+    if (rule.flag == opt)
+      return &rule;
   }
-  return true;
+  return nullptr;
 }
 
-// Strict TOML subset parser for nsx.toml ([package].name, [build].sources,
-// optional [build].options).
-// @req CLI-1.1-001
-// @req CLI-1.1-002
-// @req CLI-1.1-003
-bool parseManifestToml(const std::string &text, Manifest &out,
-                       std::string &errOut) {
+bool checkCircuitOptionValue(const CircuitOptionRule &rule,
+                             const std::string &val, std::string &errOut) {
+  if (rule.isIdentifier) {
+    if (isValidNsxIdentifier(val))
+      return true;
+    errOut = "build.options: invalid ";
+    errOut += rule.flag;
+    errOut += " identifier '";
+    errOut += val;
+    errOut += "'";
+    return false;
+  }
+  if (val == rule.allowed1 || val == rule.allowed2)
+    return true;
+  errOut = "build.options: invalid ";
+  errOut += rule.flag;
+  errOut += " '";
+  errOut += val;
+  errOut += "'";
+  return false;
+}
+
+bool isTomlKeyChar(char ch) {
+  return std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_' ||
+         ch == '-';
+}
+
+struct ManifestTomlParser {
+  const std::string &text;
+  Manifest &out;
+  std::string &errOut;
   size_t pos = 0;
   int line = 1;
   std::string section;
@@ -98,7 +82,25 @@ bool parseManifestToml(const std::string &text, Manifest &out,
   bool seenSources = false;
   bool seenOptions = false;
 
-  auto skipWsAndComments = [&]() {
+  bool failAtLine(std::string_view msg) const {
+    errOut = "nsx.toml:";
+    errOut += std::to_string(line);
+    errOut += ": ";
+    errOut += msg;
+    return false;
+  }
+
+  void skipHws() {
+    while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t'))
+      ++pos;
+  }
+
+  void skipCommentToNewline() {
+    while (pos < text.size() && text[pos] != '\n')
+      ++pos;
+  }
+
+  void skipWsAndComments() {
     while (pos < text.size()) {
       char c = text[pos];
       if (c == ' ' || c == '\t' || c == '\r') {
@@ -107,89 +109,78 @@ bool parseManifestToml(const std::string &text, Manifest &out,
         ++pos;
         ++line;
       } else if (c == '#') {
-        while (pos < text.size() && text[pos] != '\n')
-          ++pos;
+        skipCommentToNewline();
       } else {
         break;
       }
     }
-  };
+  }
 
-  auto skipHws = [&]() {
-    while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t'))
+  std::string readIdentifier() {
+    size_t start = pos;
+    while (pos < text.size() && isTomlKeyChar(text[pos]))
       ++pos;
-  };
+    return text.substr(start, pos - start);
+  }
 
-  auto parseString = [&](std::string &sOut) -> bool {
+  bool parseEscapeChar(std::string &sOut) {
+    if (pos >= text.size())
+      return failAtLine("unterminated escape");
+    char esc = text[pos++];
+    switch (esc) {
+    case '\\':
+      sOut.push_back('\\');
+      return true;
+    case '"':
+      sOut.push_back('"');
+      return true;
+    case 'n':
+      sOut.push_back('\n');
+      return true;
+    case 'r':
+      sOut.push_back('\r');
+      return true;
+    case 't':
+      sOut.push_back('\t');
+      return true;
+    default:
+      return failAtLine("unsupported string escape '\\" +
+                        std::string(1, esc) + "'");
+    }
+  }
+
+  bool parseString(std::string &sOut) {
     skipHws();
-    if (pos >= text.size()) {
-      errOut = "nsx.toml:" + std::to_string(line) + ": expected string literal";
-      return false;
-    }
-    char q = text[pos];
-    if (q != '"' && q != '\'') {
-      errOut = "nsx.toml:" + std::to_string(line) + ": expected string literal";
-      return false;
-    }
-    ++pos;
+    if (pos >= text.size() || (text[pos] != '"' && text[pos] != '\''))
+      return failAtLine("expected string literal");
+    char q = text[pos++];
     sOut.clear();
     while (pos < text.size()) {
       char c = text[pos++];
-      if (c == '\n' || c == '\r') {
-        errOut = "nsx.toml:" + std::to_string(line) + ": unterminated string";
-        return false;
-      }
+      if (c == '\n' || c == '\r')
+        return failAtLine("unterminated string");
       if (c == q)
         return true;
       if (q == '"' && c == '\\') {
-        if (pos >= text.size()) {
-          errOut = "nsx.toml:" + std::to_string(line) + ": unterminated escape";
+        if (!parseEscapeChar(sOut))
           return false;
-        }
-        char esc = text[pos++];
-        switch (esc) {
-        case '\\':
-          sOut.push_back('\\');
-          break;
-        case '"':
-          sOut.push_back('"');
-          break;
-        case 'n':
-          sOut.push_back('\n');
-          break;
-        case 'r':
-          sOut.push_back('\r');
-          break;
-        case 't':
-          sOut.push_back('\t');
-          break;
-        default:
-          errOut = "nsx.toml:" + std::to_string(line) +
-                   ": unsupported string escape '\\" + std::string(1, esc) + "'";
-          return false;
-        }
       } else {
         sOut.push_back(c);
       }
     }
-    errOut = "nsx.toml:" + std::to_string(line) + ": unterminated string";
-    return false;
-  };
+    return failAtLine("unterminated string");
+  }
 
-  auto parseStringArray = [&](std::vector<std::string> &arrOut) -> bool {
+  bool parseStringArray(std::vector<std::string> &arrOut) {
     skipHws();
-    if (pos >= text.size() || text[pos] != '[') {
-      errOut = "nsx.toml:" + std::to_string(line) + ": expected '[' array";
-      return false;
-    }
+    if (pos >= text.size() || text[pos] != '[')
+      return failAtLine("expected '[' array");
     ++pos;
     arrOut.clear();
     while (true) {
       skipWsAndComments();
-      if (pos >= text.size()) {
-        errOut = "nsx.toml:" + std::to_string(line) + ": unterminated array";
-        return false;
-      }
+      if (pos >= text.size())
+        return failAtLine("unterminated array");
       if (text[pos] == ']') {
         ++pos;
         return true;
@@ -207,18 +198,14 @@ bool parseManifestToml(const std::string &text, Manifest &out,
         ++pos;
         return true;
       }
-      errOut =
-          "nsx.toml:" + std::to_string(line) + ": expected ',' or ']' in array";
-      return false;
+      return failAtLine("expected ',' or ']' in array");
     }
-  };
+  }
 
-  auto expectEndOfLine = [&]() -> bool {
+  bool expectEndOfLine() {
     skipHws();
-    if (pos < text.size() && text[pos] == '#') {
-      while (pos < text.size() && text[pos] != '\n')
-        ++pos;
-    }
+    if (pos < text.size() && text[pos] == '#')
+      skipCommentToNewline();
     if (pos < text.size() && text[pos] == '\r')
       ++pos;
     if (pos == text.size())
@@ -228,140 +215,146 @@ bool parseManifestToml(const std::string &text, Manifest &out,
       ++line;
       return true;
     }
-    errOut = "nsx.toml:" + std::to_string(line) + ": unexpected trailing tokens";
-    return false;
-  };
+    return failAtLine("unexpected trailing tokens");
+  }
 
-  while (true) {
-    skipWsAndComments();
-    if (pos >= text.size())
-      break;
-    if (text[pos] == '[') {
-      ++pos;
-      skipHws();
-      size_t start = pos;
-      while (pos < text.size() &&
-             (std::isalnum(static_cast<unsigned char>(text[pos])) ||
-              text[pos] == '_' || text[pos] == '-')) {
-        ++pos;
-      }
-      std::string secName = text.substr(start, pos - start);
-      skipHws();
-      if (pos >= text.size() || text[pos] != ']' || secName.empty()) {
-        errOut =
-            "nsx.toml:" + std::to_string(line) + ": malformed table header";
-        return false;
-      }
-      ++pos;
-      if (!expectEndOfLine())
-        return false;
-      if (secName == "package") {
-        if (seenPackage) {
-          errOut = "nsx.toml:" + std::to_string(line) +
-                   ": duplicate [package] table";
-          return false;
-        }
-        seenPackage = true;
-      } else if (secName == "build") {
-        if (seenBuild) {
-          errOut =
-              "nsx.toml:" + std::to_string(line) + ": duplicate [build] table";
-          return false;
-        }
-        seenBuild = true;
-      } else {
-        errOut = "nsx.toml:" + std::to_string(line) + ": unknown table [" +
-                 secName + "]";
-        return false;
-      }
-      section = secName;
-      continue;
-    }
-
-    size_t kStart = pos;
-    while (pos < text.size() &&
-           (std::isalnum(static_cast<unsigned char>(text[pos])) ||
-            text[pos] == '_' || text[pos] == '-')) {
-      ++pos;
-    }
-    std::string key = text.substr(kStart, pos - kStart);
-    if (key.empty()) {
-      errOut =
-          "nsx.toml:" + std::to_string(line) + ": expected key or table header";
-      return false;
-    }
-    skipHws();
-    if (pos >= text.size() || text[pos] != '=') {
-      errOut = "nsx.toml:" + std::to_string(line) + ": expected '=' after key";
-      return false;
-    }
+  bool parseTableHeader() {
     ++pos;
-
-    if (section == "package") {
-      if (key == "name") {
-        if (seenName) {
-          errOut = "nsx.toml:" + std::to_string(line) + ": duplicate key 'name'";
-          return false;
-        }
-        seenName = true;
-        if (!parseString(out.packageName))
-          return false;
-      } else {
-        errOut = "nsx.toml:" + std::to_string(line) +
-                 ": unknown key '" + key + "' in [package]";
-        return false;
-      }
-    } else if (section == "build") {
-      if (key == "sources") {
-        if (seenSources) {
-          errOut =
-              "nsx.toml:" + std::to_string(line) + ": duplicate key 'sources'";
-          return false;
-        }
-        seenSources = true;
-        if (!parseStringArray(out.sources))
-          return false;
-      } else if (key == "options") {
-        if (seenOptions) {
-          errOut =
-              "nsx.toml:" + std::to_string(line) + ": duplicate key 'options'";
-          return false;
-        }
-        seenOptions = true;
-        if (!parseStringArray(out.options))
-          return false;
-      } else {
-        errOut = "nsx.toml:" + std::to_string(line) +
-                 ": unknown key '" + key + "' in [build]";
-        return false;
-      }
-    } else {
-      errOut = "nsx.toml:" + std::to_string(line) +
-               ": key outside [package] or [build] table";
-      return false;
-    }
-
+    skipHws();
+    std::string secName = readIdentifier();
+    skipHws();
+    if (pos >= text.size() || text[pos] != ']' || secName.empty())
+      return failAtLine("malformed table header");
+    ++pos;
     if (!expectEndOfLine())
       return false;
+    if (secName == "package") {
+      if (seenPackage)
+        return failAtLine("duplicate [package] table");
+      seenPackage = true;
+    } else if (secName == "build") {
+      if (seenBuild)
+        return failAtLine("duplicate [build] table");
+      seenBuild = true;
+    } else {
+      return failAtLine("unknown table [" + secName + "]");
+    }
+    section = std::move(secName);
+    return true;
   }
 
-  if (!seenPackage || !seenName || out.packageName.empty() ||
-      out.packageName.find('/') != std::string::npos ||
-      out.packageName.find('\\') != std::string::npos) {
-    errOut = "nsx.toml: missing or invalid [package].name";
-    return false;
+  bool parsePackageEntry(const std::string &key) {
+    if (key != "name")
+      return failAtLine("unknown key '" + key + "' in [package]");
+    if (seenName)
+      return failAtLine("duplicate key 'name'");
+    seenName = true;
+    return parseString(out.packageName);
   }
-  if (!seenBuild || !seenSources || out.sources.empty()) {
-    errOut = "nsx.toml: missing or empty [build].sources";
-    return false;
+
+  bool parseBuildEntry(const std::string &key) {
+    if (key == "sources") {
+      if (seenSources)
+        return failAtLine("duplicate key 'sources'");
+      seenSources = true;
+      return parseStringArray(out.sources);
+    }
+    if (key == "options") {
+      if (seenOptions)
+        return failAtLine("duplicate key 'options'");
+      seenOptions = true;
+      return parseStringArray(out.options);
+    }
+    return failAtLine("unknown key '" + key + "' in [build]");
   }
-  for (const auto &s : out.sources) {
-    if (s.empty()) {
-      errOut = "nsx.toml: [build].sources entries must not be empty";
+
+  bool parseKeyValue() {
+    std::string key = readIdentifier();
+    if (key.empty())
+      return failAtLine("expected key or table header");
+    skipHws();
+    if (pos >= text.size() || text[pos] != '=')
+      return failAtLine("expected '=' after key");
+    ++pos;
+
+    bool ok = false;
+    if (section == "package") {
+      ok = parsePackageEntry(key);
+    } else if (section == "build") {
+      ok = parseBuildEntry(key);
+    } else {
+      return failAtLine("key outside [package] or [build] table");
+    }
+    if (!ok)
+      return false;
+    return expectEndOfLine();
+  }
+
+  bool validateParsedManifest() const {
+    if (!seenPackage || !seenName || out.packageName.empty() ||
+        out.packageName.find('/') != std::string::npos ||
+        out.packageName.find('\\') != std::string::npos) {
+      errOut = "nsx.toml: missing or invalid [package].name";
       return false;
     }
+    if (!seenBuild || !seenSources || out.sources.empty()) {
+      errOut = "nsx.toml: missing or empty [build].sources";
+      return false;
+    }
+    for (const auto &s : out.sources) {
+      if (s.empty()) {
+        errOut = "nsx.toml: [build].sources entries must not be empty";
+        return false;
+      }
+    }
+    return validateCircuitOptions(out.options, errOut);
   }
-  return validateCircuitOptions(out.options, errOut);
+
+  bool parse() {
+    while (true) {
+      skipWsAndComments();
+      if (pos >= text.size())
+        break;
+      bool ok = (text[pos] == '[') ? parseTableHeader() : parseKeyValue();
+      if (!ok)
+        return false;
+    }
+    return validateParsedManifest();
+  }
+};
+
+} // namespace
+
+// @req CLI-1.1-003
+// @req CLI-3.0-002
+bool validateCircuitOptions(const std::vector<std::string> &opts,
+                            std::string &errOut) {
+  for (size_t i = 0; i < opts.size(); ++i) {
+    const std::string &opt = opts[i];
+    const CircuitOptionRule *rule = findCircuitOptionRule(opt);
+    if (!rule) {
+      errOut = "build.options: disallowed or unknown option '" + opt + "'";
+      return false;
+    }
+    if (i + 1 >= opts.size()) {
+      errOut = "build.options: option '" + opt + "' requires a value";
+      return false;
+    }
+    if (!checkCircuitOptionValue(*rule, opts[++i], errOut))
+      return false;
+  }
+  return true;
+}
+
+// Strict TOML subset parser for nsx.toml ([package].name, [build].sources,
+// optional [build].options).
+// @req CLI-1.1-001
+// @req CLI-1.1-002
+// @req CLI-1.1-003
+bool parseManifestToml(const std::string &text, Manifest &out,
+                       std::string &errOut) {
+  ManifestTomlParser parser{text, out, errOut};
+  return parser.parse();
 }
 
 // @req CLI-1.0-007
@@ -387,7 +380,8 @@ bool findAndLoadManifest(Manifest &out, std::string &errOut) {
     }
     fs::path parent = cur.parent_path();
     if (parent == cur || parent.empty()) {
-      errOut = "could not find nsx.toml in current directory or any parent directory";
+      errOut =
+          "could not find nsx.toml in current directory or any parent directory";
       return false;
     }
     cur = parent;
