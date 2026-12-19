@@ -505,6 +505,45 @@ private:
 
   // Expression width inference (SemaWidth.cpp)
   ExprEvalInfo analyzeExpr(const ExprAST *e, bool inConcat, unsigned scopeId);
+  bool rejectInvalidConcatOperand(const ExprAST *e, const ExprEvalInfo &info);
+  ExprEvalInfo analyzeUncachedExpr(const ExprAST *e, unsigned scopeId,
+                                   bool &shouldCache);
+  ExprEvalInfo analyzeIdentExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeUnregisteredIdentExpr(const ExprAST *e, unsigned scopeId);
+  void recordIdentSignalReqs(const std::string &fq, const SymbolEntry &sym);
+  ExprEvalInfo analyzeSymbolIdentExpr(const ExprAST *e, const std::string &fq,
+                                      const SymbolEntry &sym);
+  ExprEvalInfo analyzeMemberAccessExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeTimeBuiltinCall(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo evalConstMathBuiltinValue(const ExprAST *e,
+                                         const std::string &bn, double d0,
+                                         double d1);
+  ExprEvalInfo analyzeConstMathBuiltinCall(const ExprAST *e,
+                                           const std::string &bn,
+                                           unsigned scopeId);
+  ExprEvalInfo analyzeNonFuncCallExpr(const ExprAST *e,
+                                      const NonFuncCallInfo &nfc,
+                                      bool &shouldCache);
+  ExprEvalInfo analyzeCallExpr(const ExprAST *e, unsigned scopeId,
+                               bool &shouldCache);
+  ExprEvalInfo analyzeIncDecExpr(const ExprAST *e, unsigned scopeId);
+  bool tryAnalyzeSpecialBitSelect(const ExprAST *e, unsigned scopeId,
+                                  ExprEvalInfo &out);
+  ExprEvalInfo analyzeBitSelectExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeSliceExpr(const ExprAST *e, unsigned scopeId);
+  std::optional<int64_t> resolveNamedBitsWidth(const ExprAST *e,
+                                               unsigned scopeId);
+  ExprEvalInfo analyzeNamedBitsLitExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeWidthCastExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeConcatExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeReplicateExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeUnaryExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeSignalShiftOp(const ExprAST *e, WidthTriple lw,
+                                    const ExprEvalInfo &rhs, bool rInt);
+  ExprEvalInfo analyzeSignalBinaryOp(const ExprAST *e, const ExprEvalInfo &lhs,
+                                     const ExprEvalInfo &rhs);
+  ExprEvalInfo analyzeBinaryExpr(const ExprAST *e, unsigned scopeId);
+  ExprEvalInfo analyzeCondExpr(const ExprAST *e, unsigned scopeId);
 
   // Control automata & sequential synthesis (SemaControl.cpp)
   std::string allocCtrlWire(const std::string &display, const SourceLoc &loc,
