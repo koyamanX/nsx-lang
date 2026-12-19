@@ -23,8 +23,8 @@ using namespace mlir;
 
 namespace {
 
-static Value createZeroExtend(OpBuilder &builder, Location loc, Value val,
-                              unsigned targetWidth) {
+Value createZeroExtend(OpBuilder &builder, Location loc, Value val,
+                       unsigned targetWidth) {
   unsigned inW = cast<IntegerType>(val.getType()).getWidth();
   if (inW == targetWidth)
     return val;
@@ -205,25 +205,25 @@ struct ReduceOpLowering : public OpConversionPattern<nsx::ReduceOp> {
     Type inTy = input.getType();
     StringRef k = op.getKind();
 
-    Value res;
+    Value reduced;
     if (k == "and" || k == "nand") {
       Value allOnes = circt::hw::ConstantOp::create(rewriter, loc, inTy, -1);
-      res = circt::comb::ICmpOp::create(
+      reduced = circt::comb::ICmpOp::create(
           rewriter, loc, circt::comb::ICmpPredicate::eq, input, allOnes);
     } else if (k == "or" || k == "nor") {
       Value zero = circt::hw::ConstantOp::create(rewriter, loc, inTy, 0);
-      res = circt::comb::ICmpOp::create(
+      reduced = circt::comb::ICmpOp::create(
           rewriter, loc, circt::comb::ICmpPredicate::ne, input, zero);
     } else {
-      res = circt::comb::ParityOp::create(rewriter, loc, input);
+      reduced = circt::comb::ParityOp::create(rewriter, loc, input);
     }
 
     if (k == "nand" || k == "nor" || k == "xnor") {
       Value one = circt::hw::ConstantOp::create(rewriter, loc,
                                                 rewriter.getI1Type(), 1);
-      res = circt::comb::XorOp::create(rewriter, loc, res, one);
+      reduced = circt::comb::XorOp::create(rewriter, loc, reduced, one);
     }
-    rewriter.replaceOp(op, res);
+    rewriter.replaceOp(op, reduced);
     return success();
   }
 };
