@@ -1487,7 +1487,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 41,
+          "line": 230,
           "via": "req-tag"
         }
       ],
@@ -1614,7 +1614,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 562,
+          "line": 669,
           "via": "req-tag"
         }
       ],
@@ -1639,7 +1639,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 602,
+          "line": 600,
           "via": "req-tag"
         }
       ],
@@ -1698,7 +1698,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 776,
+          "line": 898,
           "via": "req-tag"
         }
       ],
@@ -1748,7 +1748,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 861,
+          "line": 955,
           "via": "req-tag"
         }
       ],
@@ -1778,7 +1778,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1534,
+          "line": 1731,
           "via": "req-tag"
         }
       ],
@@ -1804,7 +1804,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 216,
+          "line": 342,
           "via": "req-tag"
         }
       ],
@@ -1877,7 +1877,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 53,
+          "line": 66,
           "via": "req-tag"
         }
       ],
@@ -1904,7 +1904,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 574,
+          "line": 681,
           "via": "req-tag"
         }
       ],
@@ -1930,7 +1930,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 144,
+          "line": 147,
           "via": "req-tag"
         },
         {
@@ -1960,7 +1960,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 186,
+          "line": 191,
           "via": "req-tag"
         }
       ],
@@ -1988,7 +1988,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 187,
+          "line": 192,
           "via": "req-tag"
         }
       ],
@@ -2016,7 +2016,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 188,
+          "line": 193,
           "via": "req-tag"
         }
       ],
@@ -2162,7 +2162,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 42,
+          "line": 231,
           "via": "req-tag"
         }
       ],
@@ -2216,7 +2216,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 76,
+          "line": 89,
           "via": "req-tag"
         }
       ],
@@ -2242,7 +2242,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 85,
+          "line": 98,
           "via": "req-tag"
         }
       ],
@@ -2268,7 +2268,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 223,
+          "line": 349,
           "via": "req-tag"
         }
       ],
@@ -2294,7 +2294,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 272,
+          "line": 288,
           "via": "req-tag"
         }
       ],
@@ -2319,7 +2319,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 273,
+          "line": 289,
           "via": "req-tag"
         }
       ],
@@ -2448,7 +2448,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1631,
+          "line": 1824,
           "via": "req-tag"
         }
       ],
@@ -2475,7 +2475,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 224,
+          "line": 350,
           "via": "req-tag"
         }
       ],
@@ -2502,7 +2502,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 274,
+          "line": 290,
           "via": "req-tag"
         }
       ],
@@ -2554,7 +2554,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 225,
+          "line": 351,
           "via": "req-tag"
         }
       ],
@@ -2581,7 +2581,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 275,
+          "line": 291,
           "via": "req-tag"
         }
       ],
@@ -2606,7 +2606,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1062,
+          "line": 1166,
           "via": "req-tag"
         }
       ],
@@ -2633,7 +2633,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1063,
+          "line": 1167,
           "via": "req-tag"
         }
       ],
@@ -2658,7 +2658,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1657,
+          "line": 1858,
           "via": "req-tag"
         }
       ],
@@ -2734,7 +2734,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1660,
+          "line": 1861,
           "via": "req-tag"
         }
       ],
@@ -2760,7 +2760,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 263,
+          "line": 276,
           "via": "req-tag"
         }
       ],
@@ -2786,7 +2786,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 264,
+          "line": 277,
           "via": "req-tag"
         }
       ],
@@ -2818,7 +2818,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1632,
+          "line": 1825,
           "via": "req-tag"
         }
       ],
@@ -2845,7 +2845,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1633,
+          "line": 1826,
           "via": "req-tag"
         }
       ],
@@ -2876,7 +2876,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1634,
+          "line": 1827,
           "via": "req-tag"
         }
       ],
@@ -2901,7 +2901,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 664,
+          "line": 737,
           "via": "req-tag"
         }
       ],
@@ -3063,7 +3063,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 678,
+          "line": 802,
           "via": "req-tag"
         }
       ],
@@ -3094,7 +3094,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 679,
+          "line": 803,
           "via": "req-tag"
         }
       ],
@@ -3198,7 +3198,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 777,
+          "line": 899,
           "via": "req-tag"
         }
       ],
@@ -3227,7 +3227,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 819,
+          "line": 880,
           "via": "req-tag"
         }
       ],
@@ -3257,7 +3257,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 862,
+          "line": 956,
           "via": "req-tag"
         }
       ],
@@ -3287,7 +3287,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 891,
+          "line": 989,
           "via": "req-tag"
         }
       ],
@@ -3312,7 +3312,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 931,
+          "line": 1034,
           "via": "req-tag"
         }
       ],
@@ -3337,7 +3337,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 961,
+          "line": 1067,
           "via": "req-tag"
         }
       ],
@@ -3373,7 +3373,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 729,
+          "line": 756,
           "via": "req-tag"
         }
       ],
@@ -3409,7 +3409,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 730,
+          "line": 757,
           "via": "req-tag"
         }
       ],
@@ -3445,7 +3445,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 731,
+          "line": 758,
           "via": "req-tag"
         }
       ],
@@ -3613,7 +3613,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 665,
+          "line": 738,
           "via": "req-tag"
         }
       ],
@@ -3638,7 +3638,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 385,
+          "line": 627,
           "via": "req-tag"
         }
       ],
@@ -3663,7 +3663,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 386,
+          "line": 628,
           "via": "req-tag"
         }
       ],
@@ -3690,7 +3690,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 387,
+          "line": 629,
           "via": "req-tag"
         }
       ],
@@ -3715,7 +3715,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 587,
+          "line": 583,
           "via": "req-tag"
         }
       ],
@@ -3741,7 +3741,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1420,
+          "line": 1581,
           "via": "req-tag"
         }
       ],
@@ -3768,7 +3768,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 588,
+          "line": 584,
           "via": "req-tag"
         }
       ],
@@ -3793,7 +3793,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 589,
+          "line": 585,
           "via": "req-tag"
         }
       ],
@@ -3818,7 +3818,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 603,
+          "line": 601,
           "via": "req-tag"
         }
       ],
@@ -3843,7 +3843,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 405,
+          "line": 649,
           "via": "req-tag"
         }
       ],
@@ -3874,7 +3874,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 460,
+          "line": 459,
           "via": "req-tag"
         }
       ],
@@ -3902,7 +3902,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 466,
+          "line": 465,
           "via": "req-tag"
         }
       ],
@@ -4131,7 +4131,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1071,
+          "line": 1271,
           "via": "req-tag"
         }
       ],
@@ -4157,7 +4157,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1072,
+          "line": 1272,
           "via": "req-tag"
         }
       ],
@@ -4232,7 +4232,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1120,
+          "line": 1193,
           "via": "req-tag"
         }
       ],
@@ -4257,7 +4257,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1121,
+          "line": 1194,
           "via": "req-tag"
         }
       ],
@@ -5177,7 +5177,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 756,
+          "line": 785,
           "via": "req-tag"
         }
       ],
@@ -13614,7 +13614,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 909,
+          "line": 1009,
           "via": "req-tag"
         }
       ],
@@ -15614,7 +15614,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 778,
+          "line": 900,
           "via": "req-tag"
         }
       ],
@@ -15656,7 +15656,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 779,
+          "line": 901,
           "via": "req-tag"
         }
       ],
@@ -16916,7 +16916,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 863,
+          "line": 957,
           "via": "req-tag"
         }
       ],
@@ -16998,7 +16998,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 864,
+          "line": 958,
           "via": "req-tag"
         }
       ],
@@ -17380,7 +17380,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 892,
+          "line": 990,
           "via": "req-tag"
         }
       ],
@@ -17781,7 +17781,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 932,
+          "line": 1035,
           "via": "req-tag"
         }
       ],
@@ -17806,7 +17806,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 933,
+          "line": 1036,
           "via": "req-tag"
         }
       ],
@@ -17832,7 +17832,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 934,
+          "line": 1037,
           "via": "req-tag"
         }
       ],
@@ -18008,7 +18008,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 962,
+          "line": 1068,
           "via": "req-tag"
         }
       ],
@@ -18033,7 +18033,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 963,
+          "line": 1069,
           "via": "req-tag"
         }
       ],
@@ -18058,7 +18058,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 964,
+          "line": 1070,
           "via": "req-tag"
         }
       ],
@@ -18691,7 +18691,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1252,
+          "line": 1378,
           "via": "req-tag"
         }
       ],
@@ -18741,7 +18741,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1253,
+          "line": 1379,
           "via": "req-tag"
         }
       ],
@@ -18844,7 +18844,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1535,
+          "line": 1732,
           "via": "req-tag"
         },
         {
@@ -19350,7 +19350,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 912,
+          "line": 1012,
           "via": "req-tag"
         }
       ],
@@ -19378,7 +19378,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 820,
+          "line": 881,
           "via": "req-tag"
         }
       ],
@@ -19760,7 +19760,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 145,
+          "line": 148,
           "via": "req-tag"
         }
       ],
@@ -19835,7 +19835,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 189,
+          "line": 194,
           "via": "req-tag"
         }
       ],
@@ -19873,7 +19873,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 563,
+          "line": 670,
           "via": "req-tag"
         }
       ],
@@ -19911,7 +19911,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 575,
+          "line": 682,
           "via": "req-tag"
         },
         {
@@ -20409,7 +20409,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 564,
+          "line": 671,
           "via": "req-tag"
         }
       ],
@@ -22328,7 +22328,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 150,
+          "line": 153,
           "via": "req-tag"
         }
       ],
@@ -22365,7 +22365,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 151,
+          "line": 154,
           "via": "req-tag"
         }
       ],
@@ -22403,7 +22403,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 152,
+          "line": 155,
           "via": "req-tag"
         }
       ],
@@ -22441,7 +22441,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 154,
+          "line": 157,
           "via": "req-tag"
         }
       ],
@@ -22479,7 +22479,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 155,
+          "line": 158,
           "via": "req-tag"
         }
       ],
@@ -22519,7 +22519,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 156,
+          "line": 159,
           "via": "req-tag"
         }
       ],
@@ -22557,7 +22557,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 158,
+          "line": 161,
           "via": "req-tag"
         }
       ],
@@ -22595,7 +22595,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 159,
+          "line": 162,
           "via": "req-tag"
         }
       ],
@@ -22633,7 +22633,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 160,
+          "line": 163,
           "via": "req-tag"
         }
       ],
@@ -27596,7 +27596,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 54,
+          "line": 67,
           "via": "req-tag"
         }
       ],
@@ -27898,7 +27898,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 86,
+          "line": 99,
           "via": "req-tag"
         }
       ],
@@ -27923,7 +27923,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 63,
+          "line": 76,
           "via": "req-tag"
         }
       ],
@@ -27956,7 +27956,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 77,
+          "line": 90,
           "via": "req-tag"
         }
       ],
@@ -28013,7 +28013,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 91,
+          "line": 104,
           "via": "req-tag"
         }
       ],

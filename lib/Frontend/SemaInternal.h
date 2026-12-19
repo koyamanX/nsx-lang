@@ -491,6 +491,84 @@ private:
                             const std::vector<SubmodArgAST> &paramArgs,
                             const SourceLoc &instLoc);
   void registerDeclItem(const DeclItemAST &d, unsigned scopeId);
+  void registerTopPortSignal(const SignalDeclAST &s, PortDeclAST::Dir dir,
+                             size_t portGroupIdx, CoreModule &out);
+  void registerTopImplicitPorts(CoreModule &out);
+  void registerSingleControlPort(const DeclareAST &decl,
+                                 const ControlPortDeclAST &cp,
+                                 unsigned scopeId, const std::string &prefix,
+                                 bool isChild,
+                                 std::vector<CorePort> *topOutPorts);
+  void validateControlPortParam(const ControlPortDeclAST &cp, size_t paramIdx,
+                                const std::string &prefix, bool isChild,
+                                bool isIn, std::vector<std::string> &paramFqs);
+  std::string resolveControlPortReturn(const ControlPortDeclAST &cp,
+                                       const std::string &prefix, bool isChild,
+                                       bool isIn);
+  void applyChildParamOverrides(const DeclareAST &cDecl,
+                                unsigned parentScopeId,
+                                const std::vector<SubmodArgAST> &paramArgs,
+                                ScopeInfo &cs,
+                                std::vector<CoreExternParam> &extParams);
+  void applySingleChildParamOverride(const DeclareAST &cDecl,
+                                     unsigned parentScopeId,
+                                     const SubmodArgAST &arg, size_t idx,
+                                     bool isNamed, std::set<std::string> &seenP,
+                                     ScopeInfo &cs,
+                                     std::vector<CoreExternParam> &extParams);
+  unsigned evalChildPortWidth(const SignalDeclAST &s, unsigned childScopeId);
+  void registerChildDataPorts(const DeclareAST &cDecl, const ModuleAST *cMod,
+                              const std::string &instPrefix,
+                              unsigned childScopeId, bool &childHasClkPort,
+                              bool &childHasRstPort,
+                              std::vector<CorePort> &extPorts);
+  void emitChildBodyOrExtern(const DeclareAST *cDecl, const ModuleAST *cMod,
+                             const std::string &instPrefix,
+                             unsigned parentScopeId, unsigned childScopeId,
+                             std::vector<CoreExternParam> &extParams,
+                             std::vector<CorePort> &extPorts,
+                             const SourceLoc &instLoc);
+  bool isImplicitSignalCollision(unsigned scopeId,
+                                 const std::string &name) const;
+  void registerWireDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerMemDecl(const DeclItemAST &d, unsigned scopeId);
+  void populateMemInitializers(const MemDeclAST &m, unsigned scopeId,
+                               unsigned depth, unsigned wordW,
+                               SymbolEntry &entry);
+  void registerProcNameDecl(const DeclItemAST &d, unsigned scopeId);
+  std::vector<std::string> collectProcFormalRegs(const ControlPortDeclAST &pr,
+                                                 unsigned scopeId);
+  void registerStateNameDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerFirstStateDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerLabelNameDecl(const DeclItemAST &d);
+  void registerIntegerDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerVariableDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerFuncSelfDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerSingleFuncSelf(const ControlPortDeclAST &fs, unsigned scopeId);
+  void registerStructVarDecl(const DeclItemAST &d, unsigned scopeId);
+  void evalStructVarInit(const StructVarItemAST &item,
+                         const std::string &structName,
+                         const StructLayout &layout, unsigned scopeId,
+                         llvm::APInt &initVal, llvm::APInt &initZ,
+                         bool &initHasZ);
+  void registerStructVarMembers(const StructVarDeclAST &sv,
+                                const StructVarItemAST &item,
+                                const StructLayout &layout, unsigned scopeId,
+                                const std::string &fq, bool isArr,
+                                unsigned arrCount, const llvm::APInt &initVal,
+                                const llvm::APInt &initZ, bool initHasZ);
+  void registerSubmoduleDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerSingleSubmoduleInst(const DeclareAST *cDecl,
+                                   const ModuleAST *cMod,
+                                   const SubmodInstItemAST &inst,
+                                   unsigned scopeId);
+  void registerRegDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerSingleReg(const RegDeclAST &r, unsigned scopeId);
+  ResolvedChild resolveIndexedChildExpr(const ExprAST *base, unsigned scopeId,
+                                        bool emitDiag);
+  std::optional<std::string> resolveChildCalleeFq(const ExprAST *ma,
+                                                  unsigned scopeId,
+                                                  bool emitDiag);
   ResolvedChild tryResolveChildExpr(const ExprAST *base, unsigned scopeId,
                                     bool emitDiag);
   ResolvedStructElem tryResolveStructElem(const ExprAST *base, unsigned scopeId,
