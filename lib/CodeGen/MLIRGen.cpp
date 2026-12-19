@@ -15,6 +15,7 @@
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/Support/raw_ostream.h"
 #include "mlir/IR/Builders.h"
 
 #include <algorithm>
@@ -34,54 +35,10 @@ public:
                     std::vector<std::string> *codegenReqs = nullptr)
       : b_(builder), mod_(mod), codegenReqs_(codegenReqs) {}
 
-  void emit(mlir::ModuleOp top, std::set<std::string> &emittedExterns,
+  void emit(std::set<std::string> &emittedExterns,
             std::unordered_map<std::string, mlir::Operation *> &externOps) {
-    std::string modFile;
-    auto pickFile = [&](const auto &vec) {
-      if (!modFile.empty())
-        return;
-      for (const auto &item : vec) {
-        if (!item.loc.file.empty()) {
-          modFile = item.loc.file;
-          return;
-        }
-      }
-    };
-    pickFile(mod_.ports);
-    pickFile(mod_.registers);
-    pickFile(mod_.wires);
-    pickFile(mod_.outputs);
-    pickFile(mod_.memories);
-    pickFile(mod_.externalInstances);
-    if (modFile.empty())
-      modFile = mod_.name;
-    mlir::Location modLoc =
-        mlir::FileLineColLoc::get(b_.getStringAttr(modFile), 1, 1);
-
-    // Emit external module declarations referenced by this module
-    for (const auto &ext : mod_.externalInstances) {
-      if (emittedExterns.insert(ext.moduleName).second) {
-        llvm::SmallVector<circt::hw::PortInfo> extPorts;
-        llvm::SmallVector<mlir::Location> extPortLocs;
-        buildHWPortList(ext.ports, extPorts, extPortLocs);
-        llvm::SmallVector<mlir::Attribute> pDecls;
-        for (const auto &p : ext.params) {
-          mlir::Type pty =
-              p.isString
-                  ? mlir::Type(circt::hw::StringType::get(b_.getContext()))
-                  : mlir::Type(b_.getI32Type());
-          pDecls.push_back(circt::hw::ParamDeclAttr::get(
-              b_.getContext(), b_.getStringAttr(p.name), pty,
-              mlir::Attribute()));
-        }
-        auto extOp = circt::hw::HWModuleExternOp::create(
-            b_, modLoc, b_.getStringAttr(ext.moduleName), extPorts,
-            llvm::StringRef(), b_.getArrayAttr(pDecls));
-        if (!extPortLocs.empty())
-          extOp.setAllPortLocs(extPortLocs);
-        externOps[ext.moduleName] = extOp.getOperation();
-      }
-    }
+    mlir::Location modLoc = resolveModuleLoc();
+    emitExternDeclarations(modLoc, emittedExterns, externOps);
 
     llvm::SmallVector<circt::hw::PortInfo> ports;
     llvm::SmallVector<mlir::Location> portLocs;
@@ -102,6 +59,123 @@ public:
     mlir::OpBuilder::InsertionGuard guard(b_);
     b_.setInsertionPointToStart(body);
 
+    bindModulePortsAndInouts(body);
+
+    std::vector<RegOps> emittedRegs = createPlaceholderRegisters();
+    std::vector<ExtInstOps> emittedExtInsts =
+        createPlaceholderExternInstances(externOps);
+    createMemories();
+    emitWires();
+
+    auto modEdge = (mod_.config.clockEdge == ClockEdge::Rising)
+                       ? circt::sv::EventControl::AtPosEdge
+                       : circt::sv::EventControl::AtNegEdge;
+    std::vector<RegConflictWarn> emittedRegWarnings =
+        patchRegisters(emittedRegs);
+    if (mod_.config.target == CompileTarget::Sim &&
+        !emittedRegWarnings.empty()) {
+      emitSimRegConflictWarnings(emittedRegWarnings, modEdge);
+    }
+
+    patchExternInstanceInputs(emittedExtInsts);
+    emitSyncMemoryWrites(modEdge);
+    emitSimTasks(modLoc, modEdge);
+    emitModuleOutputs(body);
+  }
+
+private:
+  struct RegOps {
+    nsx::RegOp regOp;
+    mlir::Value dummyIn;
+    mlir::Value dummyClk;
+    mlir::Value dummyCe;
+    mlir::Value dummyRst;
+  };
+
+  struct ExtInstOps {
+    circt::hw::InstanceOp instOp;
+    std::vector<mlir::Value> dummyInputs;
+    const CoreExternInstance *ext = nullptr;
+  };
+
+  struct RegConflictWarn {
+    mlir::Value clk;
+    mlir::Value cond;
+    mlir::Location loc;
+    std::string label;
+    bool isFsmState = false;
+  };
+
+  struct EmittedMemWr {
+    mlir::Value en;
+    mlir::Value addr;
+    mlir::Value data;
+    mlir::Value origAddr;
+    mlir::Location loc;
+    unsigned origAddrW = 0;
+  };
+
+  struct EmittedSimTask {
+    const CoreSimTask *task = nullptr;
+    mlir::Value guard;
+    llvm::SmallVector<mlir::Value> args;
+    mlir::Location loc;
+    mlir::Value monitorPack;
+    int monitorIdx = -1;
+  };
+
+  mlir::Location resolveModuleLoc() {
+    std::string modFile;
+    auto pickFile = [&](const auto &vec) {
+      if (!modFile.empty())
+        return;
+      for (const auto &item : vec) {
+        if (!item.loc.file.empty()) {
+          modFile = item.loc.file;
+          return;
+        }
+      }
+    };
+    pickFile(mod_.ports);
+    pickFile(mod_.registers);
+    pickFile(mod_.wires);
+    pickFile(mod_.outputs);
+    pickFile(mod_.memories);
+    pickFile(mod_.externalInstances);
+    if (modFile.empty())
+      modFile = mod_.name;
+    return mlir::FileLineColLoc::get(b_.getStringAttr(modFile), 1, 1);
+  }
+
+  void emitExternDeclarations(
+      mlir::Location modLoc, std::set<std::string> &emittedExterns,
+      std::unordered_map<std::string, mlir::Operation *> &externOps) {
+    for (const auto &ext : mod_.externalInstances) {
+      if (!emittedExterns.insert(ext.moduleName).second)
+        continue;
+      llvm::SmallVector<circt::hw::PortInfo> extPorts;
+      llvm::SmallVector<mlir::Location> extPortLocs;
+      buildHWPortList(ext.ports, extPorts, extPortLocs);
+      llvm::SmallVector<mlir::Attribute> pDecls;
+      for (const auto &p : ext.params) {
+        mlir::Type pty =
+            p.isString
+                ? mlir::Type(circt::hw::StringType::get(b_.getContext()))
+                : mlir::Type(b_.getI32Type());
+        pDecls.push_back(circt::hw::ParamDeclAttr::get(
+            b_.getContext(), b_.getStringAttr(p.name), pty,
+            mlir::Attribute()));
+      }
+      auto extOp = circt::hw::HWModuleExternOp::create(
+          b_, modLoc, b_.getStringAttr(ext.moduleName), extPorts,
+          llvm::StringRef(), b_.getArrayAttr(pDecls));
+      if (!extPortLocs.empty())
+        extOp.setAllPortLocs(extPortLocs);
+      externOps[ext.moduleName] = extOp.getOperation();
+    }
+  }
+
+  void bindModulePortsAndInouts(mlir::Block *body) {
     size_t inIdx = 0;
     for (const auto &p : mod_.ports) {
       if (p.dir == CorePort::Dir::Input) {
@@ -112,24 +186,47 @@ public:
     }
     for (const auto &io : mod_.inouts)
       inoutMap_[io.name] = &io;
+  }
 
+  void recordRegisterResetReqs(const CoreReg &r) {
+    if (r.hasInit && r.hasReset) {
+      // @req NSX-6.2-002
+      addCodegenReq("NSX-6.2-002");
+      if (mod_.config.resetMode == ResetMode::Async) {
+        // @req NSX-6.1-009
+        addCodegenReq("NSX-6.1-009");
+      } else {
+        // @req NSX-6.1-010
+        addCodegenReq("NSX-6.1-010");
+      }
+    } else if (!r.hasInit) {
+      // @req NSX-2.1-006
+      // @req NSX-6.1-014
+      addCodegenReq("NSX-2.1-006");
+      addCodegenReq("NSX-6.1-014");
+    }
+    if (r.hasReset) {
+      if (mod_.config.resetPolarity == ResetPolarity::ActiveHigh) {
+        // @req NSX-6.1-007
+        addCodegenReq("NSX-6.1-007");
+      } else {
+        // @req NSX-6.1-008
+        addCodegenReq("NSX-6.1-008");
+      }
+    }
+  }
+
+  std::vector<RegOps> createPlaceholderRegisters() {
     // Create registers with placeholder clk/reset/input/ce so combinational
     // expressions can reference registers and drive child clocks/resets.
-    struct RegOps {
-      nsx::RegOp regOp;
-      mlir::Value dummyIn;
-      mlir::Value dummyClk;
-      mlir::Value dummyCe;
-      mlir::Value dummyRst;
-    };
     std::vector<RegOps> emittedRegs;
-
     if (!mod_.registers.empty()) {
       // @req NSX-6.1-001
       addCodegenReq("NSX-6.1-001");
       // @req NSX-6.2-008
       addCodegenReq("NSX-6.2-008");
     }
+    emittedRegs.reserve(mod_.registers.size());
     for (const auto &r : mod_.registers) {
       mlir::Location rLoc = toLoc(r.loc, r.reqIds);
       auto ty = b_.getIntegerType(r.width);
@@ -138,58 +235,37 @@ public:
           circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0);
       mlir::Value dummyCe =
           circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0);
+      recordRegisterResetReqs(r);
+
       mlir::Value dummyRst = {};
       mlir::Value initV = {};
       if (r.hasInit && r.hasReset) {
-        // @req NSX-6.2-002
-        addCodegenReq("NSX-6.2-002");
-        if (mod_.config.resetMode == ResetMode::Async) {
-          // @req NSX-6.1-009
-          addCodegenReq("NSX-6.1-009");
-        } else {
-          // @req NSX-6.1-010
-          addCodegenReq("NSX-6.1-010");
-        }
-        dummyRst =
-            circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0);
+        dummyRst = circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0);
         initV = emitConstBits(r.width, r.initHexVal, r.initZMaskHex, r.initHasZ,
                               "0", false, rLoc);
-      } else if (!r.hasInit) {
-        // @req NSX-2.1-006
-        // @req NSX-6.1-014
-        addCodegenReq("NSX-2.1-006");
-        addCodegenReq("NSX-6.1-014");
       }
-      if (r.hasReset) {
-        if (mod_.config.resetPolarity == ResetPolarity::ActiveHigh) {
-          // @req NSX-6.1-007
-          addCodegenReq("NSX-6.1-007");
-        } else {
-          // @req NSX-6.1-008
-          addCodegenReq("NSX-6.1-008");
-        }
-      }
-      auto regOp = nsx::RegOp::create(
-          b_, rLoc, ty, dummyIn, dummyClk, dummyCe, dummyRst, initV,
-          b_.getStringAttr(r.name),
+      mlir::UnitAttr asyncAttr =
           (r.hasInit && r.hasReset && mod_.config.resetMode == ResetMode::Async)
               ? b_.getUnitAttr()
-              : nullptr,
-          (!r.hasReset && r.powerOnZero) ? b_.getUnitAttr() : nullptr,
+              : nullptr;
+      mlir::UnitAttr powerOnZeroAttr =
+          (!r.hasReset && r.powerOnZero) ? b_.getUnitAttr() : nullptr;
+      auto regOp = nsx::RegOp::create(
+          b_, rLoc, ty, dummyIn, dummyClk, dummyCe, dummyRst, initV,
+          b_.getStringAttr(r.name), asyncAttr, powerOnZeroAttr,
           b_.getBoolAttr(mod_.config.resetPolarity ==
                          ResetPolarity::ActiveHigh),
           b_.getBoolAttr(mod_.config.clockEdge == ClockEdge::Rising));
       env_[r.name] = regOp.getResult();
       emittedRegs.push_back({regOp, dummyIn, dummyClk, dummyCe, dummyRst});
     }
+    return emittedRegs;
+  }
 
-    // Create external module instances with dummy inputs
-    struct ExtInstOps {
-      circt::hw::InstanceOp instOp;
-      std::vector<mlir::Value> dummyInputs;
-      const CoreExternInstance *ext;
-    };
+  std::vector<ExtInstOps> createPlaceholderExternInstances(
+      const std::unordered_map<std::string, mlir::Operation *> &externOps) {
     std::vector<ExtInstOps> emittedExtInsts;
+    emittedExtInsts.reserve(mod_.externalInstances.size());
     for (const auto &ext : mod_.externalInstances) {
       mlir::Operation *extModOp = externOps.at(ext.moduleName);
       mlir::Location eLoc = toLoc(ext.loc, ext.reqIds);
@@ -233,7 +309,10 @@ public:
       }
       emittedExtInsts.push_back({instOp, std::move(dummyVec), &ext});
     }
+    return emittedExtInsts;
+  }
 
+  void createMemories() {
     // Create unpacked array memories (before wires so async MemRead can read them)
     for (const auto &m : mod_.memories) {
       mlir::Location mLoc = toLoc(m.loc, m.reqIds);
@@ -244,24 +323,26 @@ public:
       memOps_[m.name] = memOp;
       memDepths_[m.name] = m.depth;
 
-      if (m.hasInit) {
-        unsigned addrIdxW =
-            std::max(1U, llvm::Log2_32_Ceil(std::max(2U, m.depth)));
-        circt::sv::InitialOp::create(b_, mLoc, [&]() {
-          for (unsigned k = 0; k < m.depth; ++k) {
-            mlir::Value idxConst = circt::hw::ConstantOp::create(
-                b_, mLoc, llvm::APInt(addrIdxW, k));
-            mlir::Value valConst = emitConstBits(
-                m.width, m.initHexVals[k], m.initZMaskHexVals[k],
-                m.initHasZVals[k], "0", false, mLoc);
-            mlir::Value slot = circt::sv::ArrayIndexInOutOp::create(
-                b_, mLoc, memOp, idxConst);
-            circt::sv::BPAssignOp::create(b_, mLoc, slot, valConst);
-          }
-        });
-      }
+      if (!m.hasInit)
+        continue;
+      unsigned addrIdxW =
+          std::max(1U, llvm::Log2_32_Ceil(std::max(2U, m.depth)));
+      circt::sv::InitialOp::create(b_, mLoc, [&]() {
+        for (unsigned k = 0; k < m.depth; ++k) {
+          mlir::Value idxConst =
+              circt::hw::ConstantOp::create(b_, mLoc, llvm::APInt(addrIdxW, k));
+          mlir::Value valConst =
+              emitConstBits(m.width, m.initHexVals[k], m.initZMaskHexVals[k],
+                            m.initHasZVals[k], "0", false, mLoc);
+          mlir::Value slot =
+              circt::sv::ArrayIndexInOutOp::create(b_, mLoc, memOp, idxConst);
+          circt::sv::BPAssignOp::create(b_, mLoc, slot, valConst);
+        }
+      });
     }
+  }
 
+  void emitWires() {
     // Lower topologically ordered wires (and top-level inout ports)
     // @req NSX-5.3-035
     // @req NSX-5.3-036
@@ -271,17 +352,17 @@ public:
       addCodegenReq("NSX-6.2-003");
       addCodegenReq("NSX-6.2-004");
     }
+    const std::string resolvedSuffix = "__resolved";
     for (const auto &w : mod_.wires) {
       mlir::Location wLoc = toLoc(w.loc, w.reqIds);
-      const std::string resolvedSuffix = "__resolved";
       if (w.name.size() > resolvedSuffix.size() &&
           w.name.compare(w.name.size() - resolvedSuffix.size(),
                          resolvedSuffix.size(), resolvedSuffix) == 0) {
         std::string ioName =
             w.name.substr(0, w.name.size() - resolvedSuffix.size());
-        auto ioIt = inoutMap_.find(ioName);
         if (inoutArgs_.count(ioName)) {
           mlir::Value ioArg = inoutArgs_.at(ioName);
+          auto ioIt = inoutMap_.find(ioName);
           if (ioIt != inoutMap_.end()) {
             for (const auto &d : ioIt->second->drives) {
               circt::sv::AssignOp::create(b_, wLoc, ioArg, emitExpr(*d.value));
@@ -293,15 +374,82 @@ public:
       }
       env_[w.name] = emitGuardedList(w.drives, w.width, wLoc);
     }
+  }
 
-    // Patch register next-data, clock, reset, and clock-enable expressions
-    struct RegConflictWarn {
-      mlir::Value clk;
-      mlir::Value cond;
-      mlir::Location loc;
-      bool isFsmState;
-      std::string label;
-    };
+  mlir::Value resolveSignalOrZeroI1(const std::string &sigName,
+                                    mlir::Location loc) {
+    auto it = env_.find(sigName);
+    if (it != env_.end())
+      return it->second;
+    return circt::hw::ConstantOp::create(b_, loc, b_.getI1Type(), 0);
+  }
+
+  mlir::Value buildPairwiseOrOfAnds(const std::vector<mlir::Value> &guards,
+                                    mlir::Location loc) {
+    mlir::Value conflictCond = {};
+    for (size_t ii = 0; ii < guards.size(); ++ii) {
+      for (size_t jj = ii + 1; jj < guards.size(); ++jj) {
+        mlir::Value pair = nsx::AndOp::create(b_, loc, guards[ii], guards[jj]);
+        conflictCond =
+            conflictCond
+                ? nsx::OrOp::create(b_, loc, conflictCond, pair).getResult()
+                : pair;
+      }
+    }
+    return conflictCond;
+  }
+
+  void emitMultiWriteRegisterLogic(
+      const CoreReg &r, mlir::Location rLoc, mlir::Type ty,
+      mlir::Value actualClk, const std::string &rRstName, mlir::Value &ce,
+      mlir::Value &data, std::vector<RegConflictWarn> &emittedRegWarnings) {
+    addCodegenReq("NSX-6.1-011");
+    addCodegenReq("NSX-6.1-012");
+    addCodegenReq("NSX-6.2-006");
+    addCodegenReq("NSX-6.2-007");
+
+    std::vector<mlir::Value> guards;
+    std::vector<mlir::Value> vals;
+    guards.reserve(r.writes.size());
+    vals.reserve(r.writes.size());
+    for (const auto &wr : r.writes) {
+      guards.push_back(emitExpr(*wr.guard));
+      vals.push_back(emitExpr(*wr.value));
+    }
+    for (size_t k = r.writes.size(); k-- > 0;) {
+      if (!ce) {
+        ce = guards[k];
+        data = vals[k];
+      } else {
+        ce = nsx::OrOp::create(b_, rLoc, guards[k], ce);
+        data = nsx::MuxOp::create(b_, rLoc, guards[k], vals[k], data);
+      }
+    }
+
+    mlir::Value conflictCond = buildPairwiseOrOfAnds(guards, rLoc);
+    if (!conflictCond)
+      return;
+    addCodegenReq("NSX-2.1-006");
+    mlir::Value xConst = circt::sv::ConstantXOp::create(b_, rLoc, ty);
+    data = nsx::MuxOp::create(b_, rLoc, conflictCond, xConst, data);
+    if (mod_.config.target != CompileTarget::Sim)
+      return;
+
+    mlir::Value warnCond = conflictCond;
+    if (r.hasReset && env_.count(rRstName) > 0) {
+      mlir::Value rRstVal = env_.at(rRstName);
+      mlir::Value notReset =
+          (mod_.config.resetPolarity == ResetPolarity::ActiveHigh)
+              ? nsx::NotOp::create(b_, rLoc, rRstVal).getResult()
+              : rRstVal;
+      warnCond = nsx::AndOp::create(b_, rLoc, warnCond, notReset);
+    }
+    std::string label = r.displayName.empty() ? r.name : r.displayName;
+    emittedRegWarnings.push_back(
+        {actualClk, warnCond, rLoc, std::move(label), r.isFsmState});
+  }
+
+  std::vector<RegConflictWarn> patchRegisters(std::vector<RegOps> &emittedRegs) {
     std::vector<RegConflictWarn> emittedRegWarnings;
     for (size_t i = 0; i < mod_.registers.size(); ++i) {
       const auto &r = mod_.registers[i];
@@ -309,24 +457,16 @@ public:
       mlir::Location rLoc = ro.regOp.getLoc();
       auto ty = b_.getIntegerType(r.width);
 
-      std::string rClkName =
+      const std::string &rClkName =
           r.clockSignal.empty() ? mod_.config.clockName : r.clockSignal;
-      mlir::Value actualClk =
-          env_.count(rClkName)
-              ? env_.at(rClkName)
-              : circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0)
-                    .getResult();
+      mlir::Value actualClk = resolveSignalOrZeroI1(rClkName, rLoc);
       ro.regOp.getClkMutable().set(actualClk);
       ro.dummyClk.getDefiningOp()->erase();
 
-      std::string rRstName =
+      const std::string &rRstName =
           r.resetSignal.empty() ? mod_.config.resetName : r.resetSignal;
       if (ro.dummyRst) {
-        mlir::Value actualRst =
-            env_.count(rRstName)
-                ? env_.at(rRstName)
-                : circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0)
-                      .getResult();
+        mlir::Value actualRst = resolveSignalOrZeroI1(rRstName, rLoc);
         ro.regOp.getResetMutable().assign(actualRst);
         ro.dummyRst.getDefiningOp()->erase();
       }
@@ -350,94 +490,48 @@ public:
         ce = emitExpr(*r.writes[0].guard);
         data = emitExpr(*r.writes[0].value);
       } else {
-        addCodegenReq("NSX-6.1-011");
-        addCodegenReq("NSX-6.1-012");
-        addCodegenReq("NSX-6.2-006");
-        addCodegenReq("NSX-6.2-007");
-        std::vector<mlir::Value> guards, vals;
-        guards.reserve(r.writes.size());
-        vals.reserve(r.writes.size());
-        for (size_t k = 0; k < r.writes.size(); ++k) {
-          guards.push_back(emitExpr(*r.writes[k].guard));
-          vals.push_back(emitExpr(*r.writes[k].value));
-        }
-        for (size_t k = r.writes.size(); k-- > 0;) {
-          if (!ce) {
-            ce = guards[k];
-            data = vals[k];
-          } else {
-            ce = nsx::OrOp::create(b_, rLoc, guards[k], ce);
-            data = nsx::MuxOp::create(b_, rLoc, guards[k], vals[k], data);
-          }
-        }
-        mlir::Value conflictCond = {};
-        for (size_t ii = 0; ii < guards.size(); ++ii) {
-          for (size_t jj = ii + 1; jj < guards.size(); ++jj) {
-            mlir::Value pair =
-                nsx::AndOp::create(b_, rLoc, guards[ii], guards[jj]);
-            conflictCond =
-                conflictCond
-                    ? nsx::OrOp::create(b_, rLoc, conflictCond, pair)
-                          .getResult()
-                    : pair;
-          }
-        }
-        if (conflictCond) {
-          addCodegenReq("NSX-2.1-006");
-          mlir::Value xConst = circt::sv::ConstantXOp::create(b_, rLoc, ty);
-          data = nsx::MuxOp::create(b_, rLoc, conflictCond, xConst, data);
-          if (mod_.config.target == CompileTarget::Sim) {
-            mlir::Value warnCond = conflictCond;
-            if (r.hasReset && env_.count(rRstName) > 0) {
-              mlir::Value rRstVal = env_.at(rRstName);
-              mlir::Value notReset =
-                  (mod_.config.resetPolarity == ResetPolarity::ActiveHigh)
-                      ? nsx::NotOp::create(b_, rLoc, rRstVal).getResult()
-                      : rRstVal;
-              warnCond = nsx::AndOp::create(b_, rLoc, warnCond, notReset);
-            }
-            std::string label = r.displayName.empty() ? r.name : r.displayName;
-            emittedRegWarnings.push_back(
-                {actualClk, warnCond, rLoc, r.isFsmState, std::move(label)});
-          }
-        }
+        emitMultiWriteRegisterLogic(r, rLoc, ty, actualClk, rRstName, ce, data,
+                                    emittedRegWarnings);
       }
       ro.regOp.getInputMutable().set(data);
       ro.regOp.getCeMutable().set(ce);
       ro.dummyIn.getDefiningOp()->erase();
       ro.dummyCe.getDefiningOp()->erase();
     }
+    return emittedRegWarnings;
+  }
 
-    auto modEdge = (mod_.config.clockEdge == ClockEdge::Rising)
-                       ? circt::sv::EventControl::AtPosEdge
-                       : circt::sv::EventControl::AtNegEdge;
-    if (mod_.config.target == CompileTarget::Sim &&
-        !emittedRegWarnings.empty()) {
-      for (const auto &rw : emittedRegWarnings) {
-        std::string msg;
-        if (rw.isFsmState) {
-          // @req NSX-4.3-015
-          addCodegenReq("NSX-4.3-015");
-          msg = "NSX runtime warning [NSX-4.3-015]: simultaneous transitions to distinct states in FSM '" +
-                rw.label + "'";
-        } else {
-          // @req NSX-3.2-018
-          // @req NSX-5.3-021
-          addCodegenReq("NSX-3.2-018");
-          addCodegenReq("NSX-5.3-021");
-          msg = "NSX runtime warning [NSX-3.2-018]: simultaneous writes to register '" +
-                rw.label + "'";
-        }
-        circt::sv::AlwaysFFOp::create(b_, rw.loc, modEdge, rw.clk, [&]() {
-          circt::sv::IfOp::create(b_, rw.loc, rw.cond, [&]() {
-            circt::sv::WarningProceduralOp::create(b_, rw.loc,
-                                                   b_.getStringAttr(msg));
-          });
-        });
+  void emitSimRegConflictWarnings(
+      const std::vector<RegConflictWarn> &emittedRegWarnings,
+      circt::sv::EventControl modEdge) {
+    for (const auto &rw : emittedRegWarnings) {
+      std::string msg;
+      llvm::raw_string_ostream os(msg);
+      if (rw.isFsmState) {
+        // @req NSX-4.3-015
+        addCodegenReq("NSX-4.3-015");
+        os << "NSX runtime warning [NSX-4.3-015]: simultaneous transitions to "
+              "distinct states in FSM '"
+           << rw.label << "'";
+      } else {
+        // @req NSX-3.2-018
+        // @req NSX-5.3-021
+        addCodegenReq("NSX-3.2-018");
+        addCodegenReq("NSX-5.3-021");
+        os << "NSX runtime warning [NSX-3.2-018]: simultaneous writes to "
+              "register '"
+           << rw.label << "'";
       }
+      circt::sv::AlwaysFFOp::create(b_, rw.loc, modEdge, rw.clk, [&]() {
+        circt::sv::IfOp::create(b_, rw.loc, rw.cond, [&]() {
+          circt::sv::WarningProceduralOp::create(b_, rw.loc,
+                                                 b_.getStringAttr(os.str()));
+        });
+      });
     }
+  }
 
-    // Patch external instance inputs
+  void patchExternInstanceInputs(std::vector<ExtInstOps> &emittedExtInsts) {
     for (auto &ei : emittedExtInsts) {
       size_t inIdxPort = 0;
       for (const auto &ep : ei.ext->ports) {
@@ -446,7 +540,8 @@ public:
               b_, ei.instOp.getLoc(), b_.getIntegerType(ep.width), 0);
           for (const auto &idrv : ei.ext->inputDrives) {
             if (idrv.first == ep.name && !idrv.second.empty()) {
-              val = emitGuardedList(idrv.second, ep.width, ei.instOp.getLoc());
+              val =
+                  emitGuardedList(idrv.second, ep.width, ei.instOp.getLoc());
               break;
             }
           }
@@ -459,280 +554,297 @@ public:
       for (mlir::Value dv : ei.dummyInputs)
         dv.getDefiningOp()->erase();
     }
+  }
 
-    // Emit synchronous memory writes inside sv.alwaysff
-    for (const auto &m : mod_.memories) {
-      if (m.writes.empty())
-        continue;
-      mlir::Location mLoc = toLoc(m.loc, m.reqIds);
-      auto memOp = memOps_.at(m.name);
-      unsigned addrIdxW =
-          std::max(1U, llvm::Log2_32_Ceil(std::max(2U, m.depth)));
-      std::string mClkName =
-          m.clockSignal.empty() ? mod_.config.clockName : m.clockSignal;
-      mlir::Value mClkVal =
-          env_.count(mClkName)
-              ? env_.at(mClkName)
-              : circt::hw::ConstantOp::create(b_, mLoc, b_.getI1Type(), 0)
-                    .getResult();
-      std::string mRstName =
-          m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
-      mlir::Value notReset = {};
-      if (m.hasReset && env_.count(mRstName) > 0) {
-        mlir::Value mRstVal = env_.at(mRstName);
-        if (mod_.config.resetPolarity == ResetPolarity::ActiveHigh)
-          notReset = nsx::NotOp::create(b_, mLoc, mRstVal);
-        else
-          notReset = mRstVal;
+  mlir::Value buildMemWriteHazardCond(
+      const CoreMem &m, mlir::Location mLoc, unsigned addrIdxW,
+      const llvm::SmallVectorImpl<EmittedMemWr> &emWrites) {
+    if (mod_.config.target != CompileTarget::Sim || emWrites.size() < 2)
+      return {};
+    // @req NSX-5.3-032
+    addCodegenReq("NSX-5.3-032");
+    mlir::Value memHazardCond = {};
+    for (size_t ii = 0; ii < emWrites.size(); ++ii) {
+      for (size_t jj = ii + 1; jj < emWrites.size(); ++jj) {
+        unsigned cmpW = std::max(
+            {emWrites[ii].origAddrW, emWrites[jj].origAddrW, addrIdxW + 1});
+        mlir::Value extAi = emWrites[ii].origAddr;
+        if (emWrites[ii].origAddrW < cmpW)
+          extAi = nsx::ResizeOp::create(b_, mLoc, b_.getIntegerType(cmpW),
+                                        extAi, false);
+        mlir::Value extAj = emWrites[jj].origAddr;
+        if (emWrites[jj].origAddrW < cmpW)
+          extAj = nsx::ResizeOp::create(b_, mLoc, b_.getIntegerType(cmpW),
+                                        extAj, false);
+        mlir::Value depthConst =
+            circt::hw::ConstantOp::create(b_, mLoc, llvm::APInt(cmpW, m.depth));
+        mlir::Value inBounds = nsx::CmpOp::create(
+            b_, mLoc, b_.getI1Type(), b_.getStringAttr("ult"), extAi,
+            depthConst);
+        mlir::Value sameAddr =
+            nsx::CmpOp::create(b_, mLoc, b_.getI1Type(), b_.getStringAttr("eq"),
+                               extAi, extAj);
+        mlir::Value bothEn =
+            nsx::AndOp::create(b_, mLoc, emWrites[ii].en, emWrites[jj].en);
+        mlir::Value addrMatch =
+            nsx::AndOp::create(b_, mLoc, sameAddr, inBounds);
+        mlir::Value pairHaz = nsx::AndOp::create(b_, mLoc, bothEn, addrMatch);
+        memHazardCond =
+            memHazardCond
+                ? nsx::OrOp::create(b_, mLoc, memHazardCond, pairHaz)
+                      .getResult()
+                : pairHaz;
       }
-      struct EmittedMemWr {
-        mlir::Value en, addr, data, origAddr;
-        unsigned origAddrW;
-        mlir::Location loc;
-      };
-      llvm::SmallVector<EmittedMemWr> emWrites;
-      for (const auto &wr : m.writes) {
-        mlir::Location wLoc = toLoc(wr.loc, m.reqIds);
-        mlir::Value g = emitExpr(*wr.guard);
-        if (notReset)
-          g = nsx::AndOp::create(b_, wLoc, g, notReset);
-        mlir::Value origA = emitExpr(*wr.addr);
-        mlir::Value a = origA;
-        if (wr.addr->width < addrIdxW)
-          a = nsx::ResizeOp::create(b_, wLoc, b_.getIntegerType(addrIdxW), a,
-                                    false);
-        mlir::Value d = emitExpr(*wr.data);
-        emWrites.push_back({g, a, d, origA, wr.addr->width, wLoc});
-      }
-      mlir::Value memHazardCond = {};
-      if (mod_.config.target == CompileTarget::Sim && emWrites.size() >= 2) {
-        // @req NSX-5.3-032
-        addCodegenReq("NSX-5.3-032");
-        for (size_t ii = 0; ii < emWrites.size(); ++ii) {
-          for (size_t jj = ii + 1; jj < emWrites.size(); ++jj) {
-            unsigned cmpW = std::max(
-                {emWrites[ii].origAddrW, emWrites[jj].origAddrW, addrIdxW + 1});
-            mlir::Value extAi = emWrites[ii].origAddr;
-            if (emWrites[ii].origAddrW < cmpW)
-              extAi = nsx::ResizeOp::create(b_, mLoc, b_.getIntegerType(cmpW),
-                                            extAi, false);
-            mlir::Value extAj = emWrites[jj].origAddr;
-            if (emWrites[jj].origAddrW < cmpW)
-              extAj = nsx::ResizeOp::create(b_, mLoc, b_.getIntegerType(cmpW),
-                                            extAj, false);
-            mlir::Value depthConst = circt::hw::ConstantOp::create(
-                b_, mLoc, llvm::APInt(cmpW, m.depth));
-            mlir::Value inBounds = nsx::CmpOp::create(
-                b_, mLoc, b_.getI1Type(), b_.getStringAttr("ult"), extAi,
-                depthConst);
-            mlir::Value sameAddr = nsx::CmpOp::create(
-                b_, mLoc, b_.getI1Type(), b_.getStringAttr("eq"), extAi, extAj);
-            mlir::Value bothEn =
-                nsx::AndOp::create(b_, mLoc, emWrites[ii].en, emWrites[jj].en);
-            mlir::Value addrMatch =
-                nsx::AndOp::create(b_, mLoc, sameAddr, inBounds);
-            mlir::Value pairHaz =
-                nsx::AndOp::create(b_, mLoc, bothEn, addrMatch);
-            memHazardCond =
-                memHazardCond
-                    ? nsx::OrOp::create(b_, mLoc, memHazardCond, pairHaz)
-                          .getResult()
-                    : pairHaz;
-          }
-        }
-      }
-      circt::sv::AlwaysFFOp::create(b_, mLoc, modEdge, mClkVal, [&]() {
-        if (memHazardCond) {
-          addCodegenReq("NSX-5.3-033");
-          circt::sv::IfOp::create(b_, mLoc, memHazardCond, [&]() {
-            circt::sv::ErrorProceduralOp::create(
-                b_, mLoc,
-                b_.getStringAttr(
-                    "NSX runtime error [NSX-5.3-032]: memory write hazard on '" +
-                    m.name + "'"));
-            // @req NSX-5.3-033
-            circt::sv::FatalProceduralOp::create(b_, mLoc, 1);
-          });
-        }
-        for (const auto &ew : emWrites) {
-          circt::sv::IfOp::create(b_, ew.loc, ew.en, [&]() {
-            mlir::Value slot = circt::sv::ArrayIndexInOutOp::create(
-                b_, ew.loc, memOp, ew.addr);
-            circt::sv::PAssignOp::create(b_, ew.loc, slot, ew.data);
-          });
-        }
-      });
+    }
+    return memHazardCond;
+  }
+
+  void emitSingleMemoryWrites(const CoreMem &m,
+                              circt::sv::EventControl modEdge) {
+    mlir::Location mLoc = toLoc(m.loc, m.reqIds);
+    auto memOp = memOps_.at(m.name);
+    unsigned addrIdxW =
+        std::max(1U, llvm::Log2_32_Ceil(std::max(2U, m.depth)));
+    const std::string &mClkName =
+        m.clockSignal.empty() ? mod_.config.clockName : m.clockSignal;
+    mlir::Value mClkVal = resolveSignalOrZeroI1(mClkName, mLoc);
+
+    const std::string &mRstName =
+        m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
+    mlir::Value notReset = {};
+    if (m.hasReset && env_.count(mRstName) > 0) {
+      mlir::Value mRstVal = env_.at(mRstName);
+      notReset = (mod_.config.resetPolarity == ResetPolarity::ActiveHigh)
+                     ? nsx::NotOp::create(b_, mLoc, mRstVal).getResult()
+                     : mRstVal;
     }
 
-    // Emit simulation tasks ($display/$write/$monitor/$finish/$stop) for --target sim
-    if (mod_.config.target == CompileTarget::Sim && !mod_.simTasks.empty()) {
-      // @req NSX-6.3-002
-      addCodegenReq("NSX-6.3-002");
-      if (!mod_.registers.empty()) {
-        // @req NSX-6.3-037
-        addCodegenReq("NSX-6.3-037");
-      }
-      if (mlir::Value simClk = resolveModuleClock()) {
-        struct EmittedSimTask {
-          const CoreSimTask *task;
-          mlir::Value guard;
-          llvm::SmallVector<mlir::Value> args;
-          mlir::Location loc;
-          int monitorIdx = -1;
-          mlir::Value monitorPack;
-        };
-        auto hasFmtSpec = [](const std::string &f) {
-          return f.find("%b") != std::string::npos ||
-                 f.find("%o") != std::string::npos ||
-                 f.find("%d") != std::string::npos ||
-                 f.find("%x") != std::string::npos ||
-                 f.find("%c") != std::string::npos;
-        };
-        auto buildDisplayCall = [&](const EmittedSimTask &et,
-                                    llvm::StringRef svName) {
-          const auto &st = *et.task;
-          if (st.hasFormat && hasFmtSpec(st.formatStr)) {
-            // @req NSX-6.3-007
-            addCodegenReq("NSX-6.3-007");
-          }
-          std::string fmt = "$" + svName.str() + "(";
-          if (st.hasFormat) {
-            fmt += "\"" + escapeVerbatimSVString(st.formatStr) + "\"";
-            for (size_t ai = 0; ai < et.args.size(); ++ai)
-              fmt += ", {{" + std::to_string(ai) + "}}";
-          }
-          fmt += ");";
-          return fmt;
-        };
+    llvm::SmallVector<EmittedMemWr> emWrites;
+    for (const auto &wr : m.writes) {
+      mlir::Location wLoc = toLoc(wr.loc, m.reqIds);
+      mlir::Value g = emitExpr(*wr.guard);
+      if (notReset)
+        g = nsx::AndOp::create(b_, wLoc, g, notReset);
+      mlir::Value origA = emitExpr(*wr.addr);
+      mlir::Value a = origA;
+      if (wr.addr->width < addrIdxW)
+        a = nsx::ResizeOp::create(b_, wLoc, b_.getIntegerType(addrIdxW), a,
+                                  false);
+      mlir::Value d = emitExpr(*wr.data);
+      emWrites.push_back({g, a, d, origA, wLoc, wr.addr->width});
+    }
 
-        std::vector<EmittedSimTask> emTasks;
-        emTasks.reserve(mod_.simTasks.size());
-        int nextMonitorIdx = 0;
-        for (const auto &st : mod_.simTasks) {
-          mlir::Location tLoc = toLoc(st.loc, st.reqIds);
-          mlir::Value tGuard = emitExpr(*st.guard);
-          llvm::SmallVector<mlir::Value> tArgs;
-          tArgs.reserve(st.args.size());
-          for (const auto &arg : st.args)
-            tArgs.push_back(emitExpr(*arg));
-          int monIdx = -1;
-          mlir::Value monPack = {};
-          if (st.kind == "monitor" && !tArgs.empty()) {
-            monIdx = nextMonitorIdx++;
-            if (tArgs.size() == 1) {
-              monPack = tArgs[0];
-            } else {
-              unsigned totalW = 0;
-              for (mlir::Value v : tArgs)
-                totalW += llvm::cast<mlir::IntegerType>(v.getType()).getWidth();
-              monPack = nsx::ConcatOp::create(b_, tLoc,
-                                              b_.getIntegerType(totalW), tArgs)
-                            .getResult();
-            }
-            unsigned monW =
-                llvm::cast<mlir::IntegerType>(monPack.getType()).getWidth();
-            std::string idxS = std::to_string(monIdx);
-            std::string rangeS =
-                "[" + std::to_string(monW > 0 ? monW - 1 : 0) + ":0]";
-            std::string declStr =
-                "wire " + rangeS + " __nsx_mon_cur_" + idxS + " = {{0}};\n"
-                "reg __nsx_mon_armed_" + idxS + ";\n"
-                "reg " + rangeS + " __nsx_mon_init_" + idxS + ";\n"
-                "reg __nsx_mon_seeded_" + idxS + ";\n"
-                "reg " + rangeS + " __nsx_mon_prev_" + idxS + ";\n"
-                "initial begin\n"
-                "  __nsx_mon_armed_" + idxS + " = 1'b0;\n"
-                "  __nsx_mon_seeded_" + idxS + " = 1'b0;\n"
-                "end";
-            circt::sv::VerbatimOp::create(b_, tLoc, b_.getStringAttr(declStr),
-                                          mlir::ValueRange{monPack});
-          }
-          emTasks.push_back(
-              {&st, tGuard, std::move(tArgs), tLoc, monIdx, monPack});
-        }
-        circt::sv::AlwaysFFOp::create(b_, modLoc, modEdge, simClk, [&]() {
-          for (const auto &et : emTasks) {
-            const auto &st = *et.task;
-            circt::sv::IfOp::create(b_, et.loc, et.guard, [&]() {
-              auto emitFormatCall = [&](llvm::StringRef svName) {
-                std::string fmt = buildDisplayCall(et, svName);
-                circt::sv::VerbatimOp::create(b_, et.loc,
-                                              b_.getStringAttr(fmt), et.args);
-              };
-              if (st.kind == "display") {
-                // @req NSX-6.3-005
-                addCodegenReq("NSX-6.3-005");
-                emitFormatCall("display");
-              } else if (st.kind == "write") {
-                // @req NSX-6.3-035
-                addCodegenReq("NSX-6.3-035");
-                emitFormatCall("write");
-              } else if (st.kind == "monitor") {
-                // @req NSX-6.3-006
-                addCodegenReq("NSX-6.3-006");
-                if (et.monitorIdx >= 0) {
-                  std::string idxS = std::to_string(et.monitorIdx);
-                  std::string disp = buildDisplayCall(et, "display");
-                  std::string armStr =
-                      "if (!__nsx_mon_armed_" + idxS + ") begin\n"
-                      "  __nsx_mon_armed_" + idxS + " <= 1'b1;\n"
-                      "  __nsx_mon_init_" + idxS + " <= __nsx_mon_cur_" + idxS +
-                      ";\n"
-                      "  " + disp + "\n"
-                      "end";
-                  circt::sv::VerbatimOp::create(
-                      b_, et.loc, b_.getStringAttr(armStr), et.args);
-                } else {
-                  emitFormatCall("monitor");
-                }
-              } else if (st.kind == "finish") {
-                // @req NSX-6.3-008
-                addCodegenReq("NSX-6.3-008");
-                if (st.hasFormat) {
-                  // @req NSX-6.3-009
-                  addCodegenReq("NSX-6.3-009");
-                  emitFormatCall("display");
-                }
-                circt::sv::FinishOp::create(b_, et.loc, 1);
-              } else if (st.kind == "stop") {
-                // @req NSX-6.3-011
-                addCodegenReq("NSX-6.3-011");
-                if (st.hasFormat)
-                  emitFormatCall("display");
-                circt::sv::StopOp::create(b_, et.loc, 1);
-              }
-            });
-          }
+    mlir::Value memHazardCond =
+        buildMemWriteHazardCond(m, mLoc, addrIdxW, emWrites);
+    circt::sv::AlwaysFFOp::create(b_, mLoc, modEdge, mClkVal, [&]() {
+      if (memHazardCond) {
+        addCodegenReq("NSX-5.3-033");
+        std::string errMsg;
+        llvm::raw_string_ostream errOs(errMsg);
+        errOs << "NSX runtime error [NSX-5.3-032]: memory write hazard on '"
+              << m.name << "'";
+        circt::sv::IfOp::create(b_, mLoc, memHazardCond, [&]() {
+          circt::sv::ErrorProceduralOp::create(
+              b_, mLoc, b_.getStringAttr(errOs.str()));
+          // @req NSX-5.3-033
+          circt::sv::FatalProceduralOp::create(b_, mLoc, 1);
         });
-        for (const auto &et : emTasks) {
-          if (et.monitorIdx < 0)
-            continue;
-          std::string idxS = std::to_string(et.monitorIdx);
-          std::string disp = buildDisplayCall(et, "display");
-          std::string watchStr =
-              "always @(__nsx_mon_armed_" + idxS + " or __nsx_mon_cur_" +
-              idxS + ") begin\n"
-              "  if (__nsx_mon_armed_" + idxS + ") begin\n"
-              "    if (!__nsx_mon_seeded_" + idxS + ") begin\n"
-              "      __nsx_mon_seeded_" + idxS + " = 1'b1;\n"
-              "      __nsx_mon_prev_" + idxS + " = __nsx_mon_init_" + idxS +
-              ";\n"
-              "    end\n"
-              "    if (__nsx_mon_cur_" + idxS + " !== __nsx_mon_prev_" +
-              idxS + ") begin\n"
-              "      __nsx_mon_prev_" + idxS + " = __nsx_mon_cur_" + idxS +
-              ";\n"
-              "      " + disp + "\n"
-              "    end\n"
-              "  end\n"
-              "end";
-          circt::sv::VerbatimOp::create(b_, et.loc, b_.getStringAttr(watchStr),
-                                        et.args);
-        }
       }
-    }
+      for (const auto &ew : emWrites) {
+        circt::sv::IfOp::create(b_, ew.loc, ew.en, [&]() {
+          mlir::Value slot =
+              circt::sv::ArrayIndexInOutOp::create(b_, ew.loc, memOp, ew.addr);
+          circt::sv::PAssignOp::create(b_, ew.loc, slot, ew.data);
+        });
+      }
+    });
+  }
 
-    // Lower outputs and update hw.output
+  void emitSyncMemoryWrites(circt::sv::EventControl modEdge) {
+    for (const auto &m : mod_.memories) {
+      if (!m.writes.empty())
+        emitSingleMemoryWrites(m, modEdge);
+    }
+  }
+
+  static bool hasFormatSpecifier(const std::string &f) {
+    return f.find("%b") != std::string::npos ||
+           f.find("%o") != std::string::npos ||
+           f.find("%d") != std::string::npos ||
+           f.find("%x") != std::string::npos ||
+           f.find("%c") != std::string::npos;
+  }
+
+  std::string buildDisplayCall(const EmittedSimTask &et,
+                               llvm::StringRef svName) {
+    const auto &st = *et.task;
+    if (st.hasFormat && hasFormatSpecifier(st.formatStr)) {
+      // @req NSX-6.3-007
+      addCodegenReq("NSX-6.3-007");
+    }
+    std::string fmt;
+    llvm::raw_string_ostream os(fmt);
+    os << '$' << svName << '(';
+    if (st.hasFormat) {
+      os << '"' << escapeVerbatimSVString(st.formatStr) << '"';
+      for (size_t ai = 0; ai < et.args.size(); ++ai)
+        os << ", {{" << ai << "}}";
+    }
+    os << ");";
+    return os.str();
+  }
+
+  EmittedSimTask prepareSimTask(const CoreSimTask &st, int &nextMonitorIdx) {
+    mlir::Location tLoc = toLoc(st.loc, st.reqIds);
+    mlir::Value tGuard = emitExpr(*st.guard);
+    llvm::SmallVector<mlir::Value> tArgs;
+    tArgs.reserve(st.args.size());
+    for (const auto &arg : st.args)
+      tArgs.push_back(emitExpr(*arg));
+
+    int monIdx = -1;
+    mlir::Value monPack = {};
+    if (st.kind == "monitor" && !tArgs.empty()) {
+      monIdx = nextMonitorIdx++;
+      if (tArgs.size() == 1) {
+        monPack = tArgs[0];
+      } else {
+        unsigned totalW = 0;
+        for (mlir::Value v : tArgs)
+          totalW += llvm::cast<mlir::IntegerType>(v.getType()).getWidth();
+        monPack = nsx::ConcatOp::create(b_, tLoc, b_.getIntegerType(totalW),
+                                        tArgs)
+                      .getResult();
+      }
+      unsigned monW =
+          llvm::cast<mlir::IntegerType>(monPack.getType()).getWidth();
+      unsigned hiBit = monW > 0 ? monW - 1 : 0;
+      std::string declStr;
+      llvm::raw_string_ostream os(declStr);
+      os << "wire [" << hiBit << ":0] __nsx_mon_cur_" << monIdx << " = {{0}};\n"
+         << "reg __nsx_mon_armed_" << monIdx << ";\n"
+         << "reg [" << hiBit << ":0] __nsx_mon_init_" << monIdx << ";\n"
+         << "reg __nsx_mon_seeded_" << monIdx << ";\n"
+         << "reg [" << hiBit << ":0] __nsx_mon_prev_" << monIdx << ";\n"
+         << "initial begin\n"
+         << "  __nsx_mon_armed_" << monIdx << " = 1'b0;\n"
+         << "  __nsx_mon_seeded_" << monIdx << " = 1'b0;\n"
+         << "end";
+      circt::sv::VerbatimOp::create(b_, tLoc, b_.getStringAttr(os.str()),
+                                    mlir::ValueRange{monPack});
+    }
+    return {&st, tGuard, std::move(tArgs), tLoc, monPack, monIdx};
+  }
+
+  void emitSingleClockedSimTask(const EmittedSimTask &et) {
+    const auto &st = *et.task;
+    auto emitFormatCall = [&](llvm::StringRef svName) {
+      std::string fmt = buildDisplayCall(et, svName);
+      circt::sv::VerbatimOp::create(b_, et.loc, b_.getStringAttr(fmt),
+                                    et.args);
+    };
+    if (st.kind == "display") {
+      // @req NSX-6.3-005
+      addCodegenReq("NSX-6.3-005");
+      emitFormatCall("display");
+    } else if (st.kind == "write") {
+      // @req NSX-6.3-035
+      addCodegenReq("NSX-6.3-035");
+      emitFormatCall("write");
+    } else if (st.kind == "monitor") {
+      // @req NSX-6.3-006
+      addCodegenReq("NSX-6.3-006");
+      if (et.monitorIdx >= 0) {
+        std::string disp = buildDisplayCall(et, "display");
+        std::string armStr;
+        llvm::raw_string_ostream os(armStr);
+        os << "if (!__nsx_mon_armed_" << et.monitorIdx << ") begin\n"
+           << "  __nsx_mon_armed_" << et.monitorIdx << " <= 1'b1;\n"
+           << "  __nsx_mon_init_" << et.monitorIdx << " <= __nsx_mon_cur_"
+           << et.monitorIdx << ";\n"
+           << "  " << disp << "\n"
+           << "end";
+        circt::sv::VerbatimOp::create(b_, et.loc, b_.getStringAttr(os.str()),
+                                      et.args);
+      } else {
+        emitFormatCall("monitor");
+      }
+    } else if (st.kind == "finish") {
+      // @req NSX-6.3-008
+      addCodegenReq("NSX-6.3-008");
+      if (st.hasFormat) {
+        // @req NSX-6.3-009
+        addCodegenReq("NSX-6.3-009");
+        emitFormatCall("display");
+      }
+      circt::sv::FinishOp::create(b_, et.loc, 1);
+    } else if (st.kind == "stop") {
+      // @req NSX-6.3-011
+      addCodegenReq("NSX-6.3-011");
+      if (st.hasFormat)
+        emitFormatCall("display");
+      circt::sv::StopOp::create(b_, et.loc, 1);
+    }
+  }
+
+  void emitMonitorWatchBlocks(const std::vector<EmittedSimTask> &emTasks) {
+    for (const auto &et : emTasks) {
+      if (et.monitorIdx < 0)
+        continue;
+      std::string disp = buildDisplayCall(et, "display");
+      std::string watchStr;
+      llvm::raw_string_ostream os(watchStr);
+      os << "always @(__nsx_mon_armed_" << et.monitorIdx
+         << " or __nsx_mon_cur_" << et.monitorIdx << ") begin\n"
+         << "  if (__nsx_mon_armed_" << et.monitorIdx << ") begin\n"
+         << "    if (!__nsx_mon_seeded_" << et.monitorIdx << ") begin\n"
+         << "      __nsx_mon_seeded_" << et.monitorIdx << " = 1'b1;\n"
+         << "      __nsx_mon_prev_" << et.monitorIdx << " = __nsx_mon_init_"
+         << et.monitorIdx << ";\n"
+         << "    end\n"
+         << "    if (__nsx_mon_cur_" << et.monitorIdx
+         << " !== __nsx_mon_prev_" << et.monitorIdx << ") begin\n"
+         << "      __nsx_mon_prev_" << et.monitorIdx << " = __nsx_mon_cur_"
+         << et.monitorIdx << ";\n"
+         << "      " << disp << "\n"
+         << "    end\n"
+         << "  end\n"
+         << "end";
+      circt::sv::VerbatimOp::create(b_, et.loc, b_.getStringAttr(os.str()),
+                                    et.args);
+    }
+  }
+
+  void emitSimTasks(mlir::Location modLoc, circt::sv::EventControl modEdge) {
+    if (mod_.config.target != CompileTarget::Sim || mod_.simTasks.empty())
+      return;
+    // @req NSX-6.3-002
+    addCodegenReq("NSX-6.3-002");
+    if (!mod_.registers.empty()) {
+      // @req NSX-6.3-037
+      addCodegenReq("NSX-6.3-037");
+    }
+    mlir::Value simClk = resolveModuleClock();
+    if (!simClk)
+      return;
+
+    std::vector<EmittedSimTask> emTasks;
+    emTasks.reserve(mod_.simTasks.size());
+    int nextMonitorIdx = 0;
+    for (const auto &st : mod_.simTasks)
+      emTasks.push_back(prepareSimTask(st, nextMonitorIdx));
+
+    circt::sv::AlwaysFFOp::create(b_, modLoc, modEdge, simClk, [&]() {
+      for (const auto &et : emTasks) {
+        circt::sv::IfOp::create(b_, et.loc, et.guard, [&]() {
+          emitSingleClockedSimTask(et);
+        });
+      }
+    });
+    emitMonitorWatchBlocks(emTasks);
+  }
+
+  void emitModuleOutputs(mlir::Block *body) {
     if (!mod_.ports.empty() || !mod_.outputs.empty()) {
       // @req NSX-6.2-001
       // @req NSX-6.2-005
@@ -760,13 +872,12 @@ public:
       term->setLoc(outLocs.size() == 1 ? outLocs[0] : b_.getFusedLoc(outLocs));
   }
 
-private:
   mlir::OpBuilder &b_;
   const CoreModule &mod_;
   std::vector<std::string> *codegenReqs_ = nullptr;
   void addCodegenReq(const char *id) {
     if (codegenReqs_)
-      codegenReqs_->push_back(id);
+      codegenReqs_->emplace_back(id);
   }
   std::unordered_map<std::string, mlir::Value> env_;
   std::unordered_map<std::string, mlir::Value> inoutArgs_;
@@ -907,7 +1018,7 @@ private:
       int lo = hi;
       while (lo > 0 && bitKind(static_cast<unsigned>(lo - 1)) == k)
         --lo;
-      unsigned runW = static_cast<unsigned>(hi - lo + 1);
+      auto runW = static_cast<unsigned>(hi - lo + 1);
       auto ty = b_.getIntegerType(runW);
       if (k == 2) {
         msbFirstParts.push_back(circt::sv::ConstantXOp::create(b_, loc, ty));
@@ -1061,7 +1172,7 @@ generateNSXMLIR(mlir::MLIRContext &ctx, const CoreProgram &prog,
   for (const auto &mod : prog.modules) {
     b.setInsertionPointToEnd(top.getBody());
     ModuleMLIRBuilder mb(b, mod, codegenReqs);
-    mb.emit(top, emittedExterns, externOps);
+    mb.emit(emittedExterns, externOps);
   }
   return top;
 }
