@@ -83,6 +83,57 @@ echo "[nsxc] using $NSXC"
 
 RAN_SUITES=()
 
+ensure_rv32_musl_source() {
+  if [[ -f /tmp/rv32-musl/lib/libc.a && -f /tmp/rv32-musl/lib/musl-gcc.specs ]]; then
+    return 0
+  fi
+  if [[ -d /tmp/linux_build/musl/.git ]]; then
+    return 0
+  fi
+
+  local musl_ver="1.2.5"
+  local musl_sha256="a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"
+  local musl_urls=(
+    "https://deb.debian.org/debian/pool/main/m/musl/musl_${musl_ver}.orig.tar.gz"
+    "https://archive.ubuntu.com/ubuntu/pool/universe/m/musl/musl_${musl_ver}.orig.tar.gz"
+    "http://archive.ubuntu.com/ubuntu/pool/universe/m/musl/musl_${musl_ver}.orig.tar.gz"
+    "https://musl.libc.org/releases/musl-${musl_ver}.tar.gz"
+  )
+  local tarball
+  tarball="$(mktemp "/tmp/musl-${musl_ver}.XXXXXX.tar.gz")"
+  local fetched=0
+  local url
+  for url in "${musl_urls[@]}"; do
+    echo "[rv32x_dev] fetching musl-${musl_ver} source from ${url}..."
+    if curl -fsSL --connect-timeout 10 --retry 2 -o "${tarball}" "${url}"; then
+      if echo "${musl_sha256}  ${tarball}" | sha256sum -c - >/dev/null 2>&1; then
+        fetched=1
+        break
+      fi
+      echo "[rv32x_dev] SHA-256 mismatch from ${url}, trying next mirror..." >&2
+    fi
+  done
+
+  if [[ "${fetched}" -ne 1 ]]; then
+    rm -f "${tarball}"
+    echo "ERROR: failed to download and verify musl-${musl_ver} source tarball." >&2
+    return 1
+  fi
+
+  rm -rf /tmp/linux_build/musl "/tmp/linux_build/musl-${musl_ver}"
+  mkdir -p /tmp/linux_build
+  tar -xzf "${tarball}" -C /tmp/linux_build
+  rm -f "${tarball}"
+  mv "/tmp/linux_build/musl-${musl_ver}" /tmp/linux_build/musl
+
+  # Initialize .git with tag v1.2.5 so install_host_tools.sh skips git.musl-libc.org
+  # and musl's tools/version.sh resolves version 1.2.5 cleanly.
+  git -C /tmp/linux_build/musl init -q
+  git -C /tmp/linux_build/musl -c user.name=nsx -c user.email=nsx@localhost \
+    commit -q --allow-empty -m "musl ${musl_ver}"
+  git -C /tmp/linux_build/musl tag "v${musl_ver}"
+}
+
 if [[ "$ONLY" == "all" || "$ONLY" == "turbov" ]]; then
   if [[ ! -f "$TURBOV_DIR/CMakeLists.txt" ]]; then
     git -C "$REPO_ROOT" "${GIT_HTTPS_ARGS[@]}" submodule update --init third_party/turboV
@@ -111,6 +162,7 @@ if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
     git -C "$RV32X_DIR" "${GIT_HTTPS_ARGS[@]}" submodule update --init software/opensbi
   fi
   echo "[rv32x_dev] checking host tools..."
+  ensure_rv32_musl_source
   "$RV32X_DIR/scripts/nsx/install_host_tools.sh" ${APT_ARGS[@]+"${APT_ARGS[@]}"}
   echo "[rv32x_dev] regenerating SystemVerilog with nsxc and running riscv-tests..."
   rm -rf "$RV32X_DIR/simulation/out/rv32x_simulation.sv" "$RV32X_DIR/simulation/out/rv32x_simulation.v" \

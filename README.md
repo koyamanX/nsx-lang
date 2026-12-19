@@ -18,6 +18,7 @@ nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）
 | [test/](test/) | CMake/CTest統合テスト（[test/CMakeLists.txt](test/CMakeLists.txt)）、C++単体テスト（`nsx-unit-tests`）、複数ファイル・Verilator実行時検証（`test/multifile/`・`test/sim_runtime/`） |
 | [scripts/env.sh](scripts/env.sh) | ローカル導入済みの CIRCT SDK（`firtool` / `circt-verilog`）・Lean 4・Quint・Python 仮想環境のパス設定 |
 | [scripts/test_submodules.sh](scripts/test_submodules.sh) | `nsxc` ビルドからサブモジュール（`turboV`・`rv32x_dev`）の回帰試験までを一括実行するスクリプト |
+| [.clang-tidy](.clang-tidy)・[scripts/run_clang_tidy.sh](scripts/run_clang_tidy.sh) | C++静的解析（`clang-tidy`）設定および `build/compile_commands.json` を用いた並列検査スクリプト |
 | [.skills/](.skills/) | 仕様書のレビュー・編集に使うスキル |
 | [.github/workflows/](.github/workflows/) | 仕様の自動検査、ビルド・形式検証・適合試験・サブモジュール回帰試験、貢献ルールの確認、緊急修正の開発ブランチへの反映 |
 | [third_party/circt](third_party/circt) | CIRCTのGitサブモジュール |
@@ -34,6 +35,10 @@ source scripts/env.sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
+
+# C++静的解析・認知的複雑度計測（build/compile_commands.json を使用）
+cmake --build build --target clang-tidy
+cmake --build build --target clang-tidy-complexity
 
 # .nsx からのコンパイル（CoreIR・仕様トレース・SystemVerilog生成と構文検査）
 build/nsxc --emit-core-ir build/Acc.core.json --emit-trace build/Acc.trace.json \
