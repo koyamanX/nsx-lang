@@ -78,67 +78,56 @@ struct SymbolEntry {
     Integer,
     Variable,
   };
-  Kind kind = Kind::Input;
-  unsigned width = 1;
-  unsigned memDepth = 1;
   size_t portGroupIdx = 0;
-  SourceLoc loc;
-  bool isImplicit = false;
-  std::string role;
-  std::string displayName;
-  bool isInoutWire = false;
-  bool isChildControl = false;
-  bool isExtOutput = false;
-  std::string resolvedWire;
-
-  bool regHasInit = false;
-  std::string initHex;
-  std::string initZMaskHex;
-  bool initHasZ = false;
-  std::string clockSignal;
-  std::string resetSignal;
-  bool hasReset = true;
-  bool powerOnZero = false;
-  bool isFsmState = false;
-
+  const DeclareAST *subDecl = nullptr;
+  std::shared_ptr<CoreExpr> varBinding;
   std::vector<std::string> memInitHex;
   std::vector<std::string> memInitZMaskHex;
-  std::vector<bool> memInitHasZ;
-
   std::vector<std::string> funcParams;
+  std::vector<std::string> procFormalRegs;
+  std::string role;
+  std::string displayName;
+  std::string resolvedWire;
+  std::string initHex;
+  std::string initZMaskHex;
+  std::string clockSignal;
+  std::string resetSignal;
   std::string funcReturn;
-  bool funcHasBody = false;
-
-  // ProcName
   std::string procActiveRegFq;
   std::string procStartWireFq;
   std::string procFinishWireFq;
-  std::vector<std::string> procFormalRegs;
-  bool procHasBody = false;
+  std::string structName;
+  std::string subInstPrefix;
+  SourceLoc loc;
+  std::vector<bool> memInitHasZ;
 
-  // StateName
+  Kind kind = Kind::Input;
+  unsigned width = 1;
+  unsigned memDepth = 1;
   int fsmId = -1;
   unsigned stateIndex = 0;
-  bool stateHasBody = false;
-
-  // Integer / Variable (elaboration-time)
-  bool intHasVal = false;
   int32_t intVal = 0;
-  bool intAssignedByStmt = false;
-  std::shared_ptr<CoreExpr> varBinding;
   unsigned varDeclCondDepth = 0;
-
-  // StructVar
-  std::string structName;
-  bool structIsReg = false;
   unsigned structArrayLen = 0; // 0 = scalar, >= 1 = array
-
-  // Submodule
-  const DeclareAST *subDecl = nullptr;
-  unsigned subArrayLen = 0; // 0 = scalar, >= 1 = array
-  std::string subInstPrefix;
-  bool subIsExternal = false;
+  unsigned subArrayLen = 0;    // 0 = scalar, >= 1 = array
   unsigned declScopeId = 0;
+
+  bool isImplicit = false;
+  bool isInoutWire = false;
+  bool isChildControl = false;
+  bool isExtOutput = false;
+  bool regHasInit = false;
+  bool initHasZ = false;
+  bool hasReset = true;
+  bool powerOnZero = false;
+  bool isFsmState = false;
+  bool funcHasBody = false;
+  bool procHasBody = false;
+  bool stateHasBody = false;
+  bool intHasVal = false;
+  bool intAssignedByStmt = false;
+  bool structIsReg = false;
+  bool subIsExternal = false;
 };
 
 struct CondTerm {
@@ -436,10 +425,10 @@ private:
   SeqScopeCtx *activeSeqCtx_ = nullptr;
   std::unordered_set<std::string> seenReqs_;
 
-  void addReq(const char *id) { reqIds_.push_back(id); }
+  void addReq(const char *id) { reqIds_.emplace_back(id); }
   void addReqOnce(const char *id) {
     if (seenReqs_.insert(id).second)
-      reqIds_.push_back(id);
+      reqIds_.emplace_back(id);
   }
 
   std::string qualify(unsigned scopeId, const std::string &nm) const {

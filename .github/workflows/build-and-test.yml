@@ -128,11 +128,20 @@ jobs:
         id: quint-cache
         uses: actions/cache@v5
         with:
-          path: .tools/quint/node_modules
-          key: quint-0.35.0-linux-x64
+          path: |
+            .tools/quint/node_modules
+            ~/.quint/rust-evaluator-v0.8.0
+          key: quint-0.35.0-eval-0.8.0-linux-x64
       - name: Install Quint
         if: steps.quint-cache.outputs.cache-hit != 'true'
-        run: npm install --prefix .tools/quint @informalsystems/quint@0.35.0
+        run: |
+          npm install --prefix .tools/quint @informalsystems/quint@0.35.0
+          curl -fsSL -o /tmp/quint_evaluator.tar.gz https://github.com/quint-co/quint/releases/download/evaluator/v0.8.0/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz
+          echo "774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51  /tmp/quint_evaluator.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.quint/rust-evaluator-v0.8.0"
+          tar -xzf /tmp/quint_evaluator.tar.gz -C "$HOME/.quint/rust-evaluator-v0.8.0"
+          chmod +x "$HOME/.quint/rust-evaluator-v0.8.0/quint_evaluator"
+          rm -f /tmp/quint_evaluator.tar.gz
       - name: Cache Lean 4 and Lake artifacts
         uses: actions/cache@v5
         with:
