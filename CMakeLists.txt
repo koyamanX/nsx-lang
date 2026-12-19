@@ -15,6 +15,7 @@ include(GNUInstallDirs)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(NSX_EMBED_BUILD_PATHS "Embed local SDK RPATH and firtool path for non-packaged dev builds" ON)
 option(NSX_BUNDLE_FIRTOOL "Bundle firtool executable in installed packages" OFF)
@@ -93,4 +94,5 @@ add_subdirectory(tools)
 enable_testing()
 add_subdirectory(test)
 
+include("${CMAKE_SOURCE_DIR}/cmake/NSXClangTidy.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/NSXPackaging.cmake")
