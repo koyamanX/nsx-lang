@@ -10,6 +10,18 @@ namespace nsx::driver {
 
 using namespace nsx::fe;
 
+namespace {
+
+constexpr bool isAsciiAlpha(unsigned char ch) {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+constexpr bool isAsciiIdentContinue(unsigned char ch) {
+  return isAsciiAlpha(ch) || (ch >= '0' && ch <= '9') || ch == '_';
+}
+
+} // namespace
+
 bool readTextFile(const std::filesystem::path &path, std::string &out,
                   std::string &errOut) {
   std::ifstream is(path, std::ios::binary);
@@ -41,13 +53,12 @@ bool writeTextFile(const std::filesystem::path &path, const std::string &content
 bool isValidNsxIdentifier(const std::string &s) {
   if (s.empty())
     return false;
-  unsigned char c0 = static_cast<unsigned char>(s[0]);
-  if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')))
+  auto c0 = static_cast<unsigned char>(s[0]);
+  if (!isAsciiAlpha(c0))
     return false;
   for (size_t i = 1; i < s.size(); ++i) {
-    unsigned char c = static_cast<unsigned char>(s[i]);
-    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-          (c >= '0' && c <= '9') || c == '_'))
+    auto c = static_cast<unsigned char>(s[i]);
+    if (!isAsciiIdentContinue(c))
       return false;
   }
   return s.find("__") == std::string::npos && !isReservedWord271(s);
