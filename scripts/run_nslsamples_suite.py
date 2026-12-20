@@ -305,11 +305,24 @@ def simulate_sv(
         )
         if not verilator_exe:
             raise RuntimeError("verilator executable not found on PATH")
+        win_makeflags = (
+            [
+                "--MAKEFLAGS",
+                "OPT_FAST=-O2",
+                "--MAKEFLAGS",
+                "OPT_SLOW=-O2",
+                "--MAKEFLAGS",
+                "OPT_GLOBAL=-O2",
+            ]
+            if os.name == "nt"
+            else []
+        )
         cmd = [
             verilator_exe,
             "--binary",
             "--timing",
             "-Wno-fatal",
+            *win_makeflags,
             "--top-module",
             top_module,
             *rel_sv,
