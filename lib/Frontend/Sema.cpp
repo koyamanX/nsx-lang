@@ -1649,8 +1649,9 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
     if (hasUnsetRequiredModuleParam(mDecl, mEnv) &&
         ctx.instantiatedModules.count(m.name))
       continue;
-    ModuleElaborator elab(mDecl, m, config, diag, reqIds, ctx.structDefs,
-                          ctx.availDeclares, ctx.allModules, ctx.moduleEnvs);
+    const SemaSharedEnv sharedEnv{config, ctx.structDefs, ctx.availDeclares,
+                                  ctx.allModules, ctx.moduleEnvs};
+    ModuleElaborator elab(mDecl, m, sharedEnv, diag, reqIds);
     CoreModule cm = elab.run();
     if (!diag.hasError)
       prog.modules.push_back(std::move(cm));
