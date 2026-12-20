@@ -4,9 +4,11 @@
 
 #include "nsx/Frontend/Diagnostic.h"
 
+#include <cstdint>
 #include <iosfwd>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nsx::fe {

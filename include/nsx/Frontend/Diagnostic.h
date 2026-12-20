@@ -3,6 +3,7 @@
 #define NSX_FRONTEND_DIAGNOSTIC_H
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nsx::fe {
