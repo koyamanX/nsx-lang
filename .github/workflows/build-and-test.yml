@@ -14,6 +14,7 @@ on:
       - 'cmake/**'
       - 'third_party/**'
       - '.clang-tidy'
+      - '.jscpd.json'
       - '.gitmodules'
       - 'CMakeLists.txt'
       - '.github/workflows/build-and-test.yml'
@@ -49,11 +50,11 @@ jobs:
           import os
           import subprocess
 
-          CORE_EXACT = {"CMakeLists.txt", ".github/workflows/build-and-test.yml"}
+          CORE_EXACT = {"CMakeLists.txt", ".jscpd.json", ".github/workflows/build-and-test.yml"}
           CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/")
 
-          CPP_EXACT = {"CMakeLists.txt", ".clang-tidy", ".github/workflows/build-and-test.yml"}
-          CPP_PREFIXES = ("include/", "lib/", "tools/", "test/", "scripts/", "cmake/")
+          CPP_EXACT = {"CMakeLists.txt", ".clang-tidy", ".jscpd.json", ".github/workflows/build-and-test.yml"}
+          CPP_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/tools/", "scripts/", "cmake/")
 
           SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "third_party"}
           SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "cmake/", "third_party/")
@@ -102,7 +103,7 @@ jobs:
               fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
 
   clang-tidy:
-    name: C++ static analysis (clang-tidy, cppcheck, lizard)
+    name: Static analysis (clang-tidy, cppcheck, lizard, jscpd)
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
@@ -112,11 +113,15 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
       - name: Install static analysis and build packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build cmake clang clang-tidy cppcheck
           python3 -m pip install --no-cache-dir lizard==1.26.2
+          npm install --prefix .tools/jscpd --no-audit --no-fund jscpd@5.4.4
       - name: Cache CIRCT SDK
         id: circt-cache
         uses: actions/cache@v5
@@ -144,6 +149,10 @@ jobs:
         run: |
           source scripts/env.sh
           ./scripts/run_lizard.sh --warnings-as-errors
+      - name: Run jscpd duplicate code check
+        run: |
+          source scripts/env.sh
+          ./scripts/run_jscpd.sh --warnings-as-errors
 
   compiler-and-compliance:
     name: Compiler, formal proofs, and compliance
