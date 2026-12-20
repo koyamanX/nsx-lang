@@ -512,7 +512,8 @@ bindFuncCallParams(const ExprAST *callE, const std::vector<std::string> &params,
     bindNamedFuncCallParams(callE, params, prefix, bound);
   } else if (callE->callArgs.size() == params.size()) {
     bound.reserve(params.size());
-    for (size_t i = 0; i < params.size(); ++i)
+    const size_t n = std::min(params.size(), callE->callArgs.size());
+    for (size_t i = 0; i < n; ++i)
       bound.emplace_back(params[i], callE->callArgs[i].expr.get());
   }
   return bound;
@@ -579,7 +580,7 @@ void ModuleElaborator::recordProcCallEffects(
     std::vector<CondTerm> &condStack, const GuardPathKey &pathKey,
     bool isDeadBranch) {
   bool isInvoke = (nfc.kind == NonFuncCallInfo::Kind::ProcInvoke);
-  if (inSimInit_ && !isDeadBranch) {
+  if (inSimInit_ && !isDeadBranch && config_.compatMode != CompatMode::Nsl) {
     // @req NSX-6.3-033
     addReq("NSX-6.3-033");
     diag_.error("E5002", "sema", callE->loc,
@@ -815,6 +816,12 @@ void ModuleElaborator::collectExprSideEffects(const ExprAST *e, unsigned scopeId
     return;
   }
   if (e->kind == ExprAST::Kind::Call) {
+    if (tryGetCompatStructCast(e) != nullptr) {
+      for (const auto &ca : e->callArgs)
+        collectExprSideEffects(ca.expr.get(), scopeId, condStack, pathKey,
+                               isDeadBranch);
+      return;
+    }
     recordCallEffects(e, scopeId, condStack, pathKey, isDeadBranch);
     return;
   }

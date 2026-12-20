@@ -226,6 +226,16 @@ bool loadAndCheckFmtSources(const Manifest &m, std::vector<FmtFile> &files) {
 
   PreprocessorOptions ppOpts;
   ppOpts.includeDirs.push_back(m.rootDir.string());
+  for (size_t i = 0; i < m.options.size(); ++i) {
+    if (m.options[i] == "--compat" && i + 1 < m.options.size()) {
+      ppOpts.compatMode = (m.options[++i] == "nsl") ? CompatMode::Nsl
+                                                    : CompatMode::Strict;
+    } else if (m.options[i].rfind("--compat=", 0) == 0) {
+      ppOpts.compatMode = (m.options[i].substr(9) == "nsl")
+                              ? CompatMode::Nsl
+                              : CompatMode::Strict;
+    }
+  }
   DiagnosticEngine diag;
   std::string err;
 

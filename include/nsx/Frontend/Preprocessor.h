@@ -14,6 +14,7 @@ struct PreprocessorOptions {
   std::vector<std::string> includeDirs;
   std::vector<std::pair<std::string, std::string>> defines;
   std::vector<std::string> undefs;
+  CompatMode compatMode = CompatMode::Strict;
 };
 
 struct SourceLineOrigin {

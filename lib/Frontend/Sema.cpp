@@ -458,6 +458,21 @@ void ModuleElaborator::emitCoreExternInstances(CoreModule &out) {
         std::vector<CoreGuardedValue> drvs;
         for (const auto &ws : combWrites_[fq])
           drvs.push_back(buildGuardedValue(ws, ep.width));
+        if (drvs.empty() && config_.compatMode == CompatMode::Nsl &&
+            !ext.isInterface) {
+          if (ep.name == config_.clockName && syms_.count(config_.clockName)) {
+            CoreGuardedValue gv;
+            gv.guard = makeConst(1, llvm::APInt(256, 1), ext.loc);
+            gv.value = makeScalarRefExpr(config_.clockName, 1, ext.loc);
+            drvs.push_back(std::move(gv));
+          } else if (ep.name == config_.resetName &&
+                     syms_.count(config_.resetName)) {
+            CoreGuardedValue gv;
+            gv.guard = makeConst(1, llvm::APInt(256, 1), ext.loc);
+            gv.value = makeScalarRefExpr(config_.resetName, 1, ext.loc);
+            drvs.push_back(std::move(gv));
+          }
+        }
         ext.inputDrives.emplace_back(ep.name, std::move(drvs));
       } else if (ep.dir == CorePort::Dir::Output) {
         ext.outputWires.emplace_back(ep.name, ext.instName + "__" + ep.name);
@@ -853,8 +868,44 @@ std::string binaryCmpOpAttr(BinaryOpKind op) {
 } // namespace
 
 std::shared_ptr<CoreExpr>
+ModuleElaborator::lowerMemberAccessExpr(const ExprAST *e, unsigned scopeId,
+                                        unsigned reqW) {
+  if (!e->children.empty()) {
+    const ExprAST *base = e->children[0].get();
+    if (const auto *layout = tryGetCompatStructCast(base)) {
+      const auto *ml = layout->findMember(e->name);
+      if (!ml)
+        return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+      auto pack = lowerExpr(base, scopeId, layout->totalWidth);
+      auto sl = std::make_shared<CoreExpr>();
+      sl->kind = CoreExpr::Kind::Slice;
+      sl->width = ml->width;
+      sl->msbIdx = ml->msb;
+      sl->lsbIdx = ml->lsb;
+      sl->loc = e->loc;
+      sl->args.push_back(std::move(pack));
+      return makeResize(sl, reqW, false, e->loc);
+    }
+  }
+  auto fqOpt = resolveMemberAccessFq(e, scopeId, /*emitDiag=*/false);
+  if (!fqOpt || !syms_.count(*fqOpt))
+    return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+  return makeScalarRefExpr(*fqOpt, reqW, e->loc);
+}
+
+std::shared_ptr<CoreExpr>
 ModuleElaborator::lowerCallExpr(const ExprAST *e, unsigned scopeId,
                                 unsigned reqW) {
+  if (const auto *layout = tryGetCompatStructCast(e)) {
+    const auto *argAst = e->callArgs[0].expr.get();
+    const auto argInfo = getCachedInfo(argAst, scopeId);
+    unsigned srcW = (argInfo.kind == ExprEvalInfo::Kind::UnsizedInt)
+                        ? layout->totalWidth
+                        : argInfo.w.s;
+    auto lowered = lowerExpr(argAst, scopeId, srcW);
+    auto sized = makeResize(lowered, layout->totalWidth, false, e->loc);
+    return makeResize(sized, reqW, false, e->loc);
+  }
   if (e->callee && e->callee->kind == ExprAST::Kind::Ident &&
       e->callee->name == "_time")
     return makeResize(ensureSimTimeReg(e->loc), reqW, false, e->loc);
@@ -1237,12 +1288,8 @@ ModuleElaborator::lowerExpr(const ExprAST *e, unsigned scopeId, unsigned reqW) {
     return makeScalarRefExpr(resolveIdentReadFq(scopeId, e->name), reqW,
                              e->loc);
 
-  case ExprAST::Kind::MemberAccess: {
-    auto fqOpt = resolveMemberAccessFq(e, scopeId, /*emitDiag=*/false);
-    if (!fqOpt || !syms_.count(*fqOpt))
-      return makeConst(reqW, llvm::APInt(256, 0), e->loc);
-    return makeScalarRefExpr(*fqOpt, reqW, e->loc);
-  }
+  case ExprAST::Kind::MemberAccess:
+    return lowerMemberAccessExpr(e, scopeId, reqW);
 
   case ExprAST::Kind::Call:
     return lowerCallExpr(e, scopeId, reqW);

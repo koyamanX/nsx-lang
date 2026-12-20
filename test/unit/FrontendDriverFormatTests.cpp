@@ -341,11 +341,15 @@ bool testManifestParsing() {
       "name = \"uart_tx\"\n"
       "[build]\n"
       "sources = [\"src/a.nsx\", \"src/b.nsx\"]\n"
-      "options = [\"--reset-polarity\", \"active-low\", \"--target\", \"synth\"]\n";
+      "options = [\"--reset-polarity\", \"active-low\", \"--target\", \"synth\", \"--compat\", \"nsl\"]\n";
   CHECK(parseManifestToml(goodToml, m, err));
   CHECK(m.packageName == "uart_tx");
   CHECK(m.sources.size() == 2);
-  CHECK(m.options.size() == 4);
+  CHECK(m.options.size() == 6);
+
+  std::string svBuf = "input __nsx_svkw_do,\nwire __nsx_svkw_int = (__nsx_svkw_do);\n";
+  unescapeCompatSvKeywords(svBuf);
+  CHECK(svBuf == "input \\do ,\nwire \\int = (\\do );\n");
 
   Manifest badM;
   std::string badOptsToml =

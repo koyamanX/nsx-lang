@@ -11,11 +11,14 @@
 namespace nsx::fe {
 
 bool isReservedWord271(const std::string &word);
+bool isNslReservedWord40(const std::string &word);
+bool isNonNslReservedWord231(const std::string &word);
 
 std::vector<Token> tokenize(const std::string &filename,
                             const std::string &source,
                             DiagnosticEngine &diag,
-                            std::vector<std::string> &reqIds);
+                            std::vector<std::string> &reqIds,
+                            CompatMode compatMode = CompatMode::Strict);
 
 } // namespace nsx::fe
 

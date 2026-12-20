@@ -598,15 +598,39 @@ void ModuleElaborator::emitChildBodyOrExtern(
   // @req NSX-1.5-008
   addReq("NSX-1.2-007");
   addReq("NSX-1.5-008");
-  if (!ctx.cDecl.isInterface &&
-      !scopes_[ctx.parentScopeId].clockSignal.empty()) {
-    CorePort ckp;
-    ckp.name = config_.clockName;
-    ckp.dir = CorePort::Dir::Input;
-    ckp.width = 1;
-    extPorts.push_back(ckp);
-    std::string fq = scopes_[ctx.childScopeId].prefix + config_.clockName;
-    combWrites_[fq]; // leave to external binding if needed
+  if (!ctx.cDecl.isInterface) {
+    auto addExternImplicitPort = [&](const std::string &portName,
+                                     const std::string &parentSig) {
+      if (parentSig.empty())
+        return;
+      for (const auto &ep : extPorts) {
+        if (ep.name == portName)
+          return;
+      }
+      CorePort ip;
+      ip.name = portName;
+      ip.dir = CorePort::Dir::Input;
+      ip.width = 1;
+      extPorts.push_back(ip);
+      std::string fq = scopes_[ctx.childScopeId].prefix + portName;
+      if (config_.compatMode == CompatMode::Nsl) {
+        SymbolEntry entry;
+        entry.kind = SymbolEntry::Kind::Wire;
+        entry.width = 1;
+        entry.role = "child_input";
+        entry.displayName = portName;
+        entry.declScopeId = ctx.childScopeId;
+        syms_[fq] = entry;
+        wireOrder_.push_back(fq);
+      }
+      combWrites_[fq];
+    };
+    addExternImplicitPort(config_.clockName,
+                          scopes_[ctx.parentScopeId].clockSignal);
+    if (config_.compatMode == CompatMode::Nsl) {
+      addExternImplicitPort(config_.resetName,
+                            scopes_[ctx.parentScopeId].resetSignal);
+    }
   }
   CoreExternInstance ei;
   ei.moduleName = ctx.cDecl.name;
@@ -1734,6 +1758,11 @@ std::optional<std::string> ModuleElaborator::resolveMemberAccessFq(
     return rs.elemFq + "__m__" + ml->name;
   }
 
+  if (config_.compatMode == CompatMode::Nsl &&
+      base->kind == ExprAST::Kind::Call && !tryGetCompatStructCast(base)) {
+    return resolveCompatCallMemberFq(e, base, scopeId, emitDiag);
+  }
+
   if (!emitDiag)
     return std::nullopt;
 
@@ -1751,6 +1780,26 @@ std::optional<std::string> ModuleElaborator::resolveMemberAccessFq(
                 "member access target is neither a struct nor a submodule");
   }
   return std::nullopt;
+}
+
+std::optional<std::string> ModuleElaborator::resolveCompatCallMemberFq(
+    const ExprAST *e, const ExprAST *base, unsigned scopeId, bool emitDiag) {
+  auto calleeFq = resolveCalleeFq(base, scopeId, emitDiag);
+  if (!calleeFq || !syms_.count(*calleeFq))
+    return std::nullopt;
+  const auto &cSym = syms_.at(*calleeFq);
+  std::string targetFq = qualify(cSym.declScopeId, e->name);
+  auto tit = syms_.find(targetFq);
+  if (tit == syms_.end()) {
+    if (emitDiag) {
+      diag_.error("E4021", "sema", e->loc,
+                  "undeclared member '" + e->name + "' on control call");
+    }
+    return std::nullopt;
+  }
+  if (tit->second.kind == SymbolEntry::Kind::Output)
+    referencedOutputs_.insert(targetFq);
+  return targetFq;
 }
 
 NonFuncCallInfo ModuleElaborator::classifyNonFuncCall(const ExprAST *callE,

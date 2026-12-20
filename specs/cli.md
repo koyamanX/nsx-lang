@@ -47,7 +47,7 @@ nsxc --reset-polarity active-low --reset-mode sync --output target/counter.sv sr
 
 - <a id="cli-1.1-001"></a>**CLI-1.1-001** `[SHALL]` `nsx` は、マニフェストの必須キー `package.name`（空でない文字列）を検証し、生成する `.sv` のベース名に使用しなければならない。
 - <a id="cli-1.1-002"></a>**CLI-1.1-002** `[SHALL]` `nsx` は、マニフェストの必須キー `build.sources`（1個以上の文字列の配列）を検証し、配列の順番をコンパイル順としなければならない。
-- <a id="cli-1.1-003"></a>**CLI-1.1-003** `[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された6項目の回路設定以外のオプションまたは不正な型・未知のキーが含まれる場合はエラーを報告しなければならない。
+- <a id="cli-1.1-003"></a>**CLI-1.1-003** `[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された7項目の回路設定以外のオプションまたは不正な型・未知のキーが含まれる場合はエラーを報告しなければならない。
 
 ### 1.2 整形
 
@@ -83,6 +83,7 @@ nsxc [OPTIONS] FILE...
 | `-U NAME` | プリプロセッサマクロの定義を解除する。 |
 | `--top NAME` | `--emit-core-ir` / `--emit-trace` 等の対象モジュール名を指定する。 |
 | `--target MODE` | 生成対象を指定する（`synth` または `sim`、既定：`synth`）。`synth` は `simulation` モジュールおよび表示・終了タスク等のシミュレーション専用記述を除外し（`_readmemb`/`_readmemh` の初期化データは保持）、`sim` はそれらを SystemVerilog として出力する。 |
+| `--compat MODE` | 言語互換モードを指定する（`strict` または `nsl`、`--compat=nsl` 形式も受理、既定：`strict`）。`strict` は言語仕様の全制約を適用し、`nsl` は互換性ガイドに定める NSL 後方互換規則を有効にする。 |
 | `--emit-core-ir FILE` | 確定済み CoreIR JSON を出力する。 |
 | `--emit-mlir FILE` | 下位変換前の NSX MLIR を出力する。 |
 | `--emit-hw-mlir FILE` | CIRCT HW/Comb/Seq MLIR を出力する。 |
@@ -92,7 +93,7 @@ nsxc [OPTIONS] FILE...
 | `--help` | 使用法を表示する。 |
 | `--version` | コンパイラのバージョンを表示する。 |
 
-回路設定はコンパイル単位全体に適用する。`build.options` に指定できるのは次の6項目とする。
+回路設定はコンパイル単位全体に適用する。`build.options` に指定できるのは次の7項目とする。
 
 | オプション | 指定値 | 既定値 | 動作 |
 | --- | --- | --- | --- |
@@ -102,6 +103,7 @@ nsxc [OPTIONS] FILE...
 | `--clock-name` | 端子名 | `m_clock` | 自動生成するクロック端子の名前を指定する。 |
 | `--reset-name` | 端子名 | `p_reset` | 自動生成するリセット端子の名前を指定する。 |
 | `--target` | `synth`、`sim` | `synth` | 順に論理合成向け出力（`simulation` モジュール・表示／終了タスクを除外）、シミュレーション向け出力とする。 |
+| `--compat` | `strict`、`nsl` | `strict` | 順に厳格な NSX 仕様、互換性ガイドに定める NSL 後方互換モードとする。 |
 
 `interface` を指定したモジュールでは暗黙のクロック・リセット端子の自動生成を抑制し、明示した端子名を保持する。
 
@@ -115,6 +117,7 @@ nsxc [OPTIONS] FILE...
 - <a id="cli-2.0-008"></a>**CLI-2.0-008** `[SHALL]` `nsxc` は、`--clock-edge rising|falling`（既定値 `rising`）、`--reset-polarity active-high|active-low`（既定値 `active-high`）、`--reset-mode async|sync`（既定値 `async`）、`--clock-name NAME`（既定値 `m_clock`）、および `--reset-name NAME`（既定値 `p_reset`）をコンパイル単位全体に適用しなければならない。
 - <a id="cli-2.0-009"></a>**CLI-2.0-009** `[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--diagnostics-json FILE`、および `--firtool PATH` の各補助出力・ツール指定オプションに対応しなければならない。
 - <a id="cli-2.0-010"></a>**CLI-2.0-010** `[SHALL]` `nsxc` は、`--help` で使用法を、`--version` でバージョン情報を表示して終了コード `0` で終了しなければならない。
+- <a id="cli-2.0-011"></a>**CLI-2.0-011** `[SHALL]` `nsxc` は、`--compat strict|nsl`（`--compat=strict` および `--compat=nsl` 形式も受理、既定値 `strict`）を受け付け、`strict` では本仕様の全制約を適用し、`nsl` では互換性ガイドに定める NSL 後方互換規則を有効にしなければならない。
 
 ## 3. 診断と終了
 

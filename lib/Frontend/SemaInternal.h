@@ -467,6 +467,15 @@ private:
     return fq;
   }
 
+  const StructLayout *tryGetCompatStructCast(const ExprAST *e) const {
+    if (config_.compatMode != CompatMode::Nsl || !e ||
+        e->kind != ExprAST::Kind::Call || !e->callee ||
+        e->callee->kind != ExprAST::Kind::Ident || !e->callee->parenthesized)
+      return nullptr;
+    auto it = structDefs_.find(e->callee->name);
+    return it != structDefs_.end() ? &it->second : nullptr;
+  }
+
   // Top-level phases orchestrated by run()
   void registerTopScopeAndPorts(CoreModule &out);
   void checkWriteConflicts();
@@ -613,6 +622,10 @@ private:
                                     bool emitDiag);
   ResolvedStructElem tryResolveStructElem(const ExprAST *base, unsigned scopeId,
                                           bool emitDiag);
+  std::optional<std::string> resolveCompatCallMemberFq(const ExprAST *e,
+                                                       const ExprAST *base,
+                                                       unsigned scopeId,
+                                                       bool emitDiag);
   std::optional<std::string> resolveMemberAccessFq(const ExprAST *e,
                                                    unsigned scopeId,
                                                    bool emitDiag);
@@ -984,6 +997,9 @@ private:
   std::shared_ptr<CoreExpr> makeScalarRefExpr(const std::string &fq,
                                               unsigned reqW,
                                               const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> lowerMemberAccessExpr(const ExprAST *e,
+                                                  unsigned scopeId,
+                                                  unsigned reqW);
   std::shared_ptr<CoreExpr> lowerCallExpr(const ExprAST *e, unsigned scopeId,
                                           unsigned reqW);
   std::shared_ptr<CoreExpr> lowerIncDecExpr(const ExprAST *e, unsigned scopeId,
