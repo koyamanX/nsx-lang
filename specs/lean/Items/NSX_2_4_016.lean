@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- BEGIN NSX SPEC
--- NSX-2.4-016 `[SHALL]` `W#(a)` で幅を広げるときは元の最上位ビットを上位に複製しなければならない。
+-- NSX-2.4-016 `[SHALL]` `W#(a)` または `W#a` で幅を広げるときは元の最上位ビットを上位に複製しなければならない。
 -- END NSX SPEC
 
 import NSX.CIRCTIR

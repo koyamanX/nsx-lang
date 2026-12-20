@@ -364,11 +364,12 @@ bool testFormatterIdempotenceAndPreservation() {
   std::string messy =
       "#include \"common.h\"\n"
       "// leading note\n"
-      "declare   F{input   a[8] ;output y[8];}\n"
+      "declare   F{input   a[8],b[4] ;output y[8],z[8];}\n"
       "module F{\n"
       "reg r[8]=8'hA5;\n"
-      "if(a==8'h00){r:=a;}else{r:=8'hA5;}\n"
+      "if(a==8'h00){r:=8'b + 8#b;}else{r:=8'{b,4'h5};}\n"
       "y=r;\n"
+      "z=8#0b1;\n"
       "}\n";
   std::string once = formatNsxSource(messy);
   std::string twice = formatNsxSource(once);
@@ -377,6 +378,9 @@ bool testFormatterIdempotenceAndPreservation() {
   CHECK(once.find("#include \"common.h\"") != std::string::npos);
   CHECK(once.find("// leading note") != std::string::npos);
   CHECK(once.find("8'hA5") != std::string::npos);
+  CHECK(once.find("8'b + 8#b") != std::string::npos);
+  CHECK(once.find("8'{ b, 4'h5 }") != std::string::npos);
+  CHECK(once.find("8#0b1") != std::string::npos);
   return true;
 }
 
