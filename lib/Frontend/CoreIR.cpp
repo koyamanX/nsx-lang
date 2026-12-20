@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/Frontend/CoreIR.h"
 
+#include <ostream>
 #include <sstream>
 
 namespace nsx::fe {
@@ -65,21 +66,6 @@ std::string opKindStr(CoreExpr::Kind k) {
   return "const";
 }
 
-void writeLoc(std::ostringstream &os, const SourceLoc &loc) {
-  os << "{\"file\":\"" << jsonEscape(loc.file) << "\",\"line\":" << loc.line
-     << ",\"column\":" << loc.column << "}";
-}
-
-void writeStrList(std::ostringstream &os, const std::vector<std::string> &v) {
-  os << "[";
-  for (size_t i = 0; i < v.size(); ++i) {
-    if (i > 0)
-      os << ",";
-    os << "\"" << jsonEscape(v[i]) << "\"";
-  }
-  os << "]";
-}
-
 void writeExpr(std::ostringstream &os, const CoreExpr &e);
 
 void writeExprList(std::ostringstream &os,
@@ -96,9 +82,9 @@ void writeExprList(std::ostringstream &os,
 void writeExpr(std::ostringstream &os, const CoreExpr &e) {
   os << "{\"op\":\"" << opKindStr(e.kind) << "\",\"width\":" << e.width
      << ",\"loc\":";
-  writeLoc(os, e.loc);
+  writeJsonLoc(os, e.loc);
   os << ",\"req_ids\":";
-  writeStrList(os, e.reqIds);
+  writeJsonStrList(os, e.reqIds);
 
   switch (e.kind) {
   case CoreExpr::Kind::Const:
@@ -173,7 +159,7 @@ void writeGuardedList(std::ostringstream &os,
     os << ",\"value\":";
     writeExpr(os, *list[i].value);
     os << ",\"loc\":";
-    writeLoc(os, list[i].loc);
+    writeJsonLoc(os, list[i].loc);
     os << "}";
   }
   os << "]";
@@ -215,7 +201,7 @@ void writeWires(std::ostringstream &os, const std::vector<CoreWire> &wires) {
        << ",\"drives\":";
     writeGuardedList(os, w.drives);
     os << ",\"req_ids\":";
-    writeStrList(os, w.reqIds);
+    writeJsonStrList(os, w.reqIds);
     os << "}";
   }
   os << "]";
@@ -238,7 +224,7 @@ void writeRegister(std::ostringstream &os, const CoreReg &r,
      << ",\"writes\":";
   writeGuardedList(os, r.writes);
   os << ",\"req_ids\":";
-  writeStrList(os, r.reqIds);
+  writeJsonStrList(os, r.reqIds);
   os << "}";
 }
 
@@ -277,7 +263,7 @@ void writeMemWrites(std::ostringstream &os,
     os << ",\"data\":";
     writeExpr(os, *writes[i].data);
     os << ",\"loc\":";
-    writeLoc(os, writes[i].loc);
+    writeJsonLoc(os, writes[i].loc);
     os << "}";
   }
   os << "]";
@@ -296,15 +282,15 @@ void writeMemory(std::ostringstream &os, const CoreMem &m,
      << "\",\"reset_signal\":\"" << jsonEscape(rst)
      << "\",\"has_reset\":" << boolStr(m.hasReset)
      << ",\"init_hex\":";
-  writeStrList(os, m.initHexVals);
+  writeJsonStrList(os, m.initHexVals);
   os << ",\"init_z_mask_hex\":";
-  writeStrList(os, m.initZMaskHexVals);
+  writeJsonStrList(os, m.initZMaskHexVals);
   os << ",\"init_has_z\":";
   writeBoolList(os, m.initHasZVals);
   os << ",\"writes\":";
   writeMemWrites(os, m.writes);
   os << ",\"req_ids\":";
-  writeStrList(os, m.reqIds);
+  writeJsonStrList(os, m.reqIds);
   os << "}";
 }
 
@@ -331,7 +317,7 @@ void writeOutputs(std::ostringstream &os,
        << ",\"drives\":";
     writeGuardedList(os, o.drives);
     os << ",\"req_ids\":";
-    writeStrList(os, o.reqIds);
+    writeJsonStrList(os, o.reqIds);
     os << "}";
   }
   os << "]";
@@ -346,9 +332,9 @@ void writeSimTask(std::ostringstream &os, const CoreSimTask &st) {
   os << ",\"args\":";
   writeExprList(os, st.args);
   os << ",\"loc\":";
-  writeLoc(os, st.loc);
+  writeJsonLoc(os, st.loc);
   os << ",\"req_ids\":";
-  writeStrList(os, st.reqIds);
+  writeJsonStrList(os, st.reqIds);
   os << "}";
 }
 
@@ -364,6 +350,21 @@ void writeSimTasks(std::ostringstream &os,
 }
 
 } // namespace
+
+void writeJsonLoc(std::ostream &os, const SourceLoc &loc) {
+  os << "{\"file\":\"" << jsonEscape(loc.file) << "\",\"line\":" << loc.line
+     << ",\"column\":" << loc.column << "}";
+}
+
+void writeJsonStrList(std::ostream &os, const std::vector<std::string> &v) {
+  os << "[";
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    os << "\"" << jsonEscape(v[i]) << "\"";
+  }
+  os << "]";
+}
 
 std::string coreModuleToJson(const CoreModule &mod) {
   std::ostringstream os;
@@ -403,7 +404,7 @@ std::string coreModuleToJson(const CoreModule &mod) {
   }
 
   os << "\"requirements\":";
-  writeStrList(os, mod.requirements);
+  writeJsonStrList(os, mod.requirements);
   os << "}\n";
   return os.str();
 }
