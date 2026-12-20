@@ -14,6 +14,7 @@
 #include "circt/Dialect/SV/SVOps.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 #include "mlir/IR/Builders.h"
@@ -122,6 +123,26 @@ private:
     mlir::Location loc;
     mlir::Value monitorPack;
     int monitorIdx = -1;
+  };
+
+  struct MultiWriteRegCtx {
+    mlir::Location loc;
+    mlir::Type ty;
+    mlir::Value actualClk;
+  };
+
+  struct RegWriteDrive {
+    mlir::Value ce;
+    mlir::Value data;
+  };
+
+  struct ConstBitsSpec {
+    unsigned width = 0;
+    llvm::StringRef hexVal;
+    llvm::StringRef zMaskHex;
+    bool hasZ = false;
+    llvm::StringRef xMaskHex;
+    bool hasX = false;
   };
 
   mlir::Location resolveModuleLoc() {
@@ -241,8 +262,9 @@ private:
       mlir::Value initV = {};
       if (r.hasInit && r.hasReset) {
         dummyRst = circt::hw::ConstantOp::create(b_, rLoc, b_.getI1Type(), 0);
-        initV = emitConstBits(r.width, r.initHexVal, r.initZMaskHex, r.initHasZ,
-                              "0", false, rLoc);
+        ConstBitsSpec initSpec{r.width,    r.initHexVal, r.initZMaskHex,
+                               r.initHasZ, "0",          false};
+        initV = emitConstBits(initSpec, rLoc);
       }
       mlir::UnitAttr asyncAttr =
           (r.hasInit && r.hasReset && mod_.config.resetMode == ResetMode::Async)
@@ -331,9 +353,13 @@ private:
         for (unsigned k = 0; k < m.depth; ++k) {
           mlir::Value idxConst =
               circt::hw::ConstantOp::create(b_, mLoc, llvm::APInt(addrIdxW, k));
-          mlir::Value valConst =
-              emitConstBits(m.width, m.initHexVals[k], m.initZMaskHexVals[k],
-                            m.initHasZVals[k], "0", false, mLoc);
+          ConstBitsSpec initSpec{m.width,
+                                 m.initHexVals[k],
+                                 m.initZMaskHexVals[k],
+                                 m.initHasZVals[k],
+                                 "0",
+                                 false};
+          mlir::Value valConst = emitConstBits(initSpec, mLoc);
           mlir::Value slot =
               circt::sv::ArrayIndexInOutOp::create(b_, mLoc, memOp, idxConst);
           circt::sv::BPAssignOp::create(b_, mLoc, slot, valConst);
@@ -399,10 +425,10 @@ private:
     return conflictCond;
   }
 
-  void emitMultiWriteRegisterLogic(
-      const CoreReg &r, mlir::Location rLoc, mlir::Type ty,
-      mlir::Value actualClk, const std::string &rRstName, mlir::Value &ce,
-      mlir::Value &data, std::vector<RegConflictWarn> &emittedRegWarnings) {
+  RegWriteDrive emitMultiWriteRegisterLogic(
+      const CoreReg &r, const MultiWriteRegCtx &ctx,
+      const std::string &rRstName,
+      std::vector<RegConflictWarn> &emittedRegWarnings) {
     addCodegenReq("NSX-6.1-011");
     addCodegenReq("NSX-6.1-012");
     addCodegenReq("NSX-6.2-006");
@@ -416,37 +442,41 @@ private:
       guards.push_back(emitExpr(*wr.guard));
       vals.push_back(emitExpr(*wr.value));
     }
+    RegWriteDrive drive{};
     for (size_t k = r.writes.size(); k-- > 0;) {
-      if (!ce) {
-        ce = guards[k];
-        data = vals[k];
+      if (!drive.ce) {
+        drive.ce = guards[k];
+        drive.data = vals[k];
       } else {
-        ce = nsx::OrOp::create(b_, rLoc, guards[k], ce);
-        data = nsx::MuxOp::create(b_, rLoc, guards[k], vals[k], data);
+        drive.ce = nsx::OrOp::create(b_, ctx.loc, guards[k], drive.ce);
+        drive.data =
+            nsx::MuxOp::create(b_, ctx.loc, guards[k], vals[k], drive.data);
       }
     }
 
-    mlir::Value conflictCond = buildPairwiseOrOfAnds(guards, rLoc);
+    mlir::Value conflictCond = buildPairwiseOrOfAnds(guards, ctx.loc);
     if (!conflictCond)
-      return;
+      return drive;
     addCodegenReq("NSX-2.1-006");
-    mlir::Value xConst = circt::sv::ConstantXOp::create(b_, rLoc, ty);
-    data = nsx::MuxOp::create(b_, rLoc, conflictCond, xConst, data);
+    mlir::Value xConst = circt::sv::ConstantXOp::create(b_, ctx.loc, ctx.ty);
+    drive.data =
+        nsx::MuxOp::create(b_, ctx.loc, conflictCond, xConst, drive.data);
     if (mod_.config.target != CompileTarget::Sim)
-      return;
+      return drive;
 
     mlir::Value warnCond = conflictCond;
     if (r.hasReset && env_.count(rRstName) > 0) {
       mlir::Value rRstVal = env_.at(rRstName);
       mlir::Value notReset =
           (mod_.config.resetPolarity == ResetPolarity::ActiveHigh)
-              ? nsx::NotOp::create(b_, rLoc, rRstVal).getResult()
+              ? nsx::NotOp::create(b_, ctx.loc, rRstVal).getResult()
               : rRstVal;
-      warnCond = nsx::AndOp::create(b_, rLoc, warnCond, notReset);
+      warnCond = nsx::AndOp::create(b_, ctx.loc, warnCond, notReset);
     }
     std::string label = r.displayName.empty() ? r.name : r.displayName;
     emittedRegWarnings.push_back(
-        {actualClk, warnCond, rLoc, std::move(label), r.isFsmState});
+        {ctx.actualClk, warnCond, ctx.loc, std::move(label), r.isFsmState});
+    return drive;
   }
 
   std::vector<RegConflictWarn> patchRegisters(std::vector<RegOps> &emittedRegs) {
@@ -490,8 +520,11 @@ private:
         ce = emitExpr(*r.writes[0].guard);
         data = emitExpr(*r.writes[0].value);
       } else {
-        emitMultiWriteRegisterLogic(r, rLoc, ty, actualClk, rRstName, ce, data,
-                                    emittedRegWarnings);
+        MultiWriteRegCtx ctx{rLoc, ty, actualClk};
+        RegWriteDrive drive =
+            emitMultiWriteRegisterLogic(r, ctx, rRstName, emittedRegWarnings);
+        ce = drive.ce;
+        data = drive.data;
       }
       ro.regOp.getInputMutable().set(data);
       ro.regOp.getCeMutable().set(ce);
@@ -994,16 +1027,23 @@ private:
     return acc;
   }
 
-  mlir::Value emitConstBits(unsigned width, const std::string &hexVal,
-                            const std::string &zMaskHex, bool hasZ,
-                            const std::string &xMaskHex, bool hasX,
-                            mlir::Location loc) {
-    llvm::APInt vAp(width, hexVal.empty() ? "0" : hexVal, 16);
-    if (!hasZ && !hasX) {
+  mlir::Value emitConstBits(const ConstBitsSpec &spec, mlir::Location loc) {
+    llvm::APInt vAp(
+        spec.width, spec.hexVal.empty() ? llvm::StringRef("0") : spec.hexVal,
+        16);
+    if (!spec.hasZ && !spec.hasX) {
       return circt::hw::ConstantOp::create(b_, loc, vAp);
     }
-    llvm::APInt zAp(width, (hasZ && !zMaskHex.empty()) ? zMaskHex : "0", 16);
-    llvm::APInt xAp(width, (hasX && !xMaskHex.empty()) ? xMaskHex : "0", 16);
+    llvm::APInt zAp(spec.width,
+                    (spec.hasZ && !spec.zMaskHex.empty())
+                        ? spec.zMaskHex
+                        : llvm::StringRef("0"),
+                    16);
+    llvm::APInt xAp(spec.width,
+                    (spec.hasX && !spec.xMaskHex.empty())
+                        ? spec.xMaskHex
+                        : llvm::StringRef("0"),
+                    16);
     auto bitKind = [&](unsigned idx) -> int {
       if (xAp[idx])
         return 2;
@@ -1012,7 +1052,7 @@ private:
       return 0;
     };
     llvm::SmallVector<mlir::Value> msbFirstParts;
-    int hi = static_cast<int>(width) - 1;
+    int hi = static_cast<int>(spec.width) - 1;
     while (hi >= 0) {
       int k = bitKind(static_cast<unsigned>(hi));
       int lo = hi;
@@ -1032,15 +1072,17 @@ private:
     }
     if (msbFirstParts.size() == 1)
       return msbFirstParts[0];
-    return nsx::ConcatOp::create(b_, loc, b_.getIntegerType(width), msbFirstParts);
+    return nsx::ConcatOp::create(b_, loc, b_.getIntegerType(spec.width),
+                                 msbFirstParts);
   }
 
   mlir::Value emitExpr(const CoreExpr &e) {
     mlir::Location loc = toLoc(e.loc, e.reqIds);
     switch (e.kind) {
     case CoreExpr::Kind::Const: {
-      return emitConstBits(e.width, e.hexVal, e.zMaskHex, e.hasZ,
-                           e.xMaskHex, e.hasX, loc);
+      ConstBitsSpec spec{e.width, e.hexVal,   e.zMaskHex,
+                         e.hasZ,  e.xMaskHex, e.hasX};
+      return emitConstBits(spec, loc);
     }
     case CoreExpr::Kind::Input:
     case CoreExpr::Kind::Wire:
