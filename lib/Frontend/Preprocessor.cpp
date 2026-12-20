@@ -603,6 +603,46 @@ private:
     std::unordered_map<std::string, std::string> expanded;
   };
 
+  struct MacroExpandEnv {
+    std::set<std::string> &expanding;
+    unsigned depth;
+    const std::string &curFile;
+    int line;
+
+    MacroExpandEnv(std::set<std::string> &expandingSet, unsigned expandDepth,
+                   const std::string &file, int curLine)
+        : expanding(expandingSet), depth(expandDepth), curFile(file),
+          line(curLine) {}
+
+    MacroExpandEnv nested(int atLine) const {
+      return MacroExpandEnv(expanding, depth + 1, curFile, atLine);
+    }
+  };
+
+  struct MacroScanState {
+    const std::string &text;
+    size_t i = 0;
+    int curLine;
+    std::string out;
+
+    MacroScanState(const std::string &src, int startLine)
+        : text(src), curLine(startLine) {
+      out.reserve(src.size());
+    }
+  };
+
+  struct BufferProcessState {
+    const std::string &filename;
+    unsigned depth;
+    PreprocessResult &out;
+    std::vector<CondFrame> condStack;
+    bool inBlockComment = false;
+
+    BufferProcessState(const std::string &file, unsigned incDepth,
+                       PreprocessResult &result)
+        : filename(file), depth(incDepth), out(result) {}
+  };
+
   const PreprocessorOptions &opts_;
   DiagnosticEngine &diag_;
   std::vector<std::string> &reqIds_;
@@ -697,37 +737,33 @@ private:
     return out;
   }
 
-  static void appendBlockCommentTrackingLines(const std::string &text,
-                                              size_t &i, int &curLine,
-                                              std::string &out) {
-    out.append("/*");
-    i += 2;
-    while (i < text.size()) {
-      if (isBlockCommentEndAt(text, i)) {
-        out.append("*/");
-        i += 2;
+  static void appendBlockCommentTrackingLines(MacroScanState &scan) {
+    scan.out.append("/*");
+    scan.i += 2;
+    while (scan.i < scan.text.size()) {
+      if (isBlockCommentEndAt(scan.text, scan.i)) {
+        scan.out.append("*/");
+        scan.i += 2;
         return;
       }
-      if (text[i] == '\n')
-        ++curLine;
-      out.push_back(text[i++]);
+      if (scan.text[scan.i] == '\n')
+        ++scan.curLine;
+      scan.out.push_back(scan.text[scan.i++]);
     }
   }
 
-  static void appendStringLiteralTrackingLines(const std::string &text,
-                                               size_t &i, int &curLine,
-                                               std::string &out) {
-    out.push_back(text[i++]);
-    while (i < text.size()) {
-      char c = text[i++];
+  static void appendStringLiteralTrackingLines(MacroScanState &scan) {
+    scan.out.push_back(scan.text[scan.i++]);
+    while (scan.i < scan.text.size()) {
+      char c = scan.text[scan.i++];
       if (c == '\n')
-        ++curLine;
-      out.push_back(c);
-      if (c == '\\' && i < text.size()) {
-        char next = text[i++];
+        ++scan.curLine;
+      scan.out.push_back(c);
+      if (c == '\\' && scan.i < scan.text.size()) {
+        char next = scan.text[scan.i++];
         if (next == '\n')
-          ++curLine;
-        out.push_back(next);
+          ++scan.curLine;
+        scan.out.push_back(next);
       } else if (c == '"') {
         return;
       }
@@ -772,64 +808,61 @@ private:
     return true;
   }
 
-  bool tryExpandPercentMacro(const std::string &text, size_t &i,
-                             std::set<std::string> &expanding, unsigned depth,
-                             const std::string &curFile, int curLine,
-                             std::string &out) {
+  bool tryExpandPercentMacro(MacroScanState &scan, const MacroExpandEnv &env) {
     // Token concatenation `%MACRO_NAME%`
     // @req NSX-1.1-025
-    if (text[i] != '%' || i + 2 >= text.size() ||
-        !isIdentStartCh(static_cast<unsigned char>(text[i + 1])))
+    const std::string &text = scan.text;
+    if (text[scan.i] != '%' || scan.i + 2 >= text.size() ||
+        !isIdentStartCh(static_cast<unsigned char>(text[scan.i + 1])))
       return false;
-    size_t j = scanIdentEnd(text, i + 1);
+    size_t j = scanIdentEnd(text, scan.i + 1);
     if (j >= text.size() || text[j] != '%')
       return false;
-    std::string mname = text.substr(i + 1, j - (i + 1));
+    std::string mname = text.substr(scan.i + 1, j - (scan.i + 1));
     auto it = macros_.find(mname);
     if (it == macros_.end() || it->second.isFunctionLike ||
-        expanding.count(mname))
+        env.expanding.count(mname))
       return false;
     addReq("NSX-1.1-025");
-    expanding.insert(mname);
+    env.expanding.insert(mname);
     std::string bodyReady = pasteObjectMacroBody(it->second.body);
-    std::string rep = trimHoriz(
-        expandCode(bodyReady, expanding, depth + 1, curFile, curLine));
-    expanding.erase(mname);
-    out += rep;
-    i = j + 1;
+    std::string rep = trimHoriz(expandCode(bodyReady, env.nested(scan.curLine)));
+    env.expanding.erase(mname);
+    scan.out += rep;
+    scan.i = j + 1;
     return true;
   }
 
   void expandFunctionMacroCall(const std::string &ident, const MacroDef &def,
-                               const std::string &text, size_t &i,
-                               size_t identEnd, int &curLine,
-                               std::set<std::string> &expanding, unsigned depth,
-                               const std::string &curFile, std::string &out) {
+                               size_t identEnd, MacroScanState &scan,
+                               const MacroExpandEnv &env) {
     // Function-like macro invocation: allow whitespace before `(`.
-    int callLine = curLine;
+    const std::string &text = scan.text;
+    int callLine = scan.curLine;
     size_t p = identEnd;
     while (p < text.size() &&
            (text[p] == ' ' || text[p] == '\t' || text[p] == '\n'))
       ++p;
     if (p >= text.size() || text[p] != '(') {
-      out += ident;
-      i = identEnd;
+      scan.out += ident;
+      scan.i = identEnd;
       return;
     }
 
     std::vector<std::string> rawArgs;
     size_t closePos = 0;
     if (!parseMacroCallArgs(text, p, rawArgs, closePos)) {
-      out += ident;
-      i = identEnd;
+      scan.out += ident;
+      scan.i = identEnd;
       return;
     }
 
     bool vaEmpty = normalizeMacroCallArgs(def, rawArgs);
-    if (!validateMacroArgCount(ident, def, rawArgs.size(), curFile, callLine)) {
-      out += text.substr(i, closePos + 1 - i);
-      curLine += countNewlinesInRange(text, i, closePos + 1);
-      i = closePos + 1;
+    if (!validateMacroArgCount(ident, def, rawArgs.size(), env.curFile,
+                               callLine)) {
+      scan.out += text.substr(scan.i, closePos + 1 - scan.i);
+      scan.curLine += countNewlinesInRange(text, scan.i, closePos + 1);
+      scan.i = closePos + 1;
       return;
     }
 
@@ -838,91 +871,89 @@ private:
       // @req NSX-1.1-028
       addReq("NSX-1.1-028");
     }
-    std::string sub = substituteFunctionMacro(
-        def, rawArgs, vaEmpty, expanding, depth + 1, curFile, callLine);
-    expanding.insert(ident);
-    out += expandCode(sub, expanding, depth + 1, curFile, callLine);
-    expanding.erase(ident);
-    curLine += countNewlinesInRange(text, i, closePos + 1);
-    i = closePos + 1;
+    MacroExpandEnv callEnv = env.nested(callLine);
+    std::string sub = substituteFunctionMacro(def, rawArgs, vaEmpty, callEnv);
+    env.expanding.insert(ident);
+    scan.out += expandCode(sub, callEnv);
+    env.expanding.erase(ident);
+    scan.curLine += countNewlinesInRange(text, scan.i, closePos + 1);
+    scan.i = closePos + 1;
   }
 
-  void expandIdentifierOrMacro(const std::string &text, size_t &i, int &curLine,
-                               std::set<std::string> &expanding, unsigned depth,
-                               const std::string &curFile, std::string &out) {
-    size_t j = scanIdentEnd(text, i);
-    std::string ident = text.substr(i, j - i);
+  void expandIdentifierOrMacro(MacroScanState &scan,
+                               const MacroExpandEnv &env) {
+    size_t j = scanIdentEnd(scan.text, scan.i);
+    std::string ident = scan.text.substr(scan.i, j - scan.i);
     auto it = macros_.find(ident);
     if (it == macros_.end()) {
       if (ident == "__FILE__") {
         // @req NSX-1.1-029
         addReq("NSX-1.1-029");
-        out += escapeStringLiteral(curFile);
+        scan.out += escapeStringLiteral(env.curFile);
       } else if (ident == "__LINE__") {
         // @req NSX-1.1-029
         addReq("NSX-1.1-029");
-        out += std::to_string(curLine);
+        scan.out += std::to_string(scan.curLine);
       } else {
-        out += ident;
+        scan.out += ident;
       }
-      i = j;
+      scan.i = j;
       return;
     }
-    if (expanding.count(ident)) {
-      out += ident;
-      i = j;
+    if (env.expanding.count(ident)) {
+      scan.out += ident;
+      scan.i = j;
       return;
     }
     if (!it->second.isFunctionLike) {
       // @req NSX-1.1-023
       addReq("NSX-1.1-023");
-      expanding.insert(ident);
+      env.expanding.insert(ident);
       std::string bodyReady = pasteObjectMacroBody(it->second.body);
-      out += expandCode(bodyReady, expanding, depth + 1, curFile, curLine);
-      expanding.erase(ident);
-      i = j;
+      scan.out += expandCode(bodyReady, env.nested(scan.curLine));
+      env.expanding.erase(ident);
+      scan.i = j;
       return;
     }
-    expandFunctionMacroCall(ident, it->second, text, i, j, curLine, expanding,
-                            depth, curFile, out);
+    expandFunctionMacroCall(ident, it->second, j, scan, env);
   }
 
-  std::string expandCode(const std::string &text,
-                         std::set<std::string> &expanding, unsigned depth,
-                         const std::string &curFile, int startLine) {
-    if (depth > kMaxExpandDepth)
+  std::string expandCode(const std::string &text, const MacroExpandEnv &env) {
+    if (env.depth > kMaxExpandDepth)
       return text;
-    std::string out;
-    out.reserve(text.size());
-    int curLine = startLine;
+    MacroScanState scan(text, env.line);
 
-    for (size_t i = 0; i < text.size();) {
-      if (isLineCommentAt(text, i)) {
-        out.append(text, i, std::string::npos);
+    while (scan.i < text.size()) {
+      if (isLineCommentAt(text, scan.i)) {
+        scan.out.append(text, scan.i, std::string::npos);
         break;
       }
-      if (isBlockCommentStartAt(text, i)) {
-        appendBlockCommentTrackingLines(text, i, curLine, out);
+      if (isBlockCommentStartAt(text, scan.i)) {
+        appendBlockCommentTrackingLines(scan);
         continue;
       }
-      if (text[i] == '"') {
-        appendStringLiteralTrackingLines(text, i, curLine, out);
+      if (text[scan.i] == '"') {
+        appendStringLiteralTrackingLines(scan);
         continue;
       }
-      if (tryExpandPercentMacro(text, i, expanding, depth, curFile, curLine,
-                                out)) {
+      if (tryExpandPercentMacro(scan, env)) {
         continue;
       }
-      if (isIdentStartCh(static_cast<unsigned char>(text[i]))) {
-        expandIdentifierOrMacro(text, i, curLine, expanding, depth, curFile,
-                                out);
+      if (isIdentStartCh(static_cast<unsigned char>(text[scan.i]))) {
+        expandIdentifierOrMacro(scan, env);
         continue;
       }
-      if (text[i] == '\n')
-        ++curLine;
-      out.push_back(text[i++]);
+      if (text[scan.i] == '\n')
+        ++scan.curLine;
+      scan.out.push_back(text[scan.i++]);
     }
-    return out;
+    return scan.out;
+  }
+
+  std::string expandRootCode(const std::string &text,
+                             const std::string &curFile, int startLine) {
+    std::set<std::string> exp;
+    return expandCode(text, MacroExpandEnv(exp, 0, curFile, startLine));
   }
 
   static bool parseMacroCallArgs(const std::string &text, size_t lparenPos,
@@ -966,15 +997,12 @@ private:
 
   MacroArgMaps buildMacroArgMaps(const MacroDef &def,
                                  const std::vector<std::string> &rawArgs,
-                                 std::set<std::string> &expanding,
-                                 unsigned depth, const std::string &curFile,
-                                 int callLine) {
+                                 const MacroExpandEnv &env) {
     MacroArgMaps maps;
     for (size_t idx = 0; idx < def.params.size(); ++idx) {
       std::string rv = (idx < rawArgs.size()) ? trimHoriz(rawArgs[idx]) : "";
       maps.raw[def.params[idx]] = rv;
-      maps.expanded[def.params[idx]] =
-          expandCode(rv, expanding, depth, curFile, callLine);
+      maps.expanded[def.params[idx]] = expandCode(rv, env);
     }
     if (!def.isVariadic)
       return maps;
@@ -987,7 +1015,7 @@ private:
         vaExp += ", ";
       }
       vaRaw += rv;
-      vaExp += expandCode(rv, expanding, depth, curFile, callLine);
+      vaExp += expandCode(rv, env);
     }
     maps.raw["__VA_ARGS__"] = std::move(vaRaw);
     maps.expanded["__VA_ARGS__"] = std::move(vaExp);
@@ -1109,12 +1137,8 @@ private:
   std::string substituteFunctionMacro(const MacroDef &def,
                                       const std::vector<std::string> &rawArgs,
                                       bool vaEmpty,
-                                      std::set<std::string> &expanding,
-                                      unsigned depth,
-                                      const std::string &curFile,
-                                      int callLine) {
-    MacroArgMaps maps =
-        buildMacroArgMaps(def, rawArgs, expanding, depth, curFile, callLine);
+                                      const MacroExpandEnv &env) {
+    MacroArgMaps maps = buildMacroArgMaps(def, rawArgs, env);
     std::vector<MacroPiece> pieces = tokenizeMacroBody(def, vaEmpty, maps);
     return assembleMacroPieces(pieces, maps);
   }
@@ -1171,8 +1195,7 @@ private:
     // 1. Replace `defined(NAME)` and `defined NAME` before macro expansion.
     std::string pre = replaceDefinedOperators(rawExpr);
 
-    std::set<std::string> exp;
-    std::string expanded = expandCode(pre, exp, 0, loc.file, loc.line);
+    std::string expanded = expandRootCode(pre, loc.file, loc.line);
 
     // 2. Recursive-descent integer expression parser.
     IfExprParser ep{expanded, 0, diag_, loc};
@@ -1408,15 +1431,14 @@ private:
     return false;
   }
 
-  void handleIncludeDirective(const std::string &filename, int physLine,
-                              const std::string &rest, unsigned depth,
-                              const SourceLoc &curLoc, PreprocessResult &out) {
+  void handleIncludeDirective(int physLine, const std::string &rest,
+                              const SourceLoc &curLoc,
+                              BufferProcessState &state) {
     // @req NSX-1.1-022
     addReq("NSX-1.1-022");
     std::string r = trimHoriz(rest);
     if (r.size() < 2 || (r.front() != '"' && r.front() != '<')) {
-      std::set<std::string> exp;
-      r = trimHoriz(expandCode(r, exp, 0, filename, physLine));
+      r = trimHoriz(expandRootCode(r, state.filename, physLine));
     }
     if (!isValidIncludeHeaderSpec(r)) {
       diag_.error("E1011", "preprocess", curLoc,
@@ -1427,7 +1449,7 @@ private:
     char closeCh = isSys ? '>' : '"';
     size_t endQ = r.find(closeCh, 1);
     std::string incTarget = r.substr(1, endQ - 1);
-    std::string resolved = resolveIncludePath(filename, incTarget, isSys);
+    std::string resolved = resolveIncludePath(state.filename, incTarget, isSys);
     if (resolved.empty()) {
       diag_.error("E1011", "preprocess", curLoc,
                   "cannot find included file '" + incTarget + "'");
@@ -1444,21 +1466,19 @@ private:
     }
     std::ostringstream ss;
     ss << ifs.rdbuf();
-    processBuffer(resolved, ss.str(), depth + 1, /*stripBom=*/true, curLoc,
-                  out);
+    processBuffer(resolved, ss.str(), state.depth + 1, /*stripBom=*/true,
+                  curLoc, state.out);
   }
 
-  void handleDirectiveLine(const std::string &filename, const LogicalLine &ll,
-                           unsigned depth, const SourceLoc &curLoc,
-                           bool &inBlockComment,
-                           std::vector<CondFrame> &condStack,
-                           PreprocessResult &out) {
-    ParsedDirective pd = parseDirectiveLine(ll.text, inBlockComment);
+  void handleDirectiveLine(const LogicalLine &ll, const SourceLoc &curLoc,
+                           BufferProcessState &state) {
+    ParsedDirective pd = parseDirectiveLine(ll.text, state.inBlockComment);
     if (pd.keyword.empty())
       return;
-    if (tryHandleConditionalDirective(pd.keyword, pd.rest, curLoc, condStack))
+    if (tryHandleConditionalDirective(pd.keyword, pd.rest, curLoc,
+                                      state.condStack))
       return;
-    if (!isCondActive(condStack))
+    if (!isCondActive(state.condStack))
       return;
     if (pd.keyword == "define") {
       handleDefineDirective(pd.rest, curLoc);
@@ -1470,12 +1490,11 @@ private:
     }
     if (pd.keyword == "pragma") {
       if (trimHoriz(pd.rest) == "once")
-        pragmaOnceSet_.insert(canonicalFileKey(filename));
+        pragmaOnceSet_.insert(canonicalFileKey(state.filename));
       return;
     }
     if (pd.keyword == "include") {
-      handleIncludeDirective(filename, ll.physLine, pd.rest, depth, curLoc,
-                             out);
+      handleIncludeDirective(ll.physLine, pd.rest, curLoc, state);
       return;
     }
     diag_.error("E1012", "preprocess", curLoc,
@@ -1560,26 +1579,24 @@ private:
 
   // Active non-directive line. If this line opens an unclosed function-like
   // macro call across lines (inside active code), join lines cleanly.
-  void handleActiveCodeLine(const std::string &filename,
-                            const std::vector<LogicalLine> &lines, size_t &li,
-                            bool &inBlockComment, PreprocessResult &out) {
+  void handleActiveCodeLine(const std::vector<LogicalLine> &lines, size_t &li,
+                            BufferProcessState &state) {
     std::string chunk = lines[li].text;
     int startPhys = lines[li].physLine;
-    advanceCommentStateOverCodeLine(chunk, inBlockComment);
-    if (!inBlockComment && !macros_.empty()) {
+    advanceCommentStateOverCodeLine(chunk, state.inBlockComment);
+    if (!state.inBlockComment && !macros_.empty()) {
       while (li + 1 < lines.size() &&
-             !lineStartsWithHash(lines[li + 1].text, inBlockComment) &&
+             !lineStartsWithHash(lines[li + 1].text, state.inBlockComment) &&
              hasUnclosedMacroCall(chunk)) {
         ++li;
         chunk.push_back('\n');
         chunk += lines[li].text;
-        advanceCommentStateOverCodeLine(lines[li].text, inBlockComment);
+        advanceCommentStateOverCodeLine(lines[li].text, state.inBlockComment);
       }
     }
 
-    std::set<std::string> exp;
-    std::string expanded = expandCode(chunk, exp, 0, filename, startPhys);
-    appendExpandedLines(expanded, filename, startPhys, out);
+    std::string expanded = expandRootCode(chunk, state.filename, startPhys);
+    appendExpandedLines(expanded, state.filename, startPhys, state.out);
   }
 
   void processBuffer(const std::string &filename, const std::string &source,
@@ -1593,28 +1610,27 @@ private:
     }
 
     auto lines = splitLogicalLines(source, stripBom);
-    std::vector<CondFrame> condStack;
-    bool inBlockComment = false;
+    BufferProcessState state(filename, depth, out);
 
     for (size_t li = 0; li < lines.size(); ++li) {
       const LogicalLine &ll = lines[li];
       SourceLoc curLoc{filename, ll.physLine, 1};
 
-      if (lineStartsWithHash(ll.text, inBlockComment)) {
-        handleDirectiveLine(filename, ll, depth, curLoc, inBlockComment,
-                            condStack, out);
+      if (lineStartsWithHash(ll.text, state.inBlockComment)) {
+        handleDirectiveLine(ll, curLoc, state);
         continue;
       }
 
-      if (!isCondActive(condStack)) {
-        advanceCommentStateOverCodeLine(ll.text, inBlockComment);
+      if (!isCondActive(state.condStack)) {
+        advanceCommentStateOverCodeLine(ll.text, state.inBlockComment);
         continue;
       }
 
-      handleActiveCodeLine(filename, lines, li, inBlockComment, out);
+      handleActiveCodeLine(lines, li, state);
     }
 
-    for (auto it = condStack.rbegin(); it != condStack.rend(); ++it) {
+    for (auto it = state.condStack.rbegin(); it != state.condStack.rend();
+         ++it) {
       addReq("NSX-1.1-024");
       diag_.error("E1012", "preprocess", it->openLoc,
                   "unterminated conditional directive");
