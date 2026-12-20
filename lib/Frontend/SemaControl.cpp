@@ -197,7 +197,7 @@ void ModuleElaborator::finalizeProcHardware() {
       // @req NSX-6.1-015
       addReqOnce("NSX-6.1-015");
     }
-    auto &pr = procs_.at(pFq);
+    const auto &pr = procs_.at(pFq);
     std::vector<std::shared_ptr<CoreExpr>> sConds;
     sConds.reserve(pr.startReqs.size());
     for (const auto &r : pr.startReqs)
@@ -821,7 +821,7 @@ void ModuleElaborator::collectExprSideEffects(const ExprAST *e, unsigned scopeId
                            isDeadBranch);
 }
 
-bool ModuleElaborator::stmtMayJumpSeqLabel(const StmtAST *st, const SeqScopeCtx &sctx) const {
+bool ModuleElaborator::stmtMayJumpSeqLabel(const StmtAST *st, const SeqScopeCtx &sctx) {
   if (!st)
     return false;
   switch (st->kind) {
@@ -919,7 +919,7 @@ static bool isConstOneExpr(const std::shared_ptr<CoreExpr> &e) {
 }
 
 std::vector<std::string>
-ModuleElaborator::collectPendingSeqLabels(const SeqScopeCtx &sctx) const {
+ModuleElaborator::collectPendingSeqLabels(const SeqScopeCtx &sctx) {
   std::vector<std::string> attachedLabels;
   for (const auto &lbl : sctx.declaredLabels) {
     auto it = sctx.labelStepWire.find(lbl);
@@ -1567,9 +1567,9 @@ std::vector<std::shared_ptr<CoreExpr>> ModuleElaborator::buildSeqChain(
 }
 
 void ModuleElaborator::collectSimInitStmt(const StmtAST *st, unsigned scopeId,
-                                          std::vector<CondTerm> &condStack,
-                                          GuardPathKey &pathKey, bool isDeadBranch,
-                                          bool allowFunc) {
+                                          const std::vector<CondTerm> &condStack,
+                                          const GuardPathKey &pathKey,
+                                          bool isDeadBranch, bool allowFunc) {
     if (!decl_.isSimulation) {
       addReq("NSX-1.2-022");
       addReq("NSX-6.3-027");
@@ -1625,7 +1625,7 @@ void ModuleElaborator::collectSimInitStmt(const StmtAST *st, unsigned scopeId,
 }
 
 void ModuleElaborator::collectSeqStmt(const StmtAST *st, unsigned scopeId,
-                                      std::vector<CondTerm> &condStack,
+                                      const std::vector<CondTerm> &condStack,
                                       bool isDeadBranch) {
     // @req NSX-3.1-003
     // @req NSX-3.3-001
@@ -2023,9 +2023,9 @@ void ModuleElaborator::collectFuncBodyStmt(const StmtAST *st, unsigned scopeId,
     condStack.pop_back();
 }
 
-void ModuleElaborator::collectReturnStmt(const StmtAST *st, unsigned scopeId,
-                                         std::vector<CondTerm> &condStack,
-                                         GuardPathKey &pathKey, bool isDeadBranch) {
+void ModuleElaborator::collectReturnStmt(
+    const StmtAST *st, unsigned scopeId, std::vector<CondTerm> &condStack,
+    const GuardPathKey &pathKey, bool isDeadBranch) {
     // @req NSX-4.1-011
     // @req NSX-4.1-012
     addReq("NSX-4.1-011");

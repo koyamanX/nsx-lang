@@ -692,7 +692,7 @@ private:
   void collectExprSideEffects(const ExprAST *e, unsigned scopeId,
                               std::vector<CondTerm> &condStack,
                               const GuardPathKey &pathKey, bool isDeadBranch);
-  bool stmtMayJumpSeqLabel(const StmtAST *st, const SeqScopeCtx &sctx) const;
+  static bool stmtMayJumpSeqLabel(const StmtAST *st, const SeqScopeCtx &sctx);
   void collectExprRegReads(const ExprAST *e, unsigned scopeId,
                            std::set<std::string> &regsOut);
   bool assignStmtWritesAnyRegInSet(const StmtAST *st, unsigned scopeId,
@@ -708,8 +708,8 @@ private:
     std::vector<std::shared_ptr<CoreExpr>> &combEntryConds;
     std::vector<std::shared_ptr<CoreExpr>> &ffIncoming;
   };
-  std::vector<std::string> collectPendingSeqLabels(
-      const SeqScopeCtx &sctx) const;
+  static std::vector<std::string>
+  collectPendingSeqLabels(const SeqScopeCtx &sctx);
   std::shared_ptr<CoreExpr> lowerSeqBoolCond(const ExprAST *cond,
                                              unsigned scopeId);
   std::string allocSeqStepActivation(
@@ -745,11 +745,11 @@ private:
   std::optional<std::string> resolveFuncBodyTargetFq(const StmtAST *st,
                                                      unsigned scopeId);
   void collectSimInitStmt(const StmtAST *st, unsigned scopeId,
-                          std::vector<CondTerm> &condStack,
-                          GuardPathKey &pathKey, bool isDeadBranch,
+                          const std::vector<CondTerm> &condStack,
+                          const GuardPathKey &pathKey, bool isDeadBranch,
                           bool allowFunc);
   void collectSeqStmt(const StmtAST *st, unsigned scopeId,
-                      std::vector<CondTerm> &condStack,
+                      const std::vector<CondTerm> &condStack,
                       bool isDeadBranch);
   void collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
                            std::vector<CondTerm> &condStack,
@@ -769,7 +769,7 @@ private:
                            bool allowFunc);
   void collectReturnStmt(const StmtAST *st, unsigned scopeId,
                          std::vector<CondTerm> &condStack,
-                         GuardPathKey &pathKey, bool isDeadBranch);
+                         const GuardPathKey &pathKey, bool isDeadBranch);
 
   // Statements & variable elaboration (SemaStmt.cpp)
   void addCombOrInoutWrite(const std::string &targetFq, RawGuardedStmt gs);
