@@ -2,13 +2,19 @@
 #ifndef NSX_FRONTEND_SEMAINTERNAL_H
 #define NSX_FRONTEND_SEMAINTERNAL_H
 
+// IWYU pragma: begin_exports
+#include "nsx/Frontend/AST.h"
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Sema.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -20,6 +26,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+// IWYU pragma: end_exports
 
 namespace nsx::fe::sema_detail {
 
