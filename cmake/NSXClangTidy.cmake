@@ -24,3 +24,4 @@ if(TARGET MLIRNSXIncGen)
 endif()
 
 include("${CMAKE_SOURCE_DIR}/cmake/NSXCppcheck.cmake")
+include("${CMAKE_SOURCE_DIR}/cmake/NSXIncludeCheck.cmake")

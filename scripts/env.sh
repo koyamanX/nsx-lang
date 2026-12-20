@@ -33,5 +33,8 @@ fi
 if [[ -d "${_NSX_ROOT}/.tools/jscpd/node_modules/.bin" ]]; then
   export PATH="${_NSX_ROOT}/.tools/jscpd/node_modules/.bin:${PATH}"
 fi
+if [[ -d "${_NSX_ROOT}/.tools/iwyu/usr/bin" ]]; then
+  export PATH="${_NSX_ROOT}/.tools/iwyu/usr/bin:${PATH}"
+fi
 
 unset _NSX_ROOT

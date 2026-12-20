@@ -1,0 +1,35 @@
+[
+  # SPDX-License-Identifier: Apache-2.0
+  # NSX / LLVM / MLIR / CIRCT mapping rules for include-what-you-use (iwyu).
+
+  # Map TableGen-generated .h.inc files to their public headers.
+  { "include": [ "\"nsx/Dialect/NSX/NSXDialect.h.inc\"", "private", "\"nsx/Dialect/NSX/NSXDialect.h\"", "public" ] },
+  { "include": [ "\"nsx/Dialect/NSX/NSXTypes.h.inc\"", "private", "\"nsx/Dialect/NSX/NSXTypes.h\"", "public" ] },
+  { "include": [ "\"nsx/Dialect/NSX/NSX.h.inc\"", "private", "\"nsx/Dialect/NSX/NSXOps.h\"", "public" ] },
+
+  { "include": [ "\"circt/Dialect/Comb/CombDialect.h.inc\"", "private", "\"circt/Dialect/Comb/CombDialect.h\"", "public" ] },
+  { "include": [ "@\"circt/Dialect/Comb/Comb.*\\.h\\.inc\"", "private", "\"circt/Dialect/Comb/CombOps.h\"", "public" ] },
+
+  { "include": [ "\"circt/Dialect/HW/HWDialect.h.inc\"", "private", "\"circt/Dialect/HW/HWDialect.h\"", "public" ] },
+  { "include": [ "\"circt/Dialect/HW/HWAttributes.h.inc\"", "private", "\"circt/Dialect/HW/HWAttributes.h\"", "public" ] },
+  { "include": [ "\"circt/Dialect/HW/HWEnums.h.inc\"", "private", "\"circt/Dialect/HW/HWAttributes.h\"", "public" ] },
+  { "include": [ "\"circt/Dialect/HW/HWTypes.h.inc\"", "private", "\"circt/Dialect/HW/HWTypes.h\"", "public" ] },
+  { "include": [ "@\"circt/Dialect/HW/HW.*\\.h\\.inc\"", "private", "\"circt/Dialect/HW/HWOps.h\"", "public" ] },
+
+  { "include": [ "\"circt/Dialect/Seq/SeqDialect.h.inc\"", "private", "\"circt/Dialect/Seq/SeqDialect.h\"", "public" ] },
+  { "include": [ "@\"circt/Dialect/Seq/Seq.*\\.h\\.inc\"", "private", "\"circt/Dialect/Seq/SeqOps.h\"", "public" ] },
+
+  { "include": [ "\"circt/Dialect/SV/SVDialect.h.inc\"", "private", "\"circt/Dialect/SV/SVDialect.h\"", "public" ] },
+  { "include": [ "\"circt/Dialect/SV/SVAttributes.h.inc\"", "private", "\"circt/Dialect/SV/SVAttributes.h\"", "public" ] },
+  { "include": [ "\"circt/Dialect/SV/SVEnums.h.inc\"", "private", "\"circt/Dialect/SV/SVAttributes.h\"", "public" ] },
+  { "include": [ "\"circt/Dialect/SV/SVTypes.h.inc\"", "private", "\"circt/Dialect/SV/SVTypes.h\"", "public" ] },
+  { "include": [ "@\"circt/Dialect/SV/SV.*\\.h\\.inc\"", "private", "\"circt/Dialect/SV/SVOps.h\"", "public" ] },
+
+  { "include": [ "\"mlir/IR/BuiltinOps.h.inc\"", "private", "\"mlir/IR/BuiltinOps.h\"", "public" ] },
+  { "include": [ "\"mlir/IR/BuiltinAttributes.h.inc\"", "private", "\"mlir/IR/BuiltinAttributes.h\"", "public" ] },
+  { "include": [ "\"mlir/IR/BuiltinTypes.h.inc\"", "private", "\"mlir/IR/BuiltinTypes.h\"", "public" ] },
+  { "include": [ "\"mlir/IR/BuiltinDialect.h.inc\"", "private", "\"mlir/IR/BuiltinDialect.h\"", "public" ] },
+
+  # Fix LLVM forward-declaration attribution quirks.
+  { "symbol": [ "llvm::SmallVectorImpl", "private", "\"llvm/ADT/SmallVector.h\"", "public" ] }
+]
