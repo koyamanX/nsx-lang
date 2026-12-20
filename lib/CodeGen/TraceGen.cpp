@@ -21,21 +21,6 @@ void collectReqs(const CoreExpr &e, std::set<std::string> &out) {
     collectReqs(*a, out);
 }
 
-void writeLoc(std::ostringstream &os, const SourceLoc &loc) {
-  os << "{\"file\":\"" << jsonEscape(loc.file) << "\",\"line\":" << loc.line
-     << ",\"column\":" << loc.column << "}";
-}
-
-void writeStrList(std::ostringstream &os, const std::vector<std::string> &v) {
-  os << "[";
-  for (size_t i = 0; i < v.size(); ++i) {
-    if (i > 0)
-      os << ",";
-    os << "\"" << jsonEscape(v[i]) << "\"";
-  }
-  os << "]";
-}
-
 std::string trimSV(const std::string &s) {
   size_t b = 0;
   while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b])))
@@ -1112,9 +1097,9 @@ struct TraceJsonEmitter {
          << "\",\"width\":" << p.width
          << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
          << ",\"sv_line\":" << svLine << ",\"loc\":";
-      writeLoc(os, p.loc);
+      writeJsonLoc(os, p.loc);
       os << ",\"requirements\":";
-      writeStrList(os, mergedReqs);
+      writeJsonStrList(os, mergedReqs);
       os << "}";
     }
   }
@@ -1130,9 +1115,9 @@ struct TraceJsonEmitter {
          << "\",\"width\":" << m.width << ",\"depth\":" << m.depth
          << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
          << ",\"sv_line\":" << svLine << ",\"loc\":";
-      writeLoc(os, m.loc);
+      writeJsonLoc(os, m.loc);
       os << ",\"requirements\":";
-      writeStrList(os, mergedReqs);
+      writeJsonStrList(os, mergedReqs);
       os << "}";
     }
   }
@@ -1159,9 +1144,9 @@ struct TraceJsonEmitter {
          << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
          << ",\"sv_line\":" << svLine
          << ",\"always_sv_line\":" << alwaysSvLine << ",\"loc\":";
-      writeLoc(os, r.loc);
+      writeJsonLoc(os, r.loc);
       os << ",\"requirements\":";
-      writeStrList(os, mergedReqs);
+      writeJsonStrList(os, mergedReqs);
       os << "}";
     }
   }
@@ -1177,9 +1162,9 @@ struct TraceJsonEmitter {
          << "\",\"width\":" << w.width
          << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
          << ",\"sv_line\":" << svLine << ",\"loc\":";
-      writeLoc(os, w.loc);
+      writeJsonLoc(os, w.loc);
       os << ",\"requirements\":";
-      writeStrList(os, mergedReqs);
+      writeJsonStrList(os, mergedReqs);
       os << "}";
     }
   }
@@ -1195,9 +1180,9 @@ struct TraceJsonEmitter {
          << "\",\"width\":" << o.width
          << ",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
          << ",\"sv_line\":" << svLine << ",\"loc\":";
-      writeLoc(os, o.loc);
+      writeJsonLoc(os, o.loc);
       os << ",\"requirements\":";
-      writeStrList(os, mergedReqs);
+      writeJsonStrList(os, mergedReqs);
       os << "}";
     }
   }
@@ -1210,9 +1195,9 @@ struct TraceJsonEmitter {
       os << "{\"kind\":\"always\",\"name\":\"" << jsonEscape(nm)
          << "\",\"present_in_sv\":true,\"sv_line\":" << ab.startLine
          << ",\"sv_end_line\":" << ab.endLine << ",\"targets\":";
-      writeStrList(os, ab.targets);
+      writeJsonStrList(os, ab.targets);
       os << ",\"requirements\":";
-      writeStrList(os, abReqs);
+      writeJsonStrList(os, abReqs);
       os << "}";
     }
   }
@@ -1228,9 +1213,9 @@ struct TraceJsonEmitter {
          << "\",\"module_name\":\"" << jsonEscape(ext.moduleName)
          << "\",\"present_in_sv\":" << (svLine > 0 ? "true" : "false")
          << ",\"sv_line\":" << svLine << ",\"loc\":";
-      writeLoc(os, ext.loc);
+      writeJsonLoc(os, ext.loc);
       os << ",\"requirements\":";
-      writeStrList(os, mergedReqs);
+      writeJsonStrList(os, mergedReqs);
       os << "}";
     }
   }
@@ -1256,9 +1241,9 @@ std::string generateTraceJson(const CoreModule &mod,
      << "\"module\":\"" << jsonEscape(mod.name) << "\","
      << "\"sv_file\":\"" << jsonEscape(svFile) << "\","
      << "\"source_files\":";
-  writeStrList(os, sourceFiles);
+  writeJsonStrList(os, sourceFiles);
   os << ",\"applied_requirements\":";
-  writeStrList(os, sortedReqs);
+  writeJsonStrList(os, sortedReqs);
 
   os << ",\"sv_elements\":[";
   TraceJsonEmitter emitter{os, sv, allCoreNames};

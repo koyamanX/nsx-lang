@@ -4,6 +4,7 @@
 
 #include "nsx/Frontend/Diagnostic.h"
 
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -197,6 +198,8 @@ struct CoreProgram {
   std::vector<CoreModule> modules;
 };
 
+void writeJsonLoc(std::ostream &os, const SourceLoc &loc);
+void writeJsonStrList(std::ostream &os, const std::vector<std::string> &v);
 std::string coreModuleToJson(const CoreModule &mod);
 
 } // namespace nsx::fe
