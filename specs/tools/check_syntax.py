@@ -122,11 +122,25 @@ class CheckedTokens:
 
     def process(self, stream):
         # キーワードを認識した後で識別子を検査する。幅を名前で指定したリテラルも対象になる。
+        prev_apostrophe = None
         for token in stream:
+            if prev_apostrophe is not None:
+                # アポストロフィ直後の空白（NSX-A.2-014）と、基数文字 b/o/d/h に不正な数字が続く記述（NSX-A.2-010）を拒否する。
+                has_space_after_quote = token.start_pos != prev_apostrophe.end_pos
+                is_bad_radix_tail = (
+                    token.type == "ID"
+                    and len(token.value) >= 2
+                    and token.value[0] in "bBoOdDhH"
+                )
+                if has_space_after_quote or is_bad_radix_tail:
+                    token = Token.new_borrow_pos("INVALID", token, token)
+                prev_apostrophe = None
             if token.type in {"ID", "bit_string_literal"}:
                 prefix = self.identifier.match(token)
                 if prefix and (prefix[0] in self.reserved or "__" in prefix[0]):
                     token = Token.new_borrow_pos("INVALID", token, token)
+            if token.value == "'":
+                prev_apostrophe = token
             yield token
         # EBNFの END に対応する入力終端を一度だけ渡す。
         yield Token("FILE_END", "", start_pos=-1)

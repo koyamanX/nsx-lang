@@ -2107,8 +2107,7 @@ private:
       base->loc = ct.loc;
       base->castWidth = static_cast<unsigned>(ct.castWidth);
       base->isSignedCast = (ct.kind == TokKind::WidthCastSigned);
-      base->children.push_back(parseExpr());
-      expect(TokKind::RParen, "expected ')' after width conversion");
+      base->children.push_back(parseWidthCastOperand());
       return base;
     }
     case TokKind::LBrace: {
@@ -2136,18 +2135,34 @@ private:
     }
   }
 
+  std::unique_ptr<ExprAST> parseWidthCastOperand() {
+    if (match(TokKind::LParen)) {
+      auto valExpr = parseExpr();
+      expect(TokKind::RParen, "expected ')' after width conversion");
+      return valExpr;
+    }
+    return parseAtom();
+  }
+
   std::unique_ptr<ExprAST>
   parseAtomWidthOrReplicate(std::unique_ptr<ExprAST> base) {
     if (base->kind != ExprAST::Kind::UIntLit &&
         base->kind != ExprAST::Kind::Ident && !base->parenthesized)
       return base;
-    if ((check(TokKind::Apostrophe) || check(TokKind::Hash)) &&
-        peek(1).kind == TokKind::LParen) {
+    if (check(TokKind::Apostrophe) || check(TokKind::Hash)) {
       addReq("EBNF-060");
       Token opTok = advance();
-      advance(); // '('
-      auto valExpr = parseExpr();
-      expect(TokKind::RParen, "expected ')' after width conversion");
+      if (opTok.kind == TokKind::Apostrophe) {
+        if (atEnd() || peek().loc.line != opTok.loc.line ||
+            peek().loc.column != opTok.loc.column + 1) {
+          addReq("NSX-A.2-014");
+          errorAtCurrent("E1009",
+                         "whitespace is not allowed immediately after '\\''");
+        } else {
+          addReq("NSX-A.2-012");
+        }
+      }
+      auto valExpr = parseWidthCastOperand();
       auto wc = std::make_unique<ExprAST>();
       wc->kind = ExprAST::Kind::WidthCast;
       wc->loc = opTok.loc;

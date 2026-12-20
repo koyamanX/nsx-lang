@@ -531,7 +531,7 @@ private:
       return Token{TokKind::ReservedUnsupported, ident, tokLoc};
     }
 
-    if (!atEnd() && peekByte() == '\'' && parseBasedRadix(peekByte(1)) != 0)
+    if (!atEnd() && peekByte() == '\'' && isBasedRadixTailAt(1))
       return scanNamedBitsLiteral(ident, tokLoc);
 
     // @req NSX-1.1-003
@@ -1013,6 +1013,28 @@ private:
     return Token{TokKind::RealLit, rStr, tokLoc};
   }
 
+  bool isBasedRadixTailAt(size_t off) const {
+    if (parseBasedRadix(peekByte(off)) == 0)
+      return false;
+    size_t idx = off + 1;
+    while (peekByte(idx) == '/' && peekByte(idx + 1) == '*') {
+      idx += 2;
+      while (pos_ + idx < src_.size() &&
+             (peekByte(idx) != '*' || peekByte(idx + 1) != '/')) {
+        ++idx;
+      }
+      if (pos_ + idx >= src_.size())
+        return false;
+      idx += 2;
+    }
+    unsigned char after = peekByte(idx);
+    return isIdentCont(after) || after == '?';
+  }
+
+  static bool canStartWidthCastOperand(unsigned char c) {
+    return c == '(' || c == '{' || isAsciiAlpha(c) || c == '_' || isDigit(c);
+  }
+
   Token scanApostropheAfterUInt(const SourceLoc &tokLoc,
                                 const std::string &uintStr) {
     uint64_t widthVal = parseClampedWidth(uintStr);
@@ -1022,35 +1044,34 @@ private:
       return {};
     }
     unsigned char rch = peekByte();
-    if (rch == '(') {
+    if (!isBasedRadixTailAt(0)) {
+      if (!canStartWidthCastOperand(rch)) {
+        // e.g. 4' b0011 (whitespace between ' and radix/operand) -> NSX-A.2-014
+        // @req NSX-A.2-014
+        addReq("NSX-A.2-014");
+        diag_.error(
+            "E1009", "lex", loc(),
+            "expected radix literal or conversion operand immediately after '\\''");
+        consumeInvalidTail();
+        return {};
+      }
       // @req NSX-A.2-012
       addReq("NSX-A.2-012");
       if (widthVal == 0) {
         addReq("NSX-2.1-018");
         addReq("NSX-A.2-018");
         diag_.error("E1007", "lex", tokLoc, "cast width must be at least 1");
-        advanceByte();
         return {};
       }
-      advanceByte(); // consume (
       Token t;
       t.kind = TokKind::WidthCastUnsigned;
-      t.text = uintStr + "'(";
+      t.text = uintStr + "'";
       t.loc = tokLoc;
       t.castWidth = widthVal;
       return t;
     }
 
     int radix = parseBasedRadix(rch);
-    if (radix == 0) {
-      // e.g. 4' b0011 (whitespace between ' and radix) -> MUST reject per NSX-A.2-014
-      // @req NSX-A.2-014
-      addReq("NSX-A.2-014");
-      diag_.error("E1009", "lex", loc(),
-                  "expected radix b/o/d/h or '(' immediately after '\\''");
-      consumeInvalidTail();
-      return {};
-    }
     // @req NSX-A.2-008
     addReq("NSX-A.2-008");
     if (widthVal == 4 && radix == 2) {
@@ -1076,8 +1097,9 @@ private:
     uint64_t widthVal = parseClampedWidth(uintStr);
     advanceByte(); // #
     skipTrivia();
-    if (atEnd() || peekByte() != '(') {
-      diag_.error("E1009", "lex", loc(), "expected '(' after '#'");
+    if (atEnd() || !canStartWidthCastOperand(peekByte())) {
+      diag_.error("E1009", "lex", loc(),
+                  "expected conversion operand after '#'");
       return {};
     }
     if (widthVal == 0) {
@@ -1085,13 +1107,11 @@ private:
       addReq("NSX-A.2-018");
       diag_.error("E1007", "lex", tokLoc,
                   "signed cast width must be at least 1");
-      advanceByte();
       return {};
     }
-    advanceByte(); // (
     Token t;
     t.kind = TokKind::WidthCastSigned;
-    t.text = uintStr + "#(";
+    t.text = uintStr + "#";
     t.loc = tokLoc;
     t.castWidth = widthVal;
     return t;

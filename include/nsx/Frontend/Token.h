@@ -66,8 +66,8 @@ enum class TokKind {
   RealLit,           // Floating-point literal (e.g. 3.75, 1e3)
   BitsLit,           // Based bit-string literal (e.g. 4'b0011, 0x9a)
   NamedBitsLit,      // Named-width based bit-string literal (e.g. W'h3)
-  WidthCastUnsigned, // UINT '(  (stores width in uintWidth; consumes '(')
-  WidthCastSigned,   // UINT #(  (stores width in uintWidth; consumes '(')
+  WidthCastUnsigned, // UINT '   (stores width in castWidth; operand follows)
+  WidthCastSigned,   // UINT #   (stores width in castWidth; operand follows)
 
   // Punctuation & operators
   LBrace,   // {

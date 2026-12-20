@@ -24,11 +24,11 @@ if [[ -d "${_NSX_ROOT}/.tools/jre/bin" ]]; then
   export JAVA_HOME="${_NSX_ROOT}/.tools/jre"
   export PATH="${JAVA_HOME}/bin:${PATH}"
 fi
-if [[ -d "${_NSX_ROOT}/.tools/venv/bin" ]]; then
-  export PATH="${_NSX_ROOT}/.tools/venv/bin:${PATH}"
-fi
 if [[ -d "${_NSX_ROOT}/.tools/lizard-venv/bin" ]]; then
   export PATH="${_NSX_ROOT}/.tools/lizard-venv/bin:${PATH}"
+fi
+if [[ -d "${_NSX_ROOT}/.tools/venv/bin" ]]; then
+  export PATH="${_NSX_ROOT}/.tools/venv/bin:${PATH}"
 fi
 if [[ -d "${_NSX_ROOT}/.tools/jscpd/node_modules/.bin" ]]; then
   export PATH="${_NSX_ROOT}/.tools/jscpd/node_modules/.bin:${PATH}"

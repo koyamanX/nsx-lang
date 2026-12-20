@@ -171,7 +171,9 @@ struct FormatLexer {
     size_t qPos = i + 1;
     if (srcNorm[qPos] == 's' || srcNorm[qPos] == 'S')
       ++qPos;
-    if (qPos >= n || !isRadixBaseChar(srcNorm[qPos]))
+    if (qPos + 1 >= n || !isRadixBaseChar(srcNorm[qPos]) ||
+        (!isWordTokChar(static_cast<unsigned char>(srcNorm[qPos + 1])) &&
+         srcNorm[qPos + 1] != '?'))
       return;
     i = qPos + 1;
     while (i < n && (isWordTokChar(static_cast<unsigned char>(srcNorm[i])) ||
@@ -324,10 +326,12 @@ SpaceDecision decideNonCodeSpace(const FmtTok &prev, const FmtTok &cur) {
 }
 
 bool isCastOrReplicationTightPair(const FmtTok &prev, const FmtTok &cur) {
-  // Cast prefixes: 4'(x), 4#(x)
-  if (prev.kind == FmtTok::Kind::Word && (isPunct(cur, "'") || isPunct(cur, "#")))
+  // Cast prefixes: 4'(x), 4#(x), 17'in, 17#in, 16'{opreg}, (W+1)'in
+  if ((prev.kind == FmtTok::Kind::Word || isPunct(prev, ")")) &&
+      (isPunct(cur, "'") || isPunct(cur, "#")))
     return true;
-  if ((isPunct(prev, "'") || isPunct(prev, "#")) && isPunct(cur, "("))
+  if ((isPunct(prev, "'") || isPunct(prev, "#")) &&
+      (isPunct(cur, "(") || isPunct(cur, "{") || isWordLike(cur)))
     return true;
   // Concat replication: N{x} when prev is digits and cur is '{' (inline)
   if (prev.kind == FmtTok::Kind::Word && !prev.text.empty() &&
@@ -573,7 +577,9 @@ struct FormatEmitter {
     if (!parenStack.empty() || bracketDepth > 0 || inlineBraceDepth > 0 ||
         inExpr)
       return BraceKind::Inline;
-    if (lastCodeTok && isPunct(*lastCodeTok, "."))
+    if (lastCodeTok &&
+        (isPunct(*lastCodeTok, ".") || isPunct(*lastCodeTok, "'") ||
+         isPunct(*lastCodeTok, "#")))
       return BraceKind::Inline;
     if (stmtHeadWord == "struct")
       return BraceKind::StructBlock;

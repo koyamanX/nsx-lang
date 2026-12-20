@@ -4529,7 +4529,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1136,
+          "line": 1156,
           "via": "req-tag"
         }
       ],
@@ -8807,7 +8807,8 @@
         "specs/compliance/cases/expressions/operators/precedence-pselect.nsx",
         "specs/compliance/cases/expressions/operators/precedence-pshift.nsx",
         "specs/compliance/cases/expressions/operators/precedence-punary.nsx",
-        "specs/compliance/cases/expressions/operators/precedence-pxor.nsx"
+        "specs/compliance/cases/expressions/operators/precedence-pxor.nsx",
+        "specs/compliance/cases/expressions/selection-and-conversion/width-cast-parentheseless.nsx"
       ],
       "compiler": [
         {
@@ -9491,7 +9492,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2161,
+          "line": 2176,
           "via": "req-tag"
         }
       ],
@@ -9580,7 +9581,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 381,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `W'(a)` で幅を広げるときは上位を0で埋めなければならない。"
+        "summary": "`[SHALL]` `W'(a)` または `W'a` で幅を広げるときは上位を0で埋めなければならない。"
       },
       "quint": [
         {
@@ -9590,7 +9591,8 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/expressions/selection-and-conversion/g05-zext.nsx"
+        "specs/compliance/cases/expressions/selection-and-conversion/g05-zext.nsx",
+        "specs/compliance/cases/expressions/selection-and-conversion/width-cast-parentheseless.nsx"
       ],
       "compiler": [
         {
@@ -9637,7 +9639,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 382,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `W'(a)` で幅を狭めるときは下位 W ビットを取り出さなければならない。"
+        "summary": "`[SHALL]` `W'(a)` または `W'a` で幅を狭めるときは下位 W ビットを取り出さなければならない。"
       },
       "quint": [
         {
@@ -9647,7 +9649,8 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/expressions/selection-and-conversion/g05-zshrink.nsx"
+        "specs/compliance/cases/expressions/selection-and-conversion/g05-zshrink.nsx",
+        "specs/compliance/cases/expressions/selection-and-conversion/width-cast-parentheseless.nsx"
       ],
       "compiler": [
         {
@@ -9694,7 +9697,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 383,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `W#(a)` で幅を広げるときは元の最上位ビットを上位に複製しなければならない。"
+        "summary": "`[SHALL]` `W#(a)` または `W#a` で幅を広げるときは元の最上位ビットを上位に複製しなければならない。"
       },
       "quint": [
         {
@@ -9719,7 +9722,8 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/expressions/operators/g05-sext.nsx"
+        "specs/compliance/cases/expressions/operators/g05-sext.nsx",
+        "specs/compliance/cases/expressions/selection-and-conversion/width-cast-parentheseless.nsx"
       ],
       "compiler": [
         {
@@ -9761,7 +9765,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 384,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `W#(a)` で幅を狭めるときは下位 W ビットを取り出さなければならない。"
+        "summary": "`[SHALL]` `W#(a)` または `W#a` で幅を狭めるときは下位 W ビットを取り出さなければならない。"
       },
       "quint": [
         {
@@ -9771,7 +9775,8 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/expressions/selection-and-conversion/g05-sshrink.nsx"
+        "specs/compliance/cases/expressions/selection-and-conversion/g05-sshrink.nsx",
+        "specs/compliance/cases/expressions/selection-and-conversion/width-cast-parentheseless.nsx"
       ],
       "compiler": [
         {
@@ -10055,7 +10060,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2249,
+          "line": 2264,
           "via": "req-tag"
         }
       ],
@@ -10146,7 +10151,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2250,
+          "line": 2265,
           "via": "req-tag"
         },
         {
@@ -10249,7 +10254,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2251,
+          "line": 2266,
           "via": "req-tag"
         },
         {
@@ -14813,7 +14818,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2118,
+          "line": 2117,
           "via": "req-tag"
         }
       ],
@@ -15124,7 +15129,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2200,
+          "line": 2215,
           "via": "req-tag"
         },
         {
@@ -15457,7 +15462,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2201,
+          "line": 2216,
           "via": "req-tag"
         },
         {
@@ -27001,6 +27006,7 @@
       "compliance_cases": [
         "specs/compliance/cases/expressions/selection-and-conversion/concat-single-element.nsx",
         "specs/compliance/cases/expressions/selection-and-conversion/concat-single-unsized-reject.nsx",
+        "specs/compliance/cases/expressions/selection-and-conversion/width-cast-parentheseless.nsx",
         "specs/compliance/cases/syntax/declarations/implicit-and-explicit-widths.nsx",
         "specs/compliance/cases/syntax/expressions/atom-forms.nsx",
         "specs/compliance/cases/syntax/expressions/g05-dynall.nsx",
@@ -27023,12 +27029,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2116,
+          "line": 2115,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2267,
+          "line": 2282,
           "via": "req-tag"
         }
       ],
@@ -27090,7 +27096,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1135,
+          "line": 1155,
           "via": "req-tag"
         }
       ],
@@ -27648,7 +27654,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1137,
+          "line": 1157,
           "via": "req-tag"
         }
       ],
@@ -27678,7 +27684,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1054,
+          "line": 1075,
           "via": "req-tag"
         }
       ],
@@ -27763,7 +27769,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1057,
+          "line": 1078,
           "via": "req-tag"
         }
       ],
@@ -27779,16 +27785,17 @@
         "document": "specs/nsx-language-specification.md",
         "line": 1604,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `4'(a)` は幅指定として読まなければならない。"
+        "summary": "`[SHALL]` 明示幅の直後の `'` に続く字句が、基数文字 `b/o/d/h`（大文字・小文字を問わない）と1文字以上の後続文字からなる基数付きリテラルでない場合（例：`4'(a)`、`8'a`、`8'b`、`8'{a, b}`、`"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/compliance/cases/expressions/selection-and-conversion/width-cast-parentheseless.nsx",
         "specs/compliance/cases/syntax/expressions/g15-cast4.nsx"
       ],
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1026,
+          "line": 1058,
           "via": "req-tag"
         }
       ],
@@ -27846,7 +27853,7 @@
         },
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1047,
+          "line": 1050,
           "via": "req-tag"
         }
       ],
@@ -29103,7 +29110,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2179,
+          "line": 2194,
           "via": "req-tag"
         }
       ],
@@ -29232,7 +29239,7 @@
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2252,
+          "line": 2267,
           "via": "req-tag"
         }
       ],
@@ -29252,6 +29259,7 @@
       },
       "quint": [],
       "compliance_cases": [
+        "specs/compliance/cases/expressions/selection-and-conversion/width-cast-parentheseless.nsx",
         "specs/compliance/cases/syntax/expressions/atom-forms.nsx",
         "specs/compliance/cases/syntax/expressions/g05-sext.nsx",
         "specs/compliance/cases/syntax/expressions/g05-sshrink.nsx",
@@ -29276,7 +29284,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1986,
+        "line": 1988,
         "tag": null,
         "summary": "反復連結"
       },
@@ -29290,7 +29298,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2160,
+          "line": 2175,
           "via": "req-tag"
         }
       ],
@@ -29304,7 +29312,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1994,
+        "line": 1996,
         "tag": null,
         "summary": "制御端子呼出し"
       },
@@ -29319,7 +29327,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2199,
+          "line": 2214,
           "via": "req-tag"
         }
       ],
@@ -29333,7 +29341,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2004,
+        "line": 2006,
         "tag": null,
         "summary": "制御端子の動作本体"
       },
@@ -29363,7 +29371,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2012,
+        "line": 2014,
         "tag": null,
         "summary": "値返却"
       },
@@ -29391,7 +29399,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2020,
+        "line": 2022,
         "tag": null,
         "summary": "手続き宣言"
       },
@@ -29416,7 +29424,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2028,
+        "line": 2030,
         "tag": null,
         "summary": "手続き指定"
       },
@@ -29442,7 +29450,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2036,
+        "line": 2038,
         "tag": null,
         "summary": "手続き本体"
       },
@@ -29469,7 +29477,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2046,
+        "line": 2048,
         "tag": null,
         "summary": "手続き要求"
       },
@@ -29485,7 +29493,7 @@
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2180,
+          "line": 2195,
           "via": "req-tag"
         }
       ],
@@ -29499,7 +29507,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2054,
+        "line": 2056,
         "tag": null,
         "summary": "手続き終了"
       },
@@ -29517,7 +29525,7 @@
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2181,
+          "line": 2196,
           "via": "req-tag"
         }
       ],
@@ -29531,7 +29539,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2064,
+        "line": 2066,
         "tag": null,
         "summary": "状態名宣言"
       },
@@ -29556,7 +29564,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2072,
+        "line": 2074,
         "tag": null,
         "summary": "状態本体"
       },
@@ -29581,7 +29589,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2082,
+        "line": 2084,
         "tag": null,
         "summary": "ジャンプ"
       },
@@ -29606,7 +29614,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2090,
+        "line": 2092,
         "tag": null,
         "summary": "展開用宣言"
       },
@@ -29639,7 +29647,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2098,
+        "line": 2100,
         "tag": null,
         "summary": "構造展開"
       },
@@ -29670,7 +29678,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2108,
+        "line": 2110,
         "tag": null,
         "summary": "定数関数呼出し"
       },
@@ -29699,7 +29707,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2119,
+        "line": 2121,
         "tag": null,
         "summary": "表示・終了"
       },
@@ -29734,7 +29742,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2131,
+        "line": 2133,
         "tag": null,
         "summary": "メモリ読み込み"
       },
@@ -29761,7 +29769,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2139,
+        "line": 2141,
         "tag": null,
         "summary": "初期化動作"
       },
@@ -29789,7 +29797,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2147,
+        "line": 2149,
         "tag": null,
         "summary": "遅延動作"
       },
@@ -29817,7 +29825,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2157,
+        "line": 2159,
         "tag": null,
         "summary": "値の選択"
       },
@@ -29833,7 +29841,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2217,
+          "line": 2232,
           "via": "req-tag"
         }
       ],
@@ -29847,7 +29855,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2165,
+        "line": 2167,
         "tag": null,
         "summary": "構造体変数"
       },
@@ -29875,7 +29883,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2177,
+        "line": 2179,
         "tag": null,
         "summary": "自己制御端子宣言"
       },
@@ -29908,7 +29916,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2185,
+        "line": 2187,
         "tag": null,
         "summary": "連結"
       },
@@ -29927,7 +29935,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2117,
+          "line": 2116,
           "via": "req-tag"
         }
       ],
@@ -29941,7 +29949,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2199,
+        "line": 2201,
         "tag": null,
         "summary": "制御端子項"
       },
@@ -29992,7 +30000,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2207,
+        "line": 2209,
         "tag": null,
         "summary": "展開更新"
       },
@@ -30027,7 +30035,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2217,
+        "line": 2219,
         "tag": null,
         "summary": "ラベル宣言"
       },
@@ -30052,7 +30060,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2225,
+        "line": 2227,
         "tag": null,
         "summary": "初期状態指定"
       },
@@ -30079,7 +30087,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2233,
+        "line": 2235,
         "tag": null,
         "summary": "状態動作"
       },
@@ -30110,7 +30118,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2244,
+        "line": 2246,
         "tag": null,
         "summary": "更新動作"
       },
@@ -30141,7 +30149,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2254,
+        "line": 2256,
         "tag": null,
         "summary": "ソース"
       },
@@ -30167,7 +30175,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2265,
+        "line": 2267,
         "tag": null,
         "summary": "内部宣言と動作記述"
       },
@@ -30193,7 +30201,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2294,
+        "line": 2296,
         "tag": null,
         "summary": "単純動作と展開時代入"
       },
@@ -30218,7 +30226,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2323,
+        "line": 2325,
         "tag": null,
         "summary": "式と参照"
       },
@@ -30248,7 +30256,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2355,
+        "line": 2357,
         "tag": null,
         "summary": "展開時の整数式と実数式"
       },
@@ -30273,7 +30281,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2388,
+        "line": 2390,
         "tag": null,
         "summary": "識別子とリテラル"
       },
@@ -30299,7 +30307,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2419,
+        "line": 2421,
         "tag": null,
         "summary": "文字と入力終端"
       },
@@ -31050,7 +31058,7 @@
       "compiler": [
         {
           "file": "lib/Format/Format.cpp",
-          "line": 920,
+          "line": 926,
           "via": "req-tag"
         },
         {
@@ -31081,7 +31089,7 @@
       "compiler": [
         {
           "file": "lib/Format/Format.cpp",
-          "line": 921,
+          "line": 927,
           "via": "req-tag"
         },
         {

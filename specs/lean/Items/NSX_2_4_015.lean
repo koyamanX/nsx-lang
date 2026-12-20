@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- BEGIN NSX SPEC
--- NSX-2.4-015 `[SHALL]` `W'(a)` で幅を狭めるときは下位 W ビットを取り出さなければならない。
+-- NSX-2.4-015 `[SHALL]` `W'(a)` または `W'a` で幅を狭めるときは下位 W ビットを取り出さなければならない。
 -- END NSX SPEC
 
 import NSX.CIRCTIR
