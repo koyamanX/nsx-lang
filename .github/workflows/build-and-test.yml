@@ -103,7 +103,7 @@ jobs:
               fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
 
   clang-tidy:
-    name: Static analysis (clang-tidy, cppcheck, lizard, jscpd)
+    name: Static analysis (clang-tidy, cppcheck, lizard, jscpd, include-cleaner, iwyu)
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
@@ -119,7 +119,7 @@ jobs:
       - name: Install static analysis and build packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang clang-tidy cppcheck
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang clang-tidy clang-tools cppcheck iwyu
           python3 -m pip install --no-cache-dir lizard==1.26.2
           npm install --prefix .tools/jscpd --no-audit --no-fund jscpd@5.4.4
       - name: Cache CIRCT SDK
@@ -153,6 +153,14 @@ jobs:
         run: |
           source scripts/env.sh
           ./scripts/run_jscpd.sh --warnings-as-errors
+      - name: Run clang-include-cleaner check
+        run: |
+          source scripts/env.sh
+          ./scripts/run_include_cleaner.sh --warnings-as-errors
+      - name: Run include-what-you-use (iwyu) check
+        run: |
+          source scripts/env.sh
+          ./scripts/run_iwyu.sh --warnings-as-errors
 
   compiler-and-compliance:
     name: Compiler, formal proofs, and compliance
