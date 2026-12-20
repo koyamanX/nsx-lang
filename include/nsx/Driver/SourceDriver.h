@@ -4,8 +4,8 @@
 
 #include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/Diagnostic.h"
-#include "nsx/Frontend/Lexer.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Frontend/Token.h"
 
 #include <filesystem>
 #include <string>

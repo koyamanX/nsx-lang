@@ -3,14 +3,22 @@
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Preprocessor.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Support/ErrorOr.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Program.h"
 
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
