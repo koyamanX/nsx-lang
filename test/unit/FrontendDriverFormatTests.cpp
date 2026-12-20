@@ -30,11 +30,15 @@ using namespace nsx::format;
 
 namespace {
 
+fs::path makeTempDirPath(const std::string &name) {
+  std::error_code ec;
+  return fs::temp_directory_path(ec) / name;
+}
+
 struct TempDirGuard {
   fs::path dir;
-  explicit TempDirGuard(const std::string &name) {
+  explicit TempDirGuard(const std::string &name) : dir(makeTempDirPath(name)) {
     std::error_code ec;
-    dir = fs::temp_directory_path(ec) / name;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
   }
