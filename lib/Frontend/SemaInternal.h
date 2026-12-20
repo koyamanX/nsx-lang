@@ -592,6 +592,9 @@ private:
                                    const ModuleAST *cMod,
                                    const SubmodInstItemAST &inst,
                                    unsigned scopeId);
+  const SymbolEntry *lookupSubmoduleSymbol(unsigned scopeId,
+                                           const std::string &name,
+                                           ResolvedChild &rc) const;
   void registerRegDecl(const DeclItemAST &d, unsigned scopeId);
   void registerSingleReg(const RegDeclAST &r, unsigned scopeId);
   ResolvedChild resolveIndexedChildExpr(const ExprAST *base, unsigned scopeId,
