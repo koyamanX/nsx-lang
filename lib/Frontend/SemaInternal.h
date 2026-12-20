@@ -960,6 +960,8 @@ private:
                                            const SourceLoc &loc);
   std::shared_ptr<CoreExpr> buildInoutDriverExpr(const RawGuardedStmt &gs,
                                                  unsigned w);
+  std::shared_ptr<CoreExpr> lowerGuardedStmtRhs(const RawGuardedStmt &gs,
+                                                unsigned targetW);
   CoreGuardedValue buildGuardedValue(const RawGuardedStmt &gs,
                                      unsigned targetW);
   std::shared_ptr<CoreExpr> makeScalarRefExpr(const std::string &fq,

@@ -23,42 +23,32 @@ std::shared_ptr<CoreExpr> makeConst(unsigned width,
   return e;
 }
 
-std::shared_ptr<CoreExpr> makeXConst(unsigned width,
-                                            const SourceLoc &loc,
-                                            std::vector<std::string> reqs) {
-  auto e = std::make_shared<CoreExpr>();
-  e->kind = CoreExpr::Kind::Const;
-  e->width = width;
-  e->loc = loc;
-  e->reqIds = std::move(reqs);
-  e->hexVal = "0";
-  e->zMaskHex = "0";
-  e->hasZ = false;
-  llvm::APInt allOnes = llvm::APInt::getAllOnes(width);
-  llvm::SmallString<64> xh;
-  allOnes.toString(xh, 16, /*Signed=*/false);
-  e->xMaskHex = std::string(xh);
-  e->hasX = true;
+namespace {
+
+std::shared_ptr<CoreExpr> makeMaskedZeroConst(unsigned width, bool isZ,
+                                              const SourceLoc &loc,
+                                              std::vector<std::string> reqs) {
+  llvm::SmallString<64> maskHex;
+  llvm::APInt::getAllOnes(width).toString(maskHex, 16, /*Signed=*/false);
+  auto e = makeBitsConst(width, "0", isZ ? std::string(maskHex) : "0", isZ, loc,
+                         std::move(reqs));
+  if (!isZ) {
+    e->xMaskHex = std::string(maskHex);
+    e->hasX = true;
+  }
   return e;
 }
 
-std::shared_ptr<CoreExpr> makeZConst(unsigned width,
-                                            const SourceLoc &loc,
-                                            std::vector<std::string> reqs) {
-  auto e = std::make_shared<CoreExpr>();
-  e->kind = CoreExpr::Kind::Const;
-  e->width = width;
-  e->loc = loc;
-  e->reqIds = std::move(reqs);
-  e->hexVal = "0";
-  llvm::APInt allOnes = llvm::APInt::getAllOnes(width);
-  llvm::SmallString<64> zh;
-  allOnes.toString(zh, 16, /*Signed=*/false);
-  e->zMaskHex = std::string(zh);
-  e->hasZ = true;
-  e->xMaskHex = "0";
-  e->hasX = false;
-  return e;
+} // namespace
+
+std::shared_ptr<CoreExpr> makeXConst(unsigned width, const SourceLoc &loc,
+                                     std::vector<std::string> reqs) {
+  return makeMaskedZeroConst(width, /*isZ=*/false, loc, std::move(reqs));
+}
+
+std::shared_ptr<CoreExpr> makeZConst(unsigned width, const SourceLoc &loc,
+                                     std::vector<std::string> reqs) {
+  return makeMaskedZeroConst(width, /*isZ=*/true, loc, std::move(reqs));
 }
 
 std::shared_ptr<CoreExpr> makeBitsConst(unsigned width,
@@ -705,6 +695,22 @@ ModuleElaborator::buildInoutDriverExpr(const RawGuardedStmt &gs, unsigned w) {
   return mux;
 }
 
+std::shared_ptr<CoreExpr>
+ModuleElaborator::lowerGuardedStmtRhs(const RawGuardedStmt &gs,
+                                      unsigned targetW) {
+  if (gs.sliceMsb < 0)
+    return lowerExpr(gs.rhs, gs.rhsScopeId, targetW);
+  auto full = lowerExpr(gs.rhs, gs.rhsScopeId, gs.sliceSrcW);
+  auto sl = std::make_shared<CoreExpr>();
+  sl->kind = CoreExpr::Kind::Slice;
+  sl->width = targetW;
+  sl->msbIdx = static_cast<unsigned>(gs.sliceMsb);
+  sl->lsbIdx = static_cast<unsigned>(gs.sliceLsb);
+  sl->loc = gs.loc;
+  sl->args.push_back(std::move(full));
+  return sl;
+}
+
 CoreGuardedValue ModuleElaborator::buildGuardedValue(const RawGuardedStmt &gs,
                                    unsigned targetW) {
   CoreGuardedValue gv;
@@ -728,18 +734,8 @@ CoreGuardedValue ModuleElaborator::buildGuardedValue(const RawGuardedStmt &gs,
     op->args = {std::move(regRef),
                 makeConst(targetW, llvm::APInt(256, 1), gs.loc)};
     gv.value = std::move(op);
-  } else if (gs.sliceMsb >= 0) {
-    auto full = lowerExpr(gs.rhs, gs.rhsScopeId, gs.sliceSrcW);
-    auto sl = std::make_shared<CoreExpr>();
-    sl->kind = CoreExpr::Kind::Slice;
-    sl->width = targetW;
-    sl->msbIdx = static_cast<unsigned>(gs.sliceMsb);
-    sl->lsbIdx = static_cast<unsigned>(gs.sliceLsb);
-    sl->loc = gs.loc;
-    sl->args.push_back(std::move(full));
-    gv.value = std::move(sl);
   } else {
-    gv.value = lowerExpr(gs.rhs, gs.rhsScopeId, targetW);
+    gv.value = lowerGuardedStmtRhs(gs, targetW);
   }
   return gv;
 }
