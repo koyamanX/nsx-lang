@@ -220,29 +220,29 @@ std::shared_ptr<CoreExpr> ModuleElaborator::makeVarSliceSplice(
   return cat;
 }
 
+namespace {
+
+bool canPreLowerGuardedRhs(const ExprEvalInfo &info) {
+  if (info.kind == ExprEvalInfo::Kind::Invalid) {
+    return false;
+  }
+  return info.kind != ExprEvalInfo::Kind::ConstReal;
+}
+
+} // namespace
+
 void ModuleElaborator::prepareGuardedStmt(RawGuardedStmt &gs,
                                           unsigned targetW) {
-  if (elabEpoch_ == 0 && !inSimInit_)
+  if (elabEpoch_ == 0 && !inSimInit_) {
     return;
+  }
   freezeCondStack(gs.conds, gs.loc);
-  if (gs.rhs && !gs.preLoweredRhs) {
-    auto ri = getCachedInfo(gs.rhs, gs.rhsScopeId);
-    if (ri.kind != ExprEvalInfo::Kind::Invalid &&
-        ri.kind != ExprEvalInfo::Kind::ConstReal) {
-      if (gs.sliceMsb >= 0) {
-        auto full = lowerExpr(gs.rhs, gs.rhsScopeId, gs.sliceSrcW);
-        auto sl = std::make_shared<CoreExpr>();
-        sl->kind = CoreExpr::Kind::Slice;
-        sl->width = targetW;
-        sl->msbIdx = static_cast<unsigned>(gs.sliceMsb);
-        sl->lsbIdx = static_cast<unsigned>(gs.sliceLsb);
-        sl->loc = gs.loc;
-        sl->args.push_back(std::move(full));
-        gs.preLoweredRhs = std::move(sl);
-      } else {
-        gs.preLoweredRhs = lowerExpr(gs.rhs, gs.rhsScopeId, targetW);
-      }
-    }
+  if (!gs.rhs || gs.preLoweredRhs) {
+    return;
+  }
+  const auto ri = getCachedInfo(gs.rhs, gs.rhsScopeId);
+  if (canPreLowerGuardedRhs(ri)) {
+    gs.preLoweredRhs = lowerGuardedStmtRhs(gs, targetW);
   }
 }
 
