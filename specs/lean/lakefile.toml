@@ -8,7 +8,17 @@ globs = ["common.+"]
 
 [[lean_lib]]
 name = "NSX"
-globs = ["NSX.+"]
+globs = [
+  "NSX.CIRCTIR",
+  "NSX.ControlAutomata",
+  "NSX.CoreIR",
+  "NSX.ElabSim",
+  "NSX.FourState",
+  "NSX.NormativeScenarios",
+  "NSX.SVIR",
+  "NSX.SVParser",
+  "NSX.Width",
+]
 
 [[lean_lib]]
 name = "Items"
