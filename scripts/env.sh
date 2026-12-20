@@ -30,5 +30,8 @@ fi
 if [[ -d "${_NSX_ROOT}/.tools/lizard-venv/bin" ]]; then
   export PATH="${_NSX_ROOT}/.tools/lizard-venv/bin:${PATH}"
 fi
+if [[ -d "${_NSX_ROOT}/.tools/jscpd/node_modules/.bin" ]]; then
+  export PATH="${_NSX_ROOT}/.tools/jscpd/node_modules/.bin:${PATH}"
+fi
 
 unset _NSX_ROOT
