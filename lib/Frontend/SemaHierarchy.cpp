@@ -429,16 +429,16 @@ void ModuleElaborator::elaborateModuleBody(const ModuleAST &m, unsigned scopeId,
 }
 
 void ModuleElaborator::applySingleChildParamOverride(
-    const DeclareAST &cDecl, unsigned parentScopeId, const SubmodArgAST &arg,
-    size_t idx, bool isNamed, std::set<std::string> &seenP, ScopeInfo &cs,
-    std::vector<CoreExternParam> &extParams) {
+    const ChildParamEvalCtx &ctx, size_t idx, std::set<std::string> &seenP,
+    ScopeInfo &cs, std::vector<CoreExternParam> &extParams) {
+  const SubmodArgAST &arg = ctx.paramArgs[idx];
   const ParamDeclAST *targetP = nullptr;
-  if (isNamed) {
-    targetP = findDeclParam(cDecl, arg.paramName);
+  if (ctx.isNamed) {
+    targetP = findDeclParam(ctx.cDecl, arg.paramName);
     if (!targetP) {
       diag_.error("E4021", "sema", arg.loc,
                   "unknown parameter '" + arg.paramName + "' for module '" +
-                      cDecl.name + "'");
+                      ctx.cDecl.name + "'");
       return;
     }
     if (!seenP.insert(arg.paramName).second) {
@@ -447,13 +447,13 @@ void ModuleElaborator::applySingleChildParamOverride(
       return;
     }
   } else {
-    if (idx >= cDecl.params.size()) {
+    if (idx >= ctx.cDecl.params.size()) {
       diag_.error("E4014", "sema", arg.loc,
                   "too many positional parameter arguments for '" +
-                      cDecl.name + "'");
+                      ctx.cDecl.name + "'");
       return;
     }
-    targetP = &cDecl.params[idx];
+    targetP = &ctx.cDecl.params[idx];
   }
   if (targetP->isString != arg.isString) {
     // @req NSX-1.5-010
@@ -463,7 +463,7 @@ void ModuleElaborator::applySingleChildParamOverride(
     return;
   }
   // @req NSX-1.5-011
-  if (cDecl.isInterface)
+  if (ctx.cDecl.isInterface)
     addReqOnce("NSX-1.5-011");
   CoreExternParam cep;
   cep.name = targetP->name;
@@ -473,7 +473,7 @@ void ModuleElaborator::applySingleChildParamOverride(
     cep.strVal = arg.strVal;
     cs.paramStrs[targetP->name] = arg.strVal;
   } else {
-    auto iv = evalConstIntExpr(arg.intExpr.get(), parentScopeId);
+    auto iv = evalConstIntExpr(arg.intExpr.get(), ctx.parentScopeId);
     if (!iv) {
       diag_.error("E4010", "sema", arg.loc,
                   "parameter override '" + targetP->name +
@@ -494,11 +494,11 @@ void ModuleElaborator::applyChildParamOverrides(
     return;
   addReq("NSX-1.5-011");
   addReq("NSX-1.5-012");
-  bool isNamed = !paramArgs[0].paramName.empty();
+  ChildParamEvalCtx evalCtx{cDecl, paramArgs, parentScopeId,
+                            !paramArgs[0].paramName.empty()};
   std::set<std::string> seenP;
   for (size_t idx = 0; idx < paramArgs.size(); ++idx) {
-    applySingleChildParamOverride(cDecl, parentScopeId, paramArgs[idx], idx,
-                                  isNamed, seenP, cs, extParams);
+    applySingleChildParamOverride(evalCtx, idx, seenP, cs, extParams);
   }
 }
 
@@ -527,28 +527,26 @@ unsigned ModuleElaborator::evalChildPortWidth(const SignalDeclAST &s,
 }
 
 void ModuleElaborator::registerChildDataPorts(
-    const DeclareAST &cDecl, const ModuleAST *cMod,
-    const std::string &instPrefix, unsigned childScopeId,
-    bool &childHasClkPort, bool &childHasRstPort,
+    const ChildElabCtx &ctx, bool &childHasClkPort, bool &childHasRstPort,
     std::vector<CorePort> &extPorts) {
-  const std::string &prefix = scopes_[childScopeId].prefix;
-  for (const auto &p : cDecl.ports) {
+  const std::string &prefix = scopes_[ctx.childScopeId].prefix;
+  for (const auto &p : ctx.cDecl.ports) {
     for (const auto &s : p.signals) {
       if (s.name == "<invalid>")
         continue;
-      unsigned w = evalChildPortWidth(s, childScopeId);
+      unsigned w = evalChildPortWidth(s, ctx.childScopeId);
       std::string fq = prefix + s.name;
       SymbolEntry entry;
       entry.kind = SymbolEntry::Kind::Wire;
       entry.width = w;
       entry.loc = s.loc;
-      entry.displayName = instPrefix + "." + s.name;
-      entry.declScopeId = childScopeId;
+      entry.displayName = ctx.instPrefix + "." + s.name;
+      entry.declScopeId = ctx.childScopeId;
       if (p.dir == PortDeclAST::Dir::Input) {
         entry.role = "child_input";
       } else if (p.dir == PortDeclAST::Dir::Output) {
         entry.role = "child_output";
-        if (!cMod)
+        if (!ctx.cMod)
           entry.isExtOutput = true;
       } else {
         entry.role = "child_inout";
@@ -562,7 +560,7 @@ void ModuleElaborator::registerChildDataPorts(
       if (s.name == config_.resetName)
         childHasRstPort = true;
 
-      if (!cMod) {
+      if (!ctx.cMod) {
         CorePort cp;
         cp.name = s.name;
         cp.width = entry.width;
@@ -575,25 +573,24 @@ void ModuleElaborator::registerChildDataPorts(
 }
 
 void ModuleElaborator::emitChildBodyOrExtern(
-    const DeclareAST *cDecl, const ModuleAST *cMod,
-    const std::string &instPrefix, unsigned parentScopeId,
-    unsigned childScopeId, std::vector<CoreExternParam> &extParams,
-    std::vector<CorePort> &extPorts, const SourceLoc &instLoc) {
-  if (cMod) {
+    const ChildElabCtx &ctx, std::vector<CoreExternParam> &extParams,
+    std::vector<CorePort> &extPorts) {
+  if (ctx.cMod) {
     // @req NSX-1.5-004
     // @req NSX-1.5-006
     // @req NSX-1.5-007
     addReqOnce("NSX-1.5-004");
     addReqOnce("NSX-1.5-006");
     addReqOnce("NSX-1.5-007");
-    if (activeModules_.count(cDecl->name)) {
-      diag_.error("E4012", "sema", instLoc,
-                  "recursive instantiation of module '" + cDecl->name + "'");
+    if (activeModules_.count(ctx.cDecl.name)) {
+      diag_.error("E4012", "sema", ctx.instLoc,
+                  "recursive instantiation of module '" + ctx.cDecl.name + "'");
       return;
     }
-    activeModules_.insert(cDecl->name);
-    elaborateModuleBody(*cMod, childScopeId, /*reportParseDeclOrder=*/false);
-    activeModules_.erase(cDecl->name);
+    activeModules_.insert(ctx.cDecl.name);
+    elaborateModuleBody(*ctx.cMod, ctx.childScopeId,
+                        /*reportParseDeclOrder=*/false);
+    activeModules_.erase(ctx.cDecl.name);
     return;
   }
 
@@ -601,22 +598,23 @@ void ModuleElaborator::emitChildBodyOrExtern(
   // @req NSX-1.5-008
   addReq("NSX-1.2-007");
   addReq("NSX-1.5-008");
-  if (!cDecl->isInterface && !scopes_[parentScopeId].clockSignal.empty()) {
+  if (!ctx.cDecl.isInterface &&
+      !scopes_[ctx.parentScopeId].clockSignal.empty()) {
     CorePort ckp;
     ckp.name = config_.clockName;
     ckp.dir = CorePort::Dir::Input;
     ckp.width = 1;
     extPorts.push_back(ckp);
-    std::string fq = scopes_[childScopeId].prefix + config_.clockName;
+    std::string fq = scopes_[ctx.childScopeId].prefix + config_.clockName;
     combWrites_[fq]; // leave to external binding if needed
   }
   CoreExternInstance ei;
-  ei.moduleName = cDecl->name;
-  ei.instName = instPrefix;
-  ei.isInterface = cDecl->isInterface;
+  ei.moduleName = ctx.cDecl.name;
+  ei.instName = ctx.instPrefix;
+  ei.isInterface = ctx.cDecl.isInterface;
   ei.params = std::move(extParams);
   ei.ports = std::move(extPorts);
-  ei.loc = instLoc;
+  ei.loc = ctx.instLoc;
   externInstances_.push_back(std::move(ei));
 }
 
@@ -658,12 +656,13 @@ void ModuleElaborator::flattenChildInstance(
 
   unsigned childScopeId = cs.id;
   scopes_.push_back(cs);
+  ChildElabCtx childCtx{*cDecl,        cMod,         instPrefix,
+                        parentScopeId, childScopeId, instLoc};
 
   std::vector<CorePort> extPorts;
   bool childHasClkPort = false;
   bool childHasRstPort = false;
-  registerChildDataPorts(*cDecl, cMod, instPrefix, childScopeId,
-                         childHasClkPort, childHasRstPort, extPorts);
+  registerChildDataPorts(childCtx, childHasClkPort, childHasRstPort, extPorts);
 
   if (cDecl->isInterface) {
     // @req NSX-1.2-006
@@ -689,8 +688,7 @@ void ModuleElaborator::flattenChildInstance(
 
   registerControlPorts(*cDecl, childScopeId, cs.prefix, /*isChild=*/true,
                        nullptr);
-  emitChildBodyOrExtern(cDecl, cMod, instPrefix, parentScopeId, childScopeId,
-                        extParams, extPorts, instLoc);
+  emitChildBodyOrExtern(childCtx, extParams, extPorts);
 }
 
 bool ModuleElaborator::isImplicitSignalCollision(
@@ -1180,81 +1178,77 @@ void ModuleElaborator::registerFuncSelfDecl(const DeclItemAST &d,
     registerSingleFuncSelf(fs, scopeId);
 }
 
-void ModuleElaborator::evalStructVarInit(
-    const StructVarItemAST &item, const std::string &structName,
-    const StructLayout &layout, unsigned scopeId, llvm::APInt &initVal,
-    llvm::APInt &initZ, bool &initHasZ) {
-  if (!item.hasMemberInitList) {
-    evalInitValue(item.initExpr.get(), layout.totalWidth, scopeId, item.initLoc,
-                  "struct register initializer must be constant", initVal,
-                  initZ, initHasZ);
+void ModuleElaborator::evalStructVarInit(const StructVarElabCtx &ctx,
+                                         StructInitResult &init) {
+  if (!ctx.item.hasMemberInitList) {
+    evalInitValue(ctx.item.initExpr.get(), ctx.layout.totalWidth, ctx.scopeId,
+                  ctx.item.initLoc,
+                  "struct register initializer must be constant", init.val,
+                  init.zMask, init.hasZ);
     return;
   }
   // @req NSX-1.5-024
   // @req NSX-1.5-025
   addReq("NSX-1.5-024");
-  if (item.initVals.size() != layout.members.size()) {
+  if (ctx.item.initVals.size() != ctx.layout.members.size()) {
     addReq("NSX-1.5-025");
-    diag_.error("E4010", "sema", item.initLoc,
+    diag_.error("E4010", "sema", ctx.item.initLoc,
                 "struct initializer element count does not match struct '" +
-                    structName + "'");
+                    ctx.sv.structName + "'");
     return;
   }
-  for (size_t mi = 0; mi < layout.members.size(); ++mi) {
-    const auto &ml = layout.members[mi];
+  for (size_t mi = 0; mi < ctx.layout.members.size(); ++mi) {
+    const auto &ml = ctx.layout.members[mi];
     llvm::APInt mv;
     llvm::APInt mz;
     bool mhz = false;
     const SourceLoc &mloc =
-        item.initVals[mi] ? item.initVals[mi]->loc : item.initLoc;
-    if (evalInitValue(item.initVals[mi].get(), ml.width, scopeId, mloc,
+        ctx.item.initVals[mi] ? ctx.item.initVals[mi]->loc : ctx.item.initLoc;
+    if (evalInitValue(ctx.item.initVals[mi].get(), ml.width, ctx.scopeId, mloc,
                       "struct member initializer must be constant", mv, mz,
                       mhz)) {
-      initVal.insertBits(mv, ml.lsb);
-      initZ.insertBits(mz, ml.lsb);
+      init.val.insertBits(mv, ml.lsb);
+      init.zMask.insertBits(mz, ml.lsb);
       if (mhz)
-        initHasZ = true;
+        init.hasZ = true;
     }
   }
 }
 
-void ModuleElaborator::registerStructVarMembers(
-    const StructVarDeclAST &sv, const StructVarItemAST &item,
-    const StructLayout &layout, unsigned scopeId, const std::string &fq,
-    bool isArr, unsigned arrCount, const llvm::APInt &initVal,
-    const llvm::APInt &initZ, bool initHasZ) {
+void ModuleElaborator::registerStructVarMembers(const StructVarElabCtx &ctx,
+                                                const StructInitResult &init) {
   SymbolEntry::Kind elemKind =
-      sv.isReg ? SymbolEntry::Kind::Reg : SymbolEntry::Kind::Wire;
-  for (unsigned elem = 0; elem < arrCount; ++elem) {
-    std::string elemPrefix = fq;
-    std::string elemDisplay = item.name;
-    if (isArr) {
-      elemPrefix = fq + "__" + std::to_string(elem);
-      elemDisplay = item.name + "[" + std::to_string(elem) + "]";
+      ctx.sv.isReg ? SymbolEntry::Kind::Reg : SymbolEntry::Kind::Wire;
+  for (unsigned elem = 0; elem < ctx.arrCount; ++elem) {
+    std::string elemPrefix = ctx.fq;
+    std::string elemDisplay = ctx.item.name;
+    if (ctx.isArr) {
+      elemPrefix = ctx.fq + "__" + std::to_string(elem);
+      elemDisplay = ctx.item.name + "[" + std::to_string(elem) + "]";
     }
-    for (const auto &ml : layout.members) {
+    for (const auto &ml : ctx.layout.members) {
       std::string memFq = elemPrefix + "__m__" + ml.name;
       SymbolEntry me;
       me.kind = elemKind;
       me.width = ml.width;
-      me.loc = item.loc;
+      me.loc = ctx.item.loc;
       me.displayName = elemDisplay + "." + ml.name;
-      me.declScopeId = scopeId;
-      if (sv.isReg) {
-        me.clockSignal = scopes_[scopeId].clockSignal;
-        me.resetSignal = scopes_[scopeId].resetSignal;
-        me.hasReset = scopes_[scopeId].hasReset;
-        me.regHasInit = item.hasInit;
-        if (item.hasInit) {
-          llvm::APInt mv = initVal.extractBits(ml.width, ml.lsb);
-          llvm::APInt mz = initZ.extractBits(ml.width, ml.lsb);
+      me.declScopeId = ctx.scopeId;
+      if (ctx.sv.isReg) {
+        me.clockSignal = scopes_[ctx.scopeId].clockSignal;
+        me.resetSignal = scopes_[ctx.scopeId].resetSignal;
+        me.hasReset = scopes_[ctx.scopeId].hasReset;
+        me.regHasInit = ctx.item.hasInit;
+        if (ctx.item.hasInit) {
+          llvm::APInt mv = init.val.extractBits(ml.width, ml.lsb);
+          llvm::APInt mz = init.zMask.extractBits(ml.width, ml.lsb);
           llvm::SmallString<64> h;
           llvm::SmallString<64> zh;
           mv.toString(h, 16, false);
           mz.toString(zh, 16, false);
           me.initHex = std::string(h);
           me.initZMaskHex = std::string(zh);
-          me.initHasZ = initHasZ && !mz.isZero();
+          me.initHasZ = init.hasZ && !mz.isZero();
         }
         syms_[memFq] = std::move(me);
         regOrder_.push_back(memFq);
@@ -1310,12 +1304,11 @@ void ModuleElaborator::registerStructVarDecl(const DeclItemAST &d,
       arrCount = static_cast<unsigned>(*cv);
     }
 
-    llvm::APInt initVal(layout.totalWidth, 0);
-    llvm::APInt initZ(layout.totalWidth, 0);
-    bool initHasZ = false;
+    StructVarElabCtx varCtx{sv, item, layout, scopeId, fq, isArr, arrCount};
+    StructInitResult init{llvm::APInt(layout.totalWidth, 0),
+                          llvm::APInt(layout.totalWidth, 0), false};
     if (item.hasInit) {
-      evalStructVarInit(item, sv.structName, layout, scopeId, initVal, initZ,
-                        initHasZ);
+      evalStructVarInit(varCtx, init);
     }
 
     SymbolEntry se;
@@ -1329,8 +1322,7 @@ void ModuleElaborator::registerStructVarDecl(const DeclItemAST &d,
     se.structArrayLen = isArr ? arrCount : 0;
     syms_[fq] = se;
 
-    registerStructVarMembers(sv, item, layout, scopeId, fq, isArr, arrCount,
-                             initVal, initZ, initHasZ);
+    registerStructVarMembers(varCtx, init);
   }
 }
 

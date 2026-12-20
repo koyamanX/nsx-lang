@@ -510,24 +510,31 @@ private:
                                 const std::vector<SubmodArgAST> &paramArgs,
                                 ScopeInfo &cs,
                                 std::vector<CoreExternParam> &extParams);
-  void applySingleChildParamOverride(const DeclareAST &cDecl,
-                                     unsigned parentScopeId,
-                                     const SubmodArgAST &arg, size_t idx,
-                                     bool isNamed, std::set<std::string> &seenP,
+  struct ChildParamEvalCtx {
+    const DeclareAST &cDecl;
+    const std::vector<SubmodArgAST> &paramArgs;
+    unsigned parentScopeId = 0;
+    bool isNamed = false;
+  };
+  struct ChildElabCtx {
+    const DeclareAST &cDecl;
+    const ModuleAST *cMod = nullptr;
+    const std::string &instPrefix;
+    unsigned parentScopeId = 0;
+    unsigned childScopeId = 0;
+    const SourceLoc &instLoc;
+  };
+  void applySingleChildParamOverride(const ChildParamEvalCtx &ctx, size_t idx,
+                                     std::set<std::string> &seenP,
                                      ScopeInfo &cs,
                                      std::vector<CoreExternParam> &extParams);
   unsigned evalChildPortWidth(const SignalDeclAST &s, unsigned childScopeId);
-  void registerChildDataPorts(const DeclareAST &cDecl, const ModuleAST *cMod,
-                              const std::string &instPrefix,
-                              unsigned childScopeId, bool &childHasClkPort,
+  void registerChildDataPorts(const ChildElabCtx &ctx, bool &childHasClkPort,
                               bool &childHasRstPort,
                               std::vector<CorePort> &extPorts);
-  void emitChildBodyOrExtern(const DeclareAST *cDecl, const ModuleAST *cMod,
-                             const std::string &instPrefix,
-                             unsigned parentScopeId, unsigned childScopeId,
+  void emitChildBodyOrExtern(const ChildElabCtx &ctx,
                              std::vector<CoreExternParam> &extParams,
-                             std::vector<CorePort> &extPorts,
-                             const SourceLoc &instLoc);
+                             std::vector<CorePort> &extPorts);
   bool isImplicitSignalCollision(unsigned scopeId,
                                  const std::string &name) const;
   void registerWireDecl(const DeclItemAST &d, unsigned scopeId);
@@ -546,17 +553,23 @@ private:
   void registerFuncSelfDecl(const DeclItemAST &d, unsigned scopeId);
   void registerSingleFuncSelf(const ControlPortDeclAST &fs, unsigned scopeId);
   void registerStructVarDecl(const DeclItemAST &d, unsigned scopeId);
-  void evalStructVarInit(const StructVarItemAST &item,
-                         const std::string &structName,
-                         const StructLayout &layout, unsigned scopeId,
-                         llvm::APInt &initVal, llvm::APInt &initZ,
-                         bool &initHasZ);
-  void registerStructVarMembers(const StructVarDeclAST &sv,
-                                const StructVarItemAST &item,
-                                const StructLayout &layout, unsigned scopeId,
-                                const std::string &fq, bool isArr,
-                                unsigned arrCount, const llvm::APInt &initVal,
-                                const llvm::APInt &initZ, bool initHasZ);
+  struct StructInitResult {
+    llvm::APInt val;
+    llvm::APInt zMask;
+    bool hasZ = false;
+  };
+  struct StructVarElabCtx {
+    const StructVarDeclAST &sv;
+    const StructVarItemAST &item;
+    const StructLayout &layout;
+    unsigned scopeId = 0;
+    const std::string &fq;
+    bool isArr = false;
+    unsigned arrCount = 1;
+  };
+  void evalStructVarInit(const StructVarElabCtx &ctx, StructInitResult &init);
+  void registerStructVarMembers(const StructVarElabCtx &ctx,
+                                const StructInitResult &init);
   void registerSubmoduleDecl(const DeclItemAST &d, unsigned scopeId);
   void registerSingleSubmoduleInst(const DeclareAST *cDecl,
                                    const ModuleAST *cMod,
