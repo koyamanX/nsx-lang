@@ -154,6 +154,26 @@ endmodule
         raise RuntimeError(f"expected exactly 1 reg warning (reset suppressed), got:\n{out}")
 
 
+def _render_mem_hazard_tb(body: str) -> str:
+    return (
+        """module tb;
+  logic clk = 0, rst = 1;
+  logic we1 = 0, we2 = 0;
+  logic [3:0] addr1 = 0, addr2 = 0;
+  logic [7:0] data1 = 0, data2 = 0, rdata;
+  logic [1:0] raddr = 0;
+  MemHazard dut(
+    .m_clock(clk), .p_reset(rst),
+    .we1(we1), .addr1(addr1), .data1(data1),
+    .we2(we2), .addr2(addr2), .data2(data2),
+    .raddr(raddr), .rdata(rdata)
+  );
+"""
+        + body
+        + "endmodule\n"
+    )
+
+
 def test_mem_hazard(nsxc: str, verilator: str, src_dir: Path, work: Path) -> None:
     nsl = src_dir / "mem_hazard.nsx"
     sv_sim = work / "mem_hazard_sim.sv"
@@ -169,19 +189,8 @@ def test_mem_hazard(nsxc: str, verilator: str, src_dir: Path, work: Path) -> Non
     # Subtest A: distinct valid addresses + identical out-of-bounds address must succeed
     tb_ok = work / "tb_mem_ok.sv"
     tb_ok.write_text(
-        """module tb;
-  logic clk = 0, rst = 1;
-  logic we1 = 0, we2 = 0;
-  logic [3:0] addr1 = 0, addr2 = 0;
-  logic [7:0] data1 = 0, data2 = 0, rdata;
-  logic [1:0] raddr = 0;
-  MemHazard dut(
-    .m_clock(clk), .p_reset(rst),
-    .we1(we1), .addr1(addr1), .data1(data1),
-    .we2(we2), .addr2(addr2), .data2(data2),
-    .raddr(raddr), .rdata(rdata)
-  );
-  task automatic step_clk;
+        _render_mem_hazard_tb(
+            """  task automatic step_clk;
     begin
       #5 clk = 1;
       #5 clk = 0;
@@ -204,8 +213,8 @@ def test_mem_hazard(nsxc: str, verilator: str, src_dir: Path, work: Path) -> Non
     $display("MEM_DISTINCT_OK");
     $finish;
   end
-endmodule
-""",
+"""
+        ),
         encoding="utf-8",
     )
     sim_ok = verilate_and_run(verilator, sv_sim, tb_ok, work, "mem_ok")
@@ -216,19 +225,8 @@ endmodule
     # Subtest B: identical valid address must report hazard and $fatal with non-zero rc
     tb_haz = work / "tb_mem_haz.sv"
     tb_haz.write_text(
-        """module tb;
-  logic clk = 0, rst = 1;
-  logic we1 = 0, we2 = 0;
-  logic [3:0] addr1 = 0, addr2 = 0;
-  logic [7:0] data1 = 0, data2 = 0, rdata;
-  logic [1:0] raddr = 0;
-  MemHazard dut(
-    .m_clock(clk), .p_reset(rst),
-    .we1(we1), .addr1(addr1), .data1(data1),
-    .we2(we2), .addr2(addr2), .data2(data2),
-    .raddr(raddr), .rdata(rdata)
-  );
-  initial begin
+        _render_mem_hazard_tb(
+            """  initial begin
     #5 clk = 1; #5 clk = 0;
     rst = 0;
     we1 = 1; addr1 = 4'd1; data1 = 8'hAA;
@@ -236,8 +234,8 @@ endmodule
     #5 clk = 1; #5 clk = 0;
     $display("ERROR: hazard did not stop");
   end
-endmodule
-""",
+"""
+        ),
         encoding="utf-8",
     )
     sim_haz = verilate_and_run(verilator, sv_sim, tb_haz, work, "mem_haz")
