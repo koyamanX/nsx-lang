@@ -956,10 +956,16 @@ private:
   std::shared_ptr<CoreExpr> lowerUnaryExpr(const ExprAST *e,
                                            const ExprEvalInfo &info,
                                            unsigned scopeId, unsigned reqW);
-  std::shared_ptr<CoreExpr> lowerShiftBinaryExpr(
-      const ExprAST *e, const ExprEvalInfo &info, const ExprAST *lAst,
-      const ExprAST *rAst, const ExprEvalInfo &rInfo, unsigned scopeId,
-      unsigned reqW);
+  struct ShiftExprOperands {
+    const ExprAST *lhs = nullptr;
+    const ExprAST *rhs = nullptr;
+    const ExprEvalInfo &rhsInfo;
+  };
+  std::shared_ptr<CoreExpr> lowerShiftBinaryExpr(const ExprAST *e,
+                                                 const ExprEvalInfo &info,
+                                                 const ShiftExprOperands &ops,
+                                                 unsigned scopeId,
+                                                 unsigned reqW);
   std::shared_ptr<CoreExpr> lowerBinaryExpr(const ExprAST *e,
                                             const ExprEvalInfo &info,
                                             unsigned scopeId, unsigned reqW);

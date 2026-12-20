@@ -1122,9 +1122,9 @@ ModuleElaborator::lowerUnaryExpr(const ExprAST *e, const ExprEvalInfo &info,
 }
 
 std::shared_ptr<CoreExpr> ModuleElaborator::lowerShiftBinaryExpr(
-    const ExprAST *e, const ExprEvalInfo &info, const ExprAST *lAst,
-    const ExprAST *rAst, const ExprEvalInfo &rInfo, unsigned scopeId,
-    unsigned reqW) {
+    const ExprAST *e, const ExprEvalInfo &info, const ShiftExprOperands &ops,
+    unsigned scopeId, unsigned reqW) {
+  const ExprEvalInfo &rInfo = ops.rhsInfo;
   bool rInt = (rInfo.kind == ExprEvalInfo::Kind::UnsizedInt);
   unsigned opW = rInt ? info.w.s : std::max(reqW, info.w.s);
   if (rInt && rInfo.intVal.isNegative())
@@ -1139,8 +1139,8 @@ std::shared_ptr<CoreExpr> ModuleElaborator::lowerShiftBinaryExpr(
                                                   : CoreExpr::Kind::Shr;
   node->width = opW;
   node->loc = e->loc;
-  node->args.push_back(lowerExpr(lAst, scopeId, opW));
-  node->args.push_back(lowerExpr(rAst, scopeId, rhsW));
+  node->args.push_back(lowerExpr(ops.lhs, scopeId, opW));
+  node->args.push_back(lowerExpr(ops.rhs, scopeId, rhsW));
   return makeResize(node, reqW, false, e->loc);
 }
 
@@ -1172,7 +1172,7 @@ ModuleElaborator::lowerBinaryExpr(const ExprAST *e, const ExprEvalInfo &info,
 
   case BinaryOpKind::Shl:
   case BinaryOpKind::Shr:
-    return lowerShiftBinaryExpr(e, info, lAst, rAst, rInfo, scopeId, reqW);
+    return lowerShiftBinaryExpr(e, info, {lAst, rAst, rInfo}, scopeId, reqW);
 
   case BinaryOpKind::Eq:
   case BinaryOpKind::Ne:
