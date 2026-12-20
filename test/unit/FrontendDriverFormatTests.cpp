@@ -210,6 +210,85 @@ bool testSemaWidthHierarchyControlAndChecks() {
       "module RegConf { reg r = 1'b0; r := a; r := b; y = r; }\n";
   CHECK(expectSemaDiagnosticCode("reg.nsx", regConfSrc, "E4032"));
 
+  // 5. IEEE-754 32/64-bit constant real folding in struct/reg initializers.
+  {
+    const std::string realInitSrc =
+        "#define A 1.5\n"
+        "#define B 2.0\n"
+        "struct Fp32 { sign[1]; exp[8]; frac[23]; };\n"
+        "struct Fp64 { sign[1]; exp[11]; frac[52]; };\n"
+        "declare RealInit { output y32[32]; output y64[64]; }\n"
+        "module RealInit {\n"
+        "  Fp32 reg rLit = A, rNeg = -A, rPos = +B,\n"
+        "           rAdd = (A + B), rSub = (B - A),\n"
+        "           rMul = (A * B), rDiv = (A / B),\n"
+        "           rMix = (A * 4 - 1);\n"
+        "  Fp64 reg rDp = (-A * B);\n"
+        "  y32 = rLit ^ rNeg ^ rPos ^ rAdd ^ rSub ^ rMul ^ rDiv ^ rMix;\n"
+        "  y64 = rDp;\n"
+        "}\n";
+    DiagnosticEngine realDiag;
+    std::vector<std::string> realReqs;
+    PreprocessorOptions realPp;
+    CompileConfig realCfg;
+    SourceUnitAST realAst = parseSingleSourceSyntax(
+        "real_init.nsx", realInitSrc, realPp, realDiag, realReqs);
+    CoreProgram realProg =
+        elaborateAndCheck(realAst, realCfg, realDiag, realReqs);
+
+    struct ExpectedReg {
+      const char *disp;
+      const char *hex;
+    };
+    const std::vector<ExpectedReg> expected = {
+        {"rLit.sign", "0"},
+        {"rLit.exp", "7F"},
+        {"rLit.frac", "400000"},
+        {"rNeg.sign", "1"},
+        {"rNeg.exp", "7F"},
+        {"rNeg.frac", "400000"},
+        {"rPos.sign", "0"},
+        {"rPos.exp", "80"},
+        {"rPos.frac", "0"},
+        {"rAdd.exp", "80"},
+        {"rAdd.frac", "600000"},
+        {"rSub.exp", "7E"},
+        {"rSub.frac", "0"},
+        {"rMul.exp", "80"},
+        {"rMul.frac", "400000"},
+        {"rDiv.exp", "7E"},
+        {"rDiv.frac", "400000"},
+        {"rMix.exp", "81"},
+        {"rMix.frac", "200000"},
+        {"rDp.sign", "1"},
+        {"rDp.exp", "400"},
+        {"rDp.frac", "8000000000000"},
+    };
+    const bool realInitOk =
+        !realDiag.hasError && realProg.modules.size() == 1 &&
+        std::all_of(
+            expected.begin(), expected.end(), [&](const ExpectedReg &item) {
+              const auto &regs = realProg.modules.front().registers;
+              return std::any_of(regs.begin(), regs.end(),
+                                 [&](const CoreReg &r) {
+                                   return r.displayName == item.disp &&
+                                          r.hasInit && r.initHexVal == item.hex;
+                                 });
+            });
+    CHECK(realInitOk);
+  }
+  CHECK(expectSemaDiagnosticCode(
+      "real_div0.nsx",
+      "struct Fp32 { s[1]; e[8]; m[23]; };\n"
+      "declare D0 { output y[32]; }\n"
+      "module D0 { Fp32 reg r = (1.5 / 0.0); y = r; }\n",
+      "E4019"));
+  CHECK(expectSemaDiagnosticCode(
+      "real_badw.nsx",
+      "declare BadW { output y[8]; }\n"
+      "module BadW { reg r[8] = (1.5 * 2.0); y = r; }\n",
+      "E4010"));
+
   return true;
 }
 
