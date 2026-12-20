@@ -62,10 +62,25 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 if(MSVC)
-  add_compile_options(/utf-8 /bigobj)
+  add_compile_options(/utf-8 /bigobj /Gy /Gw)
   add_compile_definitions(NOMINMAX)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_link_options(-Wl,--as-needed)
+  add_link_options(/OPT:REF)
+else()
+  add_compile_options(
+    -Wunused
+    -Wunused-parameter
+    -Werror=unused
+    -Werror=unused-parameter
+    -Werror=unused-but-set-variable
+    -Werror=unused-but-set-parameter
+    -ffunction-sections
+    -fdata-sections
+  )
+  if(APPLE)
+    add_link_options(-Wl,-dead_strip)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_link_options(-Wl,--as-needed -Wl,--gc-sections)
+  endif()
 endif()
 
 # Embed runtime RPATH so local dev builds locate SDK shared libs without LD_LIBRARY_PATH.
@@ -77,12 +92,14 @@ if(NSX_EMBED_BUILD_PATHS)
   endif()
 endif()
 
-include_directories(
+include_directories(SYSTEM
   ${LLVM_INCLUDE_DIRS}
   ${MLIR_INCLUDE_DIRS}
   ${CIRCT_INCLUDE_DIRS}
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_BINARY_DIR}/include
+)
+include_directories(
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 add_definitions(${LLVM_DEFINITIONS_LIST})

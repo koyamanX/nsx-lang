@@ -501,8 +501,8 @@ private:
         ro.dummyRst.getDefiningOp()->erase();
       }
 
-      mlir::Value ce = {};
-      mlir::Value data = {};
+      mlir::Value ce;
+      mlir::Value data;
       if (r.writes.empty()) {
         // @req NSX-6.1-012
         addCodegenReq("NSX-6.1-012");
