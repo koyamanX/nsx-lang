@@ -1102,6 +1102,12 @@ void ModuleElaborator::buildSeqWhileItem(
   flow.ffIncoming = std::move(nextExits);
 }
 
+static bool isNslRangeForStmt(const StmtAST *st, CompatMode compatMode) {
+  return compatMode == CompatMode::Nsl && !st->forHasSemicolons &&
+         st->forInits.size() == 2 && st->forInits[0].isAssign &&
+         !st->forInits[1].isAssign;
+}
+
 void ModuleElaborator::elaborateSeqForInits(const StmtAST *st,
                                             const std::string &initActW,
                                             SeqChainCtx &flow) {
@@ -1112,11 +1118,17 @@ void ModuleElaborator::elaborateSeqForInits(const StmtAST *st,
     addReqOnce("NSX-3.3-040");
     addReqOnce("NSX-3.3-041");
   }
+  const bool rangeFor = isNslRangeForStmt(st, config_.compatMode);
   std::vector<CondTerm> ic = flow.outerConds;
   ic.push_back(CondTerm{nullptr, flow.scopeId, initActW, false, false, nullptr});
   GuardPathKey ik = flow.outerPath;
   ik.emplace_back(nextStmtId_++, 0);
-  for (const auto &fi : st->forInits) {
+  for (size_t idx = 0; idx < st->forInits.size(); ++idx) {
+    const auto &fi = st->forInits[idx];
+    if (rangeFor && idx == 1) {
+      analyzeExpr(fi.expr.get(), /*inConcat=*/false, flow.scopeId);
+      continue;
+    }
     if (!fi.isAssign) {
       // @req NSX-3.3-042
       // @req NSX-3.3-043
@@ -1151,12 +1163,71 @@ void ModuleElaborator::elaborateSeqForInits(const StmtAST *st,
   }
 }
 
+void ModuleElaborator::emitNslRangeForUpdate(
+    const StmtAST *st, size_t loop0FFIdx,
+    const std::shared_ptr<CoreExpr> &trig,
+    std::vector<std::shared_ptr<CoreExpr>> &outExits, SeqChainCtx &flow) {
+  std::string rFq = qualify(flow.scopeId, st->forInits[0].name);
+  auto rit = syms_.find(rFq);
+  if (rit == syms_.end() || rit->second.kind != SymbolEntry::Kind::Reg) {
+    seqStepFFs_[loop0FFIdx].nextExprs.push_back(trig);
+    return;
+  }
+  const unsigned rw = rit->second.width;
+  const ExprAST *initAst = st->forInits[0].expr.get();
+  const ExprAST *endAst = st->forInits[1].expr.get();
+  const ExprEvalInfo initInfo = getCachedInfo(initAst, flow.scopeId);
+  const ExprEvalInfo endInfo = getCachedInfo(endAst, flow.scopeId);
+  const bool endInt = (endInfo.kind == ExprEvalInfo::Kind::UnsizedInt);
+  const unsigned cmpW = endInt ? rw : std::max(rw, endInfo.w.s);
+
+  auto atEnd = std::make_shared<CoreExpr>();
+  atEnd->kind = CoreExpr::Kind::Cmp;
+  atEnd->width = 1;
+  atEnd->opAttr = "eq";
+  atEnd->loc = st->loc;
+  atEnd->args.push_back(
+      makeResize(makeRegRef(rFq, st->loc, rw), cmpW, false, st->loc));
+  auto rLower = endInt ? lowerExpr(endAst, flow.scopeId, cmpW)
+                       : makeResize(lowerExpr(endAst, flow.scopeId, endInfo.w.s),
+                                    cmpW, false, endAst->loc);
+  atEnd->args.push_back(std::move(rLower));
+
+  auto contTrig = makeLogicAnd(trig, makeLogicNot(atEnd, st->loc), st->loc);
+  auto doneTrig = makeLogicAnd(trig, atEnd, st->loc);
+
+  int delta = 1;
+  if (initInfo.kind == ExprEvalInfo::Kind::UnsizedInt && endInt &&
+      initInfo.intVal.sgt(endInfo.intVal))
+    delta = -1;
+
+  RawGuardedStmt gs;
+  gs.conds = flow.outerConds;
+  gs.conds.push_back(
+      CondTerm{nullptr, flow.scopeId, "", false, false, contTrig});
+  gs.pathKey = flow.outerPath;
+  gs.pathKey.emplace_back(nextStmtId_++, 0);
+  gs.dead = flow.isDeadBranch;
+  gs.loc = st->loc;
+  gs.incDecDelta = delta;
+  gs.incDecTarget = rFq;
+  gs.incDecWidth = rw;
+  regWrites_[rFq].push_back(std::move(gs));
+
+  seqStepFFs_[loop0FFIdx].nextExprs.push_back(contTrig);
+  outExits.push_back(doneTrig);
+}
+
 void ModuleElaborator::emitSeqForUpdateAndLoopBack(
     const StmtAST *st, size_t loop0FFIdx,
     const std::shared_ptr<CoreExpr> &condExpr,
     const std::vector<std::shared_ptr<CoreExpr>> &triggerExprs,
     std::vector<std::shared_ptr<CoreExpr>> &outExits, SeqChainCtx &flow) {
   auto trig = makeOrList(triggerExprs, st->loc);
+  if (isNslRangeForStmt(st, config_.compatMode)) {
+    emitNslRangeForUpdate(st, loop0FFIdx, trig, outExits, flow);
+    return;
+  }
   if (!st->forUpdateStmt) {
     seqStepFFs_[loop0FFIdx].nextExprs.push_back(trig);
     return;
@@ -1231,12 +1302,15 @@ void ModuleElaborator::buildSeqForItem(
                                       {initActExpr}, st->loc});
   auto loop0ActExpr = makeRegRef(loop0FF, st->loc, 1);
 
+  const bool rangeFor = isNslRangeForStmt(st, config_.compatMode);
   std::shared_ptr<CoreExpr> condExpr;
   if (st->cond) {
     condExpr = lowerSeqBoolCond(st->cond.get(), flow.scopeId);
   } else {
-    addReq("NSX-3.3-038");
-    addReq("NSX-3.3-039");
+    if (!rangeFor) {
+      addReq("NSX-3.3-038");
+      addReq("NSX-3.3-039");
+    }
     condExpr = makeConst(1, llvm::APInt(256, 1), st->loc);
   }
 
@@ -1273,7 +1347,7 @@ void ModuleElaborator::buildSeqForItem(
                                 flow);
   } else {
     addReq("NSX-3.3-044");
-    if (!st->forUpdateStmt) {
+    if (!st->forUpdateStmt && !rangeFor) {
       for (const auto &ex : lastExits)
         seqStepFFs_[loop0FFIdx].nextExprs.push_back(ex);
     } else {

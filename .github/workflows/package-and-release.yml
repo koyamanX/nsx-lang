@@ -13,6 +13,8 @@ on:
       - 'test/**'
       - 'cmake/**'
       - 'packaging/**'
+      - 'scripts/run_nslsamples_suite.py'
+      - 'scripts/test_package_nslsamples.sh'
       - 'CMakeLists.txt'
       - 'Dockerfile'
       - '.dockerignore'
@@ -41,6 +43,7 @@ env:
   FIRRTL_BIN_LINUX_X64_SHA256: f6a59900c75cadb790880492f7328e569ca0dec56bda72bd2ca48613ac23162a
   CIRCT_STATIC_MACOS_ARM64_SHA256: c241f859e374db2d398a138f57f9a14b9ed764d0a83cf8b57505c9e9911fd94b
   CIRCT_STATIC_WINDOWS_X64_SHA256: cd7815326dba8c20e435315cea629941801c75fb74a8be67f90216287dc69243
+  NSLSAMPLES_COMMIT: 86f963adcc132de8bb2242754139c662dfa8dd86
 
 jobs:
   changes:
@@ -71,6 +74,8 @@ jobs:
               ".dockerignore",
               ".gitattributes",
               ".github/workflows/package-and-release.yml",
+              "scripts/run_nslsamples_suite.py",
+              "scripts/test_package_nslsamples.sh",
           }
           PREFIXES = ("include/", "lib/", "tools/", "test/", "cmake/", "packaging/")
 
@@ -239,11 +244,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
-      - name: Install Ninja
-        run: brew install ninja
+      - name: Install Ninja and Verilator
+        run: brew install ninja verilator
       - name: Cache static CIRCT SDK (macos-arm64)
         id: circt-cache
         uses: actions/cache@v5
@@ -308,6 +313,19 @@ jobs:
             /tmp/nsx-macos-smoke/bin/nsx build
             grep -q "module main" target/demo.sv
           '
+      - name: Cache ip-arch/NSLSamples checkout (macOS)
+        uses: actions/cache@v5
+        with:
+          path: /tmp/NSLSamples-${{ env.NSLSAMPLES_COMMIT }}
+          key: nslsamples-macos-${{ env.NSLSAMPLES_COMMIT }}
+      - name: Verify installed macOS package on NSLSamples (build + simulation)
+        run: |
+          ./scripts/test_package_nslsamples.sh \
+            --prefix /tmp/nsx-macos-smoke \
+            --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator \
+            --summary-json /tmp/nslsamples-macos-gate.json
       - name: Upload macOS arm64 package
         uses: actions/upload-artifact@v7
         with:
@@ -321,7 +339,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -422,6 +440,34 @@ jobs:
             throw "Expected module main in target\demo.sv"
           }
           Pop-Location
+      - name: Cache ip-arch/NSLSamples checkout (Windows)
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/NSLSamples-${{ env.NSLSAMPLES_COMMIT }}
+          key: nslsamples-windows-${{ env.NSLSAMPLES_COMMIT }}
+      - name: Set up MSYS2 Verilator toolchain (Windows)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-verilator
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+            make
+            git
+      - name: Verify installed Windows package on NSLSamples (build + simulation)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export VERILATOR_ROOT="/ucrt64/share/verilator"
+          ZIP_PKG="$(ls dist/nsx-*.zip | head -n 1)"
+          ./scripts/test_package_nslsamples.sh \
+            --zip "$ZIP_PKG" \
+            --samples-dir "$(cygpath -u "${RUNNER_TEMP}")/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator \
+            --summary-json "$(cygpath -u "${RUNNER_TEMP}")/nslsamples-windows-gate.json"
       - name: Upload Windows x86_64 package
         uses: actions/upload-artifact@v7
         with:
@@ -435,10 +481,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4
@@ -473,17 +518,146 @@ jobs:
             nsx build
             grep -q "module main" target/demo.sv
           '
-      - name: Log in to GHCR on release tags
+      - name: Cache ip-arch/NSLSamples checkout (Docker)
+        uses: actions/cache@v5
+        with:
+          path: /tmp/NSLSamples-${{ env.NSLSAMPLES_COMMIT }}
+          key: nslsamples-linux-${{ env.NSLSAMPLES_COMMIT }}
+      - name: Verify Docker image on NSLSamples (build + simulation)
+        run: |
+          IMAGE="${{ steps.meta.outputs.image }}"
+          VERSION="${{ needs.changes.outputs.version }}"
+          ./scripts/test_package_nslsamples.sh \
+            --docker-image "${IMAGE}:${VERSION}" \
+            --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator
+      - name: Export OCI image tar for gated release publish
         if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p /tmp/nsx-oci-export
+          docker save "${{ steps.meta.outputs.image }}:${{ needs.changes.outputs.version }}" \
+            -o /tmp/nsx-oci-export/nsx-oci-image.tar
+      - name: Upload OCI image artifact for gated release publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: nsx-oci-image-linux-amd64
+          path: /tmp/nsx-oci-export/nsx-oci-image.tar
+          if-no-files-found: error
+          retention-days: 5
+
+  verify-nslsamples-packages:
+    name: Release gate - NSLSamples package build & simulation
+    needs: [changes, package-linux-x86_64]
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download Linux x86_64 packages
+        uses: actions/download-artifact@v8
+        with:
+          name: nsx-packages-linux-x86_64
+          path: dist
+      - name: Install Verilator and Icarus Verilog simulators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends verilator iverilog g++ make perl
+      - name: Cache ip-arch/NSLSamples checkout
+        uses: actions/cache@v5
+        with:
+          path: /tmp/NSLSamples-${{ env.NSLSAMPLES_COMMIT }}
+          key: nslsamples-linux-${{ env.NSLSAMPLES_COMMIT }}
+      - name: E2E build & simulate all 11 NSLSamples suites with installed .tar.gz package
+        run: |
+          TGZ_PKG="$(ls dist/nsx-*.tar.gz | head -n 1)"
+          ./scripts/test_package_nslsamples.sh \
+            --tarball "$TGZ_PKG" \
+            --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator \
+            --summary-json /tmp/nslsamples-release-gate.json
+      - name: Verify installed .deb package in clean ubuntu:24.04 container on NSLSamples (build + simulation)
+        run: |
+          DEB_PKG="$(ls dist/nsx-*.deb | head -n 1)"
+          ./scripts/test_package_nslsamples.sh \
+            --deb "$DEB_PKG" \
+            --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator
+      - name: Verify installed .rpm package in clean fedora:41 container on NSLSamples (build + simulation)
+        run: |
+          RPM_PKG="$(ls dist/nsx-*.rpm | head -n 1)"
+          ./scripts/test_package_nslsamples.sh \
+            --rpm "$RPM_PKG" \
+            --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator
+      - name: Write NSLSamples release gate summary
+        if: always()
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          report = Path("/tmp/nslsamples-release-gate.json")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not report.is_file() or not summary_path:
+              raise SystemExit(0)
+          data = json.loads(report.read_text(encoding="utf-8"))
+          inv = data["inventory"]
+          lines = [
+              "## NSLSamples Installed-Package Release Gate",
+              "",
+              f"- **Upstream**: `{data['repository']}` @ `{data['commit'][:12]}`",
+              f"- **Simulator**: `{data['simulator']}` (`mode={data['mode']}`)",
+              f"- **NSL inventory**: `{inv['covered_nsl_files']}/{inv['total_nsl_files']}` covered (`{inv['excluded_scratch_files']}` upstream scratch excluded)",
+              f"- **Cases**: `{data['compiled_passed']}/{data['total_cases']}` compiled, `{data['simulated_passed']}/{data['total_cases']}` simulated, `{data['failed_cases']}` failed (`{data['elapsed_sec']}s`)",
+          ]
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+      - name: Upload NSLSamples release gate report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nslsamples-release-gate-report
+          path: /tmp/nslsamples-release-gate.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  publish-docker:
+    name: Publish OCI image to GHCR
+    needs:
+      - changes
+      - package-linux-x86_64
+      - package-macos-arm64
+      - package-windows-x86_64
+      - package-docker
+      - verify-nslsamples-packages
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download tested OCI image artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: nsx-oci-image-linux-amd64
+          path: /tmp/nsx-oci-export
+      - name: Load OCI image
+        run: docker load -i /tmp/nsx-oci-export/nsx-oci-image.tar
+      - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push OCI image to GHCR on release tags
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Push OCI image to GHCR
         run: |
-          IMAGE="${{ steps.meta.outputs.image }}"
+          IMAGE=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           VERSION="${{ needs.changes.outputs.version }}"
           docker push "${IMAGE}:${VERSION}"
           if [[ "$VERSION" != *-* ]]; then
@@ -493,7 +667,13 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release assets
-    needs: [changes, package-linux-x86_64, package-macos-arm64, package-windows-x86_64, package-docker]
+    needs:
+      - changes
+      - package-linux-x86_64
+      - package-macos-arm64
+      - package-windows-x86_64
+      - package-docker
+      - verify-nslsamples-packages
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -536,7 +716,15 @@ jobs:
 
   package-summary:
     name: NSX packaging
-    needs: [changes, package-linux-x86_64, package-macos-arm64, package-windows-x86_64, package-docker, publish-release]
+    needs:
+      - changes
+      - package-linux-x86_64
+      - package-macos-arm64
+      - package-windows-x86_64
+      - package-docker
+      - verify-nslsamples-packages
+      - publish-docker
+      - publish-release
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -549,6 +737,8 @@ jobs:
             "${{ needs.package-macos-arm64.result }}" \
             "${{ needs.package-windows-x86_64.result }}" \
             "${{ needs.package-docker.result }}" \
+            "${{ needs.verify-nslsamples-packages.result }}" \
+            "${{ needs.publish-docker.result }}" \
             "${{ needs.publish-release.result }}"; do
             if [[ "$res" != "success" && "$res" != "skipped" ]]; then
               echo "Unexpected job result: $res"

@@ -388,6 +388,43 @@ bool testFormatterIdempotenceAndPreservation() {
   return true;
 }
 
+bool checkRangeForMode(CompatMode mode, bool expectStrictTag,
+                       unsigned expectedWrites) {
+  const std::string src =
+      "declare R { func_in start(); output y[4]; }\n"
+      "module R {\n"
+      "  reg i[4] = 4'd0;\n"
+      "  y = i;\n"
+      "  func start seq { for (i := 0, 15) { ; } }\n"
+      "}\n";
+  PreprocessorOptions ppOpts;
+  DiagnosticEngine diag;
+  std::vector<std::string> reqs;
+  CompileConfig cfg;
+  cfg.compatMode = mode;
+  SourceUnitAST ast =
+      parseSingleSourceSyntax("range_for.nsx", src, ppOpts, diag, reqs);
+  if (diag.hasError)
+    return false;
+  CoreProgram prog = elaborateAndCheck(ast, cfg, diag, reqs);
+  if (diag.hasError || prog.modules.empty())
+    return false;
+  const bool hasStrictTag =
+      std::find(reqs.begin(), reqs.end(), "NSX-3.3-042") != reqs.end();
+  if (hasStrictTag != expectStrictTag)
+    return false;
+  const auto &regs = prog.modules.front().registers;
+  auto it = std::find_if(regs.begin(), regs.end(),
+                         [](const CoreReg &r) { return r.displayName == "i"; });
+  return it != regs.end() && it->writes.size() == expectedWrites;
+}
+
+bool testCompatNslRangeFor() {
+  CHECK(checkRangeForMode(CompatMode::Strict, true, 1));
+  CHECK(checkRangeForMode(CompatMode::Nsl, false, 2));
+  return true;
+}
+
 } // namespace
 
 int main() {
@@ -398,6 +435,8 @@ int main() {
   if (!testManifestParsing())
     return 1;
   if (!testFormatterIdempotenceAndPreservation())
+    return 1;
+  if (!testCompatNslRangeFor())
     return 1;
   std::cout << "nsx-unit-tests: all checks passed\n";
   return 0;

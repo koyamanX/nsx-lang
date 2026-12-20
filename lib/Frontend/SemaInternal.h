@@ -787,6 +787,10 @@ private:
                          SeqChainCtx &flow);
   void elaborateSeqForInits(const StmtAST *st, const std::string &initActW,
                             SeqChainCtx &flow);
+  void emitNslRangeForUpdate(
+      const StmtAST *st, size_t loop0FFIdx,
+      const std::shared_ptr<CoreExpr> &trig,
+      std::vector<std::shared_ptr<CoreExpr>> &outExits, SeqChainCtx &flow);
   void emitSeqForUpdateAndLoopBack(
       const StmtAST *st, size_t loop0FFIdx,
       const std::shared_ptr<CoreExpr> &condExpr,

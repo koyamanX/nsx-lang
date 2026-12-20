@@ -119,6 +119,7 @@ if [[ ${#TARGETS[@]} -eq 0 ]]; then
     "${REPO_ROOT}/tools"
     "${REPO_ROOT}/test"
     "${REPO_ROOT}/specs/tools"
+    "${REPO_ROOT}/scripts"
   )
 fi
 
