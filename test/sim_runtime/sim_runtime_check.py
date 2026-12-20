@@ -20,6 +20,7 @@ def verilate_and_run(verilator: str, dut_sv: Path, tb_sv: Path, work: Path, tag:
             "--binary",
             "-sv",
             "-Wno-lint",
+            "-Wno-fatal",
             "--Mdir",
             str(obj_dir),
             "--top-module",

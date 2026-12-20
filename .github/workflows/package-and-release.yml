@@ -460,7 +460,7 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          export VERILATOR_ROOT="/ucrt64/share/verilator"
+          export VERILATOR_ROOT="$(cygpath -m /ucrt64/share/verilator)"
           ZIP_PKG="$(ls dist/nsx-*.zip | head -n 1)"
           ./scripts/test_package_nslsamples.sh \
             --zip "$ZIP_PKG" \

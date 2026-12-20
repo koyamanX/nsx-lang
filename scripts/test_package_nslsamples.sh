@@ -237,16 +237,15 @@ if [[ -n "$ZIPFILE" ]]; then
   fi
   EXTRACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nsx-pkg-zip.XXXXXX")"
   CLEANUP_DIRS+=("$EXTRACT_DIR")
-  "${PYTHON_BIN}" -c '
-import pathlib, shutil, sys, zipfile
+  ZIP_ROOT="$("${PYTHON_BIN}" -c '
+import pathlib, sys, zipfile
 zpath, dest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 with zipfile.ZipFile(zpath) as zf:
     zf.extractall(dest)
-entries = [p for p in dest.iterdir()]
+entries = [p for p in dest.iterdir() if not p.name.startswith(".")]
 root = entries[0] if len(entries) == 1 and entries[0].is_dir() else dest
-print(root)
-' "$(to_native_path "$ZIPFILE")" "$(to_native_path "$EXTRACT_DIR")" > "${EXTRACT_DIR}/.root"
-  ZIP_ROOT="$(cat "${EXTRACT_DIR}/.root")"
+print(root.as_posix())
+' "$(to_native_path "$ZIPFILE")" "$(to_native_path "$EXTRACT_DIR")" | tr -d '\r')"
   if [[ -d "${ZIP_ROOT}/bin" ]]; then
     chmod +x "${ZIP_ROOT}"/bin/* 2>/dev/null || true
   fi
@@ -314,7 +313,7 @@ if [[ -n "$RPMFILE" ]]; then
   RPM_ABS="$(cd "$(dirname "$RPMFILE")" && pwd)/$(basename "$RPMFILE")"
   SIM_PKGS=""
   if [[ "$MODE" == "full" ]]; then
-    SIM_PKGS="verilator gcc-c++ make perl"
+    SIM_PKGS="verilator gcc-c++ make perl which findutils"
   fi
   docker run --rm \
     -v "${RPM_ABS}:/pkg/nsx.rpm:ro" \
