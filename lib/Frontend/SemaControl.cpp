@@ -1162,8 +1162,8 @@ void ModuleElaborator::emitSeqForUpdateAndLoopBack(
   uc.push_back(CondTerm{nullptr, flow.scopeId, "", false, false, trig});
   GuardPathKey uk = flow.outerPath;
   uk.emplace_back(nextStmtId_++, 0);
-  collectStmt(st->forUpdateStmt.get(), flow.scopeId, uc, uk, flow.isDeadBranch,
-              false);
+  collectStmt(st->forUpdateStmt.get(),
+              {flow.scopeId, uc, uk, flow.isDeadBranch, false});
 
   if (st->forUpdateStmt->kind == StmtAST::Kind::IncDec && st->cond) {
     const ExprAST *incE = st->forUpdateStmt->incDecExpr.get();
@@ -1433,8 +1433,8 @@ void ModuleElaborator::buildSeqSingleStepItem(
       CondTerm{nullptr, flow.scopeId, stepActW, false, false, nullptr});
   GuardPathKey stepPath = flow.outerPath;
   stepPath.emplace_back(nextStmtId_++, 0);
-  collectStmt(st, flow.scopeId, stepConds, stepPath, flow.isDeadBranch,
-              /*allowFunc=*/false);
+  collectStmt(st, {flow.scopeId, stepConds, stepPath, flow.isDeadBranch,
+                   /*allowFunc=*/false});
 
   if (flow.sctx.currentStepHasProcWait &&
       !flow.sctx.currentStepProcCalleeFq.empty()) {
@@ -1752,8 +1752,8 @@ void ModuleElaborator::collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
     inProcCond_ = false;
     currentFsmId_ = -1;
     currentRegionOwner_ = FsmOwner::Proc;
-    collectStmt(st->thenBranch.get(), scopeId, condStack, pathKey,
-                isDeadBranch, /*allowFunc=*/false, /*isRegionBody=*/true);
+    collectStmt(st->thenBranch.get(), {scopeId, condStack, pathKey,
+                isDeadBranch, /*allowFunc=*/false, /*isRegionBody=*/true});
     currentProcFq_ = prevProc;
     inProcCond_ = prevProcCond;
     currentFsmId_ = prevFsm;
@@ -1815,8 +1815,8 @@ void ModuleElaborator::collectStateBodyStmt(const StmtAST *st, unsigned scopeId,
 
     condStack.push_back(CondTerm{nullptr, scopeId, "", false, false, std::move(cmp)});
     pathKey.emplace_back(fsm.dispatchSid, sIdx);
-    collectStmt(st->thenBranch.get(), scopeId, condStack, pathKey,
-                isDeadBranch, /*allowFunc=*/false, /*isRegionBody=*/false);
+    collectStmt(st->thenBranch.get(), {scopeId, condStack, pathKey,
+                isDeadBranch, /*allowFunc=*/false, /*isRegionBody=*/false});
     pathKey.pop_back();
     condStack.pop_back();
     inNonFuncState_ = prevNonFunc;
@@ -2013,8 +2013,8 @@ void ModuleElaborator::collectFuncBodyStmt(const StmtAST *st, unsigned scopeId,
     currentProcFq_.clear();
     currentFsmId_ = -1;
     currentRegionOwner_ = FsmOwner::Func;
-    collectStmt(st->thenBranch.get(), scopeId, condStack, pathKey,
-                isDeadBranch, /*allowFunc=*/false, /*isRegionBody=*/true);
+    collectStmt(st->thenBranch.get(), {scopeId, condStack, pathKey,
+                isDeadBranch, /*allowFunc=*/false, /*isRegionBody=*/true});
     currentFuncFq_ = prevFunc;
     currentProcFq_ = prevProc;
     currentFsmId_ = prevFsm;

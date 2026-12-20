@@ -797,16 +797,25 @@ private:
       unsigned hi, unsigned lo, const std::shared_ptr<CoreExpr> &newPart,
       const SourceLoc &loc);
   void prepareGuardedStmt(RawGuardedStmt &gs, unsigned targetW);
+  struct StmtWalkCtx {
+    unsigned scopeId;
+    std::vector<CondTerm> &condStack;
+    GuardPathKey &pathKey;
+    bool isDeadBranch;
+    bool allowFunc = false;
+    bool isRegionBody = false;
+  };
+  struct StmtGuardCtx;
+  struct StmtAssignCtx;
+  struct BitSliceRange;
+  struct ScalarIdentTarget;
   struct UnpackLeafTarget;
   struct AssignTargetInfo;
   enum class LhsResolveStatus { Handled, Failed, Ready };
   ExprEvalInfo analyzeGenerateElabExpr(const ExprAST *ex, unsigned scopeId);
   bool applyGenerateUpdate(const StmtAST *st, unsigned scopeId,
                            bool isDeadBranch);
-  void collectGenerateStmt(const StmtAST *st, unsigned scopeId,
-                           std::vector<CondTerm> &condStack,
-                           GuardPathKey &pathKey, bool isDeadBranch,
-                           bool allowFunc, bool isRegionBody);
+  void collectGenerateStmt(const StmtAST *st, const StmtWalkCtx &ctx);
   void collectSimDelayStmt(const StmtAST *st);
   void collectReadMemStmt(const StmtAST *st, unsigned scopeId,
                           bool isDeadBranch);
@@ -846,44 +855,28 @@ private:
                                           AssignTargetInfo &out);
   void collectVariableBitAssign(const StmtAST *st, const ExprAST *lhs,
                                 const std::string &baseFq, unsigned varWidth,
-                                unsigned scopeId,
-                                std::vector<CondTerm> &condStack,
-                                const GuardPathKey &pathKey, bool isDeadBranch);
+                                const StmtAssignCtx &ctx);
   LhsResolveStatus resolveBitSelectLhs(const StmtAST *st, const ExprAST *lhs,
-                                       unsigned scopeId,
-                                       std::vector<CondTerm> &condStack,
-                                       const GuardPathKey &pathKey,
-                                       bool isDeadBranch,
+                                       const StmtAssignCtx &ctx,
                                        AssignTargetInfo &out);
   LhsResolveStatus resolveSliceLhs(const StmtAST *st, const ExprAST *lhs,
-                                   unsigned scopeId,
-                                   std::vector<CondTerm> &condStack,
-                                   const GuardPathKey &pathKey,
-                                   bool isDeadBranch, AssignTargetInfo &out);
+                                   const StmtAssignCtx &ctx,
+                                   AssignTargetInfo &out);
   void assignCombIntegerOrVar(const StmtAST *st, SymbolEntry &sym,
-                              const std::string &fq, unsigned scopeId,
-                              const std::vector<CondTerm> &condStack,
-                              const GuardPathKey &pathKey, bool isDeadBranch);
-  LhsResolveStatus resolveCombScalarIdentLhs(
-      const StmtAST *st, SymbolEntry &sym, const std::string &targetRaw,
-      const std::string &fq, unsigned scopeId,
-      const std::vector<CondTerm> &condStack, const GuardPathKey &pathKey,
-      bool isDeadBranch, AssignTargetInfo &out);
+                              const std::string &fq, const StmtGuardCtx &ctx);
+  LhsResolveStatus resolveCombScalarIdentLhs(const StmtAST *st,
+                                             const ScalarIdentTarget &ident,
+                                             const StmtGuardCtx &ctx,
+                                             AssignTargetInfo &out);
   LhsResolveStatus resolveSyncScalarIdentLhs(
       const StmtAST *st, SymbolEntry::Kind kind, const std::string &targetRaw,
       const std::string &fq, AssignTargetInfo &out);
   LhsResolveStatus resolveIdentLhs(const StmtAST *st, const ExprAST *lhs,
-                                   unsigned scopeId,
-                                   const std::vector<CondTerm> &condStack,
-                                   const GuardPathKey &pathKey,
-                                   bool isDeadBranch, AssignTargetInfo &out);
-  LhsResolveStatus resolveAssignLhs(const StmtAST *st, unsigned scopeId,
-                                    std::vector<CondTerm> &condStack,
-                                    const GuardPathKey &pathKey,
-                                    bool isDeadBranch, AssignTargetInfo &out);
-  void emitMemAssignWrite(const StmtAST *st, unsigned scopeId,
-                          const std::vector<CondTerm> &condStack,
-                          const GuardPathKey &pathKey, bool isDeadBranch,
+                                   const StmtGuardCtx &ctx,
+                                   AssignTargetInfo &out);
+  LhsResolveStatus resolveAssignLhs(const StmtAST *st, const StmtAssignCtx &ctx,
+                                    AssignTargetInfo &out);
+  void emitMemAssignWrite(const StmtAST *st, const StmtGuardCtx &ctx,
                           const AssignTargetInfo &target,
                           const ExprEvalInfo &rhsInfo);
   void emitWholeStructAssignWrite(const StmtAST *st, unsigned scopeId,
@@ -901,16 +894,12 @@ private:
                          const std::vector<CondTerm> &condStack,
                          const GuardPathKey &pathKey, unsigned scopeId,
                          const SourceLoc &loc);
-  void bindVariableSlice(const std::string &fq, unsigned hi, unsigned lo,
+  void bindVariableSlice(const std::string &fq, const BitSliceRange &range,
                          const std::shared_ptr<CoreExpr> &partV,
-                         const std::vector<CondTerm> &condStack,
-                         unsigned scopeId, const SourceLoc &loc);
+                         const StmtGuardCtx &ctx, const SourceLoc &loc);
   void makeGuardedExprWrite(const std::string &targetFq, bool isSync,
                             const RawGuardedStmt &gsIn, unsigned targetW);
-  void collectStmt(const StmtAST *st, unsigned scopeId,
-                   std::vector<CondTerm> &condStack, GuardPathKey &pathKey,
-                   bool isDeadBranch, bool allowFunc,
-                   bool isRegionBody = false);
+  void collectStmt(const StmtAST *st, const StmtWalkCtx &ctx);
 
   // Conflict & cycle checking (SemaCheck.cpp)
   static void collectCoreExprDeps(const CoreExpr *e,

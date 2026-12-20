@@ -73,6 +73,35 @@ std::shared_ptr<CoreExpr> reverseSliceBits(
 
 } // namespace
 
+struct ModuleElaborator::StmtGuardCtx {
+  unsigned scopeId;
+  const std::vector<CondTerm> &condStack;
+  const GuardPathKey &pathKey;
+  bool isDeadBranch;
+};
+
+struct ModuleElaborator::StmtAssignCtx {
+  unsigned scopeId;
+  std::vector<CondTerm> &condStack;
+  const GuardPathKey &pathKey;
+  bool isDeadBranch;
+
+  StmtGuardCtx guard() const {
+    return {scopeId, condStack, pathKey, isDeadBranch};
+  }
+};
+
+struct ModuleElaborator::BitSliceRange {
+  unsigned hi;
+  unsigned lo;
+};
+
+struct ModuleElaborator::ScalarIdentTarget {
+  SymbolEntry &sym;
+  const std::string &targetRaw;
+  const std::string &fq;
+};
+
 struct ModuleElaborator::UnpackLeafTarget {
   bool isVariable = false;
   std::string fq;
@@ -260,23 +289,24 @@ void ModuleElaborator::bindVariableValue(
 
 // @req NSX-5.1-022
 void ModuleElaborator::bindVariableSlice(
-    const std::string &fq, unsigned hi, unsigned lo,
-    const std::shared_ptr<CoreExpr> &partV,
-    const std::vector<CondTerm> &condStack, unsigned scopeId,
+    const std::string &fq, const BitSliceRange &range,
+    const std::shared_ptr<CoreExpr> &partV, const StmtGuardCtx &ctx,
     const SourceLoc &loc) {
+  const unsigned hi = range.hi;
+  const unsigned lo = range.lo;
   auto &sym = syms_.at(fq);
   auto oldV = sym.varBinding
                   ? sym.varBinding
                   : makeConst(sym.width, llvm::APInt(256, 0), loc);
-  if (!condStackHasRuntimeBranch(condStack, sym.varDeclCondDepth)) {
+  if (!condStackHasRuntimeBranch(ctx.condStack, sym.varDeclCondDepth)) {
     sym.varBinding = makeVarSliceSplice(oldV, sym.width, hi, lo, partV, loc);
     ++elabEpoch_;
     return;
   }
   addReq("NSX-5.1-022");
   std::vector<CondTerm> branchConds;
-  for (size_t i = sym.varDeclCondDepth; i < condStack.size(); ++i) {
-    const auto &ct = condStack[i];
+  for (size_t i = sym.varDeclCondDepth; i < ctx.condStack.size(); ++i) {
+    const auto &ct = ctx.condStack[i];
     if (!ct.preLoweredCond && ct.directWireFq.empty() && ct.expr) {
       auto cv = evalConstCondTruth(ct.expr, ct.scopeId, ct.useLsb0);
       if (cv.has_value() && *cv)
@@ -306,8 +336,8 @@ void ModuleElaborator::bindVariableSlice(
   mux->args = {std::move(guardExpr), makeResize(partV, sliceW, false, loc),
                std::move(oldSlice)};
   auto nextV = makeVarSliceSplice(oldV, sym.width, hi, lo, mux, loc);
-  std::string vw =
-      allocCtrlWire("__varslice_" + sym.displayName, loc, scopeId, sym.width);
+  std::string vw = allocCtrlWire("__varslice_" + sym.displayName, loc,
+                                 ctx.scopeId, sym.width);
   addDirectCombWrite(vw, nextV, loc);
   collectCoreExprDeps(nextV.get(), combDeps_[vw]);
   sym.varBinding = makeWireRef(vw, loc, sym.width);
@@ -421,10 +451,8 @@ bool ModuleElaborator::applyGenerateUpdate(const StmtAST *st, unsigned scopeId,
   return false;
 }
 
-void ModuleElaborator::collectGenerateStmt(
-    const StmtAST *st, unsigned scopeId, std::vector<CondTerm> &condStack,
-    GuardPathKey &pathKey, bool isDeadBranch, bool allowFunc,
-    bool isRegionBody) {
+void ModuleElaborator::collectGenerateStmt(const StmtAST *st,
+                                           const StmtWalkCtx &ctx) {
   // @req NSX-5.2-001
   // @req NSX-5.2-002
   // @req NSX-5.2-003
@@ -440,7 +468,7 @@ void ModuleElaborator::collectGenerateStmt(
   addReq("NSX-5.2-005");
   addReqOnce("NSX-5.2-008");
   addReqOnce("NSX-5.2-009");
-  std::string idxFq = qualify(scopeId, st->lhsName);
+  std::string idxFq = qualify(ctx.scopeId, st->lhsName);
   auto it = syms_.find(idxFq);
   if (it == syms_.end()) {
     diag_.error("E4021", "sema", st->lhsLoc,
@@ -454,7 +482,7 @@ void ModuleElaborator::collectGenerateStmt(
                     "' must be declared as 'integer'");
     return;
   }
-  auto initInfo = analyzeGenerateElabExpr(st->rhs.get(), scopeId);
+  auto initInfo = analyzeGenerateElabExpr(st->rhs.get(), ctx.scopeId);
   if (initInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
     // @req NSX-5.3-011
     addReq("NSX-5.3-011");
@@ -462,7 +490,7 @@ void ModuleElaborator::collectGenerateStmt(
                 "'generate' initializer must evaluate at elaboration time");
     return;
   }
-  if (!isDeadBranch) {
+  if (!ctx.isDeadBranch) {
     auto &idxSym = it->second;
     idxSym.intHasVal = true;
     idxSym.intAssignedByStmt = true;
@@ -473,7 +501,7 @@ void ModuleElaborator::collectGenerateStmt(
   const unsigned kMaxGenIters = 10000;
   unsigned iterCount = 0;
   while (true) {
-    auto condInfo = analyzeGenerateElabExpr(st->cond.get(), scopeId);
+    auto condInfo = analyzeGenerateElabExpr(st->cond.get(), ctx.scopeId);
     if (condInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
       addReq("NSX-5.3-011");
       diag_.error(
@@ -495,11 +523,10 @@ void ModuleElaborator::collectGenerateStmt(
     // @req NSX-5.2-007
     addReqOnce("NSX-5.2-006");
     addReqOnce("NSX-5.2-007");
-    collectStmt(st->thenBranch.get(), scopeId, condStack, pathKey, isDeadBranch,
-                allowFunc, isRegionBody);
-    if (!applyGenerateUpdate(st, scopeId, isDeadBranch))
+    collectStmt(st->thenBranch.get(), ctx);
+    if (!applyGenerateUpdate(st, ctx.scopeId, ctx.isDeadBranch))
       return;
-    if (isDeadBranch)
+    if (ctx.isDeadBranch)
       break;
   }
 }
@@ -711,8 +738,7 @@ void ModuleElaborator::collectBlockStmt(
       if (!seenStmtInBlock && hasLocalFsmDecl && currentFsmId_ >= 0)
         finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
       seenStmtInBlock = true;
-      collectStmt(s.get(), scopeId, condStack, pathKey, isDeadBranch,
-                  /*allowFunc=*/false, /*isRegionBody=*/false);
+      collectStmt(s.get(), {scopeId, condStack, pathKey, isDeadBranch});
     }
   }
   if (!seenStmtInBlock && hasLocalFsmDecl && currentFsmId_ >= 0)
@@ -767,8 +793,7 @@ void ModuleElaborator::collectIfStmt(
     // @req NSX-5.2-012
     addReq("NSX-5.2-012");
   }
-  collectStmt(st->thenBranch.get(), scopeId, condStack, pathKey, thenDead,
-              false);
+  collectStmt(st->thenBranch.get(), {scopeId, condStack, pathKey, thenDead});
   if (pushThenKey)
     pathKey.pop_back();
   condStack.pop_back();
@@ -781,8 +806,7 @@ void ModuleElaborator::collectIfStmt(
       mutexStmtIds_.insert(sid);
       pathKey.emplace_back(sid, 1);
     }
-    collectStmt(st->elseBranch.get(), scopeId, condStack, pathKey, elseDead,
-                false);
+    collectStmt(st->elseBranch.get(), {scopeId, condStack, pathKey, elseDead});
     if (pushElseKey)
       pathKey.pop_back();
     condStack.pop_back();
@@ -830,12 +854,12 @@ void ModuleElaborator::collectAltStmt(
         !priorAlwaysTrue && constT.has_value() && *constT;
     if (unconditionalThis) {
       priorAlwaysTrue = true;
-      collectStmt(st->branches[k].body.get(), scopeId, condStack, pathKey,
-                  armDead, false);
+      collectStmt(st->branches[k].body.get(),
+                  {scopeId, condStack, pathKey, armDead});
     } else {
       pathKey.emplace_back(sid, static_cast<unsigned>(k));
-      collectStmt(st->branches[k].body.get(), scopeId, condStack, pathKey,
-                  armDead, false);
+      collectStmt(st->branches[k].body.get(),
+                  {scopeId, condStack, pathKey, armDead});
       pathKey.pop_back();
     }
     condStack.resize(origCondLen);
@@ -846,8 +870,7 @@ void ModuleElaborator::collectAltStmt(
       condStack.push_back({br.cond.get(), scopeId, "", true, true});
     bool elseDead = isDeadBranch || priorAlwaysTrue;
     pathKey.emplace_back(sid, static_cast<unsigned>(st->branches.size()));
-    collectStmt(st->elseBranch.get(), scopeId, condStack, pathKey, elseDead,
-                false);
+    collectStmt(st->elseBranch.get(), {scopeId, condStack, pathKey, elseDead});
     pathKey.pop_back();
     condStack.resize(origCondLen);
   }
@@ -886,12 +909,12 @@ void ModuleElaborator::collectAnyStmt(
     bool unconditionalThis = constT.has_value() && *constT;
     if (unconditionalThis) {
       anyAlwaysTrue = true;
-      collectStmt(st->branches[k].body.get(), scopeId, condStack, pathKey,
-                  armDead, false);
+      collectStmt(st->branches[k].body.get(),
+                  {scopeId, condStack, pathKey, armDead});
     } else {
       pathKey.emplace_back(sid, static_cast<unsigned>(k));
-      collectStmt(st->branches[k].body.get(), scopeId, condStack, pathKey,
-                  armDead, false);
+      collectStmt(st->branches[k].body.get(),
+                  {scopeId, condStack, pathKey, armDead});
       pathKey.pop_back();
     }
     condStack.resize(origCondLen);
@@ -902,8 +925,7 @@ void ModuleElaborator::collectAnyStmt(
       condStack.push_back({br.cond.get(), scopeId, "", true, true});
     bool elseDead = isDeadBranch || anyAlwaysTrue;
     pathKey.emplace_back(sid, static_cast<unsigned>(st->branches.size()));
-    collectStmt(st->elseBranch.get(), scopeId, condStack, pathKey, elseDead,
-                false);
+    collectStmt(st->elseBranch.get(), {scopeId, condStack, pathKey, elseDead});
     pathKey.pop_back();
     condStack.resize(origCondLen);
   }
@@ -1261,8 +1283,7 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveMemberAccessLhs(
 
 void ModuleElaborator::collectVariableBitAssign(
     const StmtAST *st, const ExprAST *lhs, const std::string &baseFq,
-    unsigned varWidth, unsigned scopeId, std::vector<CondTerm> &condStack,
-    const GuardPathKey &pathKey, bool isDeadBranch) {
+    unsigned varWidth, const StmtAssignCtx &ctx) {
   // @req NSX-2.4-020
   // @req NSX-3.1-023
   // @req NSX-5.1-016
@@ -1274,29 +1295,27 @@ void ModuleElaborator::collectVariableBitAssign(
                 "variable bit assignment must use '='");
     return;
   }
-  auto idxOpt = evalConstIntExpr(lhs->children[1].get(), scopeId);
-  auto rhsInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+  auto idxOpt = evalConstIntExpr(lhs->children[1].get(), ctx.scopeId);
+  auto rhsInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
   if (!idxOpt || *idxOpt < 0 || static_cast<unsigned>(*idxOpt) >= varWidth) {
     diag_.error("E4015", "sema", lhs->idx1Loc,
                 "variable bit index out of range");
     return;
   }
-  if (!isDeadBranch && rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
+  if (!ctx.isDeadBranch && rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
       rhsInfo.kind != ExprEvalInfo::Kind::ConstReal) {
-    collectExprSideEffects(st->rhs.get(), scopeId, condStack, pathKey,
-                           isDeadBranch);
+    collectExprSideEffects(st->rhs.get(), ctx.scopeId, ctx.condStack,
+                           ctx.pathKey, ctx.isDeadBranch);
     auto bitIdx = static_cast<unsigned>(*idxOpt);
-    auto partV = lowerExpr(st->rhs.get(), scopeId, 1);
-    bindVariableSlice(baseFq, bitIdx, bitIdx, partV, condStack, scopeId,
-                      st->loc);
+    auto partV = lowerExpr(st->rhs.get(), ctx.scopeId, 1);
+    bindVariableSlice(baseFq, {bitIdx, bitIdx}, partV, ctx.guard(), st->loc);
   }
 }
 
 ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveBitSelectLhs(
-    const StmtAST *st, const ExprAST *lhs, unsigned scopeId,
-    std::vector<CondTerm> &condStack, const GuardPathKey &pathKey,
-    bool isDeadBranch, AssignTargetInfo &out) {
-  std::string baseFq = qualify(scopeId, lhs->children[0]->name);
+    const StmtAST *st, const ExprAST *lhs, const StmtAssignCtx &ctx,
+    AssignTargetInfo &out) {
+  std::string baseFq = qualify(ctx.scopeId, lhs->children[0]->name);
   auto it = syms_.find(baseFq);
   if (it == syms_.end()) {
     addReq("NSX-A.2-019");
@@ -1323,7 +1342,7 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveBitSelectLhs(
   }
   if (it->second.kind == SymbolEntry::Kind::StructVar &&
       it->second.structArrayLen > 0) {
-    auto rs = tryResolveStructElem(lhs, scopeId, /*emitDiag=*/true);
+    auto rs = tryResolveStructElem(lhs, ctx.scopeId, /*emitDiag=*/true);
     if (!rs.valid)
       return LhsResolveStatus::Failed;
     if (!st->isSync && rs.isReg) {
@@ -1343,8 +1362,7 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveBitSelectLhs(
     return LhsResolveStatus::Ready;
   }
   if (it->second.kind == SymbolEntry::Kind::Variable) {
-    collectVariableBitAssign(st, lhs, baseFq, it->second.width, scopeId,
-                             condStack, pathKey, isDeadBranch);
+    collectVariableBitAssign(st, lhs, baseFq, it->second.width, ctx);
     return LhsResolveStatus::Handled;
   }
   // @req NSX-2.4-018
@@ -1362,11 +1380,10 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveBitSelectLhs(
 }
 
 ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveSliceLhs(
-    const StmtAST *st, const ExprAST *lhs, unsigned scopeId,
-    std::vector<CondTerm> &condStack, const GuardPathKey &pathKey,
-    bool isDeadBranch, AssignTargetInfo &out) {
+    const StmtAST *st, const ExprAST *lhs, const StmtAssignCtx &ctx,
+    AssignTargetInfo &out) {
   (void)out;
-  std::string baseFq = qualify(scopeId, lhs->children[0]->name);
+  std::string baseFq = qualify(ctx.scopeId, lhs->children[0]->name);
   auto it = syms_.find(baseFq);
   if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::Variable) {
     addReq("NSX-2.4-018");
@@ -1387,9 +1404,9 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveSliceLhs(
                 "variable slice assignment must use '='");
     return LhsResolveStatus::Handled;
   }
-  auto i1Opt = evalConstIntExpr(lhs->children[1].get(), scopeId);
-  auto i2Opt = evalConstIntExpr(lhs->children[2].get(), scopeId);
-  auto rhsInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+  auto i1Opt = evalConstIntExpr(lhs->children[1].get(), ctx.scopeId);
+  auto i2Opt = evalConstIntExpr(lhs->children[2].get(), ctx.scopeId);
+  auto rhsInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
   if (!i1Opt || !i2Opt || *i1Opt < 0 || *i2Opt < 0 ||
       static_cast<unsigned>(*i1Opt) >= it->second.width ||
       static_cast<unsigned>(*i2Opt) >= it->second.width) {
@@ -1397,28 +1414,28 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveSliceLhs(
                 "variable slice bounds out of range");
     return LhsResolveStatus::Handled;
   }
-  if (!isDeadBranch && rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
+  if (!ctx.isDeadBranch && rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
       rhsInfo.kind != ExprEvalInfo::Kind::ConstReal) {
-    collectExprSideEffects(st->rhs.get(), scopeId, condStack, pathKey,
-                           isDeadBranch);
+    collectExprSideEffects(st->rhs.get(), ctx.scopeId, ctx.condStack,
+                           ctx.pathKey, ctx.isDeadBranch);
     auto b1 = static_cast<unsigned>(*i1Opt);
     auto b2 = static_cast<unsigned>(*i2Opt);
     unsigned hi = std::max(b1, b2);
     unsigned lo = std::min(b1, b2);
     unsigned sliceW = hi - lo + 1;
-    auto partV = lowerExpr(st->rhs.get(), scopeId, sliceW);
+    auto partV = lowerExpr(st->rhs.get(), ctx.scopeId, sliceW);
     if (b1 < b2 && sliceW > 1)
       partV = reverseSliceBits(partV, sliceW, st->loc);
-    bindVariableSlice(baseFq, hi, lo, partV, condStack, scopeId, st->loc);
+    bindVariableSlice(baseFq, {hi, lo}, partV, ctx.guard(), st->loc);
   }
   return LhsResolveStatus::Handled;
 }
 
-void ModuleElaborator::assignCombIntegerOrVar(
-    const StmtAST *st, SymbolEntry &sym, const std::string &fq,
-    unsigned scopeId, const std::vector<CondTerm> &condStack,
-    const GuardPathKey &pathKey, bool isDeadBranch) {
-  auto rInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+void ModuleElaborator::assignCombIntegerOrVar(const StmtAST *st,
+                                              SymbolEntry &sym,
+                                              const std::string &fq,
+                                              const StmtGuardCtx &ctx) {
+  auto rInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
   if (sym.kind == SymbolEntry::Kind::Integer) {
     // @req NSX-5.1-002
     // @req NSX-5.1-006
@@ -1438,7 +1455,7 @@ void ModuleElaborator::assignCombIntegerOrVar(
       diag_.error(
           "E3015", "sema", exprOrStmtLoc(st->rhs.get(), st->loc),
           "right-hand side of 'integer' assignment must be an elaboration-time integer");
-      if (!isDeadBranch) {
+      if (!ctx.isDeadBranch) {
         sym.intHasVal = true;
         sym.intAssignedByStmt = true;
         sym.intVal = 0;
@@ -1446,7 +1463,7 @@ void ModuleElaborator::assignCombIntegerOrVar(
       }
       return;
     }
-    if (!isDeadBranch) {
+    if (!ctx.isDeadBranch) {
       sym.intHasVal = true;
       sym.intAssignedByStmt = true;
       sym.intVal = static_cast<int32_t>(rInfo.intVal.trunc(32).getSExtValue());
@@ -1470,17 +1487,18 @@ void ModuleElaborator::assignCombIntegerOrVar(
         "real value must be converted with '_int(...)' before assignment");
     return;
   }
-  if (!isDeadBranch) {
-    auto val = lowerExpr(st->rhs.get(), scopeId, sym.width);
-    bindVariableValue(fq, val, condStack, pathKey, scopeId, st->loc);
+  if (!ctx.isDeadBranch) {
+    auto val = lowerExpr(st->rhs.get(), ctx.scopeId, sym.width);
+    bindVariableValue(fq, val, ctx.condStack, ctx.pathKey, ctx.scopeId,
+                      st->loc);
   }
 }
 
-ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveCombScalarIdentLhs(
-    const StmtAST *st, SymbolEntry &sym, const std::string &targetRaw,
-    const std::string &fq, unsigned scopeId,
-    const std::vector<CondTerm> &condStack, const GuardPathKey &pathKey,
-    bool isDeadBranch, AssignTargetInfo &out) {
+ModuleElaborator::LhsResolveStatus
+ModuleElaborator::resolveCombScalarIdentLhs(const StmtAST *st,
+                                            const ScalarIdentTarget &ident,
+                                            const StmtGuardCtx &ctx,
+                                            AssignTargetInfo &out) {
   // @req NSX-1.4-002
   // @req NSX-2.2-016
   // @req NSX-3.1-004
@@ -1488,14 +1506,14 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveCombScalarIdentLhs(
   // @req NSX-3.1-025
   // @req NSX-A.2-021
   addReq("NSX-A.2-021");
-  auto kind = sym.kind;
+  auto kind = ident.sym.kind;
   if (kind == SymbolEntry::Kind::Reg) {
     // @req NSX-A.3-003
     // @req NSX-A.3-004
     addReq("NSX-A.3-003");
     addReq("NSX-A.3-004");
     diag_.error("E4012", "sema", st->opLoc,
-                "cannot use combinational '=' on register '" + targetRaw +
+                "cannot use combinational '=' on register '" + ident.targetRaw +
                     "'; use ':='");
     return LhsResolveStatus::Failed;
   }
@@ -1504,26 +1522,26 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveCombScalarIdentLhs(
     addReq("NSX-1.3-001");
     addReq("NSX-A.2-023");
     diag_.error("E4013", "sema", st->opLoc,
-                "cannot assign to input port '" + targetRaw + "'");
+                "cannot assign to input port '" + ident.targetRaw + "'");
     return LhsResolveStatus::Failed;
   }
   if (kind == SymbolEntry::Kind::FuncOut ||
       kind == SymbolEntry::Kind::FuncSelf) {
     diag_.error("E4012", "sema", st->opLoc,
-                "cannot directly assign control port '" + targetRaw + "'");
+                "cannot directly assign control port '" + ident.targetRaw +
+                    "'");
     return LhsResolveStatus::Failed;
   }
   if (kind == SymbolEntry::Kind::Integer ||
       kind == SymbolEntry::Kind::Variable) {
-    assignCombIntegerOrVar(st, sym, fq, scopeId, condStack, pathKey,
-                           isDeadBranch);
+    assignCombIntegerOrVar(st, ident.sym, ident.fq, ctx);
     return LhsResolveStatus::Handled;
   }
   addReqOnce("NSX-1.4-002");
   addReqOnce("NSX-2.2-016");
   addReqOnce("NSX-3.1-004");
   addReqOnce("NSX-3.1-025");
-  out.targetFq = fq;
+  out.targetFq = ident.fq;
   return LhsResolveStatus::Ready;
 }
 
@@ -1564,11 +1582,10 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveSyncScalarIdentLhs(
 }
 
 ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveIdentLhs(
-    const StmtAST *st, const ExprAST *lhs, unsigned scopeId,
-    const std::vector<CondTerm> &condStack, const GuardPathKey &pathKey,
-    bool isDeadBranch, AssignTargetInfo &out) {
+    const StmtAST *st, const ExprAST *lhs, const StmtGuardCtx &ctx,
+    AssignTargetInfo &out) {
   std::string targetRaw = lhs ? lhs->name : st->lhsName;
-  std::string fq = qualify(scopeId, targetRaw);
+  std::string fq = qualify(ctx.scopeId, targetRaw);
   auto it = syms_.find(fq);
   if (it == syms_.end()) {
     // @req NSX-A.2-019
@@ -1611,28 +1628,24 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveIdentLhs(
     return LhsResolveStatus::Ready;
   }
   if (!st->isSync) {
-    return resolveCombScalarIdentLhs(st, it->second, targetRaw, fq, scopeId,
-                                     condStack, pathKey, isDeadBranch, out);
+    return resolveCombScalarIdentLhs(st, {it->second, targetRaw, fq}, ctx, out);
   }
   return resolveSyncScalarIdentLhs(st, it->second.kind, targetRaw, fq, out);
 }
 
 ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveAssignLhs(
-    const StmtAST *st, unsigned scopeId, std::vector<CondTerm> &condStack,
-    const GuardPathKey &pathKey, bool isDeadBranch, AssignTargetInfo &out) {
+    const StmtAST *st, const StmtAssignCtx &ctx, AssignTargetInfo &out) {
   const ExprAST *lhs = st->lhsExpr.get();
   if (lhs && lhs->kind == ExprAST::Kind::MemberAccess)
-    return resolveMemberAccessLhs(st, lhs, scopeId, out);
+    return resolveMemberAccessLhs(st, lhs, ctx.scopeId, out);
   if (lhs && lhs->kind == ExprAST::Kind::BitSelect &&
       lhs->children.size() == 2 &&
       lhs->children[0]->kind == ExprAST::Kind::Ident) {
-    return resolveBitSelectLhs(st, lhs, scopeId, condStack, pathKey,
-                               isDeadBranch, out);
+    return resolveBitSelectLhs(st, lhs, ctx, out);
   }
   if (lhs && lhs->kind == ExprAST::Kind::Slice && lhs->children.size() == 3 &&
       lhs->children[0]->kind == ExprAST::Kind::Ident) {
-    return resolveSliceLhs(st, lhs, scopeId, condStack, pathKey, isDeadBranch,
-                           out);
+    return resolveSliceLhs(st, lhs, ctx, out);
   }
   if (lhs && lhs->kind != ExprAST::Kind::Ident) {
     addReq("NSX-2.4-018");
@@ -1642,14 +1655,13 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveAssignLhs(
                 "partial bit or slice write is not allowed");
     return LhsResolveStatus::Failed;
   }
-  return resolveIdentLhs(st, lhs, scopeId, condStack, pathKey, isDeadBranch,
-                         out);
+  return resolveIdentLhs(st, lhs, ctx.guard(), out);
 }
 
-void ModuleElaborator::emitMemAssignWrite(
-    const StmtAST *st, unsigned scopeId, const std::vector<CondTerm> &condStack,
-    const GuardPathKey &pathKey, bool isDeadBranch,
-    const AssignTargetInfo &target, const ExprEvalInfo &rhsInfo) {
+void ModuleElaborator::emitMemAssignWrite(const StmtAST *st,
+                                          const StmtGuardCtx &ctx,
+                                          const AssignTargetInfo &target,
+                                          const ExprEvalInfo &rhsInfo) {
   // @req NSX-1.4-010
   // @req NSX-3.1-012
   // @req NSX-3.1-028
@@ -1660,15 +1672,15 @@ void ModuleElaborator::emitMemAssignWrite(
   addReq("NSX-3.1-029");
   combDeps_.try_emplace(target.memTargetFq);
   RawMemWrite mw;
-  mw.conds = condStack;
-  mw.pathKey = pathKey;
-  mw.dead = isDeadBranch;
+  mw.conds = ctx.condStack;
+  mw.pathKey = ctx.pathKey;
+  mw.dead = ctx.isDeadBranch;
   mw.addr = target.memAddrExpr;
-  mw.addrScopeId = scopeId;
+  mw.addrScopeId = ctx.scopeId;
   mw.rhs = st->rhs.get();
-  mw.rhsScopeId = scopeId;
+  mw.rhsScopeId = ctx.scopeId;
   mw.loc = st->loc;
-  const auto ai = getCachedInfo(target.memAddrExpr, scopeId);
+  const auto ai = getCachedInfo(target.memAddrExpr, ctx.scopeId);
   if (ai.kind == ExprEvalInfo::Kind::UnsizedInt) {
     mw.hasConstAddr = true;
     mw.constAddr = ai.intVal;
@@ -1682,7 +1694,7 @@ void ModuleElaborator::emitMemAssignWrite(
                                    : target.memAddrExpr->hexVal,
                                16);
   }
-  if ((elabEpoch_ > 0 || inSimInit_) && !isDeadBranch) {
+  if ((elabEpoch_ > 0 || inSimInit_) && !ctx.isDeadBranch) {
     freezeCondStack(mw.conds, st->loc);
     unsigned minAddrW = std::max(
         1U,
@@ -1690,14 +1702,14 @@ void ModuleElaborator::emitMemAssignWrite(
     if (ai.kind == ExprEvalInfo::Kind::UnsizedInt && !ai.intVal.isNegative()) {
       unsigned aw =
           std::max({minAddrW, 1U, ai.intVal.getActiveBits()});
-      mw.preLoweredAddr = lowerExpr(target.memAddrExpr, scopeId, aw);
+      mw.preLoweredAddr = lowerExpr(target.memAddrExpr, ctx.scopeId, aw);
     } else if (ai.kind == ExprEvalInfo::Kind::SizedSig) {
-      mw.preLoweredAddr = lowerExpr(target.memAddrExpr, scopeId, ai.w.s);
+      mw.preLoweredAddr = lowerExpr(target.memAddrExpr, ctx.scopeId, ai.w.s);
     }
     if (rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
         rhsInfo.kind != ExprEvalInfo::Kind::ConstReal) {
-      mw.preLoweredRhs =
-          lowerExpr(st->rhs.get(), scopeId, syms_.at(target.memTargetFq).width);
+      mw.preLoweredRhs = lowerExpr(st->rhs.get(), ctx.scopeId,
+                                   syms_.at(target.memTargetFq).width);
     }
   }
   memWrites_[target.memTargetFq].push_back(std::move(mw));
@@ -1738,9 +1750,9 @@ void ModuleElaborator::collectAssignStmt(
     return;
   }
 
+  StmtAssignCtx actx{scopeId, condStack, pathKey, isDeadBranch};
   AssignTargetInfo target;
-  LhsResolveStatus status =
-      resolveAssignLhs(st, scopeId, condStack, pathKey, isDeadBranch, target);
+  LhsResolveStatus status = resolveAssignLhs(st, actx, target);
   if (status == LhsResolveStatus::Handled)
     return;
 
@@ -1757,8 +1769,7 @@ void ModuleElaborator::collectAssignStmt(
                          isDeadBranch);
 
   if (target.isMemTarget && target.memAddrExpr) {
-    emitMemAssignWrite(st, scopeId, condStack, pathKey, isDeadBranch, target,
-                       rhsInfo);
+    emitMemAssignWrite(st, actx.guard(), target, rhsInfo);
     return;
   }
   if (target.isWholeStructTarget && target.structLayout) {
@@ -1785,10 +1796,7 @@ void ModuleElaborator::collectAssignStmt(
                        syms_.at(target.targetFq).width);
 }
 
-void ModuleElaborator::collectStmt(const StmtAST *st, unsigned scopeId,
-                                   std::vector<CondTerm> &condStack,
-                                   GuardPathKey &pathKey, bool isDeadBranch,
-                                   bool allowFunc, bool isRegionBody) {
+void ModuleElaborator::collectStmt(const StmtAST *st, const StmtWalkCtx &ctx) {
   if (!st || st->kind == StmtAST::Kind::EmptyStep)
     return;
 
@@ -1796,34 +1804,33 @@ void ModuleElaborator::collectStmt(const StmtAST *st, unsigned scopeId,
   case StmtAST::Kind::EmptyStep:
     return;
   case StmtAST::Kind::Generate:
-    collectGenerateStmt(st, scopeId, condStack, pathKey, isDeadBranch,
-                        allowFunc, isRegionBody);
+    collectGenerateStmt(st, ctx);
     return;
   case StmtAST::Kind::SimInit:
-    collectSimInitStmt(st, scopeId, condStack, pathKey, isDeadBranch,
-                       allowFunc);
+    collectSimInitStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                       ctx.isDeadBranch, ctx.allowFunc);
     return;
   case StmtAST::Kind::SimDelay:
     collectSimDelayStmt(st);
     return;
   case StmtAST::Kind::ReadMem:
-    collectReadMemStmt(st, scopeId, isDeadBranch);
+    collectReadMemStmt(st, ctx.scopeId, ctx.isDeadBranch);
     return;
   case StmtAST::Kind::SimTask:
-    collectSimTaskStmt(st, scopeId, condStack, isDeadBranch);
+    collectSimTaskStmt(st, ctx.scopeId, ctx.condStack, ctx.isDeadBranch);
     return;
   case StmtAST::Kind::Decl:
     diag_.error(
         "E2001", "parse", st->loc,
         "internal declaration is only permitted at the start of a module or parallel block");
-    registerDeclItem(st->declItem, scopeId);
+    registerDeclItem(st->declItem, ctx.scopeId);
     return;
   case StmtAST::Kind::Block:
-    collectBlockStmt(st, scopeId, condStack, pathKey, isDeadBranch,
-                     isRegionBody);
+    collectBlockStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                     ctx.isDeadBranch, ctx.isRegionBody);
     return;
   case StmtAST::Kind::Seq:
-    collectSeqStmt(st, scopeId, condStack, isDeadBranch);
+    collectSeqStmt(st, ctx.scopeId, ctx.condStack, ctx.isDeadBranch);
     return;
   case StmtAST::Kind::While:
   case StmtAST::Kind::For:
@@ -1837,44 +1844,51 @@ void ModuleElaborator::collectStmt(const StmtAST *st, unsigned scopeId,
                 "position label is only permitted inside 'seq'");
     return;
   case StmtAST::Kind::ProcBody:
-    collectProcBodyStmt(st, scopeId, condStack, pathKey, isDeadBranch,
-                        allowFunc);
+    collectProcBodyStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                        ctx.isDeadBranch, ctx.allowFunc);
     return;
   case StmtAST::Kind::StateBody:
-    collectStateBodyStmt(st, scopeId, condStack, pathKey, isDeadBranch);
+    collectStateBodyStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                         ctx.isDeadBranch);
     return;
   case StmtAST::Kind::Goto:
-    collectGotoStmt(st, condStack, pathKey, isDeadBranch);
+    collectGotoStmt(st, ctx.condStack, ctx.pathKey, ctx.isDeadBranch);
     return;
   case StmtAST::Kind::Finish:
-    collectFinishStmt(st, scopeId, condStack);
+    collectFinishStmt(st, ctx.scopeId, ctx.condStack);
     return;
   case StmtAST::Kind::If:
-    collectIfStmt(st, scopeId, condStack, pathKey, isDeadBranch);
+    collectIfStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                  ctx.isDeadBranch);
     return;
   case StmtAST::Kind::Alt:
-    collectAltStmt(st, scopeId, condStack, pathKey, isDeadBranch);
+    collectAltStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                   ctx.isDeadBranch);
     return;
   case StmtAST::Kind::Any:
-    collectAnyStmt(st, scopeId, condStack, pathKey, isDeadBranch);
+    collectAnyStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                   ctx.isDeadBranch);
     return;
   case StmtAST::Kind::FuncBody:
-    collectFuncBodyStmt(st, scopeId, condStack, pathKey, isDeadBranch,
-                        allowFunc);
+    collectFuncBodyStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                        ctx.isDeadBranch, ctx.allowFunc);
     return;
   case StmtAST::Kind::Return:
-    collectReturnStmt(st, scopeId, condStack, pathKey, isDeadBranch);
+    collectReturnStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                      ctx.isDeadBranch);
     return;
   case StmtAST::Kind::Call:
-    analyzeExpr(st->callExpr.get(), /*inConcat=*/false, scopeId);
-    collectExprSideEffects(st->callExpr.get(), scopeId, condStack, pathKey,
-                           isDeadBranch);
+    analyzeExpr(st->callExpr.get(), /*inConcat=*/false, ctx.scopeId);
+    collectExprSideEffects(st->callExpr.get(), ctx.scopeId, ctx.condStack,
+                           ctx.pathKey, ctx.isDeadBranch);
     return;
   case StmtAST::Kind::IncDec:
-    collectIncDecStmt(st, scopeId, condStack, pathKey, isDeadBranch);
+    collectIncDecStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                      ctx.isDeadBranch);
     return;
   case StmtAST::Kind::Assign:
-    collectAssignStmt(st, scopeId, condStack, pathKey, isDeadBranch);
+    collectAssignStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
+                      ctx.isDeadBranch);
     return;
   }
 }
