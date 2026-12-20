@@ -105,6 +105,7 @@ exec "${CPPCHECK_BIN}" \
   --cppcheck-build-dir="${CACHE_DIR}" \
   -j "${JOBS}" \
   --std=c++17 \
+  -D"MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(X)=" \
   --enable=warning,style,performance,portability \
   --inline-suppr \
   --error-exitcode="${ERROR_EXITCODE}" \
