@@ -530,12 +530,15 @@ void ModuleElaborator::emitCoreModule(
       out.requirements.end());
 }
 
-void ModuleElaborator::remapCoreExpr(const std::shared_ptr<CoreExpr> &e) {
+// Non-const reference propagates in-place CoreExpr pointee mutation to callers
+// in the type system even though the shared_ptr handle itself is not reseated.
+// cppcheck-suppress constParameterReference
+void ModuleElaborator::remapCoreExpr(std::shared_ptr<CoreExpr> &e) {
   if (!e)
     return;
   if (e->kind == CoreExpr::Kind::Wire && outputShadow_.count(e->name))
     e->name = outputShadow_.at(e->name);
-  for (const auto &a : e->args)
+  for (auto &a : e->args)
     remapCoreExpr(a);
 }
 
