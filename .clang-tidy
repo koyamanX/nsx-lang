@@ -8,7 +8,6 @@ Checks: >
   clang-analyzer-*,
   misc-*,
   -misc-const-correctness,
-  -misc-include-cleaner,
   -misc-no-recursion,
   -misc-non-private-member-variables-in-classes,
   -misc-use-anonymous-namespace,
@@ -30,6 +29,7 @@ Checks: >
   -readability-qualified-auto
 
 CheckOptions:
+  misc-include-cleaner.IgnoreHeaders: '.*\.inc$'
   readability-function-cognitive-complexity.Threshold: 25
   readability-function-cognitive-complexity.DescribeBasicIncrements: false
 

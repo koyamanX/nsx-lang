@@ -138,7 +138,7 @@ if [[ "${RC}" -ne 0 ]]; then
 fi
 
 if [[ "${FAIL_ON_WARN}" -eq 1 ]]; then
-  if grep -q -E "(should add these lines:|should remove these lines:|[[:space:]]error:)" <<<"${OUTPUT}"; then
+  if grep -q -E "(should add these lines:|should remove these lines:|[[:space:]]error:|Assertion failed:)" <<<"${OUTPUT}"; then
     echo "Error: include-what-you-use reported #include issues." >&2
     exit 1
   fi
