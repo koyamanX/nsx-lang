@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/CodeGen/TraceGen.h"
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <map>
+#include <memory> // IWYU pragma: keep
 #include <set>
 #include <sstream>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace nsx::codegen {
 

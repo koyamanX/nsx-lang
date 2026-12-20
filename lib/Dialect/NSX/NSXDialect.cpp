@@ -2,8 +2,16 @@
 #include "nsx/Dialect/NSX/NSXDialect.h"
 #include "nsx/Dialect/NSX/NSXOps.h"
 
-#include "mlir/IR/Builders.h"
-#include "mlir/IR/DialectImplementation.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Casting.h"       // IWYU pragma: keep
+#include "llvm/Support/LogicalResult.h" // IWYU pragma: keep
+#include "mlir/IR/Builders.h" // IWYU pragma: keep
+#include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/Diagnostics.h"
+#include "mlir/IR/Operation.h"
+#include "mlir/IR/Types.h"
+#include "mlir/IR/Value.h"
+#include "mlir/Support/LLVM.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -11,12 +19,12 @@
 using namespace mlir;
 using namespace nsx;
 
-#include "nsx/Dialect/NSX/NSXDialect.cpp.inc"
+#include "nsx/Dialect/NSX/NSXDialect.cpp.inc" // IWYU pragma: keep
 
 void NSXDialect::initialize() {
   addOperations<
 #define GET_OP_LIST
-#include "nsx/Dialect/NSX/NSX.cpp.inc"
+#include "nsx/Dialect/NSX/NSX.cpp.inc" // IWYU pragma: keep
       >();
 }
 
@@ -129,4 +137,4 @@ LogicalResult RegOp::verify() {
 }
 
 #define GET_OP_CLASSES
-#include "nsx/Dialect/NSX/NSX.cpp.inc"
+#include "nsx/Dialect/NSX/NSX.cpp.inc" // IWYU pragma: keep
