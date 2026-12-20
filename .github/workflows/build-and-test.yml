@@ -102,17 +102,21 @@ jobs:
               fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
 
   clang-tidy:
-    name: C++ static analysis (clang-tidy, cppcheck)
+    name: C++ static analysis (clang-tidy, cppcheck, lizard)
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
       - name: Install static analysis and build packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build cmake clang clang-tidy cppcheck
+          python3 -m pip install --no-cache-dir lizard==1.26.2
       - name: Cache CIRCT SDK
         id: circt-cache
         uses: actions/cache@v5
@@ -136,6 +140,10 @@ jobs:
         run: |
           source scripts/env.sh
           ./scripts/run_cppcheck.sh --warnings-as-errors
+      - name: Run lizard complexity and parameter metrics check
+        run: |
+          source scripts/env.sh
+          ./scripts/run_lizard.sh --warnings-as-errors
 
   compiler-and-compliance:
     name: Compiler, formal proofs, and compliance
