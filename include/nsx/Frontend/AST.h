@@ -3,11 +3,12 @@
 #define NSX_FRONTEND_AST_H
 
 #include "nsx/Frontend/Diagnostic.h"
-#include "nsx/Frontend/Token.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nsx::fe {

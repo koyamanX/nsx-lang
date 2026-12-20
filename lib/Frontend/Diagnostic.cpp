@@ -4,6 +4,8 @@
 #include <array>
 #include <cstdio>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace nsx::fe {
 

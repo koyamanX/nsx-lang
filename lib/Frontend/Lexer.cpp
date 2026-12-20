@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/Frontend/Lexer.h"
 
+#include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Token.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/SmallString.h"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace nsx::fe {
 

@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/Frontend/Preprocessor.h"
 
+#include "nsx/Frontend/Diagnostic.h"
+
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios> // IWYU pragma: keep
 #include <set>
 #include <sstream>
+#include <string>
+#include <system_error>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace nsx::fe {
 

@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/Frontend/CoreIR.h"
 
-#include <ostream>
+#include "nsx/Frontend/Diagnostic.h"
+
+#include <cstddef>
+#include <memory>
+#include <ostream> // IWYU pragma: keep
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace nsx::fe {
 

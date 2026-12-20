@@ -6,6 +6,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Token.h"
 
+#include <string>
 #include <vector>
 
 namespace nsx::fe {
