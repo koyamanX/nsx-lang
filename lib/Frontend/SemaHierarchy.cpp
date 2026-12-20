@@ -919,7 +919,7 @@ void ModuleElaborator::registerProcNameDecl(const DeclItemAST &d,
     }
     std::vector<std::string> formalRegs = collectProcFormalRegs(pr, scopeId);
     std::string actReg = allocCtrlReg("__proc_" + pr.name + "_active", pr.loc,
-                                      scopeId, 1, "0", true);
+                                      scopeId, {1, "0", true});
     std::string startW =
         allocCtrlWire("__proc_" + pr.name + "_start", pr.loc, scopeId, 1);
     std::string finishW =

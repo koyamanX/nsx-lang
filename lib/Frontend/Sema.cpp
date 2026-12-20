@@ -586,8 +586,8 @@ void ModuleElaborator::remapOutputShadowInModule(CoreModule &out) {
 
 std::shared_ptr<CoreExpr> ModuleElaborator::ensureSimTimeReg(const SourceLoc &loc) {
   if (simTimeRegFq_.empty()) {
-    simTimeRegFq_ = allocCtrlReg("__sim_time", loc, 0, 64, "0",
-                                 /*hasInit=*/false, /*forceNoReset=*/true);
+    simTimeRegFq_ = allocCtrlReg("__sim_time", loc, 0,
+                                 {64, "0", /*hasInit=*/false, true});
     auto addNode = std::make_shared<CoreExpr>();
     addNode->kind = CoreExpr::Kind::Add;
     addNode->width = 64;
@@ -601,8 +601,8 @@ std::shared_ptr<CoreExpr> ModuleElaborator::ensureSimTimeReg(const SourceLoc &lo
 
 std::shared_ptr<CoreExpr> ModuleElaborator::ensureSimRandomReg(const SourceLoc &loc) {
   if (simRandomRegFq_.empty()) {
-    simRandomRegFq_ = allocCtrlReg("__sim_rand", loc, 0, 32, "0",
-                                   /*hasInit=*/false, /*forceNoReset=*/true);
+    simRandomRegFq_ = allocCtrlReg("__sim_rand", loc, 0,
+                                   {32, "0", /*hasInit=*/false, true});
     auto mulNode = std::make_shared<CoreExpr>();
     mulNode->kind = CoreExpr::Kind::Mul;
     mulNode->width = 32;

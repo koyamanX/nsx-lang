@@ -639,10 +639,14 @@ private:
   // Control automata & sequential synthesis (SemaControl.cpp)
   std::string allocCtrlWire(const std::string &display, const SourceLoc &loc,
                             unsigned scopeId, unsigned width = 1);
+  struct CtrlRegSpec {
+    unsigned width = 1;
+    std::string initHex = "0";
+    bool hasInit = true;
+    bool forceNoReset = false;
+  };
   std::string allocCtrlReg(const std::string &display, const SourceLoc &loc,
-                           unsigned scopeId, unsigned width = 1,
-                           const std::string &initHex = "0",
-                           bool hasInit = true, bool forceNoReset = false);
+                           unsigned scopeId, const CtrlRegSpec &spec);
   std::shared_ptr<CoreExpr> makeWireRef(const std::string &fq,
                                         const SourceLoc &loc,
                                         unsigned width = 1);
@@ -712,6 +716,13 @@ private:
                                    const std::set<std::string> &regs) const;
   bool stmtWritesAnyRegInSet(const StmtAST *st, unsigned scopeId,
                              const std::set<std::string> &regs) const;
+  struct SeqChainEnv {
+    unsigned scopeId;
+    const std::vector<CondTerm> &outerConds;
+    const GuardPathKey &outerPath;
+    bool isDeadBranch;
+    SeqScopeCtx &sctx;
+  };
   struct SeqChainCtx {
     unsigned scopeId;
     const std::vector<CondTerm> &outerConds;
@@ -749,9 +760,7 @@ private:
                               const std::vector<std::string> &attachedLabels,
                               SeqChainCtx &flow);
   std::vector<std::shared_ptr<CoreExpr>> buildSeqChain(
-      const std::vector<const StmtAST *> &items, unsigned scopeId,
-      const std::vector<CondTerm> &outerConds, const GuardPathKey &outerPath,
-      bool isDeadBranch, SeqScopeCtx &sctx,
+      const std::vector<const StmtAST *> &items, const SeqChainEnv &env,
       std::vector<std::shared_ptr<CoreExpr>> combEntryConds,
       std::vector<std::shared_ptr<CoreExpr>> ffIncoming,
       bool isTopEntryChain);

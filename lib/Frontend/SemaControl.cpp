@@ -17,23 +17,23 @@ std::string ModuleElaborator::allocCtrlWire(const std::string &display, const So
   return fq;
 }
 
-std::string ModuleElaborator::allocCtrlReg(const std::string &display, const SourceLoc &loc,
-                         unsigned scopeId, unsigned width,
-                         const std::string &initHex,
-                         bool hasInit, bool forceNoReset) {
+std::string ModuleElaborator::allocCtrlReg(const std::string &display,
+                                           const SourceLoc &loc,
+                                           unsigned scopeId,
+                                           const CtrlRegSpec &spec) {
   std::string fq = "__nsx_ctl_" + std::to_string(nextCtrlUid_++) + "_r";
   SymbolEntry se;
   se.kind = SymbolEntry::Kind::Reg;
-  se.width = width;
+  se.width = spec.width;
   se.loc = loc;
   se.displayName = display;
   se.declScopeId = scopeId;
   se.clockSignal = scopes_[scopeId].clockSignal;
   se.resetSignal = scopes_[scopeId].resetSignal;
-  se.hasReset = forceNoReset ? false : scopes_[scopeId].hasReset;
-  se.regHasInit = forceNoReset ? false : hasInit;
-  se.powerOnZero = forceNoReset;
-  se.initHex = initHex;
+  se.hasReset = !spec.forceNoReset && scopes_[scopeId].hasReset;
+  se.regHasInit = !spec.forceNoReset && spec.hasInit;
+  se.powerOnZero = spec.forceNoReset;
+  se.initHex = spec.initHex;
   se.initZMaskHex = "0";
   se.initHasZ = false;
   syms_[fq] = std::move(se);
@@ -166,7 +166,7 @@ void ModuleElaborator::finalizeFsmInit(FsmInfo &fsm) {
   llvm::SmallString<32> hx;
   iv.toString(hx, 16, false);
   fsm.regName = allocCtrlReg("__fsm_" + std::to_string(fsm.id), fsm.loc,
-                             fsm.scopeId, fsm.width, std::string(hx), true);
+                             fsm.scopeId, {fsm.width, std::string(hx), true});
   syms_[fsm.regName].isFsmState = true;
 }
 
@@ -948,8 +948,8 @@ std::string ModuleElaborator::allocSeqStepActivation(
     addDirectCombWrite(actW, makeOrList(flow.combEntryConds, loc), loc);
   } else {
     std::string stepFF =
-        allocCtrlReg(ffDisplay, loc, flow.scopeId, 1, "0",
-                     !flow.sctx.isSimInit, flow.sctx.isSimInit);
+        allocCtrlReg(ffDisplay, loc, flow.scopeId,
+                     {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
     size_t ffIdx = seqStepFFs_.size();
     seqStepFFs_.push_back(
         SeqStepFFInfo{stepFF, flow.sctx.ownerProcFq,
@@ -1016,8 +1016,8 @@ void ModuleElaborator::buildSeqWhileItem(
   addReq("NSX-3.3-030");
 
   std::string w0FF =
-      allocCtrlReg("__seq_while_w0", st->loc, flow.scopeId, 1, "0",
-                   !flow.sctx.isSimInit, flow.sctx.isSimInit);
+      allocCtrlReg("__seq_while_w0", st->loc, flow.scopeId,
+                   {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
   size_t w0FFIdx = seqStepFFs_.size();
   seqStepFFs_.push_back(
       SeqStepFFInfo{w0FF, flow.sctx.ownerProcFq,
@@ -1048,14 +1048,14 @@ void ModuleElaborator::buildSeqWhileItem(
   for (const auto &bs : st->stmts)
     bodyItems.push_back(bs.get());
 
+  const SeqChainEnv subEnv{flow.scopeId, flow.outerConds, flow.outerPath,
+                           flow.isDeadBranch, flow.sctx};
   if (bodyItems.size() <= 1) {
     // @req NSX-3.3-025
     addReqOnce("NSX-3.3-025");
     // Single-step while body: executes on enterBody0, loops back to w0FF
     std::vector<std::shared_ptr<CoreExpr>> b1Comb = {enterBody0};
-    auto b1Exits = buildSeqChain(bodyItems, flow.scopeId, flow.outerConds,
-                                 flow.outerPath, flow.isDeadBranch, flow.sctx,
-                                 b1Comb, {}, false);
+    auto b1Exits = buildSeqChain(bodyItems, subEnv, b1Comb, {}, false);
     for (const auto &ex : b1Exits)
       seqStepFFs_[w0FFIdx].nextExprs.push_back(ex);
     flow.ffIncoming = {exitOnFalse};
@@ -1064,19 +1064,13 @@ void ModuleElaborator::buildSeqWhileItem(
 
   // Multi-step while body (B_0 .. B_{K-1})
   std::vector<const StmtAST *> headItem = {bodyItems[0]};
-  auto afterB0 = buildSeqChain(headItem, flow.scopeId, flow.outerConds,
-                               flow.outerPath, flow.isDeadBranch, flow.sctx,
-                               {enterBody0}, {}, false);
+  auto afterB0 = buildSeqChain(headItem, subEnv, {enterBody0}, {}, false);
   std::vector<const StmtAST *> restItems(
       bodyItems.begin() + 1,
       bodyItems.begin() + static_cast<std::ptrdiff_t>(bodyItems.size() - 1));
-  auto beforeLast = buildSeqChain(restItems, flow.scopeId, flow.outerConds,
-                                  flow.outerPath, flow.isDeadBranch, flow.sctx,
-                                  {}, afterB0, false);
+  auto beforeLast = buildSeqChain(restItems, subEnv, {}, afterB0, false);
   std::vector<const StmtAST *> lastItem = {bodyItems.back()};
-  auto afterLast = buildSeqChain(lastItem, flow.scopeId, flow.outerConds,
-                                 flow.outerPath, flow.isDeadBranch, flow.sctx,
-                                 {}, beforeLast, false);
+  auto afterLast = buildSeqChain(lastItem, subEnv, {}, beforeLast, false);
 
   std::set<std::string> condRegs;
   collectExprRegReads(st->cond.get(), flow.scopeId, condRegs);
@@ -1221,8 +1215,8 @@ void ModuleElaborator::buildSeqForItem(
 
   // Step S_loop_0 (condition check + entry to B_0)
   std::string loop0FF =
-      allocCtrlReg("__seq_for_l0", st->loc, flow.scopeId, 1, "0",
-                   !flow.sctx.isSimInit, flow.sctx.isSimInit);
+      allocCtrlReg("__seq_for_l0", st->loc, flow.scopeId,
+                   {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
   size_t loop0FFIdx = seqStepFFs_.size();
   seqStepFFs_.push_back(SeqStepFFInfo{loop0FF, flow.sctx.ownerProcFq, false,
                                       {initActExpr}, st->loc});
@@ -1252,21 +1246,17 @@ void ModuleElaborator::buildSeqForItem(
 
   bool lastHasGoto =
       !bodyItems.empty() && stmtMayJumpSeqLabel(bodyItems.back(), flow.sctx);
+  const SeqChainEnv subEnv{flow.scopeId, flow.outerConds, flow.outerPath,
+                           flow.isDeadBranch, flow.sctx};
   std::vector<std::shared_ptr<CoreExpr>> lastExits;
   if (bodyItems.size() <= 1) {
-    lastExits = buildSeqChain(bodyItems, flow.scopeId, flow.outerConds,
-                              flow.outerPath, flow.isDeadBranch, flow.sctx,
-                              {bodyEnterExpr}, {}, false);
+    lastExits = buildSeqChain(bodyItems, subEnv, {bodyEnterExpr}, {}, false);
   } else {
     std::vector<const StmtAST *> firstItem = {bodyItems[0]};
-    auto afterB0 = buildSeqChain(firstItem, flow.scopeId, flow.outerConds,
-                                 flow.outerPath, flow.isDeadBranch, flow.sctx,
-                                 {bodyEnterExpr}, {}, false);
+    auto afterB0 = buildSeqChain(firstItem, subEnv, {bodyEnterExpr}, {}, false);
     std::vector<const StmtAST *> midAndLast(bodyItems.begin() + 1,
                                             bodyItems.end());
-    lastExits = buildSeqChain(midAndLast, flow.scopeId, flow.outerConds,
-                              flow.outerPath, flow.isDeadBranch, flow.sctx, {},
-                              afterB0, false);
+    lastExits = buildSeqChain(midAndLast, subEnv, {}, afterB0, false);
   }
 
   if (!lastHasGoto) {
@@ -1280,8 +1270,8 @@ void ModuleElaborator::buildSeqForItem(
     } else {
       // Dedicated S_update step when conditional goto in last step was not taken
       std::string updFF =
-          allocCtrlReg("__seq_for_upd", st->loc, flow.scopeId, 1, "0",
-                       !flow.sctx.isSimInit, flow.sctx.isSimInit);
+          allocCtrlReg("__seq_for_upd", st->loc, flow.scopeId,
+                       {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
       seqStepFFs_.push_back(SeqStepFFInfo{updFF, flow.sctx.ownerProcFq, false,
                                           lastExits, st->loc});
       emitSeqForUpdateAndLoopBack(st, loop0FFIdx, condExpr,
@@ -1325,8 +1315,8 @@ void ModuleElaborator::buildSeqSimDelayItem(const StmtAST *st,
   if (nCyc <= 32) {
     for (int64_t k = 0; k < nCyc; ++k) {
       std::string dff =
-          allocCtrlReg("__seq_delay", st->loc, flow.scopeId, 1, "0",
-                       !flow.sctx.isSimInit, flow.sctx.isSimInit);
+          allocCtrlReg("__seq_delay", st->loc, flow.scopeId,
+                       {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
       seqStepFFs_.push_back(SeqStepFFInfo{dff, flow.sctx.ownerProcFq, false,
                                           std::move(delayIn), st->loc});
       delayIn = {makeRegRef(dff, st->loc, 1)};
@@ -1336,8 +1326,8 @@ void ModuleElaborator::buildSeqSimDelayItem(const StmtAST *st,
   }
 
   std::string cntReg =
-      allocCtrlReg("__seq_delay_cnt", st->loc, flow.scopeId, 32, "0",
-                   !flow.sctx.isSimInit, flow.sctx.isSimInit);
+      allocCtrlReg("__seq_delay_cnt", st->loc, flow.scopeId,
+                   {32, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
   auto cntRef = makeRegRef(cntReg, st->loc, 32);
   auto startE = makeOrList(delayIn, st->loc);
   auto oneC = makeConst(32, llvm::APInt(256, 1), st->loc);
@@ -1444,8 +1434,8 @@ void ModuleElaborator::buildSeqSingleStepItem(
                       : makeConst(1, llvm::APInt(256, 1), st->loc);
     auto enterWait = makeLogicAnd(actE, wGuard, st->loc);
     std::string waitFF =
-        allocCtrlReg("__seq_pwait", st->loc, flow.scopeId, 1, "0",
-                     !flow.sctx.isSimInit, flow.sctx.isSimInit);
+        allocCtrlReg("__seq_pwait", st->loc, flow.scopeId,
+                     {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
     procWaitFFs_.push_back(ProcWaitFFInfo{
         waitFF, flow.sctx.currentStepProcCalleeFq, enterWait, st->loc});
     const auto &calleePr = procs_.at(flow.sctx.currentStepProcCalleeFq);
@@ -1517,28 +1507,26 @@ void ModuleElaborator::buildSeqSingleStepItem(
 // @req NSX-6.5-005
 // @req NSX-6.5-006
 std::vector<std::shared_ptr<CoreExpr>> ModuleElaborator::buildSeqChain(
-    const std::vector<const StmtAST *> &items, unsigned scopeId,
-    const std::vector<CondTerm> &outerConds, const GuardPathKey &outerPath,
-    bool isDeadBranch, SeqScopeCtx &sctx,
+    const std::vector<const StmtAST *> &items, const SeqChainEnv &env,
     std::vector<std::shared_ptr<CoreExpr>> combEntryConds,
     std::vector<std::shared_ptr<CoreExpr>> ffIncoming,
     bool isTopEntryChain) {
-  SeqChainCtx flow{scopeId, outerConds,     outerPath, isDeadBranch,
-                   sctx,    combEntryConds, ffIncoming};
+  SeqChainCtx flow{env.scopeId, env.outerConds, env.outerPath, env.isDeadBranch,
+                   env.sctx,    combEntryConds, ffIncoming};
   for (size_t idx = 0; idx < items.size(); ++idx) {
     const StmtAST *st = items[idx];
     if (!st)
       continue;
     if (st->kind == StmtAST::Kind::Decl) {
-      handleSeqMisplacedDecl(st, scopeId);
+      handleSeqMisplacedDecl(st, env.scopeId);
       continue;
     }
     if (st->kind == StmtAST::Kind::LabelDef) {
-      handleSeqLabelDef(st, sctx);
+      handleSeqLabelDef(st, env.sctx);
       continue;
     }
 
-    auto attachedLabels = collectPendingSeqLabels(sctx);
+    auto attachedLabels = collectPendingSeqLabels(env.sctx);
     bool isEntryCandidate = isTopEntryChain && idx == 0;
 
     if (st->kind == StmtAST::Kind::While) {
@@ -1593,9 +1581,10 @@ void ModuleElaborator::collectSimInitStmt(const StmtAST *st, unsigned scopeId,
     const StmtAST *blk = st->thenBranch.get();
     if (!blk || blk->stmts.empty())
       return;
-    std::string pre0 = allocCtrlReg("__init_pre0", st->loc, scopeId, 1, "0", false, true);
-    std::string pre1 = allocCtrlReg("__init_pre1", st->loc, scopeId, 1, "0", false, true);
-    std::string step0 = allocCtrlReg("__init_s0", st->loc, scopeId, 1, "0", false, true);
+    const CtrlRegSpec initRegSpec{1, "0", false, true};
+    std::string pre0 = allocCtrlReg("__init_pre0", st->loc, scopeId, initRegSpec);
+    std::string pre1 = allocCtrlReg("__init_pre1", st->loc, scopeId, initRegSpec);
+    std::string step0 = allocCtrlReg("__init_s0", st->loc, scopeId, initRegSpec);
     addUncondCtrlRegWrite(pre0, makeConst(1, llvm::APInt(256, 1), st->loc), st->loc);
     addUncondCtrlRegWrite(pre1, makeRegRef(pre0, st->loc, 1), st->loc);
     addUncondCtrlRegWrite(
@@ -1617,7 +1606,7 @@ void ModuleElaborator::collectSimInitStmt(const StmtAST *st, unsigned scopeId,
     items.reserve(blk->stmts.size());
     for (const auto &s : blk->stmts)
       items.push_back(s.get());
-    buildSeqChain(items, scopeId, condStack, pathKey, isDeadBranch, sctx,
+    buildSeqChain(items, {scopeId, condStack, pathKey, isDeadBranch, sctx},
                   {makeRegRef(step0, st->loc, 1)}, {}, /*isTopEntryChain=*/true);
     --inSeqDepth_;
     inSimInit_ = prevInInit;
@@ -1688,8 +1677,9 @@ void ModuleElaborator::collectSeqStmt(const StmtAST *st, unsigned scopeId,
 
     std::vector<CondTerm> seqOuterConds;
     GuardPathKey seqOuterPath;
-    buildSeqChain(items, scopeId, seqOuterConds, seqOuterPath, isDeadBranch,
-                  sctx, std::move(entryComb), {}, /*isTopEntryChain=*/true);
+    buildSeqChain(items,
+                  {scopeId, seqOuterConds, seqOuterPath, isDeadBranch, sctx},
+                  std::move(entryComb), {}, /*isTopEntryChain=*/true);
 
     // Connect any pending `goto L;` edges to L's resolved target FF
     for (const auto &lbl : sctx.declaredLabels) {
