@@ -4,13 +4,11 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-NSXC_BIN = REPO_ROOT / "build" / "nsxc"
+from nsx_adapter_common import AdapterSession, REPO_ROOT, run_adapter_main
+
 QUINT_BIN = REPO_ROOT / ".tools" / "quint" / "node_modules" / ".bin" / "quint"
 QUINT_TMP_DIR = REPO_ROOT / "build" / "quint-tmp"
 
@@ -976,115 +974,30 @@ def run_quint_sim(core: dict, actions: list, env: dict, need_events: bool, req_c
     return decoded_samples, decoded_events
 
 
+def evaluate_quint(session: AdapterSession) -> tuple[list, dict, list] | None:
+    if not session.nsxc_res.core_path.exists():
+        return [], {}, []
+    core = json.loads(session.nsxc_res.core_path.read_text(encoding="utf-8"))
+    ports = {p["name"]: [p["dir"], p["width"]] for p in core["ports"]}
+    actions = session.req.get("actions", [])
+    cfg = session.req.get("config", {})
+    if actions:
+        samples, events = run_quint_sim(
+            core, actions, session.env, "events" in session.observe, cfg
+        )
+    else:
+        samples, events = [], []
+    return samples, ports, events
+
+
 def main() -> int:
-    raw = sys.stdin.readline()
-    if not raw:
-        return 1
-    req = json.loads(raw)
-    observe = set(req.get("observe", []))
-    env = build_env()
-
-    if not NSXC_BIN.exists():
-        sys.stderr.write(f"Missing nsxc binary: {NSXC_BIN}\n")
-        return 1
-    if not QUINT_BIN.exists():
-        sys.stderr.write(f"Missing quint binary: {QUINT_BIN}\n")
-        return 1
-
-    with tempfile.TemporaryDirectory(prefix="nsx_quint_") as tmp:
-        tmp_dir = Path(tmp)
-        src_name = req.get("source_name") or "input.nsx"
-        src_path = tmp_dir / src_name
-        src_path.write_text(req["source"], encoding="utf-8")
-        for rel_name, content in req.get("files", {}).items():
-            if Path(rel_name).name != rel_name:
-                sys.stderr.write(f"Invalid auxiliary file path: {rel_name!r}\n")
-                return 1
-            (tmp_dir / rel_name).write_text(content, encoding="utf-8")
-
-        core_path = tmp_dir / "out.core.json"
-        diag_path = tmp_dir / "out.diag.json"
-
-        cfg = req.get("config", {})
-        reset_pol = "active-low" if req.get("reset") == "negative" else "active-high"
-        reset_mode = cfg.get("reset_mode", "async")
-        target_mode = cfg.get("target", "sim")
-        clock_name = cfg.get("clock_name", "m_clock")
-        reset_name = cfg.get("reset_name", "p_reset")
-
-        cmd = [
-            str(NSXC_BIN),
-            "--check",
-            "--reset-polarity",
-            reset_pol,
-            "--reset-mode",
-            reset_mode,
-            "--target",
-            target_mode,
-            "--clock-name",
-            clock_name,
-            "--reset-name",
-            reset_name,
-            "--diagnostics-json",
-            str(diag_path),
-            "--emit-core-ir",
-            str(core_path),
-        ]
-        if req.get("top"):
-            cmd.extend(["--top", req["top"]])
-        if cfg.get("clock_edge"):
-            cmd.extend(["--clock-edge", cfg["clock_edge"]])
-        if req.get("source_dir"):
-            cmd.extend(["-I", req["source_dir"]])
-        cmd.append(str(src_path))
-        for extra_src in req.get("extra_sources", []):
-            cmd.append(str(tmp_dir / extra_src))
-
-        cproc = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        diags = []
-        if diag_path.exists():
-            diags = json.loads(diag_path.read_text(encoding="utf-8"))
-        diag_codes = [d["code"] for d in diags]
-        details = [
-            {
-                "file": d["file"],
-                "line": d["line"],
-                "column": d["column"],
-                "reason": d["reason"],
-                "stage": d["stage"],
-                "code": d["code"],
-            }
-            for d in diags
-        ]
-
-        if cproc.returncode != 0:
-            reply = {"status": "reject", "diagnostics": diag_codes, "samples": []}
-            if "details" in observe:
-                reply["details"] = details
-            if "ports" in observe:
-                reply["ports"] = {}
-            if "events" in observe:
-                reply["events"] = []
-            sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
-            return 0
-
-        if core_path.exists():
-            core = json.loads(core_path.read_text(encoding="utf-8"))
-            ports = {p["name"]: [p["dir"], p["width"]] for p in core["ports"]}
-            actions = req.get("actions", [])
-            samples, events = run_quint_sim(core, actions, env, "events" in observe, cfg) if actions else ([], [])
-        else:
-            ports, samples, events = {}, [], []
-
-        reply = {"status": "accept", "diagnostics": diag_codes, "samples": samples}
-        if "details" in observe:
-            reply["details"] = details
-        if "ports" in observe:
-            reply["ports"] = ports
-        if "events" in observe:
-            reply["events"] = events
-        sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
-        return 0
+    return run_adapter_main(
+        tmp_prefix="nsx_quint_",
+        extra_binaries=(("quint", QUINT_BIN),),
+        env=build_env(),
+        extra_flags_fn=lambda _tmp_dir: ["--check"],
+        on_accept=evaluate_quint,
+    )
 
 
 if __name__ == "__main__":
