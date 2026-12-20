@@ -2,6 +2,7 @@
 #include "SemaInternal.h"
 
 #include <cmath>
+#include <cstdlib>
 
 namespace nsx::fe::sema_detail {
 
