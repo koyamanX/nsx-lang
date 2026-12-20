@@ -921,7 +921,7 @@ private:
           &funcDrives);
   void emitCoreExternInstances(CoreModule &out);
   void emitCoreSimTasks(CoreModule &out);
-  void remapCoreExpr(const std::shared_ptr<CoreExpr> &e);
+  void remapCoreExpr(std::shared_ptr<CoreExpr> &e);
   void remapOutputShadowInModule(CoreModule &out);
   std::shared_ptr<CoreExpr> ensureSimTimeReg(const SourceLoc &loc);
   std::shared_ptr<CoreExpr> ensureSimRandomReg(const SourceLoc &loc);
