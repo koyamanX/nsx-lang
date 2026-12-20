@@ -272,18 +272,23 @@ std::shared_ptr<CoreExpr> makeResize(std::shared_ptr<CoreExpr> arg,
 std::shared_ptr<CoreExpr> toBool1(std::shared_ptr<CoreExpr> arg,
                                   const SourceLoc &loc);
 
+struct SemaSharedEnv {
+  const CompileConfig &config;
+  const std::unordered_map<std::string, StructLayout> &structDefs;
+  const std::unordered_map<std::string, const DeclareAST *> &availDeclares;
+  const std::unordered_map<std::string, const ModuleAST *> &allModules;
+  const std::unordered_map<const ModuleAST *, ModuleLexicalEnv> &moduleEnvs;
+};
+
 class ModuleElaborator {
 public:
-  ModuleElaborator(
-      const DeclareAST &decl, const ModuleAST &mod, const CompileConfig &config,
-      DiagnosticEngine &diag, std::vector<std::string> &reqIds,
-      const std::unordered_map<std::string, StructLayout> &structDefs,
-      const std::unordered_map<std::string, const DeclareAST *> &availDeclares,
-      const std::unordered_map<std::string, const ModuleAST *> &allModules,
-      const std::unordered_map<const ModuleAST *, ModuleLexicalEnv> &moduleEnvs)
-      : decl_(decl), mod_(mod), config_(config), diag_(diag), reqIds_(reqIds),
-        structDefs_(structDefs), availDeclares_(availDeclares),
-        allModules_(allModules), moduleEnvs_(moduleEnvs) {}
+  ModuleElaborator(const DeclareAST &decl, const ModuleAST &mod,
+                   const SemaSharedEnv &sharedEnv, DiagnosticEngine &diag,
+                   std::vector<std::string> &reqIds)
+      : decl_(decl), mod_(mod), config_(sharedEnv.config), diag_(diag),
+        reqIds_(reqIds), structDefs_(sharedEnv.structDefs),
+        availDeclares_(sharedEnv.availDeclares),
+        allModules_(sharedEnv.allModules), moduleEnvs_(sharedEnv.moduleEnvs) {}
 
   CoreModule run();
 
