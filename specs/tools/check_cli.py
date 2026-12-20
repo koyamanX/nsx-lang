@@ -443,6 +443,81 @@ def test_nsxc_cli_options_and_outputs(nsx: Path, nsxc: Path) -> None:
             assert "should-not-run" not in path_res.stderr
 
 
+def test_nsxc_compat_nsl_mode(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.1-003, CLI-2.0-011, CLI-3.0-002: --compat strict|nsl and manifest build.options."""
+    compat_src = (
+        "struct Pack { hi[4]; lo[4]; };\n"
+        "declare CompatMod {\n"
+        "  input x[8], en;\n"
+        "  output y[4], z[8];\n"
+        "  func_in do(x);\n"
+        "}\n"
+        "module CompatMod {\n"
+        "  reg a[4] = 0, b[4] = 0;\n"
+        "  wire pw[8], w[4];\n"
+        "  func_self pick(pw);\n"
+        "  func pick { w = (Pack)(pw).lo; }\n"
+        "  func do {\n"
+        "    .{a, b} := x;\n"
+        "  }\n"
+        "  y = pick(x).w;\n"
+        "  z = {a, b} + if (en) 8'd1 else 8'd0;\n"
+        "}\n"
+    )
+    nsl_reserved_src = "declare Bad { input module; output q; }\nmodule Bad { q = module; }\n"
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        src_path = d / "compat.nsl"
+        src_path.write_text(compat_src, encoding="utf-8", newline="\n")
+        bad_path = d / "bad.nsl"
+        bad_path.write_text(nsl_reserved_src, encoding="utf-8", newline="\n")
+
+        # Default strict mode rejects non-NSL reserved words such as 'do'.
+        strict_def = _run([str(nsxc), "--check", str(src_path)])
+        assert strict_def.returncode != 0
+        assert "do" in strict_def.stderr
+
+        strict_exp = _run([str(nsxc), "--compat", "strict", "--check", str(src_path)])
+        assert strict_exp.returncode != 0
+
+        # Invalid --compat values are rejected.
+        bad_opt = _run([str(nsxc), "--compat=legacy", "--check", str(src_path)])
+        assert bad_opt.returncode != 0
+
+        # --compat=nsl and --compat nsl accept and emit IEEE 1800 `\do ` escaped identifier.
+        out_sv = d / "compat.sv"
+        ok_eq = _run([str(nsxc), "--compat=nsl", "--output", str(out_sv), str(src_path)])
+        assert ok_eq.returncode == 0, ok_eq.stderr
+        sv_text = out_sv.read_text(encoding="utf-8")
+        assert "\\do " in sv_text or "\\do\n" in sv_text
+        assert "__nsx_svkw_" not in sv_text
+
+        ok_sp = _run([str(nsxc), "--compat", "nsl", "--check", str(src_path)])
+        assert ok_sp.returncode == 0, ok_sp.stderr
+
+        # Core NSL=1 reserved words remain rejected even under --compat=nsl.
+        nsl_kw = _run([str(nsxc), "--compat=nsl", "--check", str(bad_path)])
+        assert nsl_kw.returncode != 0
+
+        # Manifest build.options supports --compat nsl across fmt/check/build.
+        proj = d / "proj"
+        (proj / "src").mkdir(parents=True)
+        (proj / "src" / "main.nsl").write_text(compat_src, encoding="utf-8", newline="\n")
+        (proj / "nsx.toml").write_text(
+            '[package]\nname = "compat_proj"\n[build]\nsources = ["src/main.nsl"]\n'
+            'options = ["--compat", "nsl"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        fmt_res = _run([str(nsx), "fmt"], cwd=proj)
+        assert fmt_res.returncode == 0, fmt_res.stderr
+        chk_res = _run([str(nsx), "check"], cwd=proj)
+        assert chk_res.returncode == 0, chk_res.stderr
+        bld_res = _run([str(nsx), "build"], cwd=proj)
+        assert bld_res.returncode == 0, bld_res.stderr
+        assert "\\do " in (proj / "target" / "compat_proj.sv").read_text(encoding="utf-8")
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -462,6 +537,11 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003", "CLI-3.0-004",
         ],
         test_nsxc_cli_options_and_outputs,
+    ),
+    (
+        "nsxc_compat_nsl_mode",
+        ["CLI-1.1-003", "CLI-2.0-011", "CLI-3.0-002"],
+        test_nsxc_compat_nsl_mode,
     ),
 ]
 

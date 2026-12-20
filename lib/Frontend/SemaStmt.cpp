@@ -995,10 +995,13 @@ bool ModuleElaborator::appendUnpackIdentTarget(
                   "struct array '" + te->name + "' requires an index");
       return false;
     }
-    if (it->second.structIsReg) {
+    if (it->second.structIsReg != st->isSync) {
       diag_.error("E4012", "sema", st->opLoc,
-                  "cannot use combinational '=' on struct reg '" + te->name +
-                      "'");
+                  st->isSync
+                      ? ("cannot use synchronous ':=' on struct wire '" +
+                         te->name + "'")
+                      : ("cannot use combinational '=' on struct reg '" +
+                         te->name + "'"));
       return false;
     }
     addReq("NSX-1.5-021");
@@ -1008,6 +1011,10 @@ bool ModuleElaborator::appendUnpackIdentTarget(
     return true;
   }
   if (k == SymbolEntry::Kind::Reg) {
+    if (st->isSync) {
+      leaves.push_back({false, fq, it->second.width, te->loc});
+      return true;
+    }
     diag_.error("E4012", "sema", st->opLoc,
                 "cannot use combinational '=' on register '" + te->name + "'");
     return false;
@@ -1031,6 +1038,12 @@ bool ModuleElaborator::appendUnpackIdentTarget(
   }
   if (k == SymbolEntry::Kind::Wire || k == SymbolEntry::Kind::Output ||
       k == SymbolEntry::Kind::Inout) {
+    if (st->isSync) {
+      diag_.error("E4012", "sema", st->opLoc,
+                  "cannot use synchronous ':=' on combinational signal '" +
+                      te->name + "'");
+      return false;
+    }
     leaves.push_back({false, fq, it->second.width, te->loc});
     return true;
   }
@@ -1191,7 +1204,12 @@ void ModuleElaborator::collectUnpackAssignStmt(
       lgs.loc = lf.loc;
       if (elabEpoch_ > 0 || inSimInit_)
         freezeCondStack(lgs.conds, lf.loc);
-      addCombOrInoutWrite(lf.fq, std::move(lgs));
+      if (st->isSync) {
+        combDeps_.try_emplace(lf.fq);
+        regWrites_[lf.fq].push_back(std::move(lgs));
+      } else {
+        addCombOrInoutWrite(lf.fq, std::move(lgs));
+      }
     }
   }
 }

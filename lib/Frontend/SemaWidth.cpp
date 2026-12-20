@@ -90,7 +90,8 @@ bool validateNamedControlArgs(DiagnosticEngine &diag, const ExprAST *e,
 bool validateControlCallArgs(DiagnosticEngine &diag, const ExprAST *e,
                              const std::vector<std::string> &params,
                              const std::string &prefix,
-                             const std::string &callDisplayName) {
+                             const std::string &callDisplayName,
+                             bool nslCompat) {
   bool hasNamed = false;
   bool hasPositional = false;
   for (const auto &ca : e->callArgs) {
@@ -109,6 +110,8 @@ bool validateControlCallArgs(DiagnosticEngine &diag, const ExprAST *e,
     return validateNamedControlArgs(diag, e, params, prefix, callDisplayName);
 
   if (e->callArgs.size() != params.size()) {
+    if (nslCompat && (e->callArgs.empty() || params.empty()))
+      return true;
     diag.error("E4014", "sema", e->loc,
                "expected " + std::to_string(params.size()) +
                    " argument(s) for control port '" + callDisplayName +
@@ -554,6 +557,30 @@ ExprEvalInfo ModuleElaborator::analyzeIdentExpr(const ExprAST *e,
 
 ExprEvalInfo ModuleElaborator::analyzeMemberAccessExpr(const ExprAST *e,
                                                        unsigned scopeId) {
+  if (!e->children.empty()) {
+    const ExprAST *base = e->children[0].get();
+    if (const auto *layout = tryGetCompatStructCast(base)) {
+      auto baseInfo = analyzeExpr(base, /*inConcat=*/false, scopeId);
+      if (baseInfo.kind == ExprEvalInfo::Kind::Invalid)
+        return {};
+      const auto *ml = layout->findMember(e->name);
+      if (!ml) {
+        addReq("NSX-1.2-012");
+        addReq("NSX-5.3-008");
+        diag_.error("E4021", "sema", e->loc,
+                    "struct '" + layout->name + "' has no member '" + e->name +
+                        "'");
+        return {};
+      }
+      return makeUniformSizedSigInfo(ml->width);
+    }
+    if (config_.compatMode == CompatMode::Nsl &&
+        base->kind == ExprAST::Kind::Call) {
+      auto baseInfo = analyzeExpr(base, /*inConcat=*/false, scopeId);
+      if (baseInfo.kind == ExprEvalInfo::Kind::Invalid)
+        return {};
+    }
+  }
   auto fqOpt = resolveMemberAccessFq(e, scopeId, /*emitDiag=*/true);
   if (!fqOpt)
     return {};
@@ -734,6 +761,25 @@ ExprEvalInfo ModuleElaborator::analyzeNonFuncCallExpr(
 ExprEvalInfo ModuleElaborator::analyzeCallExpr(const ExprAST *e,
                                                unsigned scopeId,
                                                bool &shouldCache) {
+  if (const auto *layout = tryGetCompatStructCast(e)) {
+    if (e->callArgs.size() != 1 || !e->callArgs[0].paramName.empty()) {
+      diag_.error("E4014", "sema", e->loc,
+                  "struct cast '(" + layout->name + ")(expr)' expects 1 value");
+      shouldCache = false;
+      return {};
+    }
+    auto sub =
+        analyzeExpr(e->callArgs[0].expr.get(), /*inConcat=*/false, scopeId);
+    if (sub.kind == ExprEvalInfo::Kind::Invalid)
+      return {};
+    if (sub.kind == ExprEvalInfo::Kind::ConstReal) {
+      diag_.error(
+          "E4012", "sema", e->loc,
+          "real value must be converted with '_int(...)' before struct cast");
+      return {};
+    }
+    return makeUniformSizedSigInfo(layout->totalWidth);
+  }
   if (e->callee && e->callee->kind == ExprAST::Kind::Ident) {
     const std::string &bn = e->callee->name;
     if (bn == "_time")
@@ -754,7 +800,8 @@ ExprEvalInfo ModuleElaborator::analyzeCallExpr(const ExprAST *e,
   const auto &params = sym.funcParams;
   std::string prefix = scopes_[sym.declScopeId].prefix;
   std::string callDisplayName = e->callee ? e->callee->name : e->name;
-  if (!validateControlCallArgs(diag_, e, params, prefix, callDisplayName))
+  if (!validateControlCallArgs(diag_, e, params, prefix, callDisplayName,
+                               config_.compatMode == CompatMode::Nsl))
     return {};
 
   if (sym.funcReturn.empty())

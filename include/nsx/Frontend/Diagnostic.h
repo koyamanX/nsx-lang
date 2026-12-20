@@ -8,6 +8,8 @@
 
 namespace nsx::fe {
 
+enum class CompatMode { Strict, Nsl };
+
 struct SourceLoc {
   std::string file;
   int line = 1;

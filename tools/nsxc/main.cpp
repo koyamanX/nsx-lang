@@ -64,6 +64,7 @@ void printHelp() {
       << "  --reset-name NAME            Implicit reset port name (default: p_reset)\n"
       << "  --top NAME                   Top module name for --emit-core-ir/--emit-trace\n"
       << "  --target synth|sim           Compilation target mode (default: synth)\n"
+      << "  --compat strict|nsl          Language compatibility mode (default: strict)\n"
       << "  --emit-core-ir FILE          Emit finalized CoreIR JSON\n"
       << "  --emit-mlir FILE             Emit pre-lowering NSX MLIR\n"
       << "  --emit-hw-mlir FILE          Emit lowered CIRCT HW/Comb/Seq MLIR\n"
@@ -122,6 +123,7 @@ struct CliOptions {
   bool usedResetPolarityFlag = false;
   bool usedCustomClkRstNames = false;
   bool usedTargetFlag = false;
+  bool usedCompatFlag = false;
   bool usedTopFlag = false;
   bool usedEmitFlag = false;
   std::string topName;
@@ -228,6 +230,21 @@ bool applyTargetMode(const char *v, CompileConfig &config) {
   return false;
 }
 
+bool applyCompatMode(llvm::StringRef val, CliOptions &opts) {
+  if (val == "strict") {
+    opts.config.compatMode = CompatMode::Strict;
+    opts.ppOpts.compatMode = CompatMode::Strict;
+    return true;
+  }
+  if (val == "nsl") {
+    opts.config.compatMode = CompatMode::Nsl;
+    opts.ppOpts.compatMode = CompatMode::Nsl;
+    return true;
+  }
+  std::cerr << "nsxc: invalid --compat '" << val.str() << "'\n";
+  return false;
+}
+
 bool applyPortIdentifier(const char *v, const char *flagName,
                          std::string &dest) {
   dest = v;
@@ -281,6 +298,17 @@ ArgAction parseGeneralOption(const std::string &arg, int argc, char **argv,
     opts.usedTargetFlag = true;
     const char *v = consumeOptionArg(argc, argv, index, arg);
     return toArgAction(v && applyTargetMode(v, opts.config));
+  }
+  if (arg == "--compat") {
+    // @req CLI-2.0-011
+    opts.usedCompatFlag = true;
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    return toArgAction(v && applyCompatMode(v, opts));
+  }
+  if (llvm::StringRef(arg).starts_with("--compat=")) {
+    // @req CLI-2.0-011
+    opts.usedCompatFlag = true;
+    return toArgAction(applyCompatMode(llvm::StringRef(arg).substr(9), opts));
   }
   if (arg == "--top") {
     // @req CLI-2.0-006
@@ -487,6 +515,9 @@ void recordInitialReqIds(const CliOptions &opts,
     reqIds.emplace_back("CLI-2.0-005");
   if (opts.usedTargetFlag || opts.config.target == CompileTarget::Synth)
     reqIds.emplace_back("CLI-2.0-007");
+  // @req CLI-2.0-011
+  if (opts.usedCompatFlag || opts.config.compatMode == CompatMode::Strict)
+    reqIds.emplace_back("CLI-2.0-011");
   if (opts.usedClockResetFlag) {
     reqIds.emplace_back("CLI-2.0-008");
     reqIds.emplace_back("NSX-6.1-013");
@@ -761,6 +792,8 @@ bool emitSystemVerilogWithFirtool(const char *argv0, const CliOptions &opts,
     return false;
   }
   removeTempFileBestEffort(tmpSv);
+  if (opts.config.compatMode == CompatMode::Nsl)
+    unescapeCompatSvKeywords(svText);
 
   std::string writeErr;
   if (!writeTextFile(opts.outputPath, svText, writeErr)) {

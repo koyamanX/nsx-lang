@@ -26,13 +26,14 @@ struct CircuitOptionRule {
   bool isIdentifier;
 };
 
-constexpr std::array<CircuitOptionRule, 6> kCircuitOptionRules = {{
+constexpr std::array<CircuitOptionRule, 7> kCircuitOptionRules = {{
     {"--clock-edge", "rising", "falling", false},
     {"--reset-polarity", "active-high", "active-low", false},
     {"--reset-mode", "async", "sync", false},
     {"--clock-name", "", "", true},
     {"--reset-name", "", "", true},
     {"--target", "synth", "sim", false},
+    {"--compat", "strict", "nsl", false},
 }};
 
 const CircuitOptionRule *findCircuitOptionRule(std::string_view opt) {
@@ -332,6 +333,12 @@ bool validateCircuitOptions(const std::vector<std::string> &opts,
                             std::string &errOut) {
   for (size_t i = 0; i < opts.size(); ++i) {
     const std::string &opt = opts[i];
+    if (opt.rfind("--compat=", 0) == 0) {
+      const CircuitOptionRule *rule = findCircuitOptionRule("--compat");
+      if (!checkCircuitOptionValue(*rule, opt.substr(9), errOut))
+        return false;
+      continue;
+    }
     const CircuitOptionRule *rule = findCircuitOptionRule(opt);
     if (!rule) {
       errOut = "build.options: disallowed or unknown option '" + opt + "'";

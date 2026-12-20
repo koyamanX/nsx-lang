@@ -275,8 +275,10 @@ bool isValidUtf8(const std::string &src, const std::string &filename,
 class Scanner {
 public:
   Scanner(const std::string &filename, const std::string &src,
-          DiagnosticEngine &diag, std::vector<std::string> &reqIds)
-      : filename_(filename), src_(src), diag_(diag), reqIds_(reqIds) {
+          DiagnosticEngine &diag, std::vector<std::string> &reqIds,
+          CompatMode compatMode)
+      : filename_(filename), src_(src), diag_(diag), reqIds_(reqIds),
+        compatMode_(compatMode) {
     // @req NSX-1.1-018
     if (hasUtf8Bom(src_)) {
       pos_ = 3;
@@ -307,6 +309,7 @@ private:
   const std::string &src_;
   DiagnosticEngine &diag_;
   std::vector<std::string> &reqIds_;
+  CompatMode compatMode_ = CompatMode::Strict;
   size_t pos_ = 0;
   int line_ = 1;
   int col_ = 1;
@@ -520,7 +523,10 @@ private:
     if (auto kwKind = lookupKeywordKind(ident))
       return Token{*kwKind, ident, tokLoc};
 
-    if (isReservedWord271(ident)) {
+    const bool isReserved = (compatMode_ == CompatMode::Nsl)
+                                ? isNslReservedWord40(ident)
+                                : isReservedWord271(ident);
+    if (isReserved) {
       // @req NSX-1.1-006
       // @req NSX-1.1-020
       // @req NSX-A.1-002
@@ -1196,15 +1202,26 @@ bool isReservedWord271(const std::string &word) {
                             });
 }
 
+bool isNslReservedWord40(const std::string &word) {
+  if (lookupKeywordKind(word).has_value())
+    return true;
+  return word == "function" || word == "label" || word == "parameter";
+}
+
+bool isNonNslReservedWord231(const std::string &word) {
+  return isReservedWord271(word) && !isNslReservedWord40(word);
+}
+
 std::vector<Token> tokenize(const std::string &filename,
                             const std::string &source,
                             DiagnosticEngine &diag,
-                            std::vector<std::string> &reqIds) {
+                            std::vector<std::string> &reqIds,
+                            CompatMode compatMode) {
   if (!isValidUtf8(source, filename, diag)) {
     return {Token{TokKind::Eof, "", {filename, 1, 1}}};
   }
   reqIds.emplace_back("NSX-1.1-017");
-  Scanner scanner(filename, source, diag, reqIds);
+  Scanner scanner(filename, source, diag, reqIds, compatMode);
   return scanner.run();
 }
 

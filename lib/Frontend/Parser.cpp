@@ -19,8 +19,9 @@ namespace {
 class Parser {
 public:
   Parser(const std::vector<Token> &tokens, DiagnosticEngine &diag,
-         std::vector<std::string> &reqIds)
-      : tokens_(tokens), diag_(diag), reqIds_(reqIds) {}
+         std::vector<std::string> &reqIds, CompatMode compatMode)
+      : tokens_(tokens), diag_(diag), reqIds_(reqIds),
+        compatMode_(compatMode) {}
 
   SourceUnitAST parseUnit() {
     SourceUnitAST unit;
@@ -63,6 +64,7 @@ private:
   const std::vector<Token> &tokens_;
   DiagnosticEngine &diag_;
   std::vector<std::string> &reqIds_;
+  CompatMode compatMode_ = CompatMode::Strict;
   size_t idx_ = 0;
   bool seenStmtSemicolon_ = false;
   bool seenSimpleStmt_ = false;
@@ -1082,6 +1084,15 @@ private:
     expect(TokKind::LParen, "expected '(' after 'for'");
     if (match(TokKind::Semicolon)) {
       fSt->forHasSemicolons = true;
+    } else if (compatMode_ == CompatMode::Nsl && match(TokKind::LBrace)) {
+      while (!atEnd() && !check(TokKind::RBrace)) {
+        if (match(TokKind::Semicolon) || match(TokKind::Comma))
+          continue;
+        fSt->forInits.push_back(parseOneForInit());
+      }
+      expect(TokKind::RBrace, "expected '}' after 'for' initializer block");
+      if (match(TokKind::Semicolon))
+        fSt->forHasSemicolons = true;
     } else {
       fSt->forInits.push_back(parseOneForInit());
       while (match(TokKind::Comma))
@@ -1460,8 +1471,12 @@ private:
     if (check(TokKind::Assign)) {
       st->opLoc = advance().loc;
     } else if (check(TokKind::SyncAssign)) {
-      errorAtCurrent("E2001",
-                     "left-hand side unpacking '.{...}' only supports '='");
+      if (compatMode_ == CompatMode::Nsl) {
+        st->isSync = true;
+      } else {
+        errorAtCurrent("E2001",
+                       "left-hand side unpacking '.{...}' only supports '='");
+      }
       st->opLoc = advance().loc;
     } else {
       errorAtCurrent("E2001", "expected '=' after '.{...}'");
@@ -1931,6 +1946,8 @@ private:
   // @req EBNF-048
   std::unique_ptr<ExprAST> parseUnary() {
     addReq("EBNF-048");
+    if (compatMode_ == CompatMode::Nsl && check(TokKind::KwIf))
+      return parseExpr();
     if (check(TokKind::PlusPlus) || check(TokKind::MinusMinus)) {
       // @req EBNF-059
       addReq("EBNF-059");
@@ -2135,6 +2152,63 @@ private:
     }
   }
 
+  static int parseCompatBasedRadix(char ch) {
+    switch (ch) {
+    case 'b':
+    case 'B':
+      return 2;
+    case 'o':
+    case 'O':
+      return 8;
+    case 'd':
+    case 'D':
+      return 10;
+    case 'h':
+    case 'H':
+      return 16;
+    default:
+      return 0;
+    }
+  }
+
+  static int parseCompatHexDigit(char ch) {
+    if (ch >= '0' && ch <= '9')
+      return ch - '0';
+    if (ch >= 'a' && ch <= 'f')
+      return 10 + (ch - 'a');
+    if (ch >= 'A' && ch <= 'F')
+      return 10 + (ch - 'A');
+    return -1;
+  }
+
+  std::unique_ptr<ExprAST> tryParseCompatBasedTailExpr() {
+    if (compatMode_ != CompatMode::Nsl || !check(TokKind::Ident))
+      return nullptr;
+    const std::string &txt = peek().text;
+    int radix = txt.size() >= 2 ? parseCompatBasedRadix(txt[0]) : 0;
+    if (radix == 0)
+      return nullptr;
+    uint64_t val = 0;
+    bool sawDigit = false;
+    for (size_t i = 1; i < txt.size(); ++i) {
+      if (txt[i] == '_')
+        continue;
+      int d = parseCompatHexDigit(txt[i]);
+      if (d < 0 || d >= radix)
+        return nullptr;
+      val = (val * static_cast<uint64_t>(radix)) + static_cast<uint64_t>(d);
+      sawDigit = true;
+    }
+    if (!sawDigit)
+      return nullptr;
+    Token tok = advance();
+    auto lit = std::make_unique<ExprAST>();
+    lit->kind = ExprAST::Kind::UIntLit;
+    lit->loc = tok.loc;
+    lit->uintText = std::to_string(val);
+    return lit;
+  }
+
   std::unique_ptr<ExprAST> parseWidthCastOperand() {
     if (match(TokKind::LParen)) {
       auto valExpr = parseExpr();
@@ -2162,7 +2236,11 @@ private:
           addReq("NSX-A.2-012");
         }
       }
-      auto valExpr = parseWidthCastOperand();
+      std::unique_ptr<ExprAST> valExpr;
+      if (opTok.kind == TokKind::Apostrophe)
+        valExpr = tryParseCompatBasedTailExpr();
+      if (!valExpr)
+        valExpr = parseWidthCastOperand();
       auto wc = std::make_unique<ExprAST>();
       wc->kind = ExprAST::Kind::WidthCast;
       wc->loc = opTok.loc;
@@ -2301,8 +2379,9 @@ private:
 
 SourceUnitAST parseSourceUnit(const std::vector<Token> &tokens,
                               DiagnosticEngine &diag,
-                              std::vector<std::string> &reqIds) {
-  Parser p(tokens, diag, reqIds);
+                              std::vector<std::string> &reqIds,
+                              CompatMode compatMode) {
+  Parser p(tokens, diag, reqIds, compatMode);
   return p.parseUnit();
 }
 

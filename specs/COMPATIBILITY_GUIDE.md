@@ -74,3 +74,14 @@ NSL Core 20250428 build 101 とNSX仕様では、次の宣言の受理条件が�
 | 字句と文脈条件 | [A.2-004](nsx-language-specification.md#nsx-a.2-004)、[A.2-012](nsx-language-specification.md#nsx-a.2-012)、[A.2-028](nsx-language-specification.md#nsx-a.2-028) |
 
 識別子の移植では、NSL由来の40語と、出力先のVerilog HDL・SystemVerilogに由来する予約語を確認する。各語の出典は[予約語の対応表](reserved-words.csv)、NSXで使えない名前の一覧は[言語仕様の付録A.2](nsx-language-specification.md#reserved-identifiers)に示す。
+
+## NSL後方互換モード（`--compat=nsl`）
+
+既存のNSL資産をソース無改変でコンパイル・シミュレーションする必要がある場合、[CLI仕様](cli.md#cli-2.0-011)に定める `--compat nsl`（または `--compat=nsl`、`nsx.toml` の `build.options` でも指定可）を有効にできる。既定の `--compat strict` では[NSX言語仕様](nsx-language-specification.md)の全制約を適用し、`--compat=nsl` 指定時のみ次の後方互換規則を有効にする。
+
+| 対象 | `--compat=strict`（既定） | `--compat=nsl` |
+|---|---|---|
+| Verilog HDL・SystemVerilog由来の予約語（`do`、`int` など [reserved-words.csv](reserved-words.csv) で `NSL=0` の231語） | 予約語としてエラー（[A.2-004](nsx-language-specification.md#nsx-a.2-004)） | 識別子として受理し、SystemVerilog出力では IEEE 1800 エスケープ識別子（`\do ` など）として出力（`NSL=1` の40語は引き続き予約語として拒否） |
+| 構造体型キャスト `(StructType)(expr)`（および後続の `.member`・選択） | エラー | 宣言済み構造体のMSB先頭パック配置へのビット列再解釈として受理 |
+| 制御端子呼出しに続く信号選択 `f(args).sig`・`u.f(args).port` | エラー | 制御端子を起動しつつ、同一モジュールの信号 `sig` または子モジュールの端子 `u.port` を同サイクルに読み出す式として受理 |
+| 旧NSL補助記法 | エラー | `for ({a := 0; b := 1;}; ...)` の並列ブロック初期化部、同期書き込みへの左辺分配 `.{a, b} := expr;`、演算項位置の条件式 `if (...) ... else ...`、括弧付き幅の基数リテラル `(W)'b...`、外部 `declare` 子モジュールの暗黙クロック・リセット端子接続、および `_init` からの手続き起動を受理 |

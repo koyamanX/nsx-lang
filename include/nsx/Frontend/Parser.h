@@ -13,7 +13,8 @@ namespace nsx::fe {
 
 SourceUnitAST parseSourceUnit(const std::vector<Token> &tokens,
                               DiagnosticEngine &diag,
-                              std::vector<std::string> &reqIds);
+                              std::vector<std::string> &reqIds,
+                              CompatMode compatMode = CompatMode::Strict);
 
 } // namespace nsx::fe
 

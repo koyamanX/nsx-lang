@@ -23,6 +23,7 @@ struct CompileConfig {
   ResetPolarity resetPolarity = ResetPolarity::ActiveHigh;
   ResetMode resetMode = ResetMode::Async;
   CompileTarget target = CompileTarget::Synth;
+  CompatMode compatMode = CompatMode::Strict;
   std::string clockName = "m_clock";
   std::string resetName = "p_reset";
 };

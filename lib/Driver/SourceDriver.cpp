@@ -14,6 +14,7 @@
 #include <ios> // IWYU pragma: keep
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -75,6 +76,47 @@ bool isValidNsxIdentifier(const std::string &s) {
   return s.find("__") == std::string::npos && !isReservedWord271(s);
 }
 
+void unescapeCompatSvKeywords(std::string &svText) {
+  static constexpr std::string_view kPrefix = "__nsx_svkw_";
+  if (svText.find(kPrefix) == std::string::npos)
+    return;
+  std::string out;
+  out.reserve(svText.size() + 32);
+  size_t pos = 0;
+  while (pos < svText.size()) {
+    size_t hit = svText.find(kPrefix, pos);
+    if (hit == std::string::npos) {
+      out.append(svText, pos, std::string::npos);
+      break;
+    }
+    const bool boundaryBefore =
+        (hit == 0) ||
+        !isAsciiIdentContinue(static_cast<unsigned char>(svText[hit - 1]));
+    size_t idStart = hit + kPrefix.size();
+    size_t idEnd = idStart;
+    while (idEnd < svText.size() &&
+           isAsciiIdentContinue(static_cast<unsigned char>(svText[idEnd]))) {
+      ++idEnd;
+    }
+    if (!boundaryBefore || idEnd == idStart) {
+      out.append(svText, pos, idStart - pos);
+      pos = idStart;
+      continue;
+    }
+    out.append(svText, pos, hit - pos);
+    out.push_back('\\');
+    out.append(svText, idStart, idEnd - idStart);
+    const bool nextIsWs =
+        idEnd < svText.size() &&
+        (svText[idEnd] == ' ' || svText[idEnd] == '\t' ||
+         svText[idEnd] == '\r' || svText[idEnd] == '\n');
+    if (!nextIsWs)
+      out.push_back(' ');
+    pos = idEnd;
+  }
+  svText = std::move(out);
+}
+
 void remapPreprocessedLoc(const PreprocessResult &pp, SourceLoc &loc) {
   if (!pp.used || pp.lineOrigins.empty())
     return;
@@ -93,7 +135,8 @@ preprocessAndTokenizeSource(const std::string &filename,
                             std::vector<std::string> &reqIds) {
   auto pp = preprocessSource(filename, source, options, diag, reqIds);
   size_t prevDiags = diag.diags.size();
-  auto toks = tokenize(filename, pp.used ? pp.text : source, diag, reqIds);
+  auto toks = tokenize(filename, pp.used ? pp.text : source, diag, reqIds,
+                       options.compatMode);
   for (size_t di = prevDiags; di < diag.diags.size(); ++di)
     remapPreprocessedLoc(pp, diag.diags[di].loc);
   for (auto &tok : toks)
@@ -110,7 +153,7 @@ parseSingleSourceSyntax(const std::string &filename, const std::string &source,
       preprocessAndTokenizeSource(filename, source, options, diag, reqIds);
   if (diag.hasError)
     return {};
-  return parseSourceUnit(toks, diag, reqIds);
+  return parseSourceUnit(toks, diag, reqIds, options.compatMode);
 }
 
 bool parseSourceFiles(const std::vector<std::string> &inputFiles,
@@ -136,7 +179,7 @@ bool parseSourceFiles(const std::vector<std::string> &inputFiles,
       combinedTokens.push_back(std::move(tok));
   }
   combinedTokens.push_back(Token{TokKind::Eof, "", {inputFiles.back(), 1, 1}});
-  astOut = parseSourceUnit(combinedTokens, diag, reqIds);
+  astOut = parseSourceUnit(combinedTokens, diag, reqIds, options.compatMode);
   return true;
 }
 

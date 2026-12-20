@@ -4,6 +4,7 @@
 #include "nsx/Dialect/NSX/NSXOps.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Lexer.h"
 
 #include "circt/Dialect/Comb/CombDialect.h"
 #include "circt/Dialect/HW/HWAttributes.h" // IWYU pragma: keep
@@ -77,7 +78,7 @@ public:
     buildHWPortList(mod_.ports, ports, portLocs);
 
     auto hwMod = circt::hw::HWModuleOp::create(
-        b_, modLoc, b_.getStringAttr(mod_.name), ports);
+        b_, modLoc, svIdentAttr(mod_.name), ports);
     if (!portLocs.empty())
       hwMod.setAllPortLocs(portLocs);
 
@@ -170,6 +171,14 @@ private:
     bool hasX = false;
   };
 
+  mlir::StringAttr svIdentAttr(const std::string &ident) {
+    if (mod_.config.compatMode == CompatMode::Nsl &&
+        isNonNslReservedWord231(ident)) {
+      return b_.getStringAttr("__nsx_svkw_" + ident);
+    }
+    return b_.getStringAttr(ident);
+  }
+
   mlir::Location resolveModuleLoc() {
     std::string modFile;
     auto pickFile = [&](const auto &vec) {
@@ -209,11 +218,10 @@ private:
                 ? mlir::Type(circt::hw::StringType::get(b_.getContext()))
                 : mlir::Type(b_.getI32Type());
         pDecls.push_back(circt::hw::ParamDeclAttr::get(
-            b_.getContext(), b_.getStringAttr(p.name), pty,
-            mlir::Attribute()));
+            b_.getContext(), svIdentAttr(p.name), pty, mlir::Attribute()));
       }
       auto extOp = circt::hw::HWModuleExternOp::create(
-          b_, modLoc, b_.getStringAttr(ext.moduleName), extPorts,
+          b_, modLoc, svIdentAttr(ext.moduleName), extPorts,
           llvm::StringRef(), b_.getArrayAttr(pDecls));
       if (!extPortLocs.empty())
         extOp.setAllPortLocs(extPortLocs);
@@ -299,7 +307,7 @@ private:
           (!r.hasReset && r.powerOnZero) ? b_.getUnitAttr() : nullptr;
       auto regOp = nsx::RegOp::create(
           b_, rLoc, ty, dummyIn, dummyClk, dummyCe, dummyRst, initV,
-          b_.getStringAttr(r.name), asyncAttr, powerOnZeroAttr,
+          svIdentAttr(r.name), asyncAttr, powerOnZeroAttr,
           b_.getBoolAttr(mod_.config.resetPolarity ==
                          ResetPolarity::ActiveHigh),
           b_.getBoolAttr(mod_.config.clockEdge == ClockEdge::Rising));
@@ -344,10 +352,10 @@ private:
                 : mlir::Attribute(
                       b_.getI32IntegerAttr(static_cast<int32_t>(p.intVal)));
         pArgs.push_back(circt::hw::ParamDeclAttr::get(
-            b_.getContext(), b_.getStringAttr(p.name), pty, pval));
+            b_.getContext(), svIdentAttr(p.name), pty, pval));
       }
       auto instOp = circt::hw::InstanceOp::create(
-          b_, eLoc, extModOp, b_.getStringAttr(ext.instName), dInputs,
+          b_, eLoc, extModOp, svIdentAttr(ext.instName), dInputs,
           b_.getArrayAttr(pArgs));
       size_t resIdx = 0;
       for (const auto &ow : ext.outputWires) {
@@ -366,7 +374,7 @@ private:
       auto elemTy = b_.getIntegerType(m.width);
       auto arrTy = circt::hw::UnpackedArrayType::get(elemTy, m.depth);
       auto memOp =
-          circt::sv::RegOp::create(b_, mLoc, arrTy, b_.getStringAttr(m.name));
+          circt::sv::RegOp::create(b_, mLoc, arrTy, svIdentAttr(m.name));
       memOps_[m.name] = memOp;
       memDepths_[m.name] = m.depth;
 
@@ -423,7 +431,20 @@ private:
           continue;
         }
       }
-      env_[w.name] = emitGuardedList(w.drives, w.width, wLoc);
+      mlir::Value wVal = emitGuardedList(w.drives, w.width, wLoc);
+      if (mod_.config.compatMode == CompatMode::Nsl &&
+          mod_.config.target == CompileTarget::Sim && !w.name.empty() &&
+          w.name.find("__") == std::string::npos) {
+        mlir::StringAttr symName = svIdentAttr(w.name);
+        auto namedWire = circt::sv::WireOp::create(
+            b_, wLoc, b_.getIntegerType(w.width), symName,
+            circt::hw::InnerSymAttr::get(symName));
+        circt::sv::AssignOp::create(b_, wLoc, namedWire.getResult(), wVal);
+        env_[w.name] =
+            circt::sv::ReadInOutOp::create(b_, wLoc, namedWire.getResult());
+      } else {
+        env_[w.name] = wVal;
+      }
     }
   }
 
@@ -1000,7 +1021,7 @@ private:
                        llvm::SmallVectorImpl<mlir::Location> &portLocs) {
     for (const auto &p : corePorts) {
       circt::hw::PortInfo pi;
-      pi.name = b_.getStringAttr(p.name);
+      pi.name = svIdentAttr(p.name);
       mlir::Location pLoc = toLoc(p.loc, p.reqIds);
       pi.loc = pLoc;
       if (p.dir == CorePort::Dir::Inout) {

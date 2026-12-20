@@ -24,6 +24,9 @@ bool writeTextFile(const std::filesystem::path &path, const std::string &content
 /// Checks NSX/NSL non-reserved identifier validity (no "__").
 bool isValidNsxIdentifier(const std::string &s);
 
+/// Replaces internal __nsx_svkw_<ident> placeholders with IEEE 1800 `\ident ` escaped identifiers.
+void unescapeCompatSvKeywords(std::string &svText);
+
 /// Remaps a preprocessed SourceLoc back to its original file and line if available.
 void remapPreprocessedLoc(const nsx::fe::PreprocessResult &pp,
                           nsx::fe::SourceLoc &loc);
