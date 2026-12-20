@@ -810,7 +810,7 @@ private:
                       bool isDeadBranch);
   void collectIncDecStmt(const StmtAST *st, unsigned scopeId,
                          std::vector<CondTerm> &condStack,
-                         GuardPathKey &pathKey, bool isDeadBranch);
+                         const GuardPathKey &pathKey, bool isDeadBranch);
   bool appendUnpackIdentTarget(const StmtAST *st, const ExprAST *te,
                                unsigned scopeId,
                                std::vector<UnpackLeafTarget> &leaves);
@@ -822,7 +822,7 @@ private:
                           std::vector<UnpackLeafTarget> &leaves);
   void collectUnpackAssignStmt(const StmtAST *st, unsigned scopeId,
                                std::vector<CondTerm> &condStack,
-                               GuardPathKey &pathKey, bool isDeadBranch);
+                               const GuardPathKey &pathKey, bool isDeadBranch);
   LhsResolveStatus resolveMemberAccessLhs(const StmtAST *st, const ExprAST *lhs,
                                           unsigned scopeId,
                                           AssignTargetInfo &out);
@@ -830,17 +830,18 @@ private:
                                 const std::string &baseFq, unsigned varWidth,
                                 unsigned scopeId,
                                 std::vector<CondTerm> &condStack,
-                                GuardPathKey &pathKey, bool isDeadBranch);
+                                const GuardPathKey &pathKey, bool isDeadBranch);
   LhsResolveStatus resolveBitSelectLhs(const StmtAST *st, const ExprAST *lhs,
                                        unsigned scopeId,
                                        std::vector<CondTerm> &condStack,
-                                       GuardPathKey &pathKey, bool isDeadBranch,
+                                       const GuardPathKey &pathKey,
+                                       bool isDeadBranch,
                                        AssignTargetInfo &out);
   LhsResolveStatus resolveSliceLhs(const StmtAST *st, const ExprAST *lhs,
                                    unsigned scopeId,
                                    std::vector<CondTerm> &condStack,
-                                   GuardPathKey &pathKey, bool isDeadBranch,
-                                   AssignTargetInfo &out);
+                                   const GuardPathKey &pathKey,
+                                   bool isDeadBranch, AssignTargetInfo &out);
   void assignCombIntegerOrVar(const StmtAST *st, SymbolEntry &sym,
                               const std::string &fq, unsigned scopeId,
                               const std::vector<CondTerm> &condStack,
@@ -860,8 +861,8 @@ private:
                                    bool isDeadBranch, AssignTargetInfo &out);
   LhsResolveStatus resolveAssignLhs(const StmtAST *st, unsigned scopeId,
                                     std::vector<CondTerm> &condStack,
-                                    GuardPathKey &pathKey, bool isDeadBranch,
-                                    AssignTargetInfo &out);
+                                    const GuardPathKey &pathKey,
+                                    bool isDeadBranch, AssignTargetInfo &out);
   void emitMemAssignWrite(const StmtAST *st, unsigned scopeId,
                           const std::vector<CondTerm> &condStack,
                           const GuardPathKey &pathKey, bool isDeadBranch,
@@ -874,7 +875,7 @@ private:
                                   const AssignTargetInfo &target);
   void collectAssignStmt(const StmtAST *st, unsigned scopeId,
                          std::vector<CondTerm> &condStack,
-                         GuardPathKey &pathKey, bool isDeadBranch);
+                         const GuardPathKey &pathKey, bool isDeadBranch);
   bool condStackHasRuntimeBranch(const std::vector<CondTerm> &conds,
                                  size_t declDepth);
   void bindVariableValue(const std::string &fq,
