@@ -894,7 +894,8 @@ private:
                    bool isRegionBody = false);
 
   // Conflict & cycle checking (SemaCheck.cpp)
-  void collectCoreExprDeps(const CoreExpr *e, std::set<std::string> &deps);
+  static void collectCoreExprDeps(const CoreExpr *e,
+                                  std::set<std::string> &deps);
   bool arePathKeysMutex(const GuardPathKey &a, const GuardPathKey &b) const;
   void collectDeps(const ExprAST *e, unsigned scopeId,
                    std::set<std::string> &deps);
