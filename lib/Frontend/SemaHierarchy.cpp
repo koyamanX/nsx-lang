@@ -417,8 +417,8 @@ void ModuleElaborator::elaborateModuleBody(const ModuleAST &m, unsigned scopeId,
       if (!seenStmtInModule && currentFsmId_ >= 0)
         finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
       seenStmtInModule = true;
-      collectStmt(st.get(), scopeId, condStack, pathKey, /*isDeadBranch=*/false,
-                  /*allowFunc=*/true);
+      collectStmt(st.get(), {scopeId, condStack, pathKey,
+                             /*isDeadBranch=*/false, /*allowFunc=*/true});
     }
   }
   if (!seenStmtInModule && currentFsmId_ >= 0)
