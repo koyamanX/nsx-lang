@@ -1544,21 +1544,30 @@ void ModuleElaborator::registerDeclItem(const DeclItemAST &d,
   }
 }
 
+const SymbolEntry *ModuleElaborator::lookupSubmoduleSymbol(
+    unsigned scopeId, const std::string &name, ResolvedChild &rc) const {
+  std::string fq = qualify(scopeId, name);
+  auto it = syms_.find(fq);
+  if (it == syms_.end())
+    return nullptr;
+  if (it->second.kind == SymbolEntry::Kind::PoisonedInstance) {
+    rc.poisoned = true;
+    return nullptr;
+  }
+  if (it->second.kind != SymbolEntry::Kind::Submodule)
+    return nullptr;
+  return &it->second;
+}
+
 ResolvedChild ModuleElaborator::resolveIndexedChildExpr(const ExprAST *base,
                                                         unsigned scopeId,
                                                         bool emitDiag) {
   ResolvedChild rc;
-  std::string fq = qualify(scopeId, base->children[0]->name);
-  auto it = syms_.find(fq);
-  if (it == syms_.end())
+  const SymbolEntry *sym =
+      lookupSubmoduleSymbol(scopeId, base->children[0]->name, rc);
+  if (!sym)
     return rc;
-  if (it->second.kind == SymbolEntry::Kind::PoisonedInstance) {
-    rc.poisoned = true;
-    return rc;
-  }
-  if (it->second.kind != SymbolEntry::Kind::Submodule)
-    return rc;
-  if (it->second.subArrayLen == 0) {
+  if (sym->subArrayLen == 0) {
     if (emitDiag)
       diag_.error("E4016", "sema", base->loc,
                   "submodule '" + base->children[0]->name +
@@ -1578,21 +1587,20 @@ ResolvedChild ModuleElaborator::resolveIndexedChildExpr(const ExprAST *base,
     rc.poisoned = true;
     return rc;
   }
-  if (*idxOpt < 0 ||
-      static_cast<uint64_t>(*idxOpt) >= it->second.subArrayLen) {
+  if (*idxOpt < 0 || static_cast<uint64_t>(*idxOpt) >= sym->subArrayLen) {
     if (emitDiag) {
       addReq("NSX-1.5-006");
       diag_.error("E4015", "sema", base->idx1Loc,
                   "submodule instance index out of bounds [0.." +
-                      std::to_string(it->second.subArrayLen - 1) + "]");
+                      std::to_string(sym->subArrayLen - 1) + "]");
     }
     rc.poisoned = true;
     return rc;
   }
   rc.valid = true;
-  rc.decl = it->second.subDecl;
-  rc.instPrefix = it->second.subInstPrefix + "__" + std::to_string(*idxOpt);
-  rc.isExternal = it->second.subIsExternal;
+  rc.decl = sym->subDecl;
+  rc.instPrefix = sym->subInstPrefix + "__" + std::to_string(*idxOpt);
+  rc.isExternal = sym->subIsExternal;
   return rc;
 }
 
@@ -1604,17 +1612,10 @@ ResolvedChild ModuleElaborator::tryResolveChildExpr(const ExprAST *base,
   if (!base)
     return rc;
   if (base->kind == ExprAST::Kind::Ident) {
-    std::string fq = qualify(scopeId, base->name);
-    auto it = syms_.find(fq);
-    if (it == syms_.end())
+    const SymbolEntry *sym = lookupSubmoduleSymbol(scopeId, base->name, rc);
+    if (!sym)
       return rc;
-    if (it->second.kind == SymbolEntry::Kind::PoisonedInstance) {
-      rc.poisoned = true;
-      return rc;
-    }
-    if (it->second.kind != SymbolEntry::Kind::Submodule)
-      return rc;
-    if (it->second.subArrayLen > 0) {
+    if (sym->subArrayLen > 0) {
       if (emitDiag) {
         addReq("NSX-1.5-004");
         diag_.error("E4016", "sema", base->loc,
@@ -1624,9 +1625,9 @@ ResolvedChild ModuleElaborator::tryResolveChildExpr(const ExprAST *base,
       return rc;
     }
     rc.valid = true;
-    rc.decl = it->second.subDecl;
-    rc.instPrefix = it->second.subInstPrefix;
-    rc.isExternal = it->second.subIsExternal;
+    rc.decl = sym->subDecl;
+    rc.instPrefix = sym->subInstPrefix;
+    rc.isExternal = sym->subIsExternal;
     return rc;
   }
   if (base->kind == ExprAST::Kind::BitSelect && base->children.size() == 2 &&
