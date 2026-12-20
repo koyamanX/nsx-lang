@@ -1,0 +1,27 @@
+{
+  "minLines": 10,
+  "minTokens": 80,
+  "format": [
+    "cpp",
+    "python"
+  ],
+  "formatsExts": {
+    "cpp": [
+      "cpp",
+      "h"
+    ],
+    "python": [
+      "py"
+    ]
+  },
+  "ignore": [
+    "**/.tools/**",
+    "**/build/**",
+    "**/third_party/**",
+    "**/__pycache__/**",
+    "**/.onecomp/**"
+  ],
+  "reporters": [
+    "console"
+  ]
+}
