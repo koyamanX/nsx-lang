@@ -138,20 +138,28 @@ bool testSemaWidthHierarchyAndControl() {
       "    input din[8];\n"
       "    output dout[8];\n"
       "    output st[2];\n"
+      "    func_in kick(din);\n"
+      "    func_in reset_call();\n"
       "}\n"
       "module Parent {\n"
       "    Child c(W=8);\n"
       "    reg acc[8] = 8'd0;\n"
-      "    state_name S0, S1;\n"
+      "    state_name S0, S1, S2;\n"
       "    first_state S0;\n"
       "    c.x = din;\n"
       "    dout = acc + c.y;\n"
+      "    func kick { acc := din; goto S1; }\n"
+      "    func reset_call { S0(); }\n"
       "    state S0 {\n"
       "        st = 2'd0;\n"
-      "        if (go) { acc := din; goto S1; }\n"
+      "        if (go) { acc := din; goto S2; }\n"
       "    }\n"
       "    state S1 {\n"
       "        st = 2'd1;\n"
+      "        goto S2;\n"
+      "    }\n"
+      "    state S2 {\n"
+      "        st = 2'd2;\n"
       "        goto S0;\n"
       "    }\n"
       "}\n";
@@ -167,9 +175,41 @@ bool testSemaWidthHierarchyAndControl() {
   CHECK(!diag.hasError);
   CHECK(prog.modules.size() == 2);
   const CoreModule &parent = prog.modules.back();
-  CHECK(parent.name == "Parent");
+  auto fsmIt = std::find_if(parent.registers.begin(), parent.registers.end(),
+                            [](const CoreReg &r) { return r.isFsmState; });
   std::string json = coreModuleToJson(parent);
-  CHECK(json.find("\"Parent\"") != std::string::npos);
+  const bool parentOk = parent.name == "Parent" &&
+                        fsmIt != parent.registers.end() &&
+                        fsmIt->writes.size() == 3 &&
+                        json.find("\"Parent\"") != std::string::npos;
+  CHECK(parentOk);
+
+  const std::vector<std::string> badFsmCases = {
+      "declare M { func_in f(); }\n"
+      "module M { state_name S0, S1; state S0 {} state S1 {}\n"
+      "  func f { state_name F0; state F0 { goto S0; } } }\n",
+      "declare M { func_in f(); }\n"
+      "module M { proc_name p(); proc p { state_name P0; state P0 {} }\n"
+      "  func f { goto P0; } }\n",
+      "declare M { func_in f(); func_in g(); }\n"
+      "module M { func f { state_name F0; state F0 {} }\n"
+      "  func g { goto F0; } }\n",
+      "declare M { func_in f(); }\n"
+      "module M { state_name S0, S1; state S0 {}\n"
+      "  func f { state S1 {} } }\n",
+  };
+  const bool allRejected = std::all_of(
+      badFsmCases.begin(), badFsmCases.end(), [&](const std::string &badSrc) {
+        DiagnosticEngine badFsmDiag;
+        std::vector<std::string> badReqs;
+        SourceUnitAST badAst = parseSingleSourceSyntax(
+            "bad_fsm.nsx", badSrc, ppOpts, badFsmDiag, badReqs);
+        if (badFsmDiag.hasError)
+          return false;
+        (void)elaborateAndCheck(badAst, cfg, badFsmDiag, badReqs);
+        return badFsmDiag.hasError && hasDiagCode(badFsmDiag, "E4021");
+      });
+  CHECK(allRejected);
   return true;
 }
 

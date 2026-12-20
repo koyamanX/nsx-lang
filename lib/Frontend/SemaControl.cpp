@@ -130,7 +130,9 @@ std::shared_ptr<CoreExpr> ModuleElaborator::cloneWithRegIncDecSubst(const std::s
 
 int ModuleElaborator::ensureRegionFsm(int existingFsmId, unsigned scopeId, FsmOwner owner,
                     const SourceLoc &loc) {
-  if (existingFsmId >= 0)
+  if (existingFsmId >= 0 &&
+      fsms_[static_cast<size_t>(existingFsmId)].owner == owner &&
+      fsms_[static_cast<size_t>(existingFsmId)].scopeId == scopeId)
     return existingFsmId;
   FsmInfo fsm;
   fsm.id = static_cast<unsigned>(fsms_.size());
@@ -1762,7 +1764,9 @@ void ModuleElaborator::collectStateBodyStmt(const StmtAST *st, unsigned scopeId,
     addReq("NSX-4.3-002");
     addReq("NSX-4.3-006");
     addReq("NSX-4.3-009");
-    if (currentFsmId_ < 0) {
+    if (currentFsmId_ < 0 ||
+        fsms_[static_cast<size_t>(currentFsmId_)].owner !=
+            currentRegionOwner_) {
       diag_.error("E4021", "sema", st->lhsLoc,
                   "undeclared state '" + st->lhsName + "' in current region");
       return;
@@ -2001,7 +2005,7 @@ void ModuleElaborator::collectFuncBodyStmt(const StmtAST *st, unsigned scopeId,
     FsmOwner prevOwner = currentRegionOwner_;
     currentFuncFq_ = fnFq;
     currentProcFq_.clear();
-    currentFsmId_ = -1;
+    currentFsmId_ = (prevOwner == FsmOwner::Module) ? prevFsm : -1;
     currentRegionOwner_ = FsmOwner::Func;
     collectStmt(st->thenBranch.get(), {scopeId, condStack, pathKey,
                 isDeadBranch, /*allowFunc=*/false, /*isRegionBody=*/true});
