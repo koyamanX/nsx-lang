@@ -465,66 +465,64 @@ std::optional<bool> ModuleElaborator::evalConstCondTruth(const ExprAST *e,
   return std::nullopt;
 }
 
-bool ModuleElaborator::evalInitValue(const ExprAST *e, unsigned targetWidth,
-                                     unsigned scopeId, const SourceLoc &errLoc,
-                                     const char *errMsg, llvm::APInt &valOut,
-                                     llvm::APInt &zOut, bool &hasZOut) {
-  valOut = llvm::APInt(targetWidth, 0);
-  zOut = llvm::APInt(targetWidth, 0);
+bool ModuleElaborator::evalInitValue(const InitEvalQuery &q,
+                                     llvm::APInt &valOut, llvm::APInt &zOut,
+                                     bool &hasZOut) {
+  valOut = llvm::APInt(q.targetWidth, 0);
+  zOut = llvm::APInt(q.targetWidth, 0);
   hasZOut = false;
-  if (!e)
+  if (!q.expr)
     return false;
-  if (e->kind == ExprAST::Kind::BitsLit) {
-    llvm::APInt v(std::max(e->bitWidth, targetWidth), e->hexVal, 16);
-    llvm::APInt z(std::max(e->bitWidth, targetWidth), e->zMaskHex, 16);
-    valOut = v.zextOrTrunc(targetWidth);
-    zOut = z.zextOrTrunc(targetWidth);
-    hasZOut = e->hasZ && !zOut.isZero();
+  if (q.expr->kind == ExprAST::Kind::BitsLit) {
+    llvm::APInt v(std::max(q.expr->bitWidth, q.targetWidth), q.expr->hexVal,
+                  16);
+    llvm::APInt z(std::max(q.expr->bitWidth, q.targetWidth), q.expr->zMaskHex,
+                  16);
+    valOut = v.zextOrTrunc(q.targetWidth);
+    zOut = z.zextOrTrunc(q.targetWidth);
+    hasZOut = q.expr->hasZ && !zOut.isZero();
     return true;
   }
-  if (e->kind == ExprAST::Kind::NamedBitsLit) {
-    auto ci = analyzeExpr(e, /*inConcat=*/false, scopeId);
+  if (q.expr->kind == ExprAST::Kind::NamedBitsLit) {
+    auto ci = analyzeExpr(q.expr, /*inConcat=*/false, q.scopeId);
     if (ci.kind == ExprEvalInfo::Kind::Invalid)
       return false;
     std::string hexVal;
     std::string zMaskHex;
     bool hasZ = false;
-    decodeNamedBitsDigits(ci.w.s, e->namedRadix, e->uintText, hexVal, zMaskHex,
-                          hasZ);
-    llvm::APInt v(std::max(ci.w.s, targetWidth), hexVal, 16);
-    llvm::APInt z(std::max(ci.w.s, targetWidth), zMaskHex, 16);
-    valOut = v.zextOrTrunc(targetWidth);
-    zOut = z.zextOrTrunc(targetWidth);
+    decodeNamedBitsDigits(ci.w.s, q.expr->namedRadix, q.expr->uintText, hexVal,
+                          zMaskHex, hasZ);
+    llvm::APInt v(std::max(ci.w.s, q.targetWidth), hexVal, 16);
+    llvm::APInt z(std::max(ci.w.s, q.targetWidth), zMaskHex, 16);
+    valOut = v.zextOrTrunc(q.targetWidth);
+    zOut = z.zextOrTrunc(q.targetWidth);
     hasZOut = hasZ && !zOut.isZero();
     return true;
   }
-  if (e->kind == ExprAST::Kind::UIntLit) {
-    llvm::APInt initAp(std::max(targetWidth + 64, 256U), 0);
-    for (char ch : e->uintText)
+  if (q.expr->kind == ExprAST::Kind::UIntLit) {
+    llvm::APInt initAp(std::max(q.targetWidth + 64, 256U), 0);
+    for (char ch : q.expr->uintText)
       initAp = initAp * 10 + static_cast<uint64_t>(ch - '0');
-    valOut = initAp.zextOrTrunc(targetWidth);
+    valOut = initAp.zextOrTrunc(q.targetWidth);
     return true;
   }
-  auto ci = analyzeExpr(e, /*inConcat=*/false, scopeId);
+  auto ci = analyzeExpr(q.expr, /*inConcat=*/false, q.scopeId);
   if (ci.kind == ExprEvalInfo::Kind::Invalid)
     return false;
   if (ci.kind != ExprEvalInfo::Kind::UnsizedInt) {
-    diag_.error("E4010", "sema", errLoc, errMsg);
+    diag_.error("E4010", "sema", q.errLoc, q.errMsg);
     return false;
   }
-  valOut = ci.intVal.sextOrTrunc(targetWidth);
+  valOut = ci.intVal.sextOrTrunc(q.targetWidth);
   return true;
 }
 
-bool ModuleElaborator::loadReadMemFile(const std::string &fname,
-                                       const std::string &sourceFile,
-                                       bool isBin, SymbolEntry &memSym,
-                                       int64_t startIdx, int64_t endIdx,
-                                       const SourceLoc &loc) {
-  std::ifstream ifs(resolveReadMemPath(fname, sourceFile));
+bool ModuleElaborator::loadReadMemFile(const ReadMemRequest &req,
+                                       SymbolEntry &memSym) {
+  std::ifstream ifs(resolveReadMemPath(req.fname, req.sourceFile));
   if (!ifs.is_open()) {
-    diag_.error("E5003", "sema", loc,
-                "cannot open memory initialization file '" + fname + "'");
+    diag_.error("E5003", "sema", req.loc,
+                "cannot open memory initialization file '" + req.fname + "'");
     return false;
   }
   std::string raw((std::istreambuf_iterator<char>(ifs)),
@@ -540,8 +538,8 @@ bool ModuleElaborator::loadReadMemFile(const std::string &fname,
   memSym.hasReset = false;
 
   auto maxIdx = static_cast<int64_t>(memSym.memDepth) - 1;
-  int64_t lo = std::max<int64_t>(0, startIdx);
-  int64_t hi = (endIdx < 0) ? maxIdx : std::min<int64_t>(endIdx, maxIdx);
+  int64_t lo = std::max<int64_t>(0, req.startIdx);
+  int64_t hi = (req.endIdx < 0) ? maxIdx : std::min<int64_t>(req.endIdx, maxIdx);
   int64_t addr = lo;
 
   size_t pos = 0;
@@ -552,7 +550,7 @@ bool ModuleElaborator::loadReadMemFile(const std::string &fname,
     }
     if (addr > hi || addr >= static_cast<int64_t>(memSym.memDepth))
       break;
-    decodeAndStoreMemWord(*tok, isBin, memSym, static_cast<size_t>(addr));
+    decodeAndStoreMemWord(*tok, req.isBin, memSym, static_cast<size_t>(addr));
     ++addr;
   }
   return true;

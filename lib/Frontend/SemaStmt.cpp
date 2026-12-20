@@ -573,8 +573,8 @@ void ModuleElaborator::collectReadMemStmt(const StmtAST *st, unsigned scopeId,
   if (!isDeadBranch) {
     // @req NSX-6.3-016
     addReq("NSX-6.3-016");
-    loadReadMemFile(*fnameOpt, st->loc.file, st->lhsName == "readmemb",
-                    mit->second, startIdx, endIdx, st->loc);
+    loadReadMemFile({*fnameOpt, st->loc.file, st->lhsName == "readmemb",
+                     startIdx, endIdx, st->loc}, mit->second);
   }
 }
 

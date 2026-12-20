@@ -1181,10 +1181,10 @@ void ModuleElaborator::registerFuncSelfDecl(const DeclItemAST &d,
 void ModuleElaborator::evalStructVarInit(const StructVarElabCtx &ctx,
                                          StructInitResult &init) {
   if (!ctx.item.hasMemberInitList) {
-    evalInitValue(ctx.item.initExpr.get(), ctx.layout.totalWidth, ctx.scopeId,
-                  ctx.item.initLoc,
-                  "struct register initializer must be constant", init.val,
-                  init.zMask, init.hasZ);
+    evalInitValue({ctx.item.initExpr.get(), ctx.layout.totalWidth, ctx.scopeId,
+                   ctx.item.initLoc,
+                   "struct register initializer must be constant"},
+                  init.val, init.zMask, init.hasZ);
     return;
   }
   // @req NSX-1.5-024
@@ -1204,9 +1204,9 @@ void ModuleElaborator::evalStructVarInit(const StructVarElabCtx &ctx,
     bool mhz = false;
     const SourceLoc &mloc =
         ctx.item.initVals[mi] ? ctx.item.initVals[mi]->loc : ctx.item.initLoc;
-    if (evalInitValue(ctx.item.initVals[mi].get(), ml.width, ctx.scopeId, mloc,
-                      "struct member initializer must be constant", mv, mz,
-                      mhz)) {
+    if (evalInitValue({ctx.item.initVals[mi].get(), ml.width, ctx.scopeId, mloc,
+                       "struct member initializer must be constant"},
+                      mv, mz, mhz)) {
       init.val.insertBits(mv, ml.lsb);
       init.zMask.insertBits(mz, ml.lsb);
       if (mhz)
@@ -1480,9 +1480,9 @@ void ModuleElaborator::registerSingleReg(const RegDeclAST &r,
     llvm::APInt v;
     llvm::APInt z;
     bool hz = false;
-    if (evalInitValue(r.initExpr.get(), entry.width, scopeId, r.initLoc,
-                      "register initializer must be an integer "
-                      "expression or bit-string literal",
+    if (evalInitValue({r.initExpr.get(), entry.width, scopeId, r.initLoc,
+                       "register initializer must be an integer "
+                       "expression or bit-string literal"},
                       v, z, hz)) {
       llvm::SmallString<64> hv;
       llvm::SmallString<64> hzStr;

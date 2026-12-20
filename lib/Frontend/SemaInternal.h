@@ -473,12 +473,24 @@ private:
   ExprEvalInfo getCachedInfo(const ExprAST *e, unsigned scopeId);
   std::optional<bool> evalConstCondTruth(const ExprAST *e, unsigned scopeId,
                                          bool useLsb0);
-  bool evalInitValue(const ExprAST *e, unsigned targetWidth, unsigned scopeId,
-                     const SourceLoc &errLoc, const char *errMsg,
-                     llvm::APInt &valOut, llvm::APInt &zOut, bool &hasZOut);
-  bool loadReadMemFile(const std::string &fname, const std::string &sourceFile,
-                       bool isBin, SymbolEntry &memSym, int64_t startIdx,
-                       int64_t endIdx, const SourceLoc &loc);
+  struct InitEvalQuery {
+    const ExprAST *expr = nullptr;
+    unsigned targetWidth = 0;
+    unsigned scopeId = 0;
+    const SourceLoc &errLoc;
+    const char *errMsg = "";
+  };
+  bool evalInitValue(const InitEvalQuery &q, llvm::APInt &valOut,
+                     llvm::APInt &zOut, bool &hasZOut);
+  struct ReadMemRequest {
+    const std::string &fname;
+    const std::string &sourceFile;
+    bool isBin = false;
+    int64_t startIdx = 0;
+    int64_t endIdx = -1;
+    const SourceLoc &loc;
+  };
+  bool loadReadMemFile(const ReadMemRequest &req, SymbolEntry &memSym);
 
   // Hierarchy & symbol resolution (SemaHierarchy.cpp)
   void registerControlPorts(const DeclareAST &decl, unsigned scopeId,
