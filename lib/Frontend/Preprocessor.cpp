@@ -311,6 +311,16 @@ unsigned hexDigitVal(char c) {
   return static_cast<unsigned>((std::tolower(uc) - 'a') + 10);
 }
 
+int64_t arithmeticShiftRight(int64_t v, int64_t sh) {
+  if (sh < 0 || sh >= 64)
+    return 0;
+  const auto amount = static_cast<unsigned>(sh);
+  const auto uv = static_cast<uint64_t>(v);
+  if (v >= 0)
+    return static_cast<int64_t>(uv >> amount);
+  return -static_cast<int64_t>((~uv) >> amount) - 1;
+}
+
 // Recursive-descent integer expression parser for `#if` / `#elif`.
 struct IfExprParser {
   const std::string &s;
@@ -427,7 +437,7 @@ struct IfExprParser {
                 : 0;
       } else if (consume(">>")) {
         int64_t sh = parseAdd();
-        v = (sh >= 0 && sh < 64) ? (v >> sh) : 0;
+        v = arithmeticShiftRight(v, sh);
       } else {
         break;
       }
@@ -601,7 +611,7 @@ private:
 
   void addReq(const char *id) { reqIds_.emplace_back(id); }
 
-  bool isCondActive(const std::vector<CondFrame> &stack) const {
+  static bool isCondActive(const std::vector<CondFrame> &stack) {
     return stack.empty() ? true : stack.back().currentActive;
   }
 
@@ -915,9 +925,9 @@ private:
     return out;
   }
 
-  bool parseMacroCallArgs(const std::string &text, size_t lparenPos,
-                          std::vector<std::string> &argsOut,
-                          size_t &rparenOut) {
+  static bool parseMacroCallArgs(const std::string &text, size_t lparenPos,
+                                 std::vector<std::string> &argsOut,
+                                 size_t &rparenOut) {
     argsOut.clear();
     int parenDepth = 0;
     size_t argStart = lparenPos + 1;
