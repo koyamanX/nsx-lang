@@ -853,6 +853,13 @@ private:
   void collectIfStmt(const StmtAST *st, unsigned scopeId,
                      std::vector<CondTerm> &condStack, GuardPathKey &pathKey,
                      bool isDeadBranch);
+  void analyzeGuardedBranchConds(const StmtAST *st, const StmtWalkCtx &ctx);
+  bool collectGuardedBranchArm(const GuardedBranchAST &branch, unsigned sid,
+                               unsigned armIdx, bool blockedByPrior,
+                               const StmtWalkCtx &ctx);
+  void collectGuardedElseBranch(const StmtAST *st, unsigned sid,
+                                size_t origCondLen, bool hasAlwaysTrueArm,
+                                const StmtWalkCtx &ctx);
   void collectAltStmt(const StmtAST *st, unsigned scopeId,
                       std::vector<CondTerm> &condStack, GuardPathKey &pathKey,
                       bool isDeadBranch);

@@ -828,11 +828,8 @@ void ModuleElaborator::collectAltStmt(
   addReq("NSX-3.2-015");
   addReq("NSX-3.2-016");
   addReq("NSX-5.3-020");
-  for (const auto &br : st->branches) {
-    analyzeExpr(br.cond.get(), /*inConcat=*/false, scopeId);
-    collectExprSideEffects(br.cond.get(), scopeId, condStack, pathKey,
-                           isDeadBranch);
-  }
+  StmtWalkCtx ctx{scopeId, condStack, pathKey, isDeadBranch};
+  analyzeGuardedBranchConds(st, ctx);
   unsigned sid = nextStmtId_++;
   mutexStmtIds_.insert(sid);
   bool prevProcCond = inProcCond_;
@@ -844,36 +841,12 @@ void ModuleElaborator::collectAltStmt(
     for (size_t j = 0; j < k; ++j)
       condStack.push_back(
           {st->branches[j].cond.get(), scopeId, "", true, true});
-    condStack.push_back({st->branches[k].cond.get(), scopeId, "", false, true});
-
-    auto constT = evalConstCondTruth(st->branches[k].cond.get(), scopeId,
-                                     /*useLsb0=*/true);
-    bool armDead =
-        isDeadBranch || priorAlwaysTrue || (constT.has_value() && !*constT);
-    bool unconditionalThis =
-        !priorAlwaysTrue && constT.has_value() && *constT;
-    if (unconditionalThis) {
+    if (collectGuardedBranchArm(st->branches[k], sid, static_cast<unsigned>(k),
+                                priorAlwaysTrue, ctx))
       priorAlwaysTrue = true;
-      collectStmt(st->branches[k].body.get(),
-                  {scopeId, condStack, pathKey, armDead});
-    } else {
-      pathKey.emplace_back(sid, static_cast<unsigned>(k));
-      collectStmt(st->branches[k].body.get(),
-                  {scopeId, condStack, pathKey, armDead});
-      pathKey.pop_back();
-    }
     condStack.resize(origCondLen);
   }
-  if (st->elseBranch) {
-    addReq("NSX-3.2-010");
-    for (const auto &br : st->branches)
-      condStack.push_back({br.cond.get(), scopeId, "", true, true});
-    bool elseDead = isDeadBranch || priorAlwaysTrue;
-    pathKey.emplace_back(sid, static_cast<unsigned>(st->branches.size()));
-    collectStmt(st->elseBranch.get(), {scopeId, condStack, pathKey, elseDead});
-    pathKey.pop_back();
-    condStack.resize(origCondLen);
-  }
+  collectGuardedElseBranch(st, sid, origCondLen, priorAlwaysTrue, ctx);
   inProcCond_ = prevProcCond;
 }
 
@@ -893,42 +866,63 @@ void ModuleElaborator::collectAnyStmt(
     addReqOnce("NSX-3.2-018");
     addReqOnce("NSX-3.2-019");
   }
-  for (const auto &br : st->branches) {
-    analyzeExpr(br.cond.get(), /*inConcat=*/false, scopeId);
-    collectExprSideEffects(br.cond.get(), scopeId, condStack, pathKey,
-                           isDeadBranch);
-  }
+  StmtWalkCtx ctx{scopeId, condStack, pathKey, isDeadBranch};
+  analyzeGuardedBranchConds(st, ctx);
   unsigned sid = nextStmtId_++;
   size_t origCondLen = condStack.size();
   bool anyAlwaysTrue = false;
   for (size_t k = 0; k < st->branches.size(); ++k) {
-    condStack.push_back({st->branches[k].cond.get(), scopeId, "", false, true});
-    auto constT = evalConstCondTruth(st->branches[k].cond.get(), scopeId,
-                                     /*useLsb0=*/true);
-    bool armDead = isDeadBranch || (constT.has_value() && !*constT);
-    bool unconditionalThis = constT.has_value() && *constT;
-    if (unconditionalThis) {
+    if (collectGuardedBranchArm(st->branches[k], sid, static_cast<unsigned>(k),
+                                /*blockedByPrior=*/false, ctx))
       anyAlwaysTrue = true;
-      collectStmt(st->branches[k].body.get(),
-                  {scopeId, condStack, pathKey, armDead});
-    } else {
-      pathKey.emplace_back(sid, static_cast<unsigned>(k));
-      collectStmt(st->branches[k].body.get(),
-                  {scopeId, condStack, pathKey, armDead});
-      pathKey.pop_back();
-    }
     condStack.resize(origCondLen);
   }
-  if (st->elseBranch) {
-    addReq("NSX-3.2-010");
-    for (const auto &br : st->branches)
-      condStack.push_back({br.cond.get(), scopeId, "", true, true});
-    bool elseDead = isDeadBranch || anyAlwaysTrue;
-    pathKey.emplace_back(sid, static_cast<unsigned>(st->branches.size()));
-    collectStmt(st->elseBranch.get(), {scopeId, condStack, pathKey, elseDead});
-    pathKey.pop_back();
-    condStack.resize(origCondLen);
+  collectGuardedElseBranch(st, sid, origCondLen, anyAlwaysTrue, ctx);
+}
+
+void ModuleElaborator::analyzeGuardedBranchConds(const StmtAST *st,
+                                                 const StmtWalkCtx &ctx) {
+  for (const auto &br : st->branches) {
+    analyzeExpr(br.cond.get(), /*inConcat=*/false, ctx.scopeId);
+    collectExprSideEffects(br.cond.get(), ctx.scopeId, ctx.condStack,
+                           ctx.pathKey, ctx.isDeadBranch);
   }
+}
+
+bool ModuleElaborator::collectGuardedBranchArm(const GuardedBranchAST &branch,
+                                               unsigned sid, unsigned armIdx,
+                                               bool blockedByPrior,
+                                               const StmtWalkCtx &ctx) {
+  ctx.condStack.push_back({branch.cond.get(), ctx.scopeId, "", false, true});
+  auto constT =
+      evalConstCondTruth(branch.cond.get(), ctx.scopeId, /*useLsb0=*/true);
+  bool armDead =
+      ctx.isDeadBranch || blockedByPrior || (constT.has_value() && !*constT);
+  bool unconditionalThis = !blockedByPrior && constT.has_value() && *constT;
+  if (!unconditionalThis)
+    ctx.pathKey.emplace_back(sid, armIdx);
+  collectStmt(branch.body.get(),
+              {ctx.scopeId, ctx.condStack, ctx.pathKey, armDead});
+  if (!unconditionalThis)
+    ctx.pathKey.pop_back();
+  return unconditionalThis;
+}
+
+void ModuleElaborator::collectGuardedElseBranch(const StmtAST *st, unsigned sid,
+                                                size_t origCondLen,
+                                                bool hasAlwaysTrueArm,
+                                                const StmtWalkCtx &ctx) {
+  if (!st->elseBranch)
+    return;
+  addReq("NSX-3.2-010");
+  for (const auto &br : st->branches)
+    ctx.condStack.push_back({br.cond.get(), ctx.scopeId, "", true, true});
+  bool elseDead = ctx.isDeadBranch || hasAlwaysTrueArm;
+  ctx.pathKey.emplace_back(sid, static_cast<unsigned>(st->branches.size()));
+  collectStmt(st->elseBranch.get(),
+              {ctx.scopeId, ctx.condStack, ctx.pathKey, elseDead});
+  ctx.pathKey.pop_back();
+  ctx.condStack.resize(origCondLen);
 }
 
 void ModuleElaborator::collectIncDecStmt(
