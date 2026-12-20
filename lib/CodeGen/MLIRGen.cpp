@@ -2,27 +2,52 @@
 #include "nsx/CodeGen/MLIRGen.h"
 #include "nsx/Dialect/NSX/NSXDialect.h"
 #include "nsx/Dialect/NSX/NSXOps.h"
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
 
 #include "circt/Dialect/Comb/CombDialect.h"
-#include "circt/Dialect/Comb/CombOps.h"
-#include "circt/Dialect/HW/HWAttributes.h"
-#include "circt/Dialect/HW/HWDialect.h"
+#include "circt/Dialect/HW/HWAttributes.h" // IWYU pragma: keep
+#include "circt/Dialect/HW/HWDialect.h"    // IWYU pragma: keep
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWTypes.h"
-#include "circt/Dialect/Seq/SeqDialect.h"
-#include "circt/Dialect/SV/SVDialect.h"
+#include "circt/Dialect/HW/PortImplementation.h"
+#include "circt/Dialect/SV/SVAttributes.h" // IWYU pragma: keep
+#include "circt/Dialect/SV/SVDialect.h"    // IWYU pragma: keep
 #include "circt/Dialect/SV/SVOps.h"
+#include "circt/Dialect/Seq/SeqDialect.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/ArrayRef.h" // IWYU pragma: keep
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Casting.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
+#include "mlir/IR/Attributes.h"
+#include "mlir/IR/Block.h"
 #include "mlir/IR/Builders.h"
+#include "mlir/IR/BuiltinAttributes.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/Location.h"
+#include "mlir/IR/MLIRContext.h"
+#include "mlir/IR/OpDefinition.h"
+#include "mlir/IR/Operation.h"
+#include "mlir/IR/OwningOpRef.h"
+#include "mlir/IR/Types.h"
+#include "mlir/IR/Value.h"
+#include "mlir/IR/ValueRange.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory> // IWYU pragma: keep
 #include <set>
+#include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace nsx::codegen {
 

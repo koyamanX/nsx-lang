@@ -3,21 +3,48 @@
 #include "nsx/Dialect/NSX/NSXDialect.h"
 #include "nsx/Dialect/NSX/NSXOps.h"
 
-#include "circt/Dialect/Comb/CombDialect.h"
+#include "circt/Dialect/Comb/CombDialect.h" // IWYU pragma: keep
 #include "circt/Dialect/Comb/CombOps.h"
-#include "circt/Dialect/HW/HWDialect.h"
+#include "circt/Dialect/HW/HWAttributes.h" // IWYU pragma: keep
+#include "circt/Dialect/HW/HWDialect.h"    // IWYU pragma: keep
 #include "circt/Dialect/HW/HWOps.h"
-#include "circt/Dialect/Seq/SeqDialect.h"
-#include "circt/Dialect/Seq/SeqOps.h"
-#include "circt/Dialect/SV/SVDialect.h"
+#include "circt/Dialect/SV/SVAttributes.h" // IWYU pragma: keep
+#include "circt/Dialect/SV/SVDialect.h"    // IWYU pragma: keep
 #include "circt/Dialect/SV/SVOps.h"
+#include "circt/Dialect/Seq/SeqDialect.h" // IWYU pragma: keep
+#include "circt/Dialect/Seq/SeqOps.h"
 
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/Twine.h"             // IWYU pragma: keep
+#include "llvm/Support/Casting.h"       // IWYU pragma: keep
+#include "llvm/Support/LogicalResult.h" // IWYU pragma: keep
+#include "llvm/Support/TypeName.h"      // IWYU pragma: keep
+#include "mlir/IR/Builders.h"
+#include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/DialectRegistry.h"
+#include "mlir/IR/Location.h"
+#include "mlir/IR/MLIRContext.h"
+#include "mlir/IR/PatternMatch.h"
+#include "mlir/IR/Types.h"
+#include "mlir/IR/Value.h"
+#include "mlir/IR/ValueRange.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/Pass/PassRegistry.h"
+#include "mlir/Rewrite/FrozenRewritePatternSet.h"
+#include "mlir/Support/LLVM.h"
+#include "mlir/Support/LogicalResult.h"
+#include "mlir/Support/TypeID.h"
 #include "mlir/Transforms/DialectConversion.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
 
 using namespace mlir;
 
