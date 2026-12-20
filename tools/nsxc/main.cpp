@@ -2,23 +2,31 @@
 #include "nsx/CodeGen/MLIRGen.h"
 #include "nsx/CodeGen/TraceGen.h"
 #include "nsx/Conversion/NSXToCIRCT/LowerNSXToCIRCT.h"
-#include "nsx/Dialect/NSX/NSXDialect.h"
 #include "nsx/Driver/SourceDriver.h"
+#include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 
-#include "circt/Dialect/Comb/CombDialect.h"
-#include "circt/Dialect/HW/HWDialect.h"
-#include "circt/Dialect/Seq/SeqDialect.h"
-
 #include "mlir/IR/AsmState.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/MLIRContext.h"
+#include "mlir/IR/OperationSupport.h"
+#include "mlir/IR/OwningOpRef.h"
 #include "mlir/IR/Verifier.h"
-#include "mlir/Pass/Pass.h"
+#include "mlir/Pass/Pass.h" // IWYU pragma: keep
 #include "mlir/Pass/PassManager.h"
+#include "mlir/Support/LLVM.h" // IWYU pragma: keep
+#include "mlir/Support/LogicalResult.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/ErrorOr.h"
 #include "llvm/Support/FileSystem.h"
-#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/LogicalResult.h" // IWYU pragma: keep
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
@@ -27,6 +35,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>

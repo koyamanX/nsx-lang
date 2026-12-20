@@ -1,10 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/Driver/SourceDriver.h"
 
+#include "nsx/Frontend/AST.h"
+#include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Lexer.h"
 #include "nsx/Frontend/Parser.h"
+#include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Frontend/Token.h"
 
+#include <cstddef>
+#include <filesystem>
 #include <fstream>
+#include <ios> // IWYU pragma: keep
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace nsx::driver {
 
