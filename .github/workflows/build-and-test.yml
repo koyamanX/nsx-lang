@@ -102,17 +102,17 @@ jobs:
               fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
 
   clang-tidy:
-    name: C++ static analysis (clang-tidy)
+    name: C++ static analysis (clang-tidy, cppcheck)
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - name: Install clang-tidy and build packages
+      - name: Install static analysis and build packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang clang-tidy
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang clang-tidy cppcheck
       - name: Cache CIRCT SDK
         id: circt-cache
         uses: actions/cache@v5
@@ -132,6 +132,10 @@ jobs:
           source scripts/env.sh
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           ./scripts/run_clang_tidy.sh --warnings-as-errors
+      - name: Run cppcheck static analysis
+        run: |
+          source scripts/env.sh
+          ./scripts/run_cppcheck.sh --warnings-as-errors
 
   compiler-and-compliance:
     name: Compiler, formal proofs, and compliance
