@@ -510,6 +510,28 @@ bool ModuleElaborator::evalInitValue(const InitEvalQuery &q,
   auto ci = analyzeExpr(q.expr, /*inConcat=*/false, q.scopeId);
   if (ci.kind == ExprEvalInfo::Kind::Invalid)
     return false;
+  if (ci.kind == ExprEvalInfo::Kind::ConstReal) {
+    if (q.targetWidth != 32 && q.targetWidth != 64) {
+      diag_.error("E4010", "sema", q.errLoc, q.errMsg);
+      return false;
+    }
+    if (!std::isfinite(ci.realVal)) {
+      diag_.error("E4019", "sema", q.errLoc, "non-finite real initializer");
+      return false;
+    }
+    if (q.targetWidth == 32) {
+      auto f = static_cast<float>(ci.realVal);
+      if (!std::isfinite(f)) {
+        diag_.error("E4019", "sema", q.errLoc,
+                    "real initializer overflows 32-bit IEEE-754 range");
+        return false;
+      }
+      valOut = llvm::APInt::floatToBits(f);
+      return true;
+    }
+    valOut = llvm::APInt::doubleToBits(ci.realVal);
+    return true;
+  }
   if (ci.kind != ExprEvalInfo::Kind::UnsizedInt) {
     diag_.error("E4010", "sema", q.errLoc, q.errMsg);
     return false;
