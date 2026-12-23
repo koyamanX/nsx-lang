@@ -88,9 +88,9 @@ python3 specs/tools/rtm.py --check --require-phase 5
 ./scripts/test_submodules.sh --with-linux
 ```
 
-## パッケージ生成とコンテナ
+## パッケージ生成とコンテナ・リリース可否検証
 
-静的 CIRCT SDK を用いて配布用アーカイブ（`.tar.gz` / `.zip`）・Linux パッケージ（`.deb` / `.rpm`）・OCI コンテナイメージを生成できます。CI/CD では Tier 1 環境（Linux `x86_64`・macOS `arm64`・Windows `x86_64`・Docker/GHCR）向けに自動ビルドとスモークテストを実行します（[package-and-release.yml](.github/workflows/package-and-release.yml)）。
+静的 CIRCT SDK を用いて配布用アーカイブ（`.tar.gz` / `.zip`）・Linux パッケージ（`.deb` / `.rpm`）・OCI コンテナイメージを生成できます。CI/CD（[package-and-release.yml](.github/workflows/package-and-release.yml)）では Tier 1 環境（Linux `x86_64`・macOS `arm64`・Windows `x86_64`・Docker/GHCR）向けにパッケージを生成した上で、インストール後の配布バイナリのみを用いて `ip-arch/NSLSamples` 全11スイートのビルドおよびシミュレーション検証（[scripts/test_package_nslsamples.sh](scripts/test_package_nslsamples.sh) / [scripts/run_nslsamples_suite.py](scripts/run_nslsamples_suite.py)）を実行し、全検証の合格を GitHub Release 公開および GHCR コンテナ公開の必須ゲートとしています。
 
 ```sh
 # 配布用パッケージ生成（ビルド環境のRPATHを埋め込まず firtool を同梱）
@@ -99,9 +99,14 @@ cmake -S . -B build-pkg -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build-pkg --target nsx nsxc nsx-opt
 cpack --config build-pkg/CPackConfig.cmake -G "TGZ;DEB" -B dist
 
-# OCI コンテナイメージビルド
+# 生成したパッケージをインストール環境に展開し、ip-arch/NSLSamples 全11スイートをビルド＆シミュレーション検証
+./scripts/test_package_nslsamples.sh --tarball dist/nsx-*.tar.gz
+./scripts/test_package_nslsamples.sh --deb dist/nsx-*.deb
+
+# OCI コンテナイメージビルドと NSLSamples ビルド＆シミュレーション検証
 docker build -t nsx-lang:local .
 docker run --rm nsx-lang:local nsx --version
+./scripts/test_package_nslsamples.sh --docker-image nsx-lang:local
 ```
 
 ## 貢献
