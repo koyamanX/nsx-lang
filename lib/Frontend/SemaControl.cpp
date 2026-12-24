@@ -100,7 +100,7 @@ std::shared_ptr<CoreExpr> ModuleElaborator::makeLogicOr(std::shared_ptr<CoreExpr
 std::shared_ptr<CoreExpr> ModuleElaborator::makeOrList(const std::vector<std::shared_ptr<CoreExpr>> &xs,
                                      const SourceLoc &loc) {
   if (xs.empty())
-    return makeConst(1, llvm::APInt(256, 0), loc);
+    return makeConst(1, FeAPInt(256, 0), loc);
   std::shared_ptr<CoreExpr> acc = xs[0];
   for (size_t i = 1; i < xs.size(); ++i)
     acc = makeLogicOr(acc, xs[i], loc);
@@ -117,7 +117,7 @@ std::shared_ptr<CoreExpr> ModuleElaborator::cloneWithRegIncDecSubst(const std::s
     op->kind = (delta > 0) ? CoreExpr::Kind::Add : CoreExpr::Kind::Sub;
     op->width = regW;
     op->loc = e->loc;
-    op->args = {e, makeConst(regW, llvm::APInt(256, 1), e->loc)};
+    op->args = {e, makeConst(regW, FeAPInt(256, 1), e->loc)};
     return op;
   }
   auto copy = std::make_shared<CoreExpr>(*e);
@@ -150,7 +150,7 @@ void ModuleElaborator::finalizeFsmInit(FsmInfo &fsm) {
     return;
   fsm.finalizedInit = true;
   auto n = static_cast<unsigned>(fsm.stateNames.size());
-  fsm.width = (n <= 2) ? 1U : llvm::Log2_32_Ceil(n);
+  fsm.width = (n <= 2) ? 1U : log2Ceil32(n);
   if (fsm.hasFirstState) {
     auto it = fsm.stateIndex.find(fsm.firstStateName);
     if (it == fsm.stateIndex.end()) {
@@ -164,11 +164,9 @@ void ModuleElaborator::finalizeFsmInit(FsmInfo &fsm) {
   } else {
     fsm.initIdx = 0;
   }
-  llvm::APInt iv(fsm.width, fsm.initIdx);
-  llvm::SmallString<32> hx;
-  iv.toString(hx, 16, false);
+  FeAPInt iv(fsm.width, fsm.initIdx);
   fsm.regName = allocCtrlReg("__fsm_" + std::to_string(fsm.id), fsm.loc,
-                             fsm.scopeId, {fsm.width, std::string(hx), true});
+                             fsm.scopeId, {fsm.width, apIntToHex(iv), true});
   syms_[fsm.regName].isFsmState = true;
 }
 
@@ -229,8 +227,8 @@ void ModuleElaborator::finalizeProcHardware() {
     auto startW = makeWireRef(pr.startWireFq, pr.loc, 1);
     auto finW = makeWireRef(pr.finishWireFq, pr.loc, 1);
     auto actR = makeRegRef(pr.activeRegFq, pr.loc, 1);
-    auto one = makeConst(1, llvm::APInt(256, 1), pr.loc);
-    auto zero = makeConst(1, llvm::APInt(256, 0), pr.loc);
+    auto one = makeConst(1, FeAPInt(256, 1), pr.loc);
+    auto zero = makeConst(1, FeAPInt(256, 0), pr.loc);
 
     auto muxFin = std::make_shared<CoreExpr>();
     muxFin->kind = CoreExpr::Kind::Mux;
@@ -350,7 +348,7 @@ void ModuleElaborator::emitMutexFsmTransitions(
     guards.push_back(buildGuardExpr(t.conds, t.loc));
   auto anyGuard = makeOrList(guards, activeTrans[0].loc);
   auto valExpr =
-      makeConst(fsm.width, llvm::APInt(256, activeTrans.back().targetIdx),
+      makeConst(fsm.width, FeAPInt(256, activeTrans.back().targetIdx),
                 activeTrans.back().loc);
   for (size_t i = activeTrans.size() - 1; i > 0; --i) {
     size_t idx = i - 1;
@@ -359,7 +357,7 @@ void ModuleElaborator::emitMutexFsmTransitions(
     mx->width = fsm.width;
     mx->loc = activeTrans[idx].loc;
     mx->args = {guards[idx],
-                makeConst(fsm.width, llvm::APInt(256, activeTrans[idx].targetIdx),
+                makeConst(fsm.width, FeAPInt(256, activeTrans[idx].targetIdx),
                           activeTrans[idx].loc),
                 valExpr};
     valExpr = std::move(mx);
@@ -390,7 +388,7 @@ void ModuleElaborator::emitGroupedFsmTransitions(
       gs.pathKey = t.pathKey;
       gs.loc = t.loc;
       gs.preLoweredRhs =
-          makeConst(fsm.width, llvm::APInt(256, targetIdx), t.loc);
+          makeConst(fsm.width, FeAPInt(256, targetIdx), t.loc);
       combDeps_.try_emplace(fsm.regName);
       regWrites_[fsm.regName].push_back(std::move(gs));
     } else {
@@ -405,7 +403,7 @@ void ModuleElaborator::emitGroupedFsmTransitions(
       gs.conds.push_back(CondTerm{nullptr, fsm.scopeId, "", false, false,
                                   makeOrList(tGuards, gLoc)});
       gs.preLoweredRhs =
-          makeConst(fsm.width, llvm::APInt(256, targetIdx), gLoc);
+          makeConst(fsm.width, FeAPInt(256, targetIdx), gLoc);
       combDeps_.try_emplace(fsm.regName);
       regWrites_[fsm.regName].push_back(std::move(gs));
     }
@@ -766,7 +764,7 @@ void ModuleElaborator::collectIncDecSideEffects(
   wholeNext->reqIds = {isInc ? "NSX-2.5-001" : "NSX-2.5-005"};
   wholeNext->args = {
       std::move(regRef),
-      makeConst(layout.totalWidth, llvm::APInt(256, 1), e->loc)};
+      makeConst(layout.totalWidth, FeAPInt(256, 1), e->loc)};
   for (const auto &ml : layout.members) {
     std::string mFq = fq + "__m__" + ml.name;
     RawGuardedStmt gs;
@@ -1311,7 +1309,7 @@ void ModuleElaborator::buildSeqForItem(
       addReq("NSX-3.3-038");
       addReq("NSX-3.3-039");
     }
-    condExpr = makeConst(1, llvm::APInt(256, 1), st->loc);
+    condExpr = makeConst(1, FeAPInt(256, 1), st->loc);
   }
 
   auto exitFalseExpr =
@@ -1413,8 +1411,8 @@ void ModuleElaborator::buildSeqSimDelayItem(const StmtAST *st,
                    {32, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
   auto cntRef = makeRegRef(cntReg, st->loc, 32);
   auto startE = makeOrList(delayIn, st->loc);
-  auto oneC = makeConst(32, llvm::APInt(256, 1), st->loc);
-  auto zeroC = makeConst(32, llvm::APInt(256, 0), st->loc);
+  auto oneC = makeConst(32, FeAPInt(256, 1), st->loc);
+  auto zeroC = makeConst(32, FeAPInt(256, 0), st->loc);
   auto isZero = std::make_shared<CoreExpr>();
   isZero->kind = CoreExpr::Kind::Cmp;
   isZero->width = 1;
@@ -1433,7 +1431,7 @@ void ModuleElaborator::buildSeqSimDelayItem(const StmtAST *st,
   decVal->loc = st->loc;
   decVal->args = {cntRef, oneC};
   auto loadVal =
-      makeConst(32, llvm::APInt(256, static_cast<uint64_t>(nCyc)), st->loc);
+      makeConst(32, FeAPInt(256, static_cast<uint64_t>(nCyc)), st->loc);
   auto loadEn = makeLogicAnd(startE, isZero, st->loc);
   auto runEn = makeLogicNot(isZero, st->loc);
   auto nxtMux = std::make_shared<CoreExpr>();
@@ -1514,7 +1512,7 @@ void ModuleElaborator::buildSeqSingleStepItem(
     auto actE = makeWireRef(stepActW, st->loc, 1);
     auto wGuard = flow.sctx.currentStepProcWaitGuard
                       ? flow.sctx.currentStepProcWaitGuard
-                      : makeConst(1, llvm::APInt(256, 1), st->loc);
+                      : makeConst(1, FeAPInt(256, 1), st->loc);
     auto enterWait = makeLogicAnd(actE, wGuard, st->loc);
     std::string waitFF =
         allocCtrlReg("__seq_pwait", st->loc, flow.scopeId,
@@ -1668,7 +1666,7 @@ void ModuleElaborator::collectSimInitStmt(const StmtAST *st, unsigned scopeId,
     std::string pre0 = allocCtrlReg("__init_pre0", st->loc, scopeId, initRegSpec);
     std::string pre1 = allocCtrlReg("__init_pre1", st->loc, scopeId, initRegSpec);
     std::string step0 = allocCtrlReg("__init_s0", st->loc, scopeId, initRegSpec);
-    addUncondCtrlRegWrite(pre0, makeConst(1, llvm::APInt(256, 1), st->loc), st->loc);
+    addUncondCtrlRegWrite(pre0, makeConst(1, FeAPInt(256, 1), st->loc), st->loc);
     addUncondCtrlRegWrite(pre1, makeRegRef(pre0, st->loc, 1), st->loc);
     addUncondCtrlRegWrite(
         step0,
@@ -1873,7 +1871,7 @@ void ModuleElaborator::collectStateBodyStmt(const StmtAST *st, unsigned scopeId,
     cmp->loc = st->loc;
     cmp->args = {
         makeRegRef(fsm.regName, st->loc, fsm.width),
-        makeConst(fsm.width, llvm::APInt(256, sIdx), st->loc)};
+        makeConst(fsm.width, FeAPInt(256, sIdx), st->loc)};
 
     bool prevNonFunc = inNonFuncState_;
     if (fsm.owner != FsmOwner::Func) {

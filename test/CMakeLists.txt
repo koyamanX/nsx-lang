@@ -1,23 +1,60 @@
 # SPDX-License-Identifier: Apache-2.0
+if(EMSCRIPTEN)
+  find_program(NSX_NODE_EXE NAMES node)
+  if(NSX_NODE_EXE AND TARGET nsx-wasm)
+    add_test(
+      NAME nsx_wasm_smoke_test
+      COMMAND "${NSX_NODE_EXE}"
+              "${CMAKE_SOURCE_DIR}/test/standalone/wasm_smoke_test.mjs"
+              "$<TARGET_FILE:nsx-wasm>"
+    )
+  endif()
+  return()
+endif()
+
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
-add_llvm_executable(nsx-unit-tests
+add_executable(nsx-unit-tests
   unit/FrontendDriverFormatTests.cpp
 )
-
-llvm_update_compile_flags(nsx-unit-tests)
-
+if(COMMAND llvm_update_compile_flags)
+  llvm_update_compile_flags(nsx-unit-tests)
+endif()
 target_link_libraries(nsx-unit-tests
   PRIVATE
   NSXDriver
   NSXFormat
   NSXFrontend
-  LLVMSupport
 )
-
 add_test(
   NAME nsx_cpp_unit_tests
   COMMAND $<TARGET_FILE:nsx-unit-tests>
+)
+
+if(NSX_STANDALONE_FRONTEND_ONLY)
+  add_test(
+    NAME nsx_standalone_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/standalone/e2e_standalone_frontend.py"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+  )
+  add_test(
+    NAME nsx_standalone_compliance_check
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/standalone/verify_standalone_parity.py"
+            -j 4
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+            "${CMAKE_SOURCE_DIR}/specs/compliance/cases"
+  )
+  return()
+endif()
+
+add_test(
+  NAME nsx_standalone_e2e
+  COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_SOURCE_DIR}/test/standalone/e2e_standalone_frontend.py"
+          --standalone $<TARGET_FILE:nsx-frontend-standalone>
+          --nsxc $<TARGET_FILE:nsxc>
 )
 
 add_test(

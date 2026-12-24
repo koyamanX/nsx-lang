@@ -415,4 +415,19 @@ std::string coreModuleToJson(const CoreModule &mod) {
   return os.str();
 }
 
+std::string coreProgramToJson(const CoreProgram &prog) {
+  std::ostringstream os;
+  os << "{\"schema_version\":\"1.0\",\"modules\":[";
+  for (size_t i = 0; i < prog.modules.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    std::string modJson = coreModuleToJson(prog.modules[i]);
+    if (!modJson.empty() && modJson.back() == '\n')
+      modJson.pop_back();
+    os << modJson;
+  }
+  os << "]}\n";
+  return os.str();
+}
+
 } // namespace nsx::fe

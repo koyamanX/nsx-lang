@@ -93,7 +93,7 @@ if [[ ! -f "${BUILD_DIR}/compile_commands.json" ]]; then
   exit 1
 fi
 
-if [[ -f "${BUILD_DIR}/CMakeCache.txt" && ! -f "${BUILD_DIR}/include/nsx/Dialect/NSX/NSX.h.inc" ]]; then
+if [[ -f "${BUILD_DIR}/CMakeCache.txt" && ! -f "${BUILD_DIR}/include/nsx/Dialect/NSX/NSX.h.inc" ]] && ! grep -q '^NSX_STANDALONE_FRONTEND_ONLY:BOOL=ON' "${BUILD_DIR}/CMakeCache.txt"; then
   cmake --build "${BUILD_DIR}" --target MLIRNSXIncGen
 fi
 

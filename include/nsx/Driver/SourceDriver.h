@@ -3,15 +3,39 @@
 #define NSX_DRIVER_SOURCEDRIVER_H
 
 #include "nsx/Frontend/AST.h"
+#include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Token.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace nsx::driver {
+
+struct FrontendCompileOptions {
+  nsx::fe::CompileConfig config;
+  nsx::fe::PreprocessorOptions ppOpts;
+  std::string topName;
+  bool checkOnly = false;
+  bool recordCliReqIds = false;
+  bool usedClockResetFlag = false;
+  bool usedResetPolarityFlag = false;
+  bool usedCustomClkRstNames = false;
+  bool usedTargetFlag = false;
+  bool usedCompatFlag = false;
+  bool usedEmitFlag = false;
+};
+
+struct FrontendCompileResult {
+  nsx::fe::CoreProgram program;
+  const nsx::fe::CoreModule *selectedModule = nullptr;
+  nsx::fe::DiagnosticEngine diag;
+  std::vector<std::string> reqIds;
+};
 
 /// Reads an entire text file in binary mode into `out`.
 bool readTextFile(const std::filesystem::path &path, std::string &out,
@@ -61,6 +85,40 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              std::vector<std::string> &reqIds,
                              std::string &bundleOut,
                              std::string &ioErrOut);
+
+/// Applies a single frontend configuration key/value pair to `opts`.
+bool applyFrontendSetting(std::string_view key, std::string_view value,
+                          FrontendCompileOptions &opts, std::string &errOut);
+
+/// Records initial CLI/session requirement IDs into `reqIds` prior to elaboration.
+void recordFrontendCliReqIds(const FrontendCompileOptions &opts,
+                             size_t inputFileCount,
+                             std::vector<std::string> &reqIds);
+
+/// Adds a `NAME` or `NAME=VALUE` preprocessor macro definition to `ppOpts`.
+void addPreprocessorDefineSpec(nsx::fe::PreprocessorOptions &ppOpts,
+                               const std::string &spec);
+
+/// Selects the target module matching `topName`, or the last module when empty.
+const nsx::fe::CoreModule *
+selectTargetCoreModule(const nsx::fe::CoreProgram &prog,
+                       const std::string &topName);
+
+/// Applies synth-target simulation filtering, top-module validation, and selection.
+void finalizeFrontendProgram(const FrontendCompileOptions &opts,
+                             const std::string &primaryFile,
+                             size_t astModuleCount,
+                             FrontendCompileResult &res);
+
+/// Compiles a single in-memory NSX/NSL source buffer to finalized CoreIR.
+FrontendCompileResult
+compileSourceToCoreIR(const std::string &filename, const std::string &source,
+                      const FrontendCompileOptions &opts);
+
+/// Compiles one or more on-disk NSX/NSL files to finalized CoreIR.
+bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
+                          const FrontendCompileOptions &opts,
+                          FrontendCompileResult &out, std::string &ioErrOut);
 
 } // namespace nsx::driver
 

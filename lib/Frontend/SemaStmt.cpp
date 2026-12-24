@@ -297,7 +297,7 @@ void ModuleElaborator::bindVariableSlice(
   auto &sym = syms_.at(fq);
   auto oldV = sym.varBinding
                   ? sym.varBinding
-                  : makeConst(sym.width, llvm::APInt(256, 0), loc);
+                  : makeConst(sym.width, FeAPInt(256, 0), loc);
   if (!condStackHasRuntimeBranch(ctx.condStack, sym.varDeclCondDepth)) {
     sym.varBinding = makeVarSliceSplice(oldV, sym.width, hi, lo, partV, loc);
     ++elabEpoch_;
@@ -954,13 +954,13 @@ void ModuleElaborator::collectIncDecStmt(
     if (!isDeadBranch) {
       auto oldV = it->second.varBinding;
       if (!oldV)
-        oldV = makeConst(it->second.width, llvm::APInt(256, 0), st->loc);
+        oldV = makeConst(it->second.width, FeAPInt(256, 0), st->loc);
       auto op = std::make_shared<CoreExpr>();
       op->kind = opKind;
       op->width = it->second.width;
       op->loc = st->loc;
       op->args = {std::move(oldV),
-                  makeConst(it->second.width, llvm::APInt(256, 1), st->loc)};
+                  makeConst(it->second.width, FeAPInt(256, 1), st->loc)};
       bindVariableValue(fq, op, condStack, pathKey, scopeId, st->loc);
     }
     return;
@@ -1392,9 +1392,7 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveBitSelectLhs(
 }
 
 ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveSliceLhs(
-    const StmtAST *st, const ExprAST *lhs, const StmtAssignCtx &ctx,
-    AssignTargetInfo &out) {
-  (void)out;
+    const StmtAST *st, const ExprAST *lhs, const StmtAssignCtx &ctx) {
   std::string baseFq = qualify(ctx.scopeId, lhs->children[0]->name);
   auto it = syms_.find(baseFq);
   if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::Variable) {
@@ -1657,7 +1655,7 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveAssignLhs(
   }
   if (lhs && lhs->kind == ExprAST::Kind::Slice && lhs->children.size() == 3 &&
       lhs->children[0]->kind == ExprAST::Kind::Ident) {
-    return resolveSliceLhs(st, lhs, ctx, out);
+    return resolveSliceLhs(st, lhs, ctx);
   }
   if (lhs && lhs->kind != ExprAST::Kind::Ident) {
     addReq("NSX-2.4-018");
@@ -1700,7 +1698,7 @@ void ModuleElaborator::emitMemAssignWrite(const StmtAST *st,
              target.memAddrExpr->kind == ExprAST::Kind::BitsLit &&
              !target.memAddrExpr->hasZ) {
     mw.hasConstAddr = true;
-    mw.constAddr = llvm::APInt(target.memAddrExpr->bitWidth,
+    mw.constAddr = FeAPInt(target.memAddrExpr->bitWidth,
                                target.memAddrExpr->hexVal.empty()
                                    ? "0"
                                    : target.memAddrExpr->hexVal,
@@ -1710,7 +1708,7 @@ void ModuleElaborator::emitMemAssignWrite(const StmtAST *st,
     freezeCondStack(mw.conds, st->loc);
     unsigned minAddrW = std::max(
         1U,
-        llvm::Log2_32_Ceil(std::max(2U, syms_.at(target.memTargetFq).memDepth)));
+        log2Ceil32(std::max(2U, syms_.at(target.memTargetFq).memDepth)));
     if (ai.kind == ExprEvalInfo::Kind::UnsizedInt && !ai.intVal.isNegative()) {
       unsigned aw =
           std::max({minAddrW, 1U, ai.intVal.getActiveBits()});

@@ -17,18 +17,18 @@ double pureConstToDouble(const PureConstVal &v) {
   return v.isReal ? v.realVal : v.intVal.signedRoundToDouble();
 }
 
-PureConstVal makePureIntVal(const llvm::APInt &v) {
+PureConstVal makePureIntVal(const FeAPInt &v) {
   return PureConstVal{false, v, 0.0};
 }
 
 PureConstVal makePureBoolVal(bool b) {
-  return PureConstVal{false, llvm::APInt(256, b ? 1 : 0), 0.0};
+  return PureConstVal{false, FeAPInt(256, b ? 1 : 0), 0.0};
 }
 
 std::optional<PureConstVal> makeFinitePureRealVal(double d) {
   if (!std::isfinite(d))
     return std::nullopt;
-  return PureConstVal{true, llvm::APInt(256, 0), d};
+  return PureConstVal{true, FeAPInt(256, 0), d};
 }
 
 std::optional<PureConstVal> evalPureIdentExpr(const ExprAST *e,
@@ -42,7 +42,7 @@ std::optional<PureConstVal> evalPureIdentExpr(const ExprAST *e,
   if (!paramOpt.has_value())
     return std::nullopt;
   auto widened = static_cast<uint64_t>(static_cast<int64_t>(*paramOpt));
-  return makePureIntVal(llvm::APInt(256, widened, /*isSigned=*/true));
+  return makePureIntVal(FeAPInt(256, widened, /*isSigned=*/true));
 }
 
 bool isSupportedPureBuiltin(const std::string &bn) {
@@ -71,7 +71,7 @@ applyPureBuiltinCall(const std::string &bn, const std::vector<double> &args) {
   if (!std::isfinite(tr) || tr < -9.22e18 || tr > 9.22e18)
     return std::nullopt;
   auto widened = static_cast<uint64_t>(static_cast<int64_t>(tr));
-  return makePureIntVal(llvm::APInt(256, widened, /*isSigned=*/true));
+  return makePureIntVal(FeAPInt(256, widened, /*isSigned=*/true));
 }
 
 std::optional<PureConstVal> evalPureCallExpr(const ExprAST *e,
@@ -106,7 +106,7 @@ std::optional<PureConstVal> evalPureUnaryExpr(const ExprAST *e,
     return s;
   if (s->isReal) {
     if (e->unaryOp == UnaryOpKind::Negate)
-      return PureConstVal{true, llvm::APInt(256, 0), -s->realVal};
+      return PureConstVal{true, FeAPInt(256, 0), -s->realVal};
     return std::nullopt;
   }
   if (e->unaryOp == UnaryOpKind::Negate)
@@ -146,14 +146,14 @@ std::optional<PureConstVal> evalPureRealBinaryOp(BinaryOpKind op, double ld,
   }
 }
 
-unsigned clampPureShiftAmount(const llvm::APInt &ri) {
+unsigned clampPureShiftAmount(const FeAPInt &ri) {
   return ri.getActiveBits() > 16 ? 256U
                                  : static_cast<unsigned>(ri.getZExtValue());
 }
 
 std::optional<PureConstVal> evalPureIntBinaryOp(BinaryOpKind op,
-                                                const llvm::APInt &li,
-                                                const llvm::APInt &ri) {
+                                                const FeAPInt &li,
+                                                const FeAPInt &ri) {
   switch (op) {
   case BinaryOpKind::Add:
     return makePureIntVal(li + ri);
@@ -302,8 +302,8 @@ std::optional<std::string> nextMemFileToken(const std::string &stripped,
 void decodeAndStoreMemWord(const std::string &tok, bool isBin,
                            SymbolEntry &memSym, size_t idx) {
   unsigned w = memSym.width;
-  llvm::APInt vBits(std::max(w, 64U), 0);
-  llvm::APInt zBits(std::max(w, 64U), 0);
+  FeAPInt vBits(std::max(w, 64U), 0);
+  FeAPInt zBits(std::max(w, 64U), 0);
   bool hasZ = false;
   unsigned bpd = isBin ? 1 : 4;
   uint64_t zDigitMask = isBin ? 1ULL : 15ULL;
@@ -325,12 +325,8 @@ void decodeAndStoreMemWord(const std::string &tok, bool isBin,
   }
   vBits = vBits.zextOrTrunc(w);
   zBits = zBits.zextOrTrunc(w);
-  llvm::SmallString<64> hv;
-  llvm::SmallString<64> hz;
-  vBits.toString(hv, 16, false);
-  zBits.toString(hz, 16, false);
-  memSym.memInitHex[idx] = std::string(hv);
-  memSym.memInitZMaskHex[idx] = std::string(hz);
+  memSym.memInitHex[idx] = apIntToHex(vBits);
+  memSym.memInitZMaskHex[idx] = apIntToHex(zBits);
   memSym.memInitHasZ[idx] = hasZ && !zBits.isZero();
 }
 
@@ -342,7 +338,7 @@ std::optional<PureConstVal> evalPureConstExpr(const ExprAST *e,
     return std::nullopt;
   switch (e->kind) {
   case ExprAST::Kind::UIntLit: {
-    llvm::APInt val(256, 0);
+    FeAPInt val(256, 0);
     for (char c : e->uintText)
       val = val * 10 + static_cast<uint64_t>(c - '0');
     return makePureIntVal(val);
@@ -366,7 +362,7 @@ std::optional<PureConstVal> evalPureConstExpr(const ExprAST *e,
 
 // @req NSX-2.2-009
 // @req NSX-2.3-029
-std::optional<llvm::APInt> evalPureIntExpr(const ExprAST *e,
+std::optional<FeAPInt> evalPureIntExpr(const ExprAST *e,
                                            const PureParamMap *params) {
   auto v = evalPureConstExpr(e, params);
   if (!v || v->isReal)
@@ -379,21 +375,19 @@ void decodeNamedBitsDigits(unsigned rawWidth, int radix,
                            std::string &zMaskHex, bool &hasZ) {
   hasZ = false;
   if (radix == 10) {
-    llvm::APInt val(rawWidth > 64 ? rawWidth + 64 : 128, 0);
+    FeAPInt val(rawWidth > 64 ? rawWidth + 64 : 128, 0);
     for (char c : digits)
       val = val * 10 + static_cast<uint64_t>(c - '0');
     val = val.zextOrTrunc(rawWidth);
-    llvm::SmallString<64> h;
-    val.toString(h, 16, /*Signed=*/false);
-    hexVal = std::string(h);
+    hexVal = apIntToHex(val);
     zMaskHex = "0";
     return;
   }
   unsigned bitsPerDigit = radixBitsPerDigit(radix);
   auto parsedWidth = static_cast<unsigned>(digits.size()) * bitsPerDigit;
   unsigned workW = std::max(rawWidth, parsedWidth);
-  llvm::APInt valBits(workW, 0);
-  llvm::APInt zBits(workW, 0);
+  FeAPInt valBits(workW, 0);
+  FeAPInt zBits(workW, 0);
   bool topWasZ = false;
   uint64_t zDigitMask = (1ULL << bitsPerDigit) - 1;
   for (size_t i = 0; i < digits.size(); ++i) {
@@ -418,12 +412,8 @@ void decodeNamedBitsDigits(unsigned rawWidth, int radix,
   }
   valBits = valBits.zextOrTrunc(rawWidth);
   zBits = zBits.zextOrTrunc(rawWidth);
-  llvm::SmallString<64> hVal;
-  llvm::SmallString<64> hZ;
-  valBits.toString(hVal, 16, /*Signed=*/false);
-  zBits.toString(hZ, 16, /*Signed=*/false);
-  hexVal = std::string(hVal);
-  zMaskHex = std::string(hZ);
+  hexVal = apIntToHex(valBits);
+  zMaskHex = apIntToHex(zBits);
 }
 
 std::optional<int64_t>
@@ -460,24 +450,24 @@ std::optional<bool> ModuleElaborator::evalConstCondTruth(const ExprAST *e,
   if (info.kind == ExprEvalInfo::Kind::UnsizedInt)
     return useLsb0 ? info.intVal[0] : !info.intVal.isZero();
   if (e->kind == ExprAST::Kind::BitsLit && !e->hasZ) {
-    llvm::APInt v(e->bitWidth, e->hexVal.empty() ? "0" : e->hexVal, 16);
+    FeAPInt v(e->bitWidth, e->hexVal.empty() ? "0" : e->hexVal, 16);
     return useLsb0 ? v[0] : !v.isZero();
   }
   return std::nullopt;
 }
 
 bool ModuleElaborator::evalInitValue(const InitEvalQuery &q,
-                                     llvm::APInt &valOut, llvm::APInt &zOut,
+                                     FeAPInt &valOut, FeAPInt &zOut,
                                      bool &hasZOut) {
-  valOut = llvm::APInt(q.targetWidth, 0);
-  zOut = llvm::APInt(q.targetWidth, 0);
+  valOut = FeAPInt(q.targetWidth, 0);
+  zOut = FeAPInt(q.targetWidth, 0);
   hasZOut = false;
   if (!q.expr)
     return false;
   if (q.expr->kind == ExprAST::Kind::BitsLit) {
-    llvm::APInt v(std::max(q.expr->bitWidth, q.targetWidth), q.expr->hexVal,
+    FeAPInt v(std::max(q.expr->bitWidth, q.targetWidth), q.expr->hexVal,
                   16);
-    llvm::APInt z(std::max(q.expr->bitWidth, q.targetWidth), q.expr->zMaskHex,
+    FeAPInt z(std::max(q.expr->bitWidth, q.targetWidth), q.expr->zMaskHex,
                   16);
     valOut = v.zextOrTrunc(q.targetWidth);
     zOut = z.zextOrTrunc(q.targetWidth);
@@ -493,15 +483,15 @@ bool ModuleElaborator::evalInitValue(const InitEvalQuery &q,
     bool hasZ = false;
     decodeNamedBitsDigits(ci.w.s, q.expr->namedRadix, q.expr->uintText, hexVal,
                           zMaskHex, hasZ);
-    llvm::APInt v(std::max(ci.w.s, q.targetWidth), hexVal, 16);
-    llvm::APInt z(std::max(ci.w.s, q.targetWidth), zMaskHex, 16);
+    FeAPInt v(std::max(ci.w.s, q.targetWidth), hexVal, 16);
+    FeAPInt z(std::max(ci.w.s, q.targetWidth), zMaskHex, 16);
     valOut = v.zextOrTrunc(q.targetWidth);
     zOut = z.zextOrTrunc(q.targetWidth);
     hasZOut = hasZ && !zOut.isZero();
     return true;
   }
   if (q.expr->kind == ExprAST::Kind::UIntLit) {
-    llvm::APInt initAp(std::max(q.targetWidth + 64, 256U), 0);
+    FeAPInt initAp(std::max(q.targetWidth + 64, 256U), 0);
     for (char ch : q.expr->uintText)
       initAp = initAp * 10 + static_cast<uint64_t>(ch - '0');
     valOut = initAp.zextOrTrunc(q.targetWidth);
@@ -526,10 +516,10 @@ bool ModuleElaborator::evalInitValue(const InitEvalQuery &q,
                     "real initializer overflows 32-bit IEEE-754 range");
         return false;
       }
-      valOut = llvm::APInt::floatToBits(f);
+      valOut = FeAPInt::floatToBits(f);
       return true;
     }
-    valOut = llvm::APInt::doubleToBits(ci.realVal);
+    valOut = FeAPInt::doubleToBits(ci.realVal);
     return true;
   }
   if (ci.kind != ExprEvalInfo::Kind::UnsizedInt) {
@@ -631,10 +621,10 @@ static bool signalEquiv(const SignalDeclAST &a, const SignalDeclAST &b,
     return true;
   if (!a.hasExplicitWidth || !b.hasExplicitWidth)
     return false;
-  auto getW = [&](const SignalDeclAST &s) -> std::optional<llvm::APInt> {
+  auto getW = [&](const SignalDeclAST &s) -> std::optional<FeAPInt> {
     if (s.widthExpr)
       return evalPureIntExpr(s.widthExpr.get(), &params);
-    return llvm::APInt(256, static_cast<uint64_t>(s.width), /*isSigned=*/true);
+    return FeAPInt(256, static_cast<uint64_t>(s.width), /*isSigned=*/true);
   };
   auto wa = getW(a);
   auto wb = getW(b);

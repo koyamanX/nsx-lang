@@ -166,14 +166,6 @@ bool hasAttachedShortArg(const std::string &arg, const char *prefix2) {
   return arg.rfind(prefix2, 0) == 0 && arg.size() > 2;
 }
 
-void addMacroDefine(PreprocessorOptions &ppOpts, const std::string &def) {
-  size_t eq = def.find('=');
-  if (eq == std::string::npos)
-    ppOpts.defines.emplace_back(def, "1");
-  else
-    ppOpts.defines.emplace_back(def.substr(0, eq), def.substr(eq + 1));
-}
-
 bool applyClockEdge(const char *v, CompileConfig &config) {
   llvm::StringRef val(v);
   if (val == "rising") {
@@ -346,11 +338,11 @@ ArgAction parsePreprocessorOption(const std::string &arg, int argc, char **argv,
     const char *v = consumeOptionArg(argc, argv, index, arg);
     if (!v)
       return ArgAction::ExitError;
-    addMacroDefine(opts.ppOpts, v);
+    addPreprocessorDefineSpec(opts.ppOpts, v);
     return ArgAction::Handled;
   }
   if (hasAttachedShortArg(arg, "-D")) {
-    addMacroDefine(opts.ppOpts, arg.substr(2));
+    addPreprocessorDefineSpec(opts.ppOpts, arg.substr(2));
     return ArgAction::Handled;
   }
   if (arg == "-U") {
@@ -503,39 +495,26 @@ CliParseStatus parseCliArgs(int argc, char **argv, CliOptions &opts) {
                                           : CliParseStatus::ExitFailure;
 }
 
+FrontendCompileOptions makeDriverCompileOptions(const CliOptions &opts) {
+  FrontendCompileOptions feOpts;
+  feOpts.config = opts.config;
+  feOpts.ppOpts = opts.ppOpts;
+  feOpts.topName = opts.topName;
+  feOpts.checkOnly = opts.checkOnly;
+  feOpts.recordCliReqIds = true;
+  feOpts.usedClockResetFlag = opts.usedClockResetFlag;
+  feOpts.usedResetPolarityFlag = opts.usedResetPolarityFlag;
+  feOpts.usedCustomClkRstNames = opts.usedCustomClkRstNames;
+  feOpts.usedTargetFlag = opts.usedTargetFlag;
+  feOpts.usedCompatFlag = opts.usedCompatFlag;
+  feOpts.usedEmitFlag = opts.usedEmitFlag;
+  return feOpts;
+}
+
 void recordInitialReqIds(const CliOptions &opts,
                          std::vector<std::string> &reqIds) {
-  // @req CLI-2.0-001
-  // @req NSX-0.1-001
-  // @req NSX-1.2-024
-  reqIds.emplace_back("NSX-0.1-001");
-  reqIds.emplace_back("CLI-2.0-001");
-  if (!opts.ppOpts.includeDirs.empty() || !opts.ppOpts.defines.empty() ||
-      !opts.ppOpts.undefs.empty())
-    reqIds.emplace_back("CLI-2.0-005");
-  if (opts.usedTargetFlag || opts.config.target == CompileTarget::Synth)
-    reqIds.emplace_back("CLI-2.0-007");
-  // @req CLI-2.0-011
-  if (opts.usedCompatFlag || opts.config.compatMode == CompatMode::Strict)
-    reqIds.emplace_back("CLI-2.0-011");
-  if (opts.usedClockResetFlag) {
-    reqIds.emplace_back("CLI-2.0-008");
-    reqIds.emplace_back("NSX-6.1-013");
-  }
-  if (opts.usedResetPolarityFlag)
-    reqIds.emplace_back("NSX-6.1-006");
-  if (opts.usedCustomClkRstNames)
-    reqIds.emplace_back("NSX-6.1-003");
-  // @req NSX-6.4-004
-  if (opts.config.clockEdge == ClockEdge::Rising)
-    reqIds.emplace_back("NSX-6.4-004");
-  // @req NSX-6.4-005
-  if (opts.config.resetPolarity == ResetPolarity::ActiveHigh)
-    reqIds.emplace_back("NSX-6.4-005");
-  if (opts.usedEmitFlag)
-    reqIds.emplace_back("CLI-2.0-009");
-  if (opts.inputFiles.size() > 1)
-    reqIds.emplace_back("NSX-1.2-024");
+  recordFrontendCliReqIds(makeDriverCompileOptions(opts),
+                          opts.inputFiles.size(), reqIds);
 }
 
 void flushDiagnostics(const DiagnosticEngine &diag,
@@ -578,79 +557,6 @@ int runPreprocessOnly(const CliOptions &opts, DiagnosticEngine &diag,
     std::cout << preprocessedBundle;
   }
   return 0;
-}
-
-void filterSimulationModulesForSynth(const CliOptions &opts,
-                                     const SourceUnitAST &ast,
-                                     CoreProgram &prog, DiagnosticEngine &diag,
-                                     std::vector<std::string> &reqIds) {
-  if (diag.hasError || opts.checkOnly ||
-      opts.config.target != CompileTarget::Synth)
-    return;
-
-  // @req NSX-1.2-022
-  // @req NSX-6.3-001
-  // @req NSX-6.3-003
-  bool topWasSim = false;
-  bool filteredAnySim = false;
-  std::vector<CoreModule> kept;
-  kept.reserve(prog.modules.size());
-  for (auto &m : prog.modules) {
-    if (m.isSimulation) {
-      filteredAnySim = true;
-      if (!opts.topName.empty() && m.name == opts.topName)
-        topWasSim = true;
-      continue;
-    }
-    kept.push_back(std::move(m));
-  }
-  if (filteredAnySim) {
-    reqIds.emplace_back("NSX-1.2-022");
-    reqIds.emplace_back("NSX-6.3-001");
-    reqIds.emplace_back("NSX-6.3-003");
-  }
-  prog.modules = std::move(kept);
-  if (!opts.topName.empty() && topWasSim) {
-    diag.error("E5001", "sema", {opts.inputFiles.front(), 1, 1},
-               "top module '" + opts.topName +
-                   "' is declared 'simulation' and excluded under '--target synth' (use '--target sim')");
-  } else if (prog.modules.empty() && !ast.modules.empty()) {
-    diag.error("E5001", "sema", {opts.inputFiles.front(), 1, 1},
-               "no synthesizable modules to emit under '--target synth' (use '--target sim')");
-  }
-}
-
-const CoreModule *findModuleByName(const CoreProgram &prog,
-                                   const std::string &name) {
-  for (const auto &m : prog.modules) {
-    if (m.name == name)
-      return &m;
-  }
-  return nullptr;
-}
-
-void validateTopModuleExists(const CliOptions &opts, const CoreProgram &prog,
-                             DiagnosticEngine &diag) {
-  if (diag.hasError || opts.topName.empty())
-    return;
-  if (!findModuleByName(prog, opts.topName)) {
-    diag.error("E4021", "sema", {opts.inputFiles.front(), 1, 1},
-               "top module '" + opts.topName + "' not found");
-  }
-}
-
-const CoreModule *selectTargetModule(const CoreProgram &prog,
-                                     const std::string &topName) {
-  if (prog.modules.empty())
-    return nullptr;
-  if (topName.empty())
-    return &prog.modules.back();
-  const CoreModule *selected = nullptr;
-  for (const auto &m : prog.modules) {
-    if (m.name == topName)
-      selected = &m;
-  }
-  return selected;
 }
 
 bool emitCoreIRIfRequested(const CliOptions &opts,
@@ -878,12 +784,19 @@ int main(int argc, char **argv) {
     }
   }
 
-  CoreProgram prog;
-  if (!diag.hasError)
-    prog = elaborateAndCheck(ast, opts.config, diag, reqIds);
+  FrontendCompileResult feRes;
+  feRes.diag = std::move(diag);
+  feRes.reqIds = std::move(reqIds);
+  if (!feRes.diag.hasError)
+    feRes.program =
+        elaborateAndCheck(ast, opts.config, feRes.diag, feRes.reqIds);
 
-  filterSimulationModulesForSynth(opts, ast, prog, diag, reqIds);
-  validateTopModuleExists(opts, prog, diag);
+  FrontendCompileOptions feOpts = makeDriverCompileOptions(opts);
+  finalizeFrontendProgram(feOpts, opts.inputFiles.front(), ast.modules.size(),
+                          feRes);
+  diag = std::move(feRes.diag);
+  reqIds = std::move(feRes.reqIds);
+  CoreProgram prog = std::move(feRes.program);
 
   // @req CLI-3.0-004
   if (diag.hasError) {
@@ -891,7 +804,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  const CoreModule *selectedMod = selectTargetModule(prog, opts.topName);
+  const CoreModule *selectedMod = selectTargetCoreModule(prog, opts.topName);
   if (opts.usedTopFlag || selectedMod)
     reqIds.emplace_back("CLI-2.0-006");
 

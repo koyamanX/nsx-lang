@@ -17,6 +17,7 @@
   "ignore": [
     "**/.tools/**",
     "**/build/**",
+    "**/build-*/**",
     "**/third_party/**",
     "**/__pycache__/**",
     "**/.onecomp/**"

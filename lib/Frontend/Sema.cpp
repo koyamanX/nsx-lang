@@ -4,7 +4,7 @@
 namespace nsx::fe::sema_detail {
 
 std::shared_ptr<CoreExpr> makeConst(unsigned width,
-                                           const llvm::APInt &val,
+                                           const FeAPInt &val,
                                            const SourceLoc &loc,
                                            std::vector<std::string> reqs) {
   auto e = std::make_shared<CoreExpr>();
@@ -12,10 +12,8 @@ std::shared_ptr<CoreExpr> makeConst(unsigned width,
   e->width = width;
   e->loc = loc;
   e->reqIds = std::move(reqs);
-  llvm::APInt trunc = val.sextOrTrunc(width);
-  llvm::SmallString<64> hex;
-  trunc.toString(hex, 16, /*Signed=*/false);
-  e->hexVal = std::string(hex);
+  FeAPInt trunc = val.sextOrTrunc(width);
+  e->hexVal = apIntToHex(trunc);
   e->zMaskHex = "0";
   e->hasZ = false;
   e->xMaskHex = "0";
@@ -28,12 +26,11 @@ namespace {
 std::shared_ptr<CoreExpr> makeMaskedZeroConst(unsigned width, bool isZ,
                                               const SourceLoc &loc,
                                               std::vector<std::string> reqs) {
-  llvm::SmallString<64> maskHex;
-  llvm::APInt::getAllOnes(width).toString(maskHex, 16, /*Signed=*/false);
-  auto e = makeBitsConst(width, "0", isZ ? std::string(maskHex) : "0", isZ, loc,
+  std::string maskHex = apIntToHex(FeAPInt::getAllOnes(width));
+  auto e = makeBitsConst(width, "0", isZ ? maskHex : "0", isZ, loc,
                          std::move(reqs));
   if (!isZ) {
-    e->xMaskHex = std::string(maskHex);
+    e->xMaskHex = maskHex;
     e->hasX = true;
   }
   return e;
@@ -103,7 +100,7 @@ std::shared_ptr<CoreExpr> toBool1(std::shared_ptr<CoreExpr> arg,
   cmp->opAttr = "ne";
   cmp->loc = loc;
   cmp->args.push_back(arg);
-  cmp->args.push_back(makeConst(arg->width, llvm::APInt(256, 0), loc));
+  cmp->args.push_back(makeConst(arg->width, FeAPInt(256, 0), loc));
   return cmp;
 }
 
@@ -157,14 +154,14 @@ void ModuleElaborator::buildFuncDrives(
       }
       CoreGuardedValue gv;
       gv.loc = sym.loc;
-      gv.guard = makeConst(1, llvm::APInt(256, 1), sym.loc);
+      gv.guard = makeConst(1, FeAPInt(256, 1), sym.loc);
       const auto &invs = funcInvocations_[fnName];
       if (invs.empty()) {
         // @req NSX-1.3-010
         // @req NSX-4.1-001
         addReqOnce("NSX-1.3-010");
         addReqOnce("NSX-4.1-001");
-        gv.value = makeConst(1, llvm::APInt(256, 0), sym.loc,
+        gv.value = makeConst(1, FeAPInt(256, 0), sym.loc,
                              {"NSX-1.3-010", "NSX-4.1-001"});
       } else {
         // @req NSX-1.3-021
@@ -236,7 +233,7 @@ CoreWire ModuleElaborator::buildCoreWire(
       resNode->args.push_back(buildInoutDriverExpr(ws, sym.width));
     CoreGuardedValue gv;
     gv.loc = sym.loc;
-    gv.guard = makeConst(1, llvm::APInt(256, 1), sym.loc);
+    gv.guard = makeConst(1, FeAPInt(256, 1), sym.loc);
     gv.value = std::move(resNode);
     cw.drives.push_back(std::move(gv));
     return cw;
@@ -363,7 +360,7 @@ void ModuleElaborator::emitCoreMemories(CoreModule &out) {
       addReqOnce("NSX-1.4-020");
     }
     unsigned minAddrW =
-        std::max(1U, llvm::Log2_32_Ceil(std::max(2U, sym.memDepth)));
+        std::max(1U, log2Ceil32(std::max(2U, sym.memDepth)));
     CoreMem cm;
     cm.name = mName;
     cm.depth = sym.memDepth;
@@ -408,7 +405,7 @@ void ModuleElaborator::emitCoreOutputsAndInouts(
     if (shIt != outputShadow_.end()) {
       CoreGuardedValue gv;
       gv.loc = sym.loc;
-      gv.guard = makeConst(1, llvm::APInt(256, 1), sym.loc);
+      gv.guard = makeConst(1, FeAPInt(256, 1), sym.loc);
       auto ref = std::make_shared<CoreExpr>();
       ref->kind = CoreExpr::Kind::Wire;
       ref->width = sym.width;
@@ -442,7 +439,7 @@ void ModuleElaborator::emitCoreOutputsAndInouts(
     for (const auto &ws : inoutDrives_[ioName]) {
       CoreGuardedValue gv;
       gv.loc = ws.loc;
-      gv.guard = makeConst(1, llvm::APInt(256, 1), ws.loc);
+      gv.guard = makeConst(1, FeAPInt(256, 1), ws.loc);
       gv.value = buildInoutDriverExpr(ws, sym.width);
       cio.drives.push_back(std::move(gv));
     }
@@ -462,13 +459,13 @@ void ModuleElaborator::emitCoreExternInstances(CoreModule &out) {
             !ext.isInterface) {
           if (ep.name == config_.clockName && syms_.count(config_.clockName)) {
             CoreGuardedValue gv;
-            gv.guard = makeConst(1, llvm::APInt(256, 1), ext.loc);
+            gv.guard = makeConst(1, FeAPInt(256, 1), ext.loc);
             gv.value = makeScalarRefExpr(config_.clockName, 1, ext.loc);
             drvs.push_back(std::move(gv));
           } else if (ep.name == config_.resetName &&
                      syms_.count(config_.resetName)) {
             CoreGuardedValue gv;
-            gv.guard = makeConst(1, llvm::APInt(256, 1), ext.loc);
+            gv.guard = makeConst(1, FeAPInt(256, 1), ext.loc);
             gv.value = makeScalarRefExpr(config_.resetName, 1, ext.loc);
             drvs.push_back(std::move(gv));
           }
@@ -598,7 +595,7 @@ std::shared_ptr<CoreExpr> ModuleElaborator::ensureSimTimeReg(const SourceLoc &lo
     addNode->width = 64;
     addNode->loc = loc;
     addNode->args = {makeRegRef(simTimeRegFq_, loc, 64),
-                     makeConst(64, llvm::APInt(256, 1), loc)};
+                     makeConst(64, FeAPInt(256, 1), loc)};
     addUncondCtrlRegWrite(simTimeRegFq_, std::move(addNode), loc);
   }
   return makeRegRef(simTimeRegFq_, loc, 64);
@@ -613,13 +610,13 @@ std::shared_ptr<CoreExpr> ModuleElaborator::ensureSimRandomReg(const SourceLoc &
     mulNode->width = 32;
     mulNode->loc = loc;
     mulNode->args = {makeRegRef(simRandomRegFq_, loc, 32),
-                     makeConst(32, llvm::APInt(256, 1664525), loc)};
+                     makeConst(32, FeAPInt(256, 1664525), loc)};
     auto addNode = std::make_shared<CoreExpr>();
     addNode->kind = CoreExpr::Kind::Add;
     addNode->width = 32;
     addNode->loc = loc;
     addNode->args = {std::move(mulNode),
-                     makeConst(32, llvm::APInt(256, 1013904223), loc)};
+                     makeConst(32, FeAPInt(256, 1013904223), loc)};
     addUncondCtrlRegWrite(simRandomRegFq_, std::move(addNode), loc);
   }
   return makeRegRef(simRandomRegFq_, loc, 32);
@@ -671,7 +668,7 @@ std::shared_ptr<CoreExpr>
 ModuleElaborator::buildGuardExpr(const std::vector<CondTerm> &conds,
                                  const SourceLoc &loc) {
   if (conds.empty())
-    return makeConst(1, llvm::APInt(256, 1), loc);
+    return makeConst(1, FeAPInt(256, 1), loc);
   std::shared_ptr<CoreExpr> cur;
   for (const auto &ct : conds) {
     auto b1 = lowerCondTerm(ct, loc);
@@ -747,7 +744,7 @@ CoreGuardedValue ModuleElaborator::buildGuardedValue(const RawGuardedStmt &gs,
     op->loc = gs.loc;
     op->reqIds = {(gs.incDecDelta > 0) ? "NSX-2.5-001" : "NSX-2.5-005"};
     op->args = {std::move(regRef),
-                makeConst(targetW, llvm::APInt(256, 1), gs.loc)};
+                makeConst(targetW, FeAPInt(256, 1), gs.loc)};
     gv.value = std::move(op);
   } else {
     gv.value = lowerGuardedStmtRhs(gs, targetW);
@@ -760,7 +757,7 @@ std::shared_ptr<CoreExpr> ModuleElaborator::makeScalarRefExpr(const std::string 
                                             const SourceLoc &loc) {
   auto sit = syms_.find(fq);
   if (sit == syms_.end())
-    return makeConst(reqW, llvm::APInt(256, 0), loc);
+    return makeConst(reqW, FeAPInt(256, 0), loc);
   const auto &sym = sit->second;
   if (sym.kind == SymbolEntry::Kind::Inout) {
     auto node = std::make_shared<CoreExpr>();
@@ -784,7 +781,7 @@ std::shared_ptr<CoreExpr> ModuleElaborator::makeScalarRefExpr(const std::string 
   }
   if (sym.kind == SymbolEntry::Kind::Variable) {
     auto vb = sym.varBinding ? sym.varBinding
-                             : makeConst(sym.width, llvm::APInt(256, 0), loc);
+                             : makeConst(sym.width, FeAPInt(256, 0), loc);
     return makeResize(vb, reqW, false, loc);
   }
   if (sym.kind == SymbolEntry::Kind::ProcName) {
@@ -875,7 +872,7 @@ ModuleElaborator::lowerMemberAccessExpr(const ExprAST *e, unsigned scopeId,
     if (const auto *layout = tryGetCompatStructCast(base)) {
       const auto *ml = layout->findMember(e->name);
       if (!ml)
-        return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+        return makeConst(reqW, FeAPInt(256, 0), e->loc);
       auto pack = lowerExpr(base, scopeId, layout->totalWidth);
       auto sl = std::make_shared<CoreExpr>();
       sl->kind = CoreExpr::Kind::Slice;
@@ -889,7 +886,7 @@ ModuleElaborator::lowerMemberAccessExpr(const ExprAST *e, unsigned scopeId,
   }
   auto fqOpt = resolveMemberAccessFq(e, scopeId, /*emitDiag=*/false);
   if (!fqOpt || !syms_.count(*fqOpt))
-    return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+    return makeConst(reqW, FeAPInt(256, 0), e->loc);
   return makeScalarRefExpr(*fqOpt, reqW, e->loc);
 }
 
@@ -911,10 +908,10 @@ ModuleElaborator::lowerCallExpr(const ExprAST *e, unsigned scopeId,
     return makeResize(ensureSimTimeReg(e->loc), reqW, false, e->loc);
   auto fqOpt = resolveCalleeFq(e, scopeId, /*emitDiag=*/false);
   if (!fqOpt || !syms_.count(*fqOpt))
-    return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+    return makeConst(reqW, FeAPInt(256, 0), e->loc);
   const auto &sym = syms_.at(*fqOpt);
   if (sym.funcReturn.empty())
-    return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+    return makeConst(reqW, FeAPInt(256, 0), e->loc);
   return makeScalarRefExpr(sym.funcReturn, reqW, e->loc);
 }
 
@@ -924,7 +921,7 @@ ModuleElaborator::lowerIncDecExpr(const ExprAST *e, unsigned scopeId,
   std::string fq = qualify(scopeId, e->name);
   auto sit = syms_.find(fq);
   if (sit == syms_.end())
-    return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+    return makeConst(reqW, FeAPInt(256, 0), e->loc);
   const auto &sym = sit->second;
   auto regRef = makeScalarRefExpr(fq, sym.width, e->loc);
   if (e->incDecOp == IncDecKind::PostInc ||
@@ -943,7 +940,7 @@ ModuleElaborator::lowerIncDecExpr(const ExprAST *e, unsigned scopeId,
                                                     : "NSX-2.5-005",
                 "NSX-2.5-004"};
   op->args = {std::move(regRef),
-              makeConst(sym.width, llvm::APInt(256, 1), e->loc)};
+              makeConst(sym.width, FeAPInt(256, 1), e->loc)};
   return makeResize(op, reqW, false, e->loc);
 }
 
@@ -957,7 +954,7 @@ ModuleElaborator::lowerBitSelectExpr(const ExprAST *e, unsigned scopeId,
       const auto &sym = mit->second;
       const ExprEvalInfo idxInfo = getCachedInfo(e->children[1].get(), scopeId);
       unsigned minAddrW =
-          std::max(1U, llvm::Log2_32_Ceil(std::max(2U, sym.memDepth)));
+          std::max(1U, log2Ceil32(std::max(2U, sym.memDepth)));
       if (idxInfo.kind == ExprEvalInfo::Kind::UnsizedInt &&
           idxInfo.intVal.isNegative()) {
         return makeResize(makeXConst(sym.width, e->loc), reqW, false, e->loc);
@@ -1107,7 +1104,7 @@ ModuleElaborator::lowerUnaryExpr(const ExprAST *e, const ExprEvalInfo &info,
     node->width = opW;
     node->loc = e->loc;
     node->reqIds = {"NSX-2.3-004", "NSX-2.3-005"};
-    node->args.push_back(makeConst(opW, llvm::APInt(256, 0), e->loc));
+    node->args.push_back(makeConst(opW, FeAPInt(256, 0), e->loc));
     node->args.push_back(lowerExpr(subAst, scopeId, opW));
     return makeResize(node, reqW, false, e->loc);
   }
@@ -1133,7 +1130,7 @@ ModuleElaborator::lowerUnaryExpr(const ExprAST *e, const ExprEvalInfo &info,
     cmp->opAttr = "eq";
     cmp->loc = e->loc;
     cmp->args.push_back(condVal);
-    cmp->args.push_back(makeConst(subInfo.w.s, llvm::APInt(256, 0), e->loc));
+    cmp->args.push_back(makeConst(subInfo.w.s, FeAPInt(256, 0), e->loc));
     return makeResize(cmp, reqW, false, e->loc);
   }
   std::string k = "and";
@@ -1175,7 +1172,7 @@ std::shared_ptr<CoreExpr> ModuleElaborator::lowerShiftBinaryExpr(
   bool rInt = (rInfo.kind == ExprEvalInfo::Kind::UnsizedInt);
   unsigned opW = rInt ? info.w.s : std::max(reqW, info.w.s);
   if (rInt && rInfo.intVal.isNegative())
-    return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+    return makeConst(reqW, FeAPInt(256, 0), e->loc);
   unsigned rhsW = rInfo.w.s;
   if (rInt) {
     unsigned bitsNeeded = std::max(1U, rInfo.intVal.getActiveBits());
@@ -1264,16 +1261,16 @@ ModuleElaborator::lowerBinaryExpr(const ExprAST *e, const ExprEvalInfo &info,
   case BinaryOpKind::Mod:
     break;
   }
-  return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+  return makeConst(reqW, FeAPInt(256, 0), e->loc);
 }
 
 std::shared_ptr<CoreExpr>
 ModuleElaborator::lowerExpr(const ExprAST *e, unsigned scopeId, unsigned reqW) {
   if (!e)
-    return makeConst(reqW, llvm::APInt(256, 0), mod_.loc);
+    return makeConst(reqW, FeAPInt(256, 0), mod_.loc);
   const ExprEvalInfo info = getCachedInfo(e, scopeId);
   if (info.kind == ExprEvalInfo::Kind::Invalid)
-    return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+    return makeConst(reqW, FeAPInt(256, 0), e->loc);
   if (info.kind == ExprEvalInfo::Kind::UnsizedInt &&
       e->kind != ExprAST::Kind::Cond) {
     return makeConst(reqW, info.intVal, e->loc);
@@ -1314,7 +1311,7 @@ ModuleElaborator::lowerExpr(const ExprAST *e, unsigned scopeId, unsigned reqW) {
   }
 
   case ExprAST::Kind::RealLit:
-    return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+    return makeConst(reqW, FeAPInt(256, 0), e->loc);
 
   case ExprAST::Kind::NamedBitsLit: {
     std::string hexVal;
@@ -1373,7 +1370,7 @@ ModuleElaborator::lowerExpr(const ExprAST *e, unsigned scopeId, unsigned reqW) {
   }
   }
 
-  return makeConst(reqW, llvm::APInt(256, 0), e->loc);
+  return makeConst(reqW, FeAPInt(256, 0), e->loc);
 }
 
 } // namespace nsx::fe::sema_detail
