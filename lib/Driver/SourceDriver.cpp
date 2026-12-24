@@ -138,12 +138,38 @@ void unescapeCompatSvKeywords(std::string &svText) {
 void remapPreprocessedLoc(const PreprocessResult &pp, SourceLoc &loc) {
   if (!pp.used || pp.lineOrigins.empty())
     return;
-  if (loc.line >= 1 && static_cast<size_t>(loc.line) <= pp.lineOrigins.size()) {
-    const auto &orig = pp.lineOrigins[static_cast<size_t>(loc.line) - 1];
-    loc.file = orig.file;
-    loc.line = orig.line;
+  const int preStartLine = loc.line;
+  const int preEndLine = loc.endLine;
+  if (preStartLine < 1 ||
+      static_cast<size_t>(preStartLine) > pp.lineOrigins.size()) {
+    return;
   }
+  const auto &orig = pp.lineOrigins[static_cast<size_t>(preStartLine) - 1];
+  if (preEndLine > 0) {
+    loc.endLine = orig.line;
+    if (preEndLine != preStartLine &&
+        static_cast<size_t>(preEndLine) <= pp.lineOrigins.size()) {
+      const auto &endOrig = pp.lineOrigins[static_cast<size_t>(preEndLine) - 1];
+      if (endOrig.file == orig.file && endOrig.line >= orig.line)
+        loc.endLine = endOrig.line;
+    }
+  }
+  loc.file = orig.file;
+  loc.line = orig.line;
 }
+
+namespace {
+
+void remapPreprocessedFixIt(const PreprocessResult &pp, FixItEdit &edit) {
+  SourceLoc range{edit.file, edit.line, edit.column, edit.endLine,
+                  edit.endColumn};
+  remapPreprocessedLoc(pp, range);
+  edit.file = std::move(range.file);
+  edit.line = range.line;
+  edit.endLine = range.endLine;
+}
+
+} // namespace
 
 std::vector<Token>
 preprocessAndTokenizeSource(const std::string &filename,
@@ -155,8 +181,11 @@ preprocessAndTokenizeSource(const std::string &filename,
   size_t prevDiags = diag.diags.size();
   auto toks = tokenize(filename, pp.used ? pp.text : source, diag, reqIds,
                        options.compatMode);
-  for (size_t di = prevDiags; di < diag.diags.size(); ++di)
+  for (size_t di = prevDiags; di < diag.diags.size(); ++di) {
     remapPreprocessedLoc(pp, diag.diags[di].loc);
+    for (auto &fx : diag.diags[di].fixits)
+      remapPreprocessedFixIt(pp, fx);
+  }
   for (auto &tok : toks)
     remapPreprocessedLoc(pp, tok.loc);
   return toks;
@@ -381,7 +410,8 @@ void addPreprocessorDefineSpec(PreprocessorOptions &ppOpts,
 bool hasPreprocOrLexError(const DiagnosticEngine &diag) {
   return std::any_of(diag.diags.begin(), diag.diags.end(),
                      [](const Diagnostic &d) {
-                       return d.stage == "preprocess" || d.stage == "lex";
+                       return d.severity == DiagnosticSeverity::Error &&
+                              (d.stage == "preprocess" || d.stage == "lex");
                      });
 }
 

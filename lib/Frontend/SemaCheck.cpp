@@ -198,7 +198,8 @@ void ModuleElaborator::checkWriteConflicts() {
     std::string disp = displayNameFor(sigName);
     diag_.error("E4031", "sema", conflict->loc,
                 "unconditional parallel assignments to combinational signal '" +
-                    disp + "'");
+                    disp + "'",
+                "NSX-5.3-017");
   }
   for (const auto &[sigName, writes] : regWrites_) {
     size_t liveCount = 0;
@@ -214,7 +215,8 @@ void ModuleElaborator::checkWriteConflicts() {
       diag_.error(
           "E4032", "sema", conflict->loc,
           "unconditional parallel synchronous writes to register '" + disp +
-              "'");
+              "'",
+          "NSX-5.3-018");
     } else if (liveCount >= 2) {
       // @req NSX-3.2-017
       addReqOnce("NSX-3.2-017");
@@ -228,7 +230,8 @@ void ModuleElaborator::checkWriteConflicts() {
       addReq("NSX-5.3-019");
       diag_.error("E4033", "sema", memConflict.write->loc,
                   "unconditional parallel synchronous writes to memory '" +
-                      mName + "[" + std::to_string(memConflict.addr) + "]'");
+                      mName + "[" + std::to_string(memConflict.addr) + "]'",
+                  "NSX-5.3-019");
     } else if (memConflict.liveWrites >= 2) {
       // @req NSX-5.3-022
       // @req NSX-5.3-031
@@ -356,7 +359,8 @@ void ModuleElaborator::dfsComb(const std::string &u, std::map<std::string, int> 
         diag_.error("E4030", "sema", sloc,
                     "combinational feedback loop involving '" +
                         displayNameFor(u) + "' and '" + displayNameFor(v) +
-                        "'");
+                        "'",
+                    "NSX-5.3-024");
         color[u] = 2;
         return;
       }

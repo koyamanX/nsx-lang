@@ -208,25 +208,28 @@ bool validateMultiByteUtf8(const std::string &src, size_t pos,
   auto b0 = static_cast<unsigned char>(src[pos]);
   auto lead = decodeUtf8Lead(b0);
   if (!lead) {
-    diag.error("E1001", "lex", errLoc, "invalid UTF-8 leading byte");
+    diag.error("E1001", "lex", errLoc, "invalid UTF-8 leading byte",
+               "NSX-1.1-017");
     return false;
   }
   if (pos + lead->len > src.size()) {
-    diag.error("E1001", "lex", errLoc, "truncated UTF-8 sequence");
+    diag.error("E1001", "lex", errLoc, "truncated UTF-8 sequence",
+               "NSX-1.1-017");
     return false;
   }
   uint32_t cp = lead->cp;
   for (size_t k = 1; k < lead->len; ++k) {
     auto bk = static_cast<unsigned char>(src[pos + k]);
     if ((bk & 0xC0U) != 0x80U) {
-      diag.error("E1001", "lex", errLoc, "invalid UTF-8 continuation byte");
+      diag.error("E1001", "lex", errLoc, "invalid UTF-8 continuation byte",
+                 "NSX-1.1-017");
       return false;
     }
     cp = (cp << 6U) | static_cast<uint32_t>(bk & 0x3FU);
   }
   if (!isValidUnicodeCodepoint(cp, lead->minCp)) {
-    diag.error("E1001", "lex", errLoc,
-               "invalid Unicode codepoint in source");
+    diag.error("E1001", "lex", errLoc, "invalid Unicode codepoint in source",
+               "NSX-1.1-017");
     return false;
   }
   lenOut = lead->len;
@@ -298,7 +301,8 @@ public:
     // @req NSX-A.2-001
     addReq("EBNF-099");
     addReq("NSX-A.2-001");
-    tokens.push_back(Token{TokKind::Eof, "", loc()});
+    SourceLoc eofLoc = loc();
+    tokens.push_back(Token{TokKind::Eof, "", spanFrom(eofLoc)});
     return tokens;
   }
 
@@ -350,6 +354,9 @@ private:
                : 0;
   }
   SourceLoc loc() const { return {filename_, line_, col_}; }
+  SourceLoc spanFrom(const SourceLoc &start) const {
+    return {start.file, start.line, start.column, line_, col_};
+  }
 
   static bool isAsciiAlpha(unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -485,9 +492,9 @@ private:
 
     // Non-ASCII identifier or unrecognized char
     addReq("NSX-A.2-002");
-    diag_.error("E1002", "lex", tokLoc,
-                "unexpected character outside comment");
     consumeUtf8Char();
+    diag_.error("E1002", "lex", spanFrom(tokLoc),
+                "unexpected character outside comment", "NSX-A.2-002");
   }
 
   std::optional<Token> scanNamedBitsLiteral(const std::string &ident,
@@ -509,7 +516,7 @@ private:
     nbt.text.push_back('\'');
     nbt.text.push_back(static_cast<char>(rch));
     nbt.text.append(digits);
-    nbt.loc = tokLoc;
+    nbt.loc = spanFrom(tokLoc);
     nbt.namedWidthIdent = ident;
     nbt.namedRadix = radix;
     nbt.namedDigits = digits;
@@ -519,7 +526,7 @@ private:
   std::optional<Token> classifyIdentifier(const std::string &ident,
                                           const SourceLoc &tokLoc) {
     if (auto kwKind = lookupKeywordKind(ident))
-      return Token{*kwKind, ident, tokLoc};
+      return Token{*kwKind, ident, spanFrom(tokLoc)};
 
     const bool isReserved = (compatMode_ == CompatMode::Nsl)
                                 ? isNslReservedWord40(ident)
@@ -532,7 +539,7 @@ private:
       addReq("NSX-1.1-020");
       addReq("NSX-A.2-004");
       addReq("NSX-A.1-002");
-      return Token{TokKind::ReservedUnsupported, ident, tokLoc};
+      return Token{TokKind::ReservedUnsupported, ident, spanFrom(tokLoc)};
     }
 
     if (!atEnd() && peekByte() == '\'' && isBasedRadixTailAt(1))
@@ -540,7 +547,18 @@ private:
 
     // @req NSX-1.1-003
     addReqOnce(seenCaseSensitiveIdent_, "NSX-1.1-003");
-    return Token{TokKind::Ident, ident, tokLoc};
+    return Token{TokKind::Ident, ident, spanFrom(tokLoc)};
+  }
+
+  static std::string collapseDoubleUnderscores(const std::string &ident) {
+    std::string out;
+    out.reserve(ident.size());
+    for (char c : ident) {
+      if (c == '_' && !out.empty() && out.back() == '_')
+        continue;
+      out.push_back(c);
+    }
+    return out;
   }
 
   std::optional<Token> scanAlphaToken(const SourceLoc &tokLoc) {
@@ -557,9 +575,11 @@ private:
     }
     // Check adjacent non-ASCII byte (e.g. a名)
     if (!atEnd() && (peekByte() >= 0x80U || peekByte() == '$')) {
-      diag_.error("E1002", "lex", loc(),
-                  "invalid character in identifier '" + ident + "'");
+      SourceLoc badCharLoc = loc();
       consumeInvalidTail();
+      diag_.error("E1002", "lex", spanFrom(badCharLoc),
+                  "invalid character in identifier '" + ident + "'",
+                  "NSX-A.2-002");
       return std::nullopt;
     }
     // @req NSX-1.1-005
@@ -567,8 +587,16 @@ private:
     if (ident.find("__") != std::string::npos) {
       addReq("NSX-1.1-005");
       addReq("NSX-A.2-003");
-      diag_.error("E1003", "lex", tokLoc,
-                  "identifier '" + ident + "' must not contain '__'");
+      SourceLoc idSpan = spanFrom(tokLoc);
+      std::string suggested = collapseDoubleUnderscores(ident);
+      std::vector<FixItEdit> fixits;
+      if (!suggested.empty() && !isReservedWord271(suggested)) {
+        fixits.push_back(FixItEdit::replace(
+            idSpan, suggested, "replace consecutive '__' with '_'"));
+      }
+      diag_.error("E1003", "lex", idSpan,
+                  "identifier '" + ident + "' must not contain '__'",
+                  "NSX-1.1-005", std::move(fixits));
       return std::nullopt;
     }
     // @req NSX-A.2-002
@@ -585,14 +613,15 @@ private:
         (atEnd() || (peekByte() < 0x80U && peekByte() != '$'))) {
       // @req NSX-1.1-007
       addReq("NSX-1.1-007");
-      return Token{TokKind::BuiltinIdent, word, tokLoc};
+      return Token{TokKind::BuiltinIdent, word, spanFrom(tokLoc)};
     }
     // @req NSX-1.1-004
     // @req NSX-A.2-006
     addReq("NSX-1.1-004");
     addReq("NSX-A.2-006");
-    diag_.error("E1004", "lex", tokLoc,
-                "identifier '" + word + "' cannot start with '_'");
+    diag_.error("E1004", "lex", spanFrom(tokLoc),
+                "identifier '" + word + "' cannot start with '_'",
+                "NSX-1.1-004");
     return std::nullopt;
   }
 
@@ -632,10 +661,11 @@ private:
       strVal.push_back(static_cast<char>(advanceByte()));
     }
     if (!closed) {
-      diag_.error("E1002", "lex", tokLoc, "unterminated string literal");
+      diag_.error("E1002", "lex", spanFrom(tokLoc),
+                  "unterminated string literal", "NSX-1.1-012");
       return std::nullopt;
     }
-    return Token{TokKind::StringLit, strVal, tokLoc};
+    return Token{TokKind::StringLit, strVal, spanFrom(tokLoc)};
   }
 
   // @req NSX-1.1-010
@@ -645,6 +675,7 @@ private:
     addReqOnce(seenBlockComment_, "NSX-1.1-010");
     advanceByte(); // /
     advanceByte(); // *
+    SourceLoc openSpan = spanFrom(startLoc);
     while (!atEnd()) {
       if (peekByte() == '/' && peekByte(1) == '*') {
         addReqOnce(seenNestedBlockComment_, "NSX-1.1-011");
@@ -656,7 +687,8 @@ private:
       }
       consumeUtf8Char();
     }
-    diag_.error("E1005", "lex", startLoc, "unterminated block comment");
+    diag_.error("E1005", "lex", openSpan, "unterminated block comment",
+                "NSX-1.1-010");
     return false;
   }
 
@@ -904,8 +936,8 @@ private:
       // @req NSX-A.2-018
       addReq("NSX-2.1-018");
       addReq("NSX-A.2-018");
-      diag_.error("E1007", "lex", litLoc,
-                  "literal bitwidth must be at least 1");
+      diag_.error("E1007", "lex", spanFrom(litLoc),
+                  "literal bitwidth must be at least 1", "NSX-2.1-018");
       return {};
     }
     if (hasExplicitWidth) {
@@ -918,7 +950,7 @@ private:
     Token tok;
     tok.kind = TokKind::BitsLit;
     tok.text = text;
-    tok.loc = litLoc;
+    tok.loc = spanFrom(litLoc);
     tok.bitWidth = rawWidth;
 
     if (radix == 10) {
@@ -1003,12 +1035,13 @@ private:
         !consumeRealExponent(rStr))
       return {};
     if (!atEnd() && (peekByte() == '_' || isAsciiAlpha(peekByte()))) {
-      diag_.error("E1008", "lex", loc(),
-                  "invalid suffix on real literal '" + rStr + "'");
+      SourceLoc sfxLoc = loc();
       consumeInvalidTail();
+      diag_.error("E1008", "lex", spanFrom(sfxLoc),
+                  "invalid suffix on real literal '" + rStr + "'");
       return {};
     }
-    return Token{TokKind::RealLit, rStr, tokLoc};
+    return Token{TokKind::RealLit, rStr, spanFrom(tokLoc)};
   }
 
   bool isBasedRadixTailAt(size_t off) const {
@@ -1037,6 +1070,7 @@ private:
                                 const std::string &uintStr) {
     uint64_t widthVal = parseClampedWidth(uintStr);
     advanceByte(); // consume '
+    SourceLoc castLoc = spanFrom(tokLoc);
     if (atEnd()) {
       diag_.error("E1009", "lex", loc(), "unexpected EOF after '\\''");
       return {};
@@ -1049,7 +1083,8 @@ private:
         addReq("NSX-A.2-014");
         diag_.error(
             "E1009", "lex", loc(),
-            "expected radix literal or conversion operand immediately after '\\''");
+            "expected radix literal or conversion operand immediately after '\\''",
+            "NSX-A.2-014");
         consumeInvalidTail();
         return {};
       }
@@ -1058,13 +1093,14 @@ private:
       if (widthVal == 0) {
         addReq("NSX-2.1-018");
         addReq("NSX-A.2-018");
-        diag_.error("E1007", "lex", tokLoc, "cast width must be at least 1");
+        diag_.error("E1007", "lex", castLoc, "cast width must be at least 1",
+                    "NSX-2.1-018");
         return {};
       }
       Token t;
       t.kind = TokKind::WidthCastUnsigned;
       t.text = uintStr + "'";
-      t.loc = tokLoc;
+      t.loc = castLoc;
       t.castWidth = widthVal;
       return t;
     }
@@ -1094,6 +1130,7 @@ private:
                               const std::string &uintStr) {
     uint64_t widthVal = parseClampedWidth(uintStr);
     advanceByte(); // #
+    SourceLoc castLoc = spanFrom(tokLoc);
     skipTrivia();
     if (atEnd() || !canStartWidthCastOperand(peekByte())) {
       diag_.error("E1009", "lex", loc(),
@@ -1103,14 +1140,14 @@ private:
     if (widthVal == 0) {
       addReq("NSX-2.1-018");
       addReq("NSX-A.2-018");
-      diag_.error("E1007", "lex", tokLoc,
-                  "signed cast width must be at least 1");
+      diag_.error("E1007", "lex", castLoc,
+                  "signed cast width must be at least 1", "NSX-2.1-018");
       return {};
     }
     Token t;
     t.kind = TokKind::WidthCastSigned;
     t.text = uintStr + "#";
-    t.loc = tokLoc;
+    t.loc = castLoc;
     t.castWidth = widthVal;
     return t;
   }
@@ -1159,7 +1196,7 @@ private:
     Token t;
     t.kind = TokKind::UInt;
     t.text = uintStr;
-    t.loc = tokLoc;
+    t.loc = spanFrom(tokLoc);
     return t;
   }
 
@@ -1171,14 +1208,14 @@ private:
       if (c0 == sym.c0 && c1 == sym.c1) {
         advanceByte();
         advanceByte();
-        return Token{sym.kind, sym.text, tokLoc};
+        return Token{sym.kind, sym.text, spanFrom(tokLoc)};
       }
     }
 
     for (const auto &sym : kOneCharSyms) {
       if (c0 == sym.c0) {
         advanceByte();
-        return Token{sym.kind, sym.text, tokLoc};
+        return Token{sym.kind, sym.text, spanFrom(tokLoc)};
       }
     }
     return std::nullopt;
