@@ -104,7 +104,7 @@ int computeUnderlineSpan(const SourceLoc &loc, int lineCols) {
   int endLine = loc.resolvedEndLine();
   int endCol = loc.resolvedEndColumn();
   if (endLine > loc.line)
-    return (lineCols >= startCol) ? (lineCols - startCol + 1) : 1;
+    return (lineCols >= startCol) ? ((lineCols - startCol) + 1) : 1;
   return (endCol > startCol) ? (endCol - startCol) : 1;
 }
 
