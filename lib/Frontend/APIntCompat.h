@@ -326,25 +326,9 @@ public:
 
   double signedRoundToDouble() const { return roundToDouble(true); }
 
-  APInt trunc(unsigned width) const {
-    APInt res(width, 0);
-    if (width == 0 || bitWidth_ == 0)
-      return res;
-    unsigned copyWords = std::min(getNumWords(), res.getNumWords());
-    std::memcpy(res.rawWords(), rawWords(), copyWords * sizeof(uint64_t));
-    res.clearUnusedBits();
-    return res;
-  }
+  APInt trunc(unsigned width) const { return copyLowBitsToWidth(width); }
 
-  APInt zext(unsigned width) const {
-    APInt res(width, 0);
-    if (width == 0 || bitWidth_ == 0)
-      return res;
-    unsigned copyWords = std::min(getNumWords(), res.getNumWords());
-    std::memcpy(res.rawWords(), rawWords(), copyWords * sizeof(uint64_t));
-    res.clearUnusedBits();
-    return res;
-  }
+  APInt zext(unsigned width) const { return copyLowBitsToWidth(width); }
 
   APInt sext(unsigned width) const {
     APInt res = zext(width);
@@ -922,6 +906,16 @@ private:
       return;
     }
     rawWords()[getNumWords() - 1U] &= topWordMask();
+  }
+
+  APInt copyLowBitsToWidth(unsigned width) const {
+    APInt res(width, 0);
+    if (width == 0 || bitWidth_ == 0)
+      return res;
+    unsigned copyWords = std::min(getNumWords(), res.getNumWords());
+    std::memcpy(res.rawWords(), rawWords(), copyWords * sizeof(uint64_t));
+    res.clearUnusedBits();
+    return res;
   }
 
   static void multiplyAccumulateRow(uint64_t factor, const uint64_t *row,
