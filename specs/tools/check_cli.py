@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -25,12 +26,13 @@ def test_nsx_new_and_build(nsx: Path, nsxc: Path) -> None:
 
         proj = root / "counter"
         toml_p = proj / "nsx.toml"
-        main_p = proj / "src" / "main.nsl"
+        main_p = proj / "src" / "main.nsx"
         assert toml_p.is_file(), "nsx.toml not created"
-        assert main_p.is_file(), "src/main.nsl not created"
+        assert main_p.is_file(), "src/main.nsx not created"
+        assert not (proj / "src" / "main.nsl").exists(), "src/main.nsl must not be created by default"
         toml_txt = toml_p.read_text(encoding="utf-8")
         assert 'name = "counter"' in toml_txt, toml_txt
-        assert "src/main.nsl" in toml_txt, toml_txt
+        assert 'sources = ["src/main.nsx"]' in toml_txt, toml_txt
 
         fc = _run([str(nsx), "fmt", "--check"], cwd=proj)
         assert fc.returncode == 0, f"fresh project should pass fmt --check: {fc.stderr}\n{fc.stdout}"
@@ -518,6 +520,519 @@ def test_nsxc_compat_nsl_mode(nsx: Path, nsxc: Path) -> None:
         assert "\\do " in (proj / "target" / "compat_proj.sv").read_text(encoding="utf-8")
 
 
+def _clear_readonly_tree(root: Path) -> None:
+    """Windows の .git/objects 読み取り専用属性を解除して一時ディレクトリ削除失敗を防ぐ。"""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dp = Path(dirpath)
+        for name in (*dirnames, *filenames):
+            p = dp / name
+            if p.is_symlink():
+                continue
+            try:
+                p.chmod(p.stat().st_mode | stat.S_IWRITE)
+            except OSError:
+                pass
+
+
+def test_manifest_1_0_schema_and_top(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.1-004..007: version, edition, build.top, and [test].sources separation."""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_m10_") as tmp:
+        root = Path(tmp)
+        env = os.environ.copy()
+        env["NSXC"] = str(nsxc)
+
+        # Minimal backward-compatible manifest and empty optional [test]/[dependencies] tables.
+        legacy = root / "legacy"
+        (legacy / "src").mkdir(parents=True)
+        (legacy / "src" / "only.nsl").write_text(
+            "declare Only {\n    input a;\n    output y;\n}\n\nmodule Only {\n    y = a;\n}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        for extra_tables in ("", "\n[test]\n[dependencies]\n"):
+            (legacy / "nsx.toml").write_text(
+                '[package]\nname = "legacy"\n[build]\nsources = ["src/only.nsl"]\n' + extra_tables,
+                encoding="utf-8",
+                newline="\n",
+            )
+            assert _run([str(nsx), "fmt", "--check"], cwd=legacy, env=env).returncode == 0
+            assert _run([str(nsx), "check"], cwd=legacy, env=env).returncode == 0
+            assert _run([str(nsx), "build"], cwd=legacy, env=env).returncode == 0
+
+        # Full 1.0 manifest: ChosenTop precedes TrailingHelper, and [test].sources has a simulation testbench.
+        proj = root / "soc"
+        (proj / "src").mkdir(parents=True)
+        (proj / "tests").mkdir(parents=True)
+        (proj / "src" / "design.nsx").write_text(
+            "declare ChosenTop {\n"
+            "    input x[8];\n"
+            "    output y[8];\n"
+            "}\n\n"
+            "module ChosenTop {\n"
+            "    y = x + 8'd1;\n"
+            "}\n\n"
+            "declare TrailingHelper {\n"
+            "    input a;\n"
+            "    output b;\n"
+            "}\n\n"
+            "module TrailingHelper {\n"
+            "    b = a;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "tests" / "tb_soc.nsx").write_text(
+            "declare TbSoc simulation {\n"
+            "    output done;\n"
+            "}\n\n"
+            "module TbSoc {\n"
+            "    ChosenTop dut;\n"
+            "    dut.x = 8'd3;\n"
+            "    done = dut.y[0];\n"
+            '    _init {\n        _display("y=%d", dut.y);\n        _finish();\n    }\n'
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "nsx.toml").write_text(
+            '[package]\n'
+            'name = "soc"\n'
+            'version = "1.0.0"\n'
+            'edition = "1.0"\n\n'
+            '[build]\n'
+            'sources = ["src/design.nsx"]\n'
+            'top = "ChosenTop"\n\n'
+            '[test]\n'
+            'sources = ["tests/tb_soc.nsx"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        # [test].sources is excluded from synth check/build, and --top ChosenTop is verified by nsxc.
+        ck = _run([str(nsx), "check"], cwd=proj, env=env)
+        assert ck.returncode == 0, f"nsx check failed: {ck.stderr}"
+        bd = _run([str(nsx), "build"], cwd=proj, env=env)
+        assert bd.returncode == 0, f"nsx build failed: {bd.stderr}"
+        sv_out = (proj / "target" / "soc.sv").read_text(encoding="utf-8")
+        assert "module ChosenTop(" in sv_out and "module TbSoc" not in sv_out
+
+        # Valid identifier in build.top that does not exist in sources -> check & build fail (--top passed to nsxc).
+        (proj / "nsx.toml").write_text(
+            '[package]\nname = "soc"\n[build]\nsources = ["src/design.nsx"]\ntop = "NoSuchTop"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        assert _run([str(nsx), "check"], cwd=proj, env=env).returncode == 1
+        assert _run([str(nsx), "build"], cwd=proj, env=env).returncode == 1
+
+        # Schema rejections: check/build -> exit 1, fmt --check -> exit 2, diagnostics on stderr.
+        bad_manifests = [
+            '[package]\nname = "p"\nversion = ""\n[build]\nsources = ["src/a.nsx"]\n',
+            '[package]\nname = "p"\nversion = 1\n[build]\nsources = ["src/a.nsx"]\n',
+            '[package]\nname = "p"\nversion = "0.1"\nversion = "0.2"\n[build]\nsources = ["src/a.nsx"]\n',
+            '[package]\nname = "p"\nedition = "2.0"\n[build]\nsources = ["src/a.nsx"]\n',
+            '[package]\nname = "p"\nedition = ""\n[build]\nsources = ["src/a.nsx"]\n',
+            '[package]\nname = "p"\nedition = ["1.0"]\n[build]\nsources = ["src/a.nsx"]\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\ntop = ""\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\ntop = "123bad"\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\ntop = "_bad"\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\ntop = "a__b"\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\ntop = "module"\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\ntop = "A"\ntop = "B"\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\n[test]\nsources = []\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\n[test]\nsources = [""]\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\n[test]\nsources = "tb.nsx"\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\n[test]\nextra = ["tb.nsx"]\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\n[test]\n[test]\n',
+            '[package]\nname = "p"\n[build]\nsources = ["src/a.nsx"]\n[unknown_sec]\n',
+        ]
+        bp = root / "bad_schema"
+        (bp / "src").mkdir(parents=True)
+        (bp / "src" / "a.nsx").write_text(
+            "declare A { output y; }\nmodule A { y = 1; }\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        for idx, bad_toml in enumerate(bad_manifests):
+            (bp / "nsx.toml").write_text(bad_toml, encoding="utf-8", newline="\n")
+            rc_ck = _run([str(nsx), "check"], cwd=bp, env=env)
+            assert rc_ck.returncode == 1 and rc_ck.stderr.strip(), f"case {idx} check should fail"
+            rc_fm = _run([str(nsx), "fmt", "--check"], cwd=bp, env=env)
+            assert rc_fm.returncode == 2 and rc_fm.stderr.strip(), f"case {idx} fmt should exit 2"
+
+
+def test_dependencies_path_git_and_cycles(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.0-005, CLI-1.0-006, CLI-1.0-008, CLI-1.1-008, CLI-1.1-009: path/git deps and cycle detection."""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_deps_") as tmp:
+        root = Path(tmp)
+        try:
+            env = os.environ.copy()
+            env["NSXC"] = str(nsxc)
+
+            # Offline local git repo 1: annotated tag v0.1.0 + extra untagged branch to test branch-as-tag rejection.
+            git_repo = root / "git_ip"
+            git_repo.mkdir()
+            assert _run(["git", "init", "-q"], cwd=git_repo).returncode == 0
+            assert _run(["git", "config", "user.email", "ci@example.com"], cwd=git_repo).returncode == 0
+            assert _run(["git", "config", "user.name", "NSX CI"], cwd=git_repo).returncode == 0
+
+            (git_repo / "include").mkdir()
+            (git_repo / "src").mkdir()
+            (git_repo / "include" / "ip_defs.h").write_text("#define IP_INC 8'd3\n", encoding="utf-8", newline="\n")
+            (git_repo / "src" / "leaf.nsx").write_text(
+                '#include "ip_defs.h"\n'
+                "declare GitLeaf { input d[8]; output q[8]; }\n"
+                "module GitLeaf { q = d + IP_INC; }\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (git_repo / "nsx.toml").write_text(
+                '[package]\nname = "git_ip"\nversion = "0.1.0"\n[build]\nsources = ["src/leaf.nsx"]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            assert _run(["git", "add", "."], cwd=git_repo).returncode == 0
+            assert _run(["git", "commit", "-q", "-m", "v0.1.0"], cwd=git_repo).returncode == 0
+            assert _run(["git", "tag", "-a", "v0.1.0", "-m", "annotated release"], cwd=git_repo).returncode == 0
+            assert _run(["git", "branch", "untagged-branch"], cwd=git_repo).returncode == 0
+
+            # Offline local git repo 2: lightweight tag v0.0.1 followed by second commit tested via short rev SHA.
+            rev_repo = root / "rev_ip"
+            rev_repo.mkdir()
+            assert _run(["git", "init", "-q"], cwd=rev_repo).returncode == 0
+            assert _run(["git", "config", "user.email", "ci@example.com"], cwd=rev_repo).returncode == 0
+            assert _run(["git", "config", "user.name", "NSX CI"], cwd=rev_repo).returncode == 0
+            (rev_repo / "src").mkdir()
+            (rev_repo / "src" / "old.nsx").write_text(
+                "declare OldMod { output y; }\nmodule OldMod { y = 0; }\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (rev_repo / "nsx.toml").write_text(
+                '[package]\nname = "rev_ip"\n[build]\nsources = ["src/old.nsx"]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            assert _run(["git", "add", "."], cwd=rev_repo).returncode == 0
+            assert _run(["git", "commit", "-q", "-m", "old commit"], cwd=rev_repo).returncode == 0
+            assert _run(["git", "tag", "v0.0.1"], cwd=rev_repo).returncode == 0
+
+            (rev_repo / "src" / "scale.nsx").write_text(
+                "declare RevAdder { input x[8]; output y[8]; }\n"
+                "module RevAdder { y = x + 8'd5; }\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (rev_repo / "nsx.toml").write_text(
+                '[package]\nname = "rev_ip"\n[build]\nsources = ["src/scale.nsx"]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            assert _run(["git", "add", "."], cwd=rev_repo).returncode == 0
+            assert _run(["git", "commit", "-q", "-m", "rev commit"], cwd=rev_repo).returncode == 0
+            rev_sha = _run(["git", "rev-parse", "HEAD"], cwd=rev_repo).stdout.strip()[:8]
+
+            git_url = git_repo.resolve().as_uri()
+            rev_url = rev_repo.resolve().as_uri()
+
+            # Shared diamond dependency core_pkg (with its own [test].sources that must not leak into app synth build)
+            core_pkg = root / "core_pkg"
+            (core_pkg / "include").mkdir(parents=True)
+            (core_pkg / "src").mkdir()
+            (core_pkg / "tests").mkdir()
+            (core_pkg / "include" / "core_defs.h").write_text("#define CORE_INC 8'd1\n", encoding="utf-8", newline="\n")
+            (core_pkg / "src" / "core.nsx").write_text(
+                '#include "core_defs.h"\n'
+                "declare CoreUnit { input x[8]; output y[8]; }\n"
+                "module CoreUnit { y = x + CORE_INC; }\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (core_pkg / "tests" / "core_tb.nsx").write_text(
+                "declare CoreTb simulation { output ok; }\nmodule CoreTb { ok = 1; }\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (core_pkg / "nsx.toml").write_text(
+                '[package]\nname = "core_pkg"\n[build]\nsources = ["src/core.nsx"]\n'
+                '[test]\nsources = ["tests/core_tb.nsx"]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            # Diamond branch A: mid_a -> core_pkg (path) + git_ip (annotated tag v0.1.0)
+            mid_a = root / "mid_a"
+            (mid_a / "src").mkdir(parents=True)
+            (mid_a / "src" / "mid_a.nsx").write_text(
+                "declare MidStageA { input a[8]; output b[8]; }\n"
+                "module MidStageA {\n"
+                "    CoreUnit c;\n"
+                "    GitLeaf u;\n"
+                "    c.x = a;\n"
+                "    u.d = c.y;\n"
+                "    b = u.q;\n"
+                "}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (mid_a / "nsx.toml").write_text(
+                '[package]\nname = "mid_a"\n[build]\nsources = ["src/mid_a.nsx"]\n'
+                '[dependencies]\n'
+                'core_pkg = { path = "../core_pkg" }\n'
+                f'git_ip = {{ git = "{git_url}", tag = "v0.1.0" }}\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            # Diamond branch B: mid_b -> core_pkg (path)
+            mid_b = root / "mid_b"
+            (mid_b / "src").mkdir(parents=True)
+            (mid_b / "src" / "mid_b.nsx").write_text(
+                "declare MidStageB { input a[8]; output b[8]; }\n"
+                "module MidStageB {\n"
+                "    CoreUnit c;\n"
+                "    c.x = a;\n"
+                "    b = c.y;\n"
+                "}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (mid_b / "nsx.toml").write_text(
+                '[package]\nname = "mid_b"\n[build]\nsources = ["src/mid_b.nsx"]\n'
+                '[dependencies]\ncore_pkg = { path = "../core_pkg" }\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            # Root app -> mid_a (path) + mid_b (path) + rev_ip (git short rev)
+            app = root / "app"
+            (app / "src").mkdir(parents=True)
+            (app / "src" / "main.nsx").write_text(
+                '#include "ip_defs.h"\n'
+                '#include "core_defs.h"\n'
+                "declare AppTop { input x[8]; output y[8]; }\n"
+                "module AppTop {\n"
+                "    MidStageA ma;\n"
+                "    MidStageB mb;\n"
+                "    RevAdder r;\n"
+                "    ma.a = x;\n"
+                "    mb.a = ma.b;\n"
+                "    r.x = mb.b;\n"
+                "    y = r.y + IP_INC + CORE_INC;\n"
+                "}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (app / "nsx.toml").write_text(
+                '[package]\nname = "app"\nversion = "0.2.0"\nedition = "1.0"\n'
+                '[build]\nsources = ["src/main.nsx"]\ntop = "AppTop"\n'
+                '[dependencies]\n'
+                'mid_a = { path = "../mid_a" }\n'
+                'mid_b = { path = "../mid_b" }\n'
+                f'rev_ip = {{ git = "{rev_url}", rev = "{rev_sha}" }}\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            # Concurrent uncached git dependency resolution: two parallel `nsx check` processes must not race/clobber.
+            p1 = subprocess.Popen([str(nsx), "check"], cwd=app / "src", env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            p2 = subprocess.Popen([str(nsx), "check"], cwd=app / "src", env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            _, err1 = p1.communicate()
+            _, err2 = p2.communicate()
+            assert p1.returncode == 0, f"concurrent nsx check #1 failed: {err1}"
+            assert p2.returncode == 0, f"concurrent nsx check #2 failed: {err2}"
+
+            # Clear target/.deps so `nsx fmt` also exercises uncached transitive git + path header resolution.
+            if (app / "target").exists():
+                _clear_readonly_tree(app / "target")
+                shutil.rmtree(app / "target")
+
+            fc_app = _run([str(nsx), "fmt", "--check"], cwd=app / "src", env=env)
+            assert fc_app.returncode == 1 and fc_app.stdout.strip() == "src/main.nsx", (
+                f"nsx fmt --check with transitive/git headers failed ({fc_app.returncode}): {fc_app.stderr}"
+            )
+            fm_app = _run([str(nsx), "fmt"], cwd=app / "src", env=env)
+            assert fm_app.returncode == 0, f"nsx fmt with transitive/git headers failed: {fm_app.stderr}"
+            fc_app_clean = _run([str(nsx), "fmt", "--check"], cwd=app / "src", env=env)
+            assert fc_app_clean.returncode == 0, f"nsx fmt --check after fmt failed: {fc_app_clean.stderr}"
+
+            ck = _run([str(nsx), "check"], cwd=app / "src", env=env)
+            assert ck.returncode == 0, f"multi-pkg nsx check failed: {ck.stderr}"
+            bd = _run([str(nsx), "build"], cwd=app / "src", env=env)
+            assert bd.returncode == 0, f"multi-pkg nsx build failed: {bd.stderr}"
+            # Second build hits local target/.deps cache deterministically
+            bd2 = _run([str(nsx), "build"], cwd=app, env=env)
+            assert bd2.returncode == 0, f"cached multi-pkg nsx build failed: {bd2.stderr}"
+            app_sv = (app / "target" / "app.sv").read_text(encoding="utf-8")
+            for mod_name in ("module CoreUnit(", "module GitLeaf(", "module RevAdder(",
+                             "module MidStageA(", "module MidStageB(", "module AppTop("):
+                assert mod_name in app_sv, f"missing {mod_name} in generated SV"
+            assert "CoreTb" not in app_sv and "OldMod" not in app_sv
+
+            # Invalid [dependencies] schema, git tag/rev errors, package.name mismatch, and self-cycle
+            bad_dep_cases = [
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = "0.1.0"\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = {}\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = { path = "" }\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = { path = "../mid_a", git = "file:///x", tag = "v1" }\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = { path = "../mid_a", tag = "v1" }\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = { git = "file:///x" }\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = { git = "file:///x", tag = "v1", rev = "abc" }\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = { git = "file:///x", branch = "main" }\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = { path = "../core_pkg" }\nx = { path = "../mid_b" }\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\n[dependencies]\n', ""),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nx = { path = "../no_such_pkg" }\n', "not found"),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nwrong_alias = { path = "../core_pkg" }\n', "mismatch"),
+                (f'[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\ngit_ip = {{ git = "{git_url}", tag = "v9.9.9" }}\n', "v9.9.9"),
+                (f'[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\ngit_ip = {{ git = "{git_url}", tag = "untagged-branch" }}\n', "untagged-branch"),
+                (f'[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nrev_ip = {{ git = "{rev_url}", rev = "deadbeef0000" }}\n', "deadbeef0000"),
+                ('[package]\nname = "b"\n[build]\nsources = ["a.nsx"]\n[dependencies]\nb = { path = "." }\n', "cycle"),
+            ]
+            bd_dir = root / "bad_dep"
+            bd_dir.mkdir()
+            (bd_dir / "a.nsx").write_text("declare A { output y; }\nmodule A { y = 1; }\n", encoding="utf-8", newline="\n")
+            for idx, (btxt, expected_err) in enumerate(bad_dep_cases):
+                (bd_dir / "nsx.toml").write_text(btxt, encoding="utf-8", newline="\n")
+                res = _run([str(nsx), "check"], cwd=bd_dir, env=env)
+                assert res.returncode == 1 and res.stderr.strip(), f"bad dep {idx} should fail"
+                if expected_err:
+                    assert expected_err in res.stderr, f"case {idx}: expected '{expected_err}' in '{res.stderr}'"
+
+            # Mutual cycle A -> B -> A
+            cyc_a = root / "cyc_a"
+            cyc_b = root / "cyc_b"
+            cyc_a.mkdir()
+            cyc_b.mkdir()
+            (cyc_a / "a.nsx").write_text("declare A { output y; }\nmodule A { y = 1; }\n", encoding="utf-8", newline="\n")
+            (cyc_b / "b.nsx").write_text("declare B { output y; }\nmodule B { y = 1; }\n", encoding="utf-8", newline="\n")
+            (cyc_a / "nsx.toml").write_text(
+                '[package]\nname = "cyc_a"\n[build]\nsources = ["a.nsx"]\n[dependencies]\ncyc_b = { path = "../cyc_b" }\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            (cyc_b / "nsx.toml").write_text(
+                '[package]\nname = "cyc_b"\n[build]\nsources = ["b.nsx"]\n[dependencies]\ncyc_a = { path = "../cyc_a" }\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            cyc_res = _run([str(nsx), "build"], cwd=cyc_a, env=env)
+            assert cyc_res.returncode == 1 and "cycle" in cyc_res.stderr
+
+            # Relative local git = "../../git_ip" declared in nested/sub/app/nsx.toml must resolve
+            # relative to declaring nsx.toml (nested/git_ip, which is missing), NOT cwd (nested/sub/app/src -> nested/sub/git_ip).
+            rel_git_ws = root / "nested" / "sub" / "app"
+            (rel_git_ws / "src").mkdir(parents=True)
+            shutil.copytree(git_repo, root / "nested" / "sub" / "git_ip")
+            (rel_git_ws / "src" / "m.nsx").write_text(
+                "declare M { output y; }\nmodule M { y = 1; }\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (rel_git_ws / "nsx.toml").write_text(
+                '[package]\nname = "rel_git_app"\n[build]\nsources = ["src/m.nsx"]\n'
+                '[dependencies]\ngit_ip = { git = "../../git_ip", tag = "v0.1.0" }\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            rel_git_res = _run([str(nsx), "check"], cwd=rel_git_ws / "src", env=env)
+            assert rel_git_res.returncode == 1 and rel_git_res.stderr.strip(), (
+                "missing relative git path must resolve against declaring nsx.toml, not cwd"
+            )
+
+            # Symlink safety (CWE-59): failed tag cleanup must never add write permission to symlink targets.
+            if os.name == "posix":
+                ext_ro = root / "external_readonly.txt"
+                ext_ro.write_text("secret\n", encoding="utf-8")
+                ext_ro.chmod(0o444)
+                sym_repo = root / "sym_repo"
+                sym_repo.mkdir()
+                assert _run(["git", "init", "-q"], cwd=sym_repo).returncode == 0
+                assert _run(["git", "config", "user.email", "ci@example.com"], cwd=sym_repo).returncode == 0
+                assert _run(["git", "config", "user.name", "NSX CI"], cwd=sym_repo).returncode == 0
+                (sym_repo / "ext_link").symlink_to(ext_ro)
+                (sym_repo / "nsx.toml").write_text(
+                    '[package]\nname = "sym_repo"\n[build]\nsources = ["a.nsx"]\n',
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                assert _run(["git", "add", "."], cwd=sym_repo).returncode == 0
+                assert _run(["git", "commit", "-q", "-m", "with symlink"], cwd=sym_repo).returncode == 0
+                sym_app = root / "sym_app"
+                sym_app.mkdir()
+                (sym_app / "a.nsx").write_text("declare A { output y; }\nmodule A { y = 1; }\n", encoding="utf-8", newline="\n")
+                (sym_app / "nsx.toml").write_text(
+                    '[package]\nname = "sym_app"\n[build]\nsources = ["a.nsx"]\n'
+                    f'[dependencies]\nsym_repo = {{ git = "{sym_repo.resolve().as_uri()}", tag = "missing-tag" }}\n',
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                assert _run([str(nsx), "check"], cwd=sym_app, env=env).returncode == 1
+                assert (ext_ro.stat().st_mode & 0o222) == 0, "cleanup must not follow symlinks to chmod external files"
+        finally:
+            _clear_readonly_tree(root)
+
+
+def test_fmt_test_sources_and_dep_isolation(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.0-002, CLI-1.0-009, CLI-1.1-007, CLI-1.2-003, CLI-1.2-004: fmt includes test.sources and skips deps."""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_fmt_iso_") as tmp:
+        root = Path(tmp)
+
+        ext_dep = root / "ext_dep"
+        (ext_dep / "src").mkdir(parents=True)
+        ext_unformatted = "declare ExtDep{input a;output y;}\nmodule ExtDep{y=a;}\n"
+        ext_file = ext_dep / "src" / "ext.nsx"
+        ext_file.write_text(ext_unformatted, encoding="utf-8", newline="\n")
+        (ext_dep / "nsx.toml").write_text(
+            '[package]\nname = "ext_dep"\n[build]\nsources = ["src/ext.nsx"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        app = root / "app"
+        (app / "src").mkdir(parents=True)
+        (app / "tests").mkdir(parents=True)
+        shared_messy = "declare Shared{input x;output y;}\nmodule Shared{y=x;}\n"
+        tb_messy = "declare Tb simulation{output ok;}\nmodule Tb{Shared s;s.x=1;ok=s.y;}\n"
+        shared_p = app / "src" / "shared.nsx"
+        tb_p = app / "tests" / "tb.nsx"
+        shared_p.write_text(shared_messy, encoding="utf-8", newline="\n")
+        tb_p.write_text(tb_messy, encoding="utf-8", newline="\n")
+        (app / "nsx.toml").write_text(
+            '[package]\nname = "app"\n'
+            '[build]\nsources = ["src/shared.nsx"]\n'
+            '[test]\nsources = ["./src/shared.nsx", "tests/tb.nsx"]\n'
+            '[dependencies]\next_dep = { path = "../ext_dep" }\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        fc = _run([str(nsx), "fmt", "--check"], cwd=app)
+        assert fc.returncode == 1, fc.stderr
+        reported = fc.stdout.strip().splitlines()
+        assert reported == ["src/shared.nsx", "tests/tb.nsx"], f"expected deduplicated own files, got {reported}"
+        assert ext_file.read_text(encoding="utf-8") == ext_unformatted
+
+        # Range formatting (--lines) also works on [test].sources targets without touching build.sources or ext_dep
+        rf = _run([str(nsx), "fmt", "--lines", "2:2", "tests/tb.nsx"], cwd=app)
+        assert rf.returncode == 0, rf.stderr
+        assert shared_p.read_text(encoding="utf-8") == shared_messy
+        assert ext_file.read_text(encoding="utf-8") == ext_unformatted
+
+        fm = _run([str(nsx), "fmt"], cwd=app)
+        assert fm.returncode == 0, fm.stderr
+        assert _run([str(nsx), "fmt", "--check"], cwd=app).returncode == 0
+        # External dependency file must never be formatted or modified!
+        assert ext_file.read_text(encoding="utf-8") == ext_unformatted
+
+        # Syntax error in test.sources must roll back / prevent writing build.sources
+        shared_p.write_text(shared_messy, encoding="utf-8", newline="\n")
+        tb_broken = "declare Tb simulation { output ok; }\nmodule Tb { ok = ; }\n"
+        tb_p.write_text(tb_broken, encoding="utf-8", newline="\n")
+        assert _run([str(nsx), "fmt", "--check"], cwd=app).returncode == 2
+        assert _run([str(nsx), "fmt"], cwd=app).returncode == 2
+        assert shared_p.read_text(encoding="utf-8") == shared_messy
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -542,6 +1057,31 @@ CLI_CASES = [
         "nsxc_compat_nsl_mode",
         ["CLI-1.1-003", "CLI-2.0-011", "CLI-3.0-002"],
         test_nsxc_compat_nsl_mode,
+    ),
+    (
+        "manifest_1_0_schema_and_top",
+        [
+            "CLI-1.0-005", "CLI-1.0-006", "CLI-1.1-003", "CLI-1.1-004",
+            "CLI-1.1-005", "CLI-1.1-006", "CLI-1.1-007", "CLI-3.0-001",
+            "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_manifest_1_0_schema_and_top,
+    ),
+    (
+        "dependencies_path_git_and_cycles",
+        [
+            "CLI-1.0-005", "CLI-1.0-006", "CLI-1.0-008", "CLI-1.1-008",
+            "CLI-1.1-009", "CLI-3.0-001", "CLI-3.0-003",
+        ],
+        test_dependencies_path_git_and_cycles,
+    ),
+    (
+        "fmt_test_sources_and_dep_isolation",
+        [
+            "CLI-1.0-002", "CLI-1.0-003", "CLI-1.0-004", "CLI-1.0-009",
+            "CLI-1.1-007", "CLI-1.2-003", "CLI-1.2-004", "CLI-1.2-007",
+        ],
+        test_fmt_test_sources_and_dep_isolation,
     ),
 ]
 

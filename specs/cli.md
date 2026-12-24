@@ -7,47 +7,65 @@
 
 | コマンド | 動作 |
 | --- | --- |
-| `nsx new NAME` | `NAME/nsx.toml` と `NAME/src/main.nsl` を生成する。`package.name` は `NAME` とし、生成直後に `nsx build` できるプロジェクトを作る。 |
-| `nsx fmt` | `build.sources` の各ファイルを整形し、差分のあるファイルだけを書き戻す。 |
-| `nsx fmt --check` | 整形差分のあるファイル名を表示する。ファイルは書き換えない。 |
-| `nsx check` | `build.sources` と `build.options` を使って `nsxc --check` 相当の構文・意味検査を行う。 |
+| `nsx new NAME` | `NAME/nsx.toml` と `NAME/src/main.nsx` を生成する。`package.name` は `NAME` とし、生成直後に `nsx build` できるプロジェクトを作る。 |
+| `nsx fmt` | 自パッケージの `build.sources` および `test.sources` の各ファイルを重複なく整形し、差分のあるファイルだけを書き戻す。 |
+| `nsx fmt --check` | 自パッケージの整形対象のうち差分のあるファイル名を表示する。ファイルは書き換えない。 |
+| `nsx check` | 依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を使って `nsxc --check` 相当の構文・意味検査を行う。 |
 | `nsx build` | `nsx check` と同じソース順・回路設定でコンパイルし、`target/<package.name>.sv` を生成する。 |
 
-- <a id="cli-1.0-001"></a>**CLI-1.0-001** `[SHALL]` `nsx new NAME` は、`package.name` を `NAME` とした `NAME/nsx.toml` と `NAME/src/main.nsl` を生成し、生成直後に `nsx build` が成功するプロジェクトを作成しなければならない。
-- <a id="cli-1.0-002"></a>**CLI-1.0-002** `[SHALL]` `nsx fmt` は、`build.sources` の各ファイルを整形し、整形前後で差分のあるファイルだけを書き戻さなければならない。
+- <a id="cli-1.0-001"></a>**CLI-1.0-001** `[SHALL]` `nsx new NAME` は、`package.name` を `NAME`、`build.sources` を `["src/main.nsx"]` とした `NAME/nsx.toml` および `NAME/src/main.nsx` を生成し、生成直後に `nsx build` が成功するプロジェクトを作成しなければならない。
+- <a id="cli-1.0-002"></a>**CLI-1.0-002** `[SHALL]` `nsx fmt` は、自パッケージの `build.sources` と `test.sources` に列挙された各ファイルを出現順に重複なく整形し、整形前後で差分のあるファイルだけを書き戻さなければならない。
 - <a id="cli-1.0-003"></a>**CLI-1.0-003** `[SHALL]` `nsx fmt --check` は、整形差分のある対象ファイル名を表示しなければならない。
 - <a id="cli-1.0-004"></a>**CLI-1.0-004** `[SHALL NOT]` `nsx fmt --check` は、対象ファイルを書き換えてはならない。
-- <a id="cli-1.0-005"></a>**CLI-1.0-005** `[SHALL]` `nsx check` は、`build.sources` と `build.options` を用いて `nsxc --check` 相当の構文・意味検査を実行しなければならない。
+- <a id="cli-1.0-005"></a>**CLI-1.0-005** `[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を用いて `nsxc --check` 相当の構文・意味検査を実行しなければならない。
 - <a id="cli-1.0-006"></a>**CLI-1.0-006** `[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定でコンパイルし、`target/<package.name>.sv` を生成しなければならない。
 - <a id="cli-1.0-007"></a>**CLI-1.0-007** `[SHALL]` `nsx` の `fmt`・`check`・`build` は、カレントディレクトリから親方向に探索して最初に見つけた `nsx.toml` を使用し、見つからない場合はエラーを報告しなければならない。
-- <a id="cli-1.0-008"></a>**CLI-1.0-008** `[SHALL]` `nsx` は、マニフェスト内の相対パスおよび `target/` 出力先を、見つけた `nsx.toml` のあるディレクトリを基準として解決しなければならない。
+- <a id="cli-1.0-008"></a>**CLI-1.0-008** `[SHALL]` `nsx` は、各マニフェスト内の相対パスをその `nsx.toml` のあるディレクトリを基準として解決し、`target/` 出力先をルートパッケージの `nsx.toml` のあるディレクトリを基準として解決しなければならない。
+- <a id="cli-1.0-009"></a>**CLI-1.0-009** `[SHALL NOT]` `nsx fmt` および `nsx fmt --check` は、`dependencies` で参照された外部依存パッケージのファイルを検査または書き換えてはならない。
 
 ### 1.1 マニフェスト
 
 | キー | 型 | 意味 |
 | --- | --- | --- |
-| `package.name` | 文字列、必須 | プロジェクト名。生成する `.sv` のベース名に使う。 |
-| `build.sources` | 文字列の配列、必須 | 1個以上のソースファイルのパス。配列順がコンパイル順となる。 |
+| `package.name` | 文字列、必須 | パッケージ名。生成する `.sv` のベース名および依存解決の識別名に使う。 |
+| `package.version` | 文字列、省略可 | パッケージのバージョン文字列。省略時は `"0.1.0"` とし、指定時は空でない文字列とする。 |
+| `package.edition` | 文字列、省略可 | 言語エディション。省略時は `"1.0"` とし、NSX 1.0 では `"1.0"` のみを受理する。 |
+| `build.sources` | 文字列の配列、必須 | 1個以上の合成対象ソースファイルのパス。パッケージ内のコンパイル順となる。 |
+| `build.top` | 文字列、省略可 | 対象トップモジュール名（有効な NSX 識別子）。指定時は `nsx check`・`nsx build` で `--top` として適用する。 |
 | `build.options` | 文字列の配列、省略可 | 第2節の回路設定をコマンドラインと同じ引数単位で記述する。省略時は空配列とする。 |
+| `test.sources` | 文字列の配列、省略可 | 1個以上のテストベンチ用ソースファイルのパス。`build.sources` の合成対象とは分離し、`nsx fmt` の整形対象に含める。 |
+| `dependencies.<pkg>` | インラインテーブル、省略可 | 依存パッケージ `<pkg>` の取得元。`{ path = "DIR" }`、`{ git = "URL", tag = "TAG" }`、または `{ git = "URL", rev = "REV" }` で指定する。 |
 
 ```toml
 [package]
 name = "counter"
+version = "0.1.0"
+edition = "1.0"
 
 [build]
-sources = ["src/main.nsl"]
+sources = ["src/main.nsx"]
+top = "Counter"
 options = ["--reset-polarity", "active-low", "--reset-mode", "sync"]
+
+[test]
+sources = ["tests/tb_counter.nsx"]
 ```
 
 このプロジェクトの `nsx build` は、プロジェクトルートから次のコマンドを実行するのと同じHDLを `target/counter.sv` に生成する。
 
 ```sh
-nsxc --reset-polarity active-low --reset-mode sync --output target/counter.sv src/main.nsl
+nsxc --reset-polarity active-low --reset-mode sync --top Counter --output target/counter.sv src/main.nsx
 ```
 
 - <a id="cli-1.1-001"></a>**CLI-1.1-001** `[SHALL]` `nsx` は、マニフェストの必須キー `package.name`（空でない文字列）を検証し、生成する `.sv` のベース名に使用しなければならない。
-- <a id="cli-1.1-002"></a>**CLI-1.1-002** `[SHALL]` `nsx` は、マニフェストの必須キー `build.sources`（1個以上の文字列の配列）を検証し、配列の順番をコンパイル順としなければならない。
-- <a id="cli-1.1-003"></a>**CLI-1.1-003** `[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された7項目の回路設定以外のオプションまたは不正な型・未知のキーが含まれる場合はエラーを報告しなければならない。
+- <a id="cli-1.1-002"></a>**CLI-1.1-002** `[SHALL]` `nsx` は、マニフェストの必須キー `build.sources`（空でない文字列1個以上の配列）を検証し、配列の順番をパッケージ内のコンパイル順としなければならない。
+- <a id="cli-1.1-003"></a>**CLI-1.1-003** `[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された7項目の回路設定以外のオプション、未知のテーブル・未知のキー、重複するテーブル・キー、または不正な型が含まれる場合はエラーを報告しなければならない。
+- <a id="cli-1.1-004"></a>**CLI-1.1-004** `[SHALL]` `nsx` は、マニフェストの省略可能キー `package.version`（省略時は `"0.1.0"`）を受け付け、空文字列または文字列以外の型が指定された場合はエラーを報告しなければならない。
+- <a id="cli-1.1-005"></a>**CLI-1.1-005** `[SHALL]` `nsx` は、マニフェストの省略可能キー `package.edition`（省略時は `"1.0"`）を検証し、`"1.0"` 以外の値または文字列以外の型が指定された場合はエラーを報告しなければならない。
+- <a id="cli-1.1-006"></a>**CLI-1.1-006** `[SHALL]` `nsx` は、マニフェストの省略可能キー `build.top` に有効な NSX 識別子が指定されたとき `nsx check` および `nsx build` で `--top <build.top>` を適用し、無効な識別子または文字列以外の型が指定された場合はエラーを報告しなければならない。
+- <a id="cli-1.1-007"></a>**CLI-1.1-007** `[SHALL]` `nsx` は、省略可能な `[test]` テーブルの `sources` キー（指定時は空でない文字列1個以上の配列）を検証して `nsx check` および `nsx build` の合成対象から分離し、空配列・空文字列要素・不正な型が含まれる場合はエラーを報告しなければならない。
+- <a id="cli-1.1-008"></a>**CLI-1.1-008** `[SHALL]` `nsx` は、省略可能な `[dependencies]` テーブルの各項目 `<pkg>` について、`{ path = "DIR" }`、`{ git = "URL", tag = "TAG" }`、または `{ git = "URL", rev = "REV" }`（各値は空でない文字列）のいずれかのインラインテーブルであることを検証し、`path` と `git` の両方または欠落、`git` 指定時の `tag`・`rev` の両方または欠落、未知のキー、または不正な型が含まれる場合はエラーを報告しなければならない。
+- <a id="cli-1.1-009"></a>**CLI-1.1-009** `[SHALL]` `nsx check` および `nsx build` は、`[dependencies]` で宣言された依存パッケージの `nsx.toml` を再帰的に読み込んでトポロジカル順に依存先の `build.sources` を自パッケージの `build.sources` より前に解決し、依存マニフェストの欠落・取得失敗、`package.name` の不一致、または自己依存を含む循環依存を検出した場合はエラーを報告しなければならない。
 
 ### 1.2 整形
 
@@ -59,8 +77,8 @@ nsxc --reset-polarity active-low --reset-mode sync --output target/counter.sv sr
 
 - <a id="cli-1.2-001"></a>**CLI-1.2-001** `[SHALL]` `nsx fmt` の整形は、コメント、リテラルの表記、宣言順、および文の順序を保持しなければならない。
 - <a id="cli-1.2-002"></a>**CLI-1.2-002** `[SHALL]` `nsx fmt` の整形は冪等であり、整形済みのファイルを続けて整形したときに差分を生じない結果としなければならない。
-- <a id="cli-1.2-003"></a>**CLI-1.2-003** `[SHALL]` `nsx fmt` は、`build.sources` の全対象の構文を検査してから書き戻しを行わなければならない。
-- <a id="cli-1.2-004"></a>**CLI-1.2-004** `[SHALL]` `build.sources` のいずれかに構文エラーまたは入出力エラーがある場合、`nsx fmt` は全対象ファイルを元の状態に保たなければならない。
+- <a id="cli-1.2-003"></a>**CLI-1.2-003** `[SHALL]` `nsx fmt` は、自パッケージの `build.sources` および `test.sources` の全対象の構文を検査してから書き戻しを行わなければならない。
+- <a id="cli-1.2-004"></a>**CLI-1.2-004** `[SHALL]` 自パッケージの `build.sources` または `test.sources` のいずれかに構文エラーまたは入出力エラーがある場合、`nsx fmt` は全対象ファイルを元の状態に保たなければならない。
 - <a id="cli-1.2-005"></a>**CLI-1.2-005** `[SHALL]` `nsx fmt --check` は、全対象が整形済みのとき終了コード `0` を返さなければならない。
 - <a id="cli-1.2-006"></a>**CLI-1.2-006** `[SHALL]` `nsx fmt --check` は、構文検査に成功し1個以上の対象に整形差分があるとき終了コード `1` を返さなければならない。
 - <a id="cli-1.2-007"></a>**CLI-1.2-007** `[SHALL]` `nsx fmt --check` は、構文エラー・マニフェスト不正・入出力エラー等で検査を完了できないとき終了コード `2` を返さなければならない。
