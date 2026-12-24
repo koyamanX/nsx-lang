@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+name: CodeRabbit branch policy
+
+on:
+  pull_request_target:
+    branches: [master, main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  skip-non-hotfix-on-master:
+    name: Skip CodeRabbit on non-fix/* PRs to master/main
+    if: "!startsWith(github.event.pull_request.head.ref, 'fix/')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label and pause CodeRabbit on non-fix/* PRs targeting master/main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          has_label=$(gh api "repos/$REPO/issues/$PR_NUMBER/labels" --jq '[.[].name == "skip-coderabbit"] | any')
+          if [[ "$has_label" != "true" ]]; then
+            gh api -X POST "repos/$REPO/issues/$PR_NUMBER/labels" -f "labels[]=skip-coderabbit" >/dev/null
+          fi
+          already_paused=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" --jq '[.[].body | contains("@coderabbitai pause")] | any')
+          if [[ "$already_paused" != "true" ]]; then
+            gh pr comment "$PR_NUMBER" --repo "$REPO" --body "@coderabbitai pause"
+          fi
