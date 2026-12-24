@@ -13,6 +13,8 @@ namespace nsx::format {
 
 namespace {
 
+constexpr std::size_t kSoftWrapColumnLimit = 100;
+
 struct FmtTok {
   enum class Kind {
     Newline,
@@ -28,6 +30,13 @@ struct FmtTok {
   std::string text;
   bool spaceBefore = false; // only used for BlockComment exact adjacency
   bool spaceAfter = false;  // only used for BlockComment exact adjacency
+  int startLine = 1;
+  int endLine = 1;
+};
+
+struct PhysicalLineSpan {
+  std::size_t beginOffset = 0;
+  std::size_t endOffset = 0;
 };
 
 bool isIdentStart(unsigned char c) {
@@ -58,22 +67,84 @@ struct FormatLexer {
   const std::string &srcNorm;
   size_t n = 0;
   size_t i = 0;
+  int curLine = 1;
   bool atLineStart = true;
   std::vector<FmtTok> toks;
 
   explicit FormatLexer(const std::string &src)
       : srcNorm(src), n(src.size()) {}
 
-  void pushTok(FmtTok::Kind k, std::string txt) {
-    toks.push_back(FmtTok{k, std::move(txt), false, false});
+  void pushTokSpan(FmtTok::Kind k, std::string txt, int sLine, int eLine) {
+    toks.push_back(FmtTok{k, std::move(txt), false, false, sLine, eLine});
     atLineStart = false;
   }
 
+  void pushTok(FmtTok::Kind k, std::string txt) {
+    pushTokSpan(k, std::move(txt), curLine, curLine);
+  }
+
+  void skipStringInDirective() {
+    ++i;
+    while (i < n) {
+      if (srcNorm[i] == '\\' && i + 1 < n) {
+        if (srcNorm[i + 1] == '\n')
+          ++curLine;
+        i += 2;
+        continue;
+      }
+      if (srcNorm[i] == '\n')
+        return;
+      if (srcNorm[i] == '"') {
+        ++i;
+        return;
+      }
+      ++i;
+    }
+  }
+
+  void skipLineCommentInDirective() {
+    i += 2;
+    while (i < n) {
+      if (srcNorm[i] == '\\' && i + 1 < n && srcNorm[i + 1] == '\n') {
+        ++curLine;
+        i += 2;
+        continue;
+      }
+      if (srcNorm[i] == '\n')
+        return;
+      ++i;
+    }
+  }
+
+  void skipBlockCommentInDirective() {
+    i += 2;
+    while (i + 1 < n && (srcNorm[i] != '*' || srcNorm[i + 1] != '/')) {
+      if (srcNorm[i] == '\n')
+        ++curLine;
+      ++i;
+    }
+    i = (i + 1 < n) ? (i + 2) : n;
+  }
+
   void lexDirective() {
+    int sLine = curLine;
     size_t start = i;
     while (i < n) {
       if (srcNorm[i] == '\\' && i + 1 < n && srcNorm[i + 1] == '\n') {
+        ++curLine;
         i += 2;
+        continue;
+      }
+      if (srcNorm[i] == '"') {
+        skipStringInDirective();
+        continue;
+      }
+      if (srcNorm[i] == '/' && i + 1 < n && srcNorm[i + 1] == '/') {
+        skipLineCommentInDirective();
+        continue;
+      }
+      if (srcNorm[i] == '/' && i + 1 < n && srcNorm[i + 1] == '*') {
+        skipBlockCommentInDirective();
         continue;
       }
       if (srcNorm[i] == '\n')
@@ -82,7 +153,7 @@ struct FormatLexer {
     }
     std::string dir = srcNorm.substr(start, i - start);
     trimTrailingHorizSpace(dir);
-    pushTok(FmtTok::Kind::Directive, std::move(dir));
+    pushTokSpan(FmtTok::Kind::Directive, std::move(dir), sLine, curLine);
   }
 
   void lexLineComment() {
@@ -96,22 +167,30 @@ struct FormatLexer {
   }
 
   void lexBlockComment() {
+    int sLine = curLine;
     bool spBefore = (i > 0 && isSpaceOrNewline(srcNorm[i - 1]));
     size_t start = i;
     i += 2;
-    while (i + 1 < n && (srcNorm[i] != '*' || srcNorm[i + 1] != '/'))
+    while (i + 1 < n && (srcNorm[i] != '*' || srcNorm[i + 1] != '/')) {
+      if (srcNorm[i] == '\n')
+        ++curLine;
       ++i;
+    }
     i = (i + 1 < n) ? (i + 2) : n;
     bool spAfter = (i < n && isSpaceOrNewline(srcNorm[i]));
     toks.push_back(FmtTok{FmtTok::Kind::BlockComment,
-                          srcNorm.substr(start, i - start), spBefore, spAfter});
+                          srcNorm.substr(start, i - start), spBefore, spAfter,
+                          sLine, curLine});
     atLineStart = false;
   }
 
   void lexStringLiteral() {
+    int sLine = curLine;
     size_t start = i++;
     while (i < n) {
       if (srcNorm[i] == '\\' && i + 1 < n) {
+        if (srcNorm[i + 1] == '\n')
+          ++curLine;
         i += 2;
         continue;
       }
@@ -123,7 +202,8 @@ struct FormatLexer {
       }
       ++i;
     }
-    pushTok(FmtTok::Kind::StringLit, srcNorm.substr(start, i - start));
+    pushTokSpan(FmtTok::Kind::StringLit, srcNorm.substr(start, i - start),
+                sLine, curLine);
   }
 
   bool tryLexPercentMacro() {
@@ -218,8 +298,10 @@ struct FormatLexer {
   void step() {
     auto c = static_cast<unsigned char>(srcNorm[i]);
     if (c == '\n') {
-      toks.push_back(FmtTok{FmtTok::Kind::Newline, "\n", false, false});
+      toks.push_back(
+          FmtTok{FmtTok::Kind::Newline, "\n", false, false, curLine, curLine});
       ++i;
+      ++curLine;
       atLineStart = true;
       return;
     }
@@ -276,6 +358,11 @@ bool isBinaryOrAssignOp(const std::string &p) {
          p == "~&" || p == "~|" || p == "~^" || p == "?";
 }
 
+bool isSoftWrapBinaryOp(const std::string &p) {
+  return p == "||" || p == "&&" || p == "?" || p == "|" || p == "^" ||
+         p == "&" || p == "==" || p == "!=" || p == "+" || p == "-";
+}
+
 bool isUnaryOp(const std::string &p) {
   return p == "~" || p == "!" || p == "~&" || p == "~|" || p == "~^";
 }
@@ -287,6 +374,11 @@ bool isWordLike(const FmtTok &t) {
 
 bool isPunct(const FmtTok &t, const char *text) {
   return t.kind == FmtTok::Kind::Punct && t.text == text;
+}
+
+bool isTrailingCommentAnchor(const FmtTok &t) {
+  return t.kind == FmtTok::Kind::Punct &&
+         (t.text == "}" || t.text == ";" || t.text == "{");
 }
 
 bool isValueEndToken(const FmtTok &t) {
@@ -304,10 +396,10 @@ bool isKeywordNeedingParenSpace(const std::string &w) {
 }
 
 bool isBlockHeaderKeyword(const std::string &w) {
-  return w == "declare" || w == "module" || w == "struct" || w == "func" ||
-         w == "proc" || w == "state" || w == "seq" || w == "_init" ||
-         w == "alt" || w == "any" || w == "else" || w == "if" || w == "for" ||
-         w == "while" || w == "generate";
+  return w == "declare" || w == "module" || w == "interface" || w == "struct" ||
+         w == "func" || w == "proc" || w == "state" || w == "seq" ||
+         w == "_init" || w == "alt" || w == "any" || w == "else" || w == "if" ||
+         w == "for" || w == "while" || w == "generate";
 }
 
 enum class SpaceDecision { Undecided, NoSpace, Space };
@@ -347,6 +439,15 @@ bool isCurClosingOrPostfixTight(const FmtTok &cur) {
           cur.text == "," || cur.text == "++" || cur.text == "--");
 }
 
+SpaceDecision decideOpenParenSpace(const FmtTok &prev) {
+  if (prev.kind == FmtTok::Kind::Punct &&
+      (isBinaryOrAssignOp(prev.text) || prev.text == ":"))
+    return SpaceDecision::Undecided;
+  bool sp = prev.kind == FmtTok::Kind::Word &&
+            (isKeywordNeedingParenSpace(prev.text) || prev.text == "return");
+  return sp ? SpaceDecision::Space : SpaceDecision::NoSpace;
+}
+
 SpaceDecision decideDelimiterSpace(const FmtTok &prev, const FmtTok &cur,
                                    const FmtTok *prevPrev,
                                    bool colonIsLabelOrPortOrBranch) {
@@ -356,18 +457,16 @@ SpaceDecision decideDelimiterSpace(const FmtTok &prev, const FmtTok &cur,
     return SpaceDecision::NoSpace;
   if (isCurClosingOrPostfixTight(cur))
     return SpaceDecision::NoSpace;
-  if (isPunct(cur, "(")) {
-    bool sp = prev.kind == FmtTok::Kind::Word &&
-              (isKeywordNeedingParenSpace(prev.text) || prev.text == "return");
-    return sp ? SpaceDecision::Space : SpaceDecision::NoSpace;
-  }
-  if (isPunct(cur, "["))
-    return SpaceDecision::NoSpace;
   if (isPunct(prev, ",") || isPunct(prev, ";"))
     return SpaceDecision::Space;
+  if (isPunct(cur, "("))
+    return decideOpenParenSpace(prev);
+  if (isPunct(cur, "["))
+    return SpaceDecision::NoSpace;
   if (isPunct(prev, ":")) {
-    bool sp = colonIsLabelOrPortOrBranch || isValueEndToken(*prevPrev) ||
-              (prevPrev && prevPrev->kind == FmtTok::Kind::Punct);
+    bool sp = colonIsLabelOrPortOrBranch ||
+              (prevPrev && (isValueEndToken(*prevPrev) ||
+                            prevPrev->kind == FmtTok::Kind::Punct));
     return sp ? SpaceDecision::Space : SpaceDecision::NoSpace;
   }
   if (isPunct(cur, ":")) {
@@ -461,6 +560,27 @@ std::string normalizeLineEndings(const std::string &rawInput) {
   return norm;
 }
 
+std::vector<PhysicalLineSpan> splitPhysicalLines(const std::string &rawInput) {
+  std::vector<PhysicalLineSpan> lines;
+  if (rawInput.empty())
+    return lines;
+  std::size_t lineStart = 0;
+  for (std::size_t i = 0; i < rawInput.size(); ++i) {
+    if (rawInput[i] == '\r') {
+      if (i + 1 < rawInput.size() && rawInput[i + 1] == '\n')
+        ++i;
+      lines.push_back(PhysicalLineSpan{lineStart, i + 1});
+      lineStart = i + 1;
+    } else if (rawInput[i] == '\n') {
+      lines.push_back(PhysicalLineSpan{lineStart, i + 1});
+      lineStart = i + 1;
+    }
+  }
+  if (lineStart < rawInput.size())
+    lines.push_back(PhysicalLineSpan{lineStart, rawInput.size()});
+  return lines;
+}
+
 void trimLeadingAndTrailingNewlines(std::vector<FmtTok> &toks) {
   while (!toks.empty() && toks.back().kind == FmtTok::Kind::Newline)
     toks.pop_back();
@@ -480,42 +600,156 @@ bool isCodeToken(const FmtTok &t) {
          t.kind != FmtTok::Kind::Directive;
 }
 
+std::string parseDirectiveKeyword(const std::string &dirText) {
+  size_t p = 0;
+  if (p < dirText.size() && dirText[p] == '#')
+    ++p;
+  while (p < dirText.size() && isHorizSpace(dirText[p]))
+    ++p;
+  size_t start = p;
+  while (p < dirText.size() && isIdentCont(static_cast<unsigned char>(dirText[p])))
+    ++p;
+  return dirText.substr(start, p - start);
+}
+
 std::string indentStr(int depth) {
   return std::string(static_cast<size_t>(std::max(0, depth) * 4), ' ');
 }
 
+std::vector<unsigned char>
+computeTrailingCommentToEolFlags(const std::vector<FmtTok> &toks) {
+  std::vector<unsigned char> flags(toks.size(), 0);
+  bool onlyCommentsToEol = true;
+  for (size_t k = toks.size(); k > 0; --k) {
+    const FmtTok &t = toks[k - 1];
+    if (t.kind == FmtTok::Kind::Newline) {
+      onlyCommentsToEol = true;
+    } else if (t.kind == FmtTok::Kind::LineComment ||
+               t.kind == FmtTok::Kind::BlockComment) {
+      flags[k - 1] = onlyCommentsToEol ? 1U : 0U;
+    } else {
+      onlyCommentsToEol = false;
+    }
+  }
+  return flags;
+}
+
+struct FormatBuffer {
+  std::string full;
+  std::vector<std::string> byLine;
+  int activeLine = 1;
+  std::size_t currentCol = 0;
+
+  void init(std::size_t reserveBytes, int totalLines) {
+    full.clear();
+    full.reserve(reserveBytes);
+    if (totalLines > 0)
+      byLine.assign(static_cast<std::size_t>(totalLines) + 1, std::string{});
+    activeLine = 1;
+    currentCol = 0;
+  }
+
+  bool empty() const { return full.empty(); }
+  char back() const { return full.back(); }
+
+  void pushChar(char c) {
+    full.push_back(c);
+    if (!byLine.empty() && activeLine >= 1 &&
+        static_cast<std::size_t>(activeLine) < byLine.size()) {
+      byLine[static_cast<std::size_t>(activeLine)].push_back(c);
+    }
+    currentCol = (c == '\n') ? 0 : (currentCol + 1);
+  }
+
+  void append(const std::string &s) {
+    for (char c : s)
+      pushChar(c);
+  }
+
+  void appendSpanningText(const std::string &s, int startLine) {
+    activeLine = startLine;
+    for (char c : s) {
+      pushChar(c);
+      if (c == '\n')
+        ++activeLine;
+    }
+  }
+};
+
 struct FormatEmitter {
   enum class BraceKind { NormalBlock, StructBlock, SelectionBlock, Inline };
   enum class ParenOwner { None, Header };
+
   struct BraceEntry {
     BraceKind kind = BraceKind::NormalBlock;
-    int savedParenDepth = 0;
-    int savedBracketDepth = 0;
     int savedTernaryDepth = 0;
     bool savedInExpr = false;
+    int openLineIndent = 0;
+  };
+
+  struct ParenEntry {
+    ParenOwner owner = ParenOwner::None;
+    int savedTernaryDepth = 0;
+  };
+
+  struct NestingSnapshot {
+    std::vector<BraceEntry> braceStack;
+    std::vector<ParenEntry> parenStack;
+    std::vector<int> bracketTernaryStack;
+    int inlineBraceDepth = 0;
+    int ternaryDepth = 0;
+    bool inExpr = false;
+    std::string stmtHeadWord;
+    std::string prevCodeWord;
+    const FmtTok *lastCodeTok = nullptr;
+    const FmtTok *prevLastCodeTok = nullptr;
   };
 
   const std::vector<FmtTok> &toks;
+  std::vector<unsigned char> trailingCommentFlags;
   std::vector<BraceEntry> braceStack;
-  std::vector<ParenOwner> parenStack;
-  int bracketDepth = 0;
+  std::vector<ParenEntry> parenStack;
+  std::vector<int> bracketTernaryStack;
+  std::vector<NestingSnapshot> condDirectiveStack;
   int inlineBraceDepth = 0;
   int ternaryDepth = 0;
   bool inExpr = false;
   std::string stmtHeadWord;
   std::string prevCodeWord;
 
-  std::string out;
+  FormatBuffer buf;
+  int rangeStartLine = 1;
+  int rangeEndLine = 0;
+  bool hasRangeFilter = false;
+  int currentLineIndent = 0;
   bool atLineStart = true;
   bool pendingNewline = false;
+  bool canSoftWrapAfterLast = false;
+  bool lastTokWasUnarySign = false;
   int consecutiveBlankLines = 0;
   const FmtTok *lastCodeTok = nullptr;
   const FmtTok *prevLastCodeTok = nullptr;
   const FmtTok *lastLineTok = nullptr;
 
-  FormatEmitter(const std::vector<FmtTok> &tokens, size_t reserveHint)
-      : toks(tokens) {
-    out.reserve(reserveHint);
+  FormatEmitter(const std::vector<FmtTok> &tokens, size_t reserveHint,
+                int totalLines = 0)
+      : toks(tokens),
+        trailingCommentFlags(computeTrailingCommentToEolFlags(tokens)) {
+    buf.init(reserveHint, totalLines);
+  }
+
+  void setSoftWrapRangeFilter(int sLine, int eLine) {
+    rangeStartLine = sLine;
+    rangeEndLine = eLine;
+    hasRangeFilter = true;
+  }
+
+  bool isSoftWrapAllowedOnLine(int line) const {
+    return !hasRangeFilter || (line >= rangeStartLine && line <= rangeEndLine);
+  }
+
+  int bracketDepth() const {
+    return static_cast<int>(bracketTernaryStack.size());
   }
 
   int currentBlockDepth() const {
@@ -527,18 +761,68 @@ struct FormatEmitter {
     return d;
   }
 
+  int currentInlineOpenIndent() const {
+    for (auto it = braceStack.rbegin(); it != braceStack.rend(); ++it) {
+      if (it->kind == BraceKind::Inline)
+        return it->openLineIndent;
+    }
+    return currentBlockDepth();
+  }
+
+  int computeContinuationIndent(bool isClosingSemi) const {
+    if (inlineBraceDepth > 0)
+      return currentInlineOpenIndent() + 1;
+    if ((inExpr || !parenStack.empty() || bracketDepth() > 0) && !isClosingSemi)
+      return currentBlockDepth() + 1;
+    return currentBlockDepth();
+  }
+
+  NestingSnapshot captureSnapshot() const {
+    return NestingSnapshot{braceStack,          parenStack,
+                           bracketTernaryStack, inlineBraceDepth,
+                           ternaryDepth,        inExpr,
+                           stmtHeadWord,        prevCodeWord,
+                           lastCodeTok,         prevLastCodeTok};
+  }
+
+  void restoreSnapshot(const NestingSnapshot &snap) {
+    braceStack = snap.braceStack;
+    parenStack = snap.parenStack;
+    bracketTernaryStack = snap.bracketTernaryStack;
+    inlineBraceDepth = snap.inlineBraceDepth;
+    ternaryDepth = snap.ternaryDepth;
+    inExpr = snap.inExpr;
+    stmtHeadWord = snap.stmtHeadWord;
+    prevCodeWord = snap.prevCodeWord;
+    lastCodeTok = snap.lastCodeTok;
+    prevLastCodeTok = snap.prevLastCodeTok;
+  }
+
+  void updateCondDirectiveNesting(const std::string &dirText) {
+    std::string kw = parseDirectiveKeyword(dirText);
+    if (kw == "if" || kw == "ifdef" || kw == "ifndef") {
+      condDirectiveStack.push_back(captureSnapshot());
+    } else if ((kw == "elif" || kw == "else") && !condDirectiveStack.empty()) {
+      restoreSnapshot(condDirectiveStack.back());
+    } else if (kw == "endif" && !condDirectiveStack.empty()) {
+      condDirectiveStack.pop_back();
+    }
+  }
+
   void flushLineBreak(bool blank) {
-    if (!out.empty() && out.back() != '\n')
-      out.push_back('\n');
+    if (!buf.empty() && buf.back() != '\n')
+      buf.pushChar('\n');
     if (blank) {
-      if (consecutiveBlankLines < 1 && !out.empty()) {
-        out.push_back('\n');
+      if (consecutiveBlankLines < 1 && !buf.empty()) {
+        buf.pushChar('\n');
         ++consecutiveBlankLines;
       }
     } else {
       consecutiveBlankLines = 0;
     }
     atLineStart = true;
+    canSoftWrapAfterLast = false;
+    lastTokWasUnarySign = false;
     lastLineTok = nullptr;
   }
 
@@ -555,6 +839,10 @@ struct FormatEmitter {
         return k;
     }
     return toks.size();
+  }
+
+  bool isTrailingCommentToEol(size_t idx) const {
+    return idx < trailingCommentFlags.size() && trailingCommentFlags[idx] != 0;
   }
 
   size_t findMatchingRBrace(size_t lbraceIdx) const {
@@ -574,7 +862,7 @@ struct FormatEmitter {
   }
 
   BraceKind classifyLBrace(size_t idx) const {
-    if (!parenStack.empty() || bracketDepth > 0 || inlineBraceDepth > 0 ||
+    if (!parenStack.empty() || bracketDepth() > 0 || inlineBraceDepth > 0 ||
         inExpr)
       return BraceKind::Inline;
     if (lastCodeTok &&
@@ -603,7 +891,12 @@ struct FormatEmitter {
 
   void handleNewline() {
     if (pendingNewline) {
+      bool blankAfterContinuation = !buf.empty() && buf.back() == '\n';
+      if (blankAfterContinuation)
+        buf.pushChar('\n');
       flushLineBreak(false);
+      if (blankAfterContinuation)
+        consecutiveBlankLines = 1;
       pendingNewline = false;
       return;
     }
@@ -612,70 +905,67 @@ struct FormatEmitter {
       return;
     }
     // Explicit blank line present in input: preserve up to 1 blank line.
-    if (!out.empty() && consecutiveBlankLines < 1) {
-      out.push_back('\n');
+    if (!buf.empty() && consecutiveBlankLines < 1) {
+      buf.pushChar('\n');
       ++consecutiveBlankLines;
     }
   }
 
   void handleDirective(const FmtTok &tok) {
-    if (!atLineStart || pendingNewline)
+    if (!atLineStart || pendingNewline) {
       flushLineBreak(false);
-    out += tok.text;
+      pendingNewline = false;
+    }
+    currentLineIndent = 0;
+    buf.appendSpanningText(tok.text, tok.startLine);
+    updateCondDirectiveNesting(tok.text);
     atLineStart = false;
     pendingNewline = true;
+    canSoftWrapAfterLast = false;
     lastLineTok = &tok;
+    lastTokWasUnarySign = false;
     consecutiveBlankLines = 0;
   }
 
-  bool isDirectlyBeforeClosingBrace(size_t idx, size_t nxt) const {
-    for (size_t k = idx + 1; k < toks.size(); ++k) {
-      if (toks[k].kind == FmtTok::Kind::Newline ||
-          toks[k].kind == FmtTok::Kind::LineComment ||
-          toks[k].kind == FmtTok::Kind::BlockComment)
-        continue;
-      return isPunct(toks[k], "}") && idx == nxt - 1;
-    }
-    return false;
-  }
-
-  int computeLineCommentIndent(size_t idx) const {
-    size_t nxt = nextCodeIndex(idx + 1);
-    int ind = currentBlockDepth();
-    if (nxt < toks.size() && isPunct(toks[nxt], "}") && !braceStack.empty() &&
-        braceStack.back().kind != BraceKind::Inline) {
-      if (ind > 0 && isDirectlyBeforeClosingBrace(idx, nxt))
-        --ind;
-    }
-    return ind;
-  }
-
-  void handleLineComment(size_t idx, const FmtTok &tok) {
+  void handleLineComment(const FmtTok &tok) {
     if (atLineStart) {
-      out += indentStr(computeLineCommentIndent(idx));
-      out += tok.text;
+      int ind = currentBlockDepth();
+      currentLineIndent = ind;
+      buf.append(indentStr(ind));
+      buf.append(tok.text);
     } else {
-      out += " ";
-      out += tok.text;
+      buf.pushChar(' ');
+      buf.append(tok.text);
     }
     atLineStart = false;
     pendingNewline = true;
+    canSoftWrapAfterLast = false;
     lastLineTok = &tok;
+    lastTokWasUnarySign = false;
     consecutiveBlankLines = 0;
   }
 
-  void handleBlockComment(const FmtTok &tok) {
-    flushPendingNewline();
+  void handleBlockComment(size_t idx, const FmtTok &tok) {
+    bool keepTrailing =
+        pendingNewline && !atLineStart && isTrailingCommentToEol(idx);
+    if (!keepTrailing)
+      flushPendingNewline();
+
     if (atLineStart) {
-      out += indentStr(currentBlockDepth());
-      out += tok.text;
+      int ind = currentBlockDepth();
+      currentLineIndent = ind;
+      buf.append(indentStr(ind));
+      buf.appendSpanningText(tok.text, tok.startLine);
     } else {
-      if (lastLineTok && tok.spaceBefore)
-        out += " ";
-      out += tok.text;
+      if (lastLineTok &&
+          (tok.spaceBefore || isTrailingCommentAnchor(*lastLineTok)))
+        buf.pushChar(' ');
+      buf.appendSpanningText(tok.text, tok.startLine);
     }
     atLineStart = false;
+    canSoftWrapAfterLast = false;
     lastLineTok = &tok;
+    lastTokWasUnarySign = false;
     consecutiveBlankLines = 0;
   }
 
@@ -687,27 +977,95 @@ struct FormatEmitter {
     return false;
   }
 
+  std::size_t unbreakableChunkWidth(size_t idx) const {
+    std::size_t width = toks[idx].text.size();
+    int localBracket = isPunct(toks[idx], "[") ? 1 : 0;
+    for (size_t k = idx + 1; k < toks.size() && width <= kSoftWrapColumnLimit;
+         ++k) {
+      const FmtTok &prev = toks[k - 1];
+      const FmtTok &cur = toks[k];
+      if (!isCodeToken(cur))
+        break;
+      if (localBracket == 0 && cur.kind == FmtTok::Kind::Word &&
+          cur.text == "else") {
+        break;
+      }
+      if (localBracket == 0 && prev.kind == FmtTok::Kind::Punct &&
+          (prev.text == "," || prev.text == ";" || prev.text == ":" ||
+           isSoftWrapBinaryOp(prev.text))) {
+        break;
+      }
+      if (isPunct(cur, "["))
+        ++localBracket;
+      else if (isPunct(cur, "]") && localBracket > 0)
+        --localBracket;
+      bool sp = needsSpaceBetween(prev, cur, (k >= 2 ? &toks[k - 2] : nullptr),
+                                  false, false);
+      width += (sp ? 1U : 0U) + cur.text.size();
+    }
+    return width;
+  }
+
+  bool isExprElseBreakToken(const FmtTok &tok) const {
+    return tok.kind == FmtTok::Kind::Word && tok.text == "else" &&
+           (inExpr || !parenStack.empty() || inlineBraceDepth > 0) &&
+           bracketDepth() == 0;
+  }
+
+  void maybeSoftWrapBefore(size_t idx, const FmtTok &tok, bool colonSpecial,
+                           bool isUnarySign) {
+    bool allowBreak = canSoftWrapAfterLast || isExprElseBreakToken(tok);
+    if (atLineStart || !allowBreak || !lastLineTok ||
+        !isSoftWrapAllowedOnLine(tok.startLine))
+      return;
+    if (isCurClosingOrPostfixTight(tok) || isPunct(tok, "}") ||
+        isPunct(tok, "#") || isPunct(tok, "'"))
+      return;
+    bool needSp = needsSpaceBetween(*lastLineTok, tok, prevLastCodeTok,
+                                    colonSpecial,
+                                    isUnarySign || lastTokWasUnarySign);
+    std::size_t projected =
+        buf.currentCol + (needSp ? 1U : 0U) + unbreakableChunkWidth(idx);
+    if (projected > kSoftWrapColumnLimit)
+      flushLineBreak(false);
+  }
+
   void emitInlineTokenText(const FmtTok &tok, int lineIndent, bool colonSpecial,
                            bool isUnarySign) {
-    if (atLineStart)
-      out += indentStr(lineIndent);
-    else if (lastLineTok &&
-             needsSpaceBetween(*lastLineTok, tok, prevLastCodeTok, colonSpecial,
-                               isUnarySign))
-      out += " ";
-    out += tok.text;
+    if (atLineStart) {
+      currentLineIndent = lineIndent;
+      buf.append(indentStr(lineIndent));
+    } else if (lastLineTok &&
+               needsSpaceBetween(*lastLineTok, tok, prevLastCodeTok,
+                                 colonSpecial,
+                                 isUnarySign || lastTokWasUnarySign)) {
+      buf.pushChar(' ');
+    }
+    if (tok.endLine > tok.startLine)
+      buf.appendSpanningText(tok.text, tok.startLine);
+    else
+      buf.append(tok.text);
     atLineStart = false;
     lastLineTok = &tok;
+    lastTokWasUnarySign = isUnarySign;
     consecutiveBlankLines = 0;
   }
 
   void handleLBrace(size_t idx, const FmtTok &tok) {
     BraceKind bk = classifyLBrace(idx);
     flushPendingNewline();
-    emitInlineTokenText(tok, currentBlockDepth(), false, false);
+    if (bk == BraceKind::Inline)
+      maybeSoftWrapBefore(idx, tok, false, false);
 
-    braceStack.push_back(BraceEntry{bk, static_cast<int>(parenStack.size()),
-                                    bracketDepth, ternaryDepth, inExpr});
+    int lineIndent = (bk == BraceKind::Inline && atLineStart)
+                         ? computeContinuationIndent(false)
+                         : currentBlockDepth();
+    emitInlineTokenText(tok, lineIndent, false, false);
+    canSoftWrapAfterLast = false;
+
+    braceStack.push_back(
+        BraceEntry{bk, ternaryDepth, inExpr, currentLineIndent});
+    ternaryDepth = 0;
     if (bk == BraceKind::Inline) {
       ++inlineBraceDepth;
       recordCodeToken(tok);
@@ -735,10 +1093,13 @@ struct FormatEmitter {
 
   void handleRBrace(size_t idx, const FmtTok &tok) {
     BraceEntry entry = popBraceEntry();
+    ternaryDepth = entry.savedTernaryDepth;
     if (entry.kind == BraceKind::Inline) {
       inlineBraceDepth = std::max(0, inlineBraceDepth - 1);
+      inExpr = entry.savedInExpr;
       flushPendingNewline();
-      emitInlineTokenText(tok, currentBlockDepth(), false, false);
+      emitInlineTokenText(tok, entry.openLineIndent, false, false);
+      canSoftWrapAfterLast = false;
       recordCodeToken(tok);
       return;
     }
@@ -749,11 +1110,16 @@ struct FormatEmitter {
       flushLineBreak(false);
       pendingNewline = false;
     }
-    if (atLineStart)
-      out += indentStr(currentBlockDepth());
-    out += "}";
+    if (atLineStart) {
+      int ind = currentBlockDepth();
+      currentLineIndent = ind;
+      buf.append(indentStr(ind));
+    }
+    buf.pushChar('}');
     atLineStart = false;
+    canSoftWrapAfterLast = false;
     lastLineTok = &tok;
+    lastTokWasUnarySign = false;
     consecutiveBlankLines = 0;
     inExpr = false;
     stmtHeadWord.clear();
@@ -762,8 +1128,9 @@ struct FormatEmitter {
     size_t nxt = nextCodeIndex(idx + 1);
     bool keepSemicolonTogether = (entry.kind == BraceKind::StructBlock &&
                                   nxt < toks.size() && isPunct(toks[nxt], ";"));
-    bool nextIsElse = (nxt < toks.size() && toks[nxt].kind == FmtTok::Kind::Word &&
-                       toks[nxt].text == "else");
+    bool nextIsElse =
+        (nxt < toks.size() && toks[nxt].kind == FmtTok::Kind::Word &&
+         toks[nxt].text == "else");
     if (!keepSemicolonTogether && !nextIsElse)
       pendingNewline = true;
 
@@ -771,7 +1138,7 @@ struct FormatEmitter {
   }
 
   bool isAtTopStmtLevel() const {
-    return parenStack.empty() && bracketDepth == 0 && inlineBraceDepth == 0;
+    return parenStack.empty() && bracketDepth() == 0 && inlineBraceDepth == 0;
   }
 
   bool computeIsUnarySign(const FmtTok &tok) const {
@@ -798,8 +1165,7 @@ struct FormatEmitter {
       stmtHeadWord = tok.text;
     if (tok.text == "return") {
       inExpr = true;
-    } else if (tok.text == "else") {
-      inExpr = false;
+    } else if (tok.text == "else" && !inExpr && isAtTopStmtLevel()) {
       stmtHeadWord = "else";
     }
     prevCodeWord = tok.text;
@@ -809,13 +1175,16 @@ struct FormatEmitter {
     bool hdr = parenStack.empty() && !prevCodeWord.empty() &&
                isKeywordNeedingParenSpace(prevCodeWord) &&
                (!inExpr || isKeywordNeedingParenSpace(stmtHeadWord));
-    parenStack.push_back(hdr ? ParenOwner::Header : ParenOwner::None);
+    parenStack.push_back(
+        ParenEntry{hdr ? ParenOwner::Header : ParenOwner::None, ternaryDepth});
+    ternaryDepth = 0;
   }
 
   void handleCloseParen() {
     ParenOwner owner = ParenOwner::None;
     if (!parenStack.empty()) {
-      owner = parenStack.back();
+      owner = parenStack.back().owner;
+      ternaryDepth = parenStack.back().savedTernaryDepth;
       parenStack.pop_back();
     }
     if (owner == ParenOwner::Header && parenStack.empty())
@@ -833,15 +1202,42 @@ struct FormatEmitter {
     }
   }
 
+  void updateSoftWrapEligibility(const FmtTok &tok, bool wasTernaryColon,
+                                 bool isUnarySign) {
+    if (tok.kind != FmtTok::Kind::Punct || bracketDepth() > 0) {
+      canSoftWrapAfterLast = false;
+      return;
+    }
+    if (tok.text == ",") {
+      canSoftWrapAfterLast = (inlineBraceDepth > 0 || !parenStack.empty());
+      return;
+    }
+    bool inWrapContext =
+        inExpr || inlineBraceDepth > 0 || !parenStack.empty();
+    if (wasTernaryColon && inWrapContext) {
+      canSoftWrapAfterLast = true;
+      return;
+    }
+    if (inWrapContext && isSoftWrapBinaryOp(tok.text) && !isUnarySign) {
+      canSoftWrapAfterLast = true;
+      return;
+    }
+    canSoftWrapAfterLast = false;
+  }
+
   void updatePunctState(const FmtTok &tok) {
     if (tok.text == "(") {
       handleOpenParen();
     } else if (tok.text == ")") {
       handleCloseParen();
     } else if (tok.text == "[") {
-      ++bracketDepth;
+      bracketTernaryStack.push_back(ternaryDepth);
+      ternaryDepth = 0;
     } else if (tok.text == "]") {
-      bracketDepth = std::max(0, bracketDepth - 1);
+      if (!bracketTernaryStack.empty()) {
+        ternaryDepth = bracketTernaryStack.back();
+        bracketTernaryStack.pop_back();
+      }
     } else if (tok.text == "=" || tok.text == ":=") {
       inExpr = true;
     } else if (tok.text == "?") {
@@ -857,18 +1253,18 @@ struct FormatEmitter {
     }
   }
 
-  void handleGeneralCodeToken(const FmtTok &tok) {
+  void handleGeneralCodeToken(size_t idx, const FmtTok &tok) {
     flushPendingNewline();
 
     bool isUnarySign = computeIsUnarySign(tok);
     bool colonSpecial = computeColonSpecial(tok);
+    bool wasTernaryColon = isPunct(tok, ":") && ternaryDepth > 0;
 
-    // Continuation indent inside multi-line statements (e.g. `q =\n // note\n a;`)
-    int lineIndent = currentBlockDepth();
-    if (atLineStart && (inExpr || !parenStack.empty() || bracketDepth > 0) &&
-        (tok.kind != FmtTok::Kind::Punct || tok.text != ";")) {
-      lineIndent += 1;
-    }
+    maybeSoftWrapBefore(idx, tok, colonSpecial, isUnarySign);
+
+    bool closingSemi = (tok.kind == FmtTok::Kind::Punct && tok.text == ";");
+    int lineIndent = atLineStart ? computeContinuationIndent(closingSemi)
+                                 : currentBlockDepth();
 
     emitInlineTokenText(tok, lineIndent, colonSpecial, isUnarySign);
 
@@ -877,11 +1273,13 @@ struct FormatEmitter {
     else if (tok.kind == FmtTok::Kind::Punct)
       updatePunctState(tok);
 
+    updateSoftWrapEligibility(tok, wasTernaryColon, isUnarySign);
     recordCodeToken(tok);
   }
 
   void processToken(size_t idx) {
     const FmtTok &tok = toks[idx];
+    buf.activeLine = tok.startLine;
     if (tok.kind == FmtTok::Kind::Newline) {
       handleNewline();
       return;
@@ -891,11 +1289,11 @@ struct FormatEmitter {
       return;
     }
     if (tok.kind == FmtTok::Kind::LineComment) {
-      handleLineComment(idx, tok);
+      handleLineComment(tok);
       return;
     }
     if (tok.kind == FmtTok::Kind::BlockComment) {
-      handleBlockComment(tok);
+      handleBlockComment(idx, tok);
       return;
     }
     if (isPunct(tok, "{")) {
@@ -906,13 +1304,20 @@ struct FormatEmitter {
       handleRBrace(idx, tok);
       return;
     }
-    handleGeneralCodeToken(tok);
+    handleGeneralCodeToken(idx, tok);
   }
 
-  std::string finalizeOutput() {
-    if (!out.empty() && out.back() != '\n')
-      out.push_back('\n');
-    // Strip trailing blank lines at EOF while keeping final newline
+  void flushFinalEofNewline(int totalLines) {
+    if (!buf.empty() && buf.back() != '\n') {
+      if (totalLines > 0)
+        buf.activeLine = totalLines;
+      buf.pushChar('\n');
+    }
+  }
+
+  std::string finalizeFullOutput() {
+    flushFinalEofNewline(0);
+    std::string &out = buf.full;
     while (out.size() >= 2 && out[out.size() - 1] == '\n' &&
            out[out.size() - 2] == '\n') {
       out.pop_back();
@@ -920,6 +1325,23 @@ struct FormatEmitter {
     return std::move(out);
   }
 };
+
+bool isAllNewlines(const std::string &s) {
+  return std::all_of(s.begin(), s.end(), [](char c) { return c == '\n'; });
+}
+
+void trimEofRangeReplacement(std::string &rep) {
+  if (rep.empty())
+    return;
+  if (isAllNewlines(rep)) {
+    rep.clear();
+    return;
+  }
+  while (rep.size() >= 2 && rep[rep.size() - 1] == '\n' &&
+         rep[rep.size() - 2] == '\n') {
+    rep.pop_back();
+  }
+}
 
 } // namespace
 
@@ -935,7 +1357,68 @@ std::string formatNsxSource(const std::string &rawInput) {
   FormatEmitter emitter(toks, norm.size() + 64);
   for (size_t idx = 0; idx < toks.size(); ++idx)
     emitter.processToken(idx);
-  return emitter.finalizeOutput();
+  return emitter.finalizeFullOutput();
+}
+
+FormatTextEdit computeNsxRangeEdit(const std::string &rawInput, int startLine,
+                                   int endLine) {
+  FormatTextEdit edit;
+  if (rawInput.empty() || endLine < startLine)
+    return edit;
+
+  std::vector<PhysicalLineSpan> physLines = splitPhysicalLines(rawInput);
+  int totalLines = static_cast<int>(physLines.size());
+  if (totalLines == 0 || endLine < 1 || startLine > totalLines)
+    return edit;
+
+  int sLine = std::max(1, startLine);
+  int eLine = std::min(totalLines, endLine);
+  if (sLine > eLine)
+    return edit;
+
+  std::string norm = normalizeLineEndings(rawInput);
+  std::vector<FmtTok> toks = lexForFormat(norm);
+
+  FormatEmitter emitter(toks, norm.size() + 64, totalLines);
+  emitter.setSoftWrapRangeFilter(sLine, eLine);
+  for (size_t idx = 0; idx < toks.size(); ++idx)
+    emitter.processToken(idx);
+  emitter.flushFinalEofNewline(totalLines);
+
+  std::string rep;
+  for (int ln = sLine; ln <= eLine; ++ln)
+    rep += emitter.buf.byLine[static_cast<std::size_t>(ln)];
+
+  if (eLine == totalLines)
+    trimEofRangeReplacement(rep);
+
+  std::size_t startOff = physLines[static_cast<std::size_t>(sLine - 1)].beginOffset;
+  std::size_t endOff = physLines[static_cast<std::size_t>(eLine - 1)].endOffset;
+
+  edit.startLine = sLine;
+  edit.endLine = eLine;
+  edit.startOffset = startOff;
+  edit.endOffset = endOff;
+  if (rawInput.compare(startOff, endOff - startOff, rep) != 0) {
+    edit.replacement = std::move(rep);
+    edit.hasChange = true;
+  }
+  return edit;
+}
+
+std::string formatNsxRange(const std::string &rawInput, int startLine,
+                           int endLine) {
+  FormatTextEdit edit = computeNsxRangeEdit(rawInput, startLine, endLine);
+  if (!edit.hasChange)
+    return rawInput;
+
+  std::string out;
+  out.reserve(edit.startOffset + edit.replacement.size() +
+              (rawInput.size() - edit.endOffset));
+  out.append(rawInput, 0, edit.startOffset);
+  out.append(edit.replacement);
+  out.append(rawInput, edit.endOffset, rawInput.size() - edit.endOffset);
+  return out;
 }
 
 } // namespace nsx::format
