@@ -678,6 +678,9 @@ void ModuleElaborator::recordFuncCallEffects(
                            isDeadBranch);
 
   for (const auto &[pnameFq, argExpr] : bound) {
+    auto pIt = syms_.find(pnameFq);
+    if (pIt == syms_.end() || pIt->second.isPoisoned)
+      continue;
     // @req NSX-2.2-005
     // @req NSX-2.2-018
     addReqOnce("NSX-2.2-005");
@@ -689,7 +692,7 @@ void ModuleElaborator::recordFuncCallEffects(
     gs.rhs = argExpr;
     gs.rhsScopeId = scopeId;
     gs.loc = callE->loc;
-    prepareGuardedStmt(gs, syms_.at(pnameFq).width);
+    prepareGuardedStmt(gs, pIt->second.width);
     addCombOrInoutWrite(pnameFq, std::move(gs));
   }
 
@@ -2215,6 +2218,9 @@ void ModuleElaborator::collectReturnStmt(
                   "control port has no return signal");
       return;
     }
+    auto rIt = syms_.find(retName);
+    if (rIt == syms_.end() || rIt->second.isPoisoned)
+      return;
     collectExprSideEffects(st->rhs.get(), scopeId, condStack, pathKey,
                            isDeadBranch);
     RawGuardedStmt gs;
@@ -2224,7 +2230,7 @@ void ModuleElaborator::collectReturnStmt(
     gs.rhs = st->rhs.get();
     gs.rhsScopeId = scopeId;
     gs.loc = st->loc;
-    prepareGuardedStmt(gs, syms_.at(retName).width);
+    prepareGuardedStmt(gs, rIt->second.width);
     addCombOrInoutWrite(retName, std::move(gs));
 }
 

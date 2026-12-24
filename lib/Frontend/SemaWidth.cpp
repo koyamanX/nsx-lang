@@ -864,12 +864,12 @@ ExprEvalInfo ModuleElaborator::analyzeCallExpr(const ExprAST *e,
   if (sym.funcReturn.empty())
     return makeUniformSizedSigInfo(1);
 
-  const auto &rSym = syms_.at(sym.funcReturn);
-  if (rSym.isPoisoned)
+  auto rIt = syms_.find(sym.funcReturn);
+  if (rIt == syms_.end() || rIt->second.isPoisoned)
     return {};
-  if (rSym.kind == SymbolEntry::Kind::Output)
+  if (rIt->second.kind == SymbolEntry::Kind::Output)
     referencedOutputs_.insert(sym.funcReturn);
-  return makeUniformSizedSigInfo(rSym.width);
+  return makeUniformSizedSigInfo(rIt->second.width);
 }
 
 ExprEvalInfo ModuleElaborator::analyzeIncDecExpr(const ExprAST *e,

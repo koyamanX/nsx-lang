@@ -255,6 +255,7 @@ struct NonFuncCallInfo {
 
 // Shared constant/AST equivalence helpers (SemaConstEval.cpp)
 bool exprHasParseError(const ExprAST *e);
+bool exprContainsStringLit(const ExprAST *e);
 std::optional<PureConstVal> evalPureConstExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);

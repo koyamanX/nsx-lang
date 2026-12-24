@@ -409,7 +409,8 @@ bool ModuleElaborator::evalGenerateIntExpr(const ExprAST *ex, unsigned scopeId,
     diag_.hasError = !diag_.diags.empty();
   }
   if (diag_.diags.size() > baseDiag ||
-      (info.kind == ExprEvalInfo::Kind::Invalid && !erased)) {
+      (info.kind == ExprEvalInfo::Kind::Invalid && !erased &&
+       !exprContainsStringLit(ex))) {
     return false;
   }
   if (reqId)

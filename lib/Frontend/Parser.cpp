@@ -320,13 +320,19 @@ private:
     }
   }
 
+  bool isBracketRecoveryStopPoint() const {
+    if (canStartDeclareMember() || isModuleStmtSyncPoint())
+      return true;
+    return check(TokKind::Ident) && peek(1).kind == TokKind::LBracket;
+  }
+
   void recoverCloseBracket(const std::string &msg) {
     if (expect(TokKind::RBracket, msg))
       return;
     while (!atEnd() && !check(TokKind::RBracket) &&
            !check(TokKind::Semicolon) && !check(TokKind::Comma) &&
            !check(TokKind::LBrace) && !check(TokKind::RBrace) &&
-           !isTopItemBoundary()) {
+           !isTopItemBoundary() && !isBracketRecoveryStopPoint()) {
       advance();
     }
     match(TokKind::RBracket);
@@ -2212,7 +2218,7 @@ private:
       auto t = parseExpr();
       if (!match(TokKind::KwElse)) {
         errorAtCurrent("E2001", "conditional expression requires 'else' branch");
-        return condExpr;
+        return makeErrorExpr(condExpr->loc);
       }
       auto f = parseExpr();
       if ((t && t->kind == ExprAST::Kind::Cond) ||

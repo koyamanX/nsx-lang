@@ -99,6 +99,8 @@ std::optional<PureConstVal> evalPureCallExpr(const ExprAST *e,
 
 std::optional<PureConstVal> evalPureUnaryExpr(const ExprAST *e,
                                               const PureParamMap *params) {
+  if (e->children.empty())
+    return std::nullopt;
   auto s = evalPureConstExpr(e->children[0].get(), params);
   if (!s)
     return std::nullopt;
@@ -205,6 +207,8 @@ std::optional<PureConstVal> evalPureIntBinaryOp(BinaryOpKind op,
 
 std::optional<PureConstVal> evalPureBinaryExpr(const ExprAST *e,
                                                const PureParamMap *params) {
+  if (e->children.size() < 2)
+    return std::nullopt;
   auto l = evalPureConstExpr(e->children[0].get(), params);
   auto r = evalPureConstExpr(e->children[1].get(), params);
   if (!l || !r)
@@ -217,6 +221,8 @@ std::optional<PureConstVal> evalPureBinaryExpr(const ExprAST *e,
 
 std::optional<PureConstVal> evalPureCondExpr(const ExprAST *e,
                                              const PureParamMap *params) {
+  if (e->children.size() < 3)
+    return std::nullopt;
   auto c = evalPureConstExpr(e->children[0].get(), params);
   if (!c)
     return std::nullopt;
@@ -334,20 +340,44 @@ void decodeAndStoreMemWord(const std::string &tok, bool isBin,
   memSym.memInitHasZ[idx] = hasZ && !zBits.isZero();
 }
 
-} // namespace
+bool isMalformedExprArity(const ExprAST *e) {
+  if (e->kind == ExprAST::Kind::Cond)
+    return e->children.size() < 3;
+  if (e->kind == ExprAST::Kind::Binary)
+    return e->children.size() < 2;
+  if (e->kind == ExprAST::Kind::Unary)
+    return e->children.empty();
+  return false;
+}
 
-bool exprHasParseError(const ExprAST *e) {
+template <typename Pred> bool anyExprNodeMatches(const ExprAST *e, Pred pred) {
   if (!e)
     return false;
-  if (e->kind == ExprAST::Kind::Error || exprHasParseError(e->callee.get()))
+  if (pred(e) || anyExprNodeMatches(e->callee.get(), pred))
     return true;
-  if (std::any_of(e->children.begin(), e->children.end(),
-                  [](const auto &ch) { return exprHasParseError(ch.get()); })) {
+  if (std::any_of(e->children.begin(), e->children.end(), [&](const auto &ch) {
+        return anyExprNodeMatches(ch.get(), pred);
+      })) {
     return true;
   }
   return std::any_of(
-      e->callArgs.begin(), e->callArgs.end(),
-      [](const CallArgAST &ca) { return exprHasParseError(ca.expr.get()); });
+      e->callArgs.begin(), e->callArgs.end(), [&](const CallArgAST &ca) {
+        return anyExprNodeMatches(ca.expr.get(), pred);
+      });
+}
+
+} // namespace
+
+bool exprHasParseError(const ExprAST *e) {
+  return anyExprNodeMatches(e, [](const ExprAST *node) {
+    return node->kind == ExprAST::Kind::Error || isMalformedExprArity(node);
+  });
+}
+
+bool exprContainsStringLit(const ExprAST *e) {
+  return anyExprNodeMatches(e, [](const ExprAST *node) {
+    return node->kind == ExprAST::Kind::StringLit;
+  });
 }
 
 std::optional<PureConstVal> evalPureConstExpr(const ExprAST *e,

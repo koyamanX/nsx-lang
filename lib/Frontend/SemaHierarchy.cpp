@@ -300,6 +300,13 @@ void ModuleElaborator::validateControlPortParam(
                   "undeclared parameter signal '" + pn +
                       "' in control port '" + cp.name + "'");
     }
+    SymbolEntry pe;
+    pe.kind = SymbolEntry::Kind::Wire;
+    pe.width = 1;
+    pe.loc = ploc;
+    pe.displayName = pn;
+    pe.isPoisoned = true;
+    syms_[pnFq] = std::move(pe);
     paramFqs.push_back(pnFq);
     return;
   }
@@ -338,6 +345,13 @@ std::string ModuleElaborator::resolveControlPortReturn(
     if (!isChild)
       diag_.error("E4021", "sema", cp.returnLoc,
                   "undeclared return port '" + cp.returnName + "'");
+    SymbolEntry pe;
+    pe.kind = SymbolEntry::Kind::Wire;
+    pe.width = 1;
+    pe.loc = cp.returnLoc;
+    pe.displayName = cp.returnName;
+    pe.isPoisoned = true;
+    syms_[retFq] = std::move(pe);
     return retFq;
   }
   if (!isChild && it->second.portGroupIdx >= cp.portsCountBefore) {
@@ -746,6 +760,7 @@ void ModuleElaborator::flattenChildInstance(
 
   unsigned childScopeId = cs.id;
   scopes_.push_back(cs);
+  preRegisterPoisonedNames(childScopeId, cDecl->poisonedNames);
   ChildElabCtx childCtx{*cDecl,        cMod,         instPrefix,
                         parentScopeId, childScopeId, instLoc};
 

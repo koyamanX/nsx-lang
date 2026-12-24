@@ -484,9 +484,9 @@ FrontendAnalysisResult analyzeSourceBuffers(
 
   std::vector<Token> combinedTokens;
   for (const auto &[filePath, rawSource] : sources) {
-    const size_t diagMark = res.diag.diags.size();
     const PreprocessResult pp =
         preprocessSource(filePath, rawSource, ppOpts, res.diag, res.reqIds);
+    const size_t diagMark = res.diag.diags.size();
     std::vector<Token> unitTokens =
         tokenize(filePath, pp.used ? pp.text : rawSource, res.diag, res.reqIds,
                  ppOpts.compatMode);

@@ -1720,18 +1720,18 @@ void indexTopDeclareSymbols(const DeclareAST &d, UnitElabContext &ctx) {
   for (const auto &pr : d.params) {
     if (pr.name == "<invalid>" || memberIds.count(pr.name))
       continue;
+    std::optional<int32_t> resolvedVal;
     if (!pr.isString && pr.defaultIntExpr) {
       indexPureExprParamRefs(pr.defaultIntExpr.get(), d.name, *ctx.index,
                              &memberIds, ctx.indexMaps.topParamIds);
       if (auto pv = evalPureIntExpr(pr.defaultIntExpr.get(), &localParams)) {
         if (pv->getSignificantBits() <= 64)
-          localParams[pr.name] = static_cast<int32_t>(pv->getSExtValue());
+          resolvedVal = static_cast<int32_t>(pv->getSExtValue());
       }
-    } else if (!pr.isString) {
-      localParams[pr.name] = std::nullopt;
     }
-    const bool resolved =
-        !pr.hasDefault || !exprHasParseError(pr.defaultIntExpr.get());
+    if (!pr.isString)
+      localParams[pr.name] = resolvedVal;
+    const bool resolved = !pr.hasDefault || resolvedVal.has_value();
     memberIds[pr.name] =
         ctx.index->addSymbol(makeParamSemanticSymbol(pr, d.name, resolved));
   }

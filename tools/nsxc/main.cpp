@@ -704,7 +704,7 @@ const CoreModule *selectTargetModule(const CoreProgram &prog,
 bool hasPreprocOrLexError(const DiagnosticEngine &diag) {
   return std::any_of(diag.diags.begin(), diag.diags.end(),
                      [](const Diagnostic &d) {
-                       return d.stage == "pp" || d.stage == "lex";
+                       return d.stage == "preprocess" || d.stage == "lex";
                      });
 }
 

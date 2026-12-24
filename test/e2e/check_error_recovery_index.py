@@ -351,7 +351,100 @@ def scenario_semantic_index_queries(nsxc_bin: Path, work: Path) -> None:
     assert qs[6]["symbol"]["name"] == "L_RETRY" and qs[6]["symbol"]["referenceCount"] == 2
 
 
-def scenario_clean_compile_with_index(nsxc_bin: Path, work: Path) -> None:
+def scenario_edge_case_regressions(nsxc_bin: Path, work: Path) -> None:
+    edge_src = (
+        "param_int W = 8;\n"
+        "declare ShadowExt {\n"
+        "    param_int W = Missing;\n"
+        "    input sx[W];\n"
+        "    input bad_br[8 output good_br[4];\n"
+        "    input bad_cond[if (1) 2];\n"
+        "}\n"
+        "declare ChildBroken {\n"
+        "    output 123 x;\n"
+        "    input 456 p;\n"
+        "    func_in f(p) : x;\n"
+        "}\n"
+        "module ChildBroken {}\n"
+        "declare TopBroken {\n"
+        "    output out_v;\n"
+        "}\n"
+        "module TopBroken {\n"
+        "    ChildBroken c;\n"
+        "    integer gi;\n"
+        "    out_v = c.f(1'b1);\n"
+        '    generate (gi = 0; "bad"; gi++) { gi = gi + 1; }\n'
+        "}\n"
+    )
+    edge_file = work / "edge_cases.nsx"
+    edge_diag = work / "edge_diag.json"
+    edge_idx = work / "edge_index.json"
+    edge_file.write_text(edge_src, encoding="utf-8", newline="\n")
+
+    proc = invoke_nsxc(
+        nsxc_bin,
+        [
+            "--check",
+            "--diagnostics-json", str(edge_diag),
+            "--emit-semantic-index", str(edge_idx),
+            str(edge_file),
+        ],
+    )
+    assert proc.returncode != 0
+    diags = json.loads(edge_diag.read_text(encoding="utf-8"))
+    codes = Counter(d["code"] for d in diags)
+    assert codes["E3002"] == 1, f"Expected E3002 on string generate condition, got {diags}"
+
+    idx = json.loads(edge_idx.read_text(encoding="utf-8"))
+    good_br = find_indexed_symbol(idx, "ShadowExt", "good_br", "output")
+    assert good_br["width"] == {"t": 4, "v": 4, "s": 4} and good_br["widthResolved"]
+    sx_sym = find_indexed_symbol(idx, "ShadowExt", "sx", "input")
+    assert sx_sym["widthResolved"] is False, f"Unresolved local W must shadow outer W: {sx_sym}"
+    bad_cond = find_indexed_symbol(idx, "ShadowExt", "bad_cond", "input")
+    assert bad_cond["widthResolved"] is False
+
+    pp_file = work / "pp_error.nsx"
+    pp_diag = work / "pp_diag.json"
+    pp_file.write_text(
+        "#define X 1\n"
+        "#else\n"
+        "declare PpMod { output y; }\n"
+        "module PpMod { y = undef_after_pp_error; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    pp_proc = invoke_nsxc(
+        nsxc_bin,
+        ["--check", "--diagnostics-json", str(pp_diag), str(pp_file)],
+    )
+    assert pp_proc.returncode != 0
+    pp_diags = json.loads(pp_diag.read_text(encoding="utf-8"))
+    assert len(pp_diags) == 1 and pp_diags[0]["stage"] == "preprocess", pp_diags
+    assert pp_diags[0]["line"] == 2, pp_diags
+
+
+def scenario_clean_check_with_index(nsxc_bin: Path, work: Path) -> None:
+    clean_file = work / "clean_chk.nsx"
+    idx_out = work / "clean_chk_index.json"
+    clean_file.write_text(
+        "declare CleanChk { input x[4]; output y[8]; }\n"
+        "module CleanChk { y = x * x; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    proc = invoke_nsxc(
+        nsxc_bin,
+        ["--check", "--emit-semantic-index", str(idx_out), str(clean_file)],
+    )
+    assert proc.returncode == 0, f"Clean --check failed: {proc.stderr}"
+    idx = json.loads(idx_out.read_text(encoding="utf-8"))
+    x_sym = find_indexed_symbol(idx, "CleanChk", "x", "input")
+    assert x_sym["referenceCount"] == 2
+
+
+def scenario_clean_sv_compile_with_index(
+    nsxc_bin: Path, work: Path, firtool_bin: Path | None
+) -> None:
     clean_file = work / "clean_ok.nsx"
     sv_out = work / "clean_ok.sv"
     idx_out = work / "clean_index.json"
@@ -361,11 +454,12 @@ def scenario_clean_compile_with_index(nsxc_bin: Path, work: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    proc = invoke_nsxc(
-        nsxc_bin,
-        ["--output", str(sv_out), "--emit-semantic-index", str(idx_out), str(clean_file)],
-    )
-    assert proc.returncode == 0, f"Clean compile failed: {proc.stderr}"
+    cli = ["--output", str(sv_out), "--emit-semantic-index", str(idx_out)]
+    if firtool_bin is not None:
+        cli.extend(["--firtool", str(firtool_bin)])
+    cli.append(str(clean_file))
+    proc = invoke_nsxc(nsxc_bin, cli)
+    assert proc.returncode == 0, f"Clean SV compile failed: {proc.stderr}"
     assert sv_out.is_file() and "module CleanOk" in sv_out.read_text(encoding="utf-8")
     idx = json.loads(idx_out.read_text(encoding="utf-8"))
     x_sym = find_indexed_symbol(idx, "CleanOk", "x", "input")
@@ -375,6 +469,8 @@ def scenario_clean_compile_with_index(nsxc_bin: Path, work: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--nsxc", required=True, type=Path)
+    ap.add_argument("--firtool", default=None, type=Path)
+    ap.add_argument("--with-firtool", action="store_true")
     args = ap.parse_args()
 
     nsxc_bin = args.nsxc.resolve()
@@ -382,10 +478,15 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="nsx_e2e_err_idx_") as tmp_dir:
         work = Path(tmp_dir)
-        scenario_parser_multi_level_recovery(nsxc_bin, work)
-        scenario_sema_local_recovery_and_cascades(nsxc_bin, work)
-        scenario_semantic_index_queries(nsxc_bin, work)
-        scenario_clean_compile_with_index(nsxc_bin, work)
+        if args.with_firtool:
+            firtool_bin = args.firtool.resolve() if args.firtool else None
+            scenario_clean_sv_compile_with_index(nsxc_bin, work, firtool_bin)
+        else:
+            scenario_parser_multi_level_recovery(nsxc_bin, work)
+            scenario_sema_local_recovery_and_cascades(nsxc_bin, work)
+            scenario_semantic_index_queries(nsxc_bin, work)
+            scenario_edge_case_regressions(nsxc_bin, work)
+            scenario_clean_check_with_index(nsxc_bin, work)
     print("nsx_error_recovery_semantic_index_e2e: all checks passed")
     return 0
 
