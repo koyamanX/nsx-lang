@@ -53,7 +53,7 @@ add_test(
   NAME nsx_standalone_e2e
   COMMAND "${Python3_EXECUTABLE}"
           "${CMAKE_SOURCE_DIR}/test/standalone/e2e_standalone_frontend.py"
-          --standalone $<TARGET_FILE:nsx-frontend-standalone>
+          --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
           --nsxc $<TARGET_FILE:nsxc>
 )
 

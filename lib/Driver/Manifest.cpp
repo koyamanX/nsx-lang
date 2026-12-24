@@ -3,23 +3,15 @@
 
 #include "nsx/Driver/SourceDriver.h"
 
-#include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/SmallString.h"
-#include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/StringRef.h"
-#include "llvm/ADT/Twine.h" // IWYU pragma: keep
-#include "llvm/Support/ErrorOr.h"
-#include "llvm/Support/FileSystem.h"
-#include "llvm/Support/Program.h"
-#include "llvm/Support/raw_ostream.h"
-
 #include <algorithm> // IWYU pragma: keep
 #include <array>
+#include <atomic>
 #include <cctype>
-#include <cstddef>
+#include <cstddef> // IWYU pragma: keep
 #include <cstdint>
+#include <cstdlib>
+#include <ctime>
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -27,6 +19,28 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <process.h>
+#include <windows.h>
+#else
+#ifndef __EMSCRIPTEN__
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>     // IWYU pragma: keep
+#include <signal.h>   // NOLINT(modernize-deprecated-headers)
+#include <sys/poll.h> // IWYU pragma: keep
+#include <sys/types.h> // IWYU pragma: keep
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+#endif
 
 namespace fs = std::filesystem;
 
@@ -601,19 +615,80 @@ std::string canonicalizePathKey(const fs::path &p) {
   return p.lexically_normal().string();
 }
 
-bool createClosedTempFile(const char *prefix, std::string &pathOut) {
-  int fd = -1;
-  llvm::SmallString<128> tmpBuf;
-  if (llvm::sys::fs::createTemporaryFile(prefix, "log", fd, tmpBuf))
-    return false;
-  llvm::raw_fd_ostream closeStream(fd, /*shouldClose=*/true);
-  pathOut = std::string(tmpBuf);
-  return true;
+uint64_t currentProcessTag() {
+#ifdef _WIN32
+  return static_cast<uint64_t>(::_getpid());
+#else
+#ifdef __EMSCRIPTEN__
+  return 0;
+#else
+  return static_cast<uint64_t>(::getpid());
+#endif
+#endif
 }
 
-void removeFileQuietly(llvm::StringRef path) {
-  std::error_code ec = llvm::sys::fs::remove(path);
-  (void)ec;
+bool createUniqueDirectory(const fs::path &prefixPath, fs::path &dirOut,
+                           std::error_code &ecOut) {
+  static std::atomic<uint64_t> seqCounter{0};
+  const uint64_t pidTag = currentProcessTag();
+  const auto timeTag = static_cast<uint64_t>(std::time(nullptr));
+  const std::string base = prefixPath.string() + "-" + std::to_string(pidTag) +
+                           "-" + std::to_string(timeTag) + "-";
+  for (unsigned attempt = 0; attempt < 64; ++attempt) {
+    uint64_t seq = seqCounter.fetch_add(1, std::memory_order_relaxed);
+    fs::path candidate(base + std::to_string(seq));
+    ecOut.clear();
+    if (fs::create_directory(candidate, ecOut)) {
+      dirOut = std::move(candidate);
+      return true;
+    }
+    if (ecOut && ecOut != std::errc::file_exists)
+      return false;
+  }
+  if (!ecOut)
+    ecOut = std::make_error_code(std::errc::file_exists);
+  return false;
+}
+
+std::string findGitExecutable() {
+#ifdef __EMSCRIPTEN__
+  return {};
+#else
+  const char *pathEnv = std::getenv("PATH");
+  if (!pathEnv)
+    return {};
+#ifdef _WIN32
+  constexpr char kPathSep = ';';
+  const std::array<const char *, 3> kNames = {{"git.exe", "git.cmd", "git"}};
+#else
+  constexpr char kPathSep = ':';
+  const std::array<const char *, 1> kNames = {{"git"}};
+#endif
+  std::string_view rem(pathEnv);
+  while (true) {
+    size_t sep = rem.find(kPathSep);
+    std::string_view entry =
+        (sep == std::string_view::npos) ? rem : rem.substr(0, sep);
+    if (!entry.empty()) {
+      fs::path dir{std::string(entry)};
+      for (const char *name : kNames) {
+        fs::path cand = dir / name;
+        std::error_code ec;
+        if (!fs::is_regular_file(cand, ec))
+          continue;
+#ifndef _WIN32
+        if (::access(cand.c_str(), X_OK) != 0)
+          continue;
+#endif
+        return cand.string();
+      }
+    }
+    if (sep == std::string_view::npos)
+      break;
+    rem.remove_prefix(sep + 1);
+  }
+  return {};
+#endif
 }
 
 void removeDirTreeWritable(const fs::path &dir) {
@@ -640,42 +715,253 @@ void removeDirTreeWritable(const fs::path &dir) {
 
 constexpr unsigned kGitCommandTimeoutSeconds = 600;
 
+#ifdef _WIN32
+std::wstring utf8ToWide(const std::string &str) {
+  if (str.empty())
+    return {};
+  int needed = ::MultiByteToWideChar(CP_UTF8, 0, str.data(),
+                                     static_cast<int>(str.size()), nullptr, 0);
+  if (needed <= 0)
+    return {};
+  std::wstring out(static_cast<size_t>(needed), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, str.data(), static_cast<int>(str.size()),
+                        out.data(), needed);
+  return out;
+}
+
+void appendWin32QuotedArg(std::wstring &cmdLine, const std::wstring &arg) {
+  if (!cmdLine.empty())
+    cmdLine.push_back(L' ');
+  if (!arg.empty() && arg.find_first_of(L" \t\"") == std::wstring::npos) {
+    cmdLine.append(arg);
+    return;
+  }
+  cmdLine.push_back(L'"');
+  size_t backslashes = 0;
+  for (wchar_t ch : arg) {
+    if (ch == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (ch == L'"')
+      cmdLine.append((backslashes * 2U) + 1U, L'\\');
+    else if (backslashes > 0)
+      cmdLine.append(backslashes, L'\\');
+    backslashes = 0;
+    cmdLine.push_back(ch);
+  }
+  if (backslashes > 0)
+    cmdLine.append(backslashes * 2U, L'\\');
+  cmdLine.push_back(L'"');
+}
+
+int runProcessRedirected(const std::string &exe,
+                         const std::vector<std::string> &argv,
+                         const fs::path &outFile, const fs::path &errFile,
+                         std::string &execErr) {
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  HANDLE hIn = ::CreateFileW(L"NUL", GENERIC_READ,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  HANDLE hOut = ::CreateFileW(outFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+                              &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                              nullptr);
+  HANDLE hErr = ::CreateFileW(errFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+                              &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                              nullptr);
+  if (hIn == INVALID_HANDLE_VALUE || hOut == INVALID_HANDLE_VALUE ||
+      hErr == INVALID_HANDLE_VALUE) {
+    if (hIn != INVALID_HANDLE_VALUE)
+      ::CloseHandle(hIn);
+    if (hOut != INVALID_HANDLE_VALUE)
+      ::CloseHandle(hOut);
+    if (hErr != INVALID_HANDLE_VALUE)
+      ::CloseHandle(hErr);
+    execErr = "failed opening redirected process handles";
+    return -1;
+  }
+
+  std::wstring exeW = utf8ToWide(exe);
+  std::wstring cmdLine;
+  for (const auto &a : argv)
+    appendWin32QuotedArg(cmdLine, utf8ToWide(a));
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = hIn;
+  si.hStdOutput = hOut;
+  si.hStdError = hErr;
+  PROCESS_INFORMATION pi{};
+  BOOL started = ::CreateProcessW(exeW.c_str(), cmdLine.data(), nullptr,
+                                  nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                  nullptr, &si, &pi);
+  ::CloseHandle(hIn);
+  ::CloseHandle(hOut);
+  ::CloseHandle(hErr);
+  if (!started) {
+    execErr = "CreateProcessW failed";
+    return -1;
+  }
+
+  DWORD waitRes =
+      ::WaitForSingleObject(pi.hProcess, kGitCommandTimeoutSeconds * 1000U);
+  if (waitRes == WAIT_TIMEOUT) {
+    ::TerminateProcess(pi.hProcess, 124);
+    ::WaitForSingleObject(pi.hProcess, INFINITE);
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    execErr = "git command timed out";
+    return -2;
+  }
+  DWORD code = 1;
+  ::GetExitCodeProcess(pi.hProcess, &code);
+  ::CloseHandle(pi.hThread);
+  ::CloseHandle(pi.hProcess);
+  return static_cast<int>(code);
+}
+#else
+#ifdef __EMSCRIPTEN__
+int runProcessRedirected(const std::string & /*exe*/,
+                         const std::vector<std::string> & /*argv*/,
+                         const fs::path & /*outFile*/,
+                         const fs::path & /*errFile*/, std::string &execErr) {
+  (void)kGitCommandTimeoutSeconds;
+  execErr = "git subprocess execution is unsupported in Wasm";
+  return -1;
+}
+#else
+[[noreturn]] void execChildProcess(const std::string &exe,
+                                   const std::vector<std::string> &argv,
+                                   int inFd, int outFd, int errFd) {
+  (void)::dup2(inFd, STDIN_FILENO);
+  (void)::dup2(outFd, STDOUT_FILENO);
+  (void)::dup2(errFd, STDERR_FILENO);
+  ::close(inFd);
+  ::close(outFd);
+  ::close(errFd);
+  std::vector<char *> rawArgv;
+  rawArgv.reserve(argv.size() + 1);
+  for (const auto &a : argv)
+    rawArgv.push_back(const_cast<char *>(a.c_str()));
+  rawArgv.push_back(nullptr);
+  ::execv(exe.c_str(), rawArgv.data());
+  ::_exit(127);
+}
+
+int waitChildOnLifetimePipe(pid_t pid, int lifeReadFd, std::string &execErr) {
+  const auto deadline =
+      std::time(nullptr) + static_cast<std::time_t>(kGitCommandTimeoutSeconds);
+  bool timedOut = false;
+  while (true) {
+    std::time_t now = std::time(nullptr);
+    if (now >= deadline) {
+      timedOut = true;
+      break;
+    }
+    int remainMs = static_cast<int>((deadline - now) * 1000);
+    struct pollfd pfd {};
+    pfd.fd = lifeReadFd;
+    int prc = ::poll(&pfd, 1, remainMs);
+    if (prc > 0)
+      break;
+    if (prc == 0) {
+      timedOut = true;
+      break;
+    }
+    if (errno != EINTR)
+      break;
+  }
+  ::close(lifeReadFd);
+  if (timedOut)
+    (void)::kill(pid, SIGKILL);
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      execErr = "waitpid failed";
+      return -1;
+    }
+  }
+  if (timedOut) {
+    execErr = "git command timed out";
+    return -2;
+  }
+  return (status == 0) ? 0 : 1;
+}
+
+int runProcessRedirected(const std::string &exe,
+                         const std::vector<std::string> &argv,
+                         const fs::path &outFile, const fs::path &errFile,
+                         std::string &execErr) {
+  int inFd = ::open("/dev/null", O_RDONLY);
+  int outFd = ::open(outFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  int errFd = ::open(errFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  std::array<int, 2> lifePipe = {{-1, -1}};
+  if (inFd < 0 || outFd < 0 || errFd < 0 || ::pipe(lifePipe.data()) != 0) {
+    if (inFd >= 0)
+      ::close(inFd);
+    if (outFd >= 0)
+      ::close(outFd);
+    if (errFd >= 0)
+      ::close(errFd);
+    execErr = "failed opening redirected output files";
+    return -1;
+  }
+  pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(inFd);
+    ::close(outFd);
+    ::close(errFd);
+    ::close(lifePipe[0]);
+    ::close(lifePipe[1]);
+    execErr = "fork failed";
+    return -1;
+  }
+  if (pid == 0) {
+    ::close(lifePipe[0]);
+    execChildProcess(exe, argv, inFd, outFd, errFd);
+  }
+  ::close(inFd);
+  ::close(outFd);
+  ::close(errFd);
+  ::close(lifePipe[1]);
+  return waitChildOnLifetimePipe(pid, lifePipe[0], execErr);
+}
+#endif
+#endif
+
 bool runGitCapture(const std::string &gitExe,
                    const std::vector<std::string> &gitArgs,
                    std::string &capturedOut, std::string &capturedDiag) {
-  std::string outTmp;
-  std::string errTmp;
-  if (!createClosedTempFile("nsx_git_out", outTmp)) {
-    capturedDiag = "failed creating temporary stdout file";
+  std::error_code ec;
+  fs::path tempBase = fs::temp_directory_path(ec);
+  if (ec) {
+    capturedDiag = "failed locating temporary directory: " + ec.message();
     return false;
   }
-  if (!createClosedTempFile("nsx_git_err", errTmp)) {
-    removeFileQuietly(outTmp);
-    capturedDiag = "failed creating temporary stderr file";
+  fs::path ioDir;
+  if (!createUniqueDirectory(tempBase / "nsx_git_io", ioDir, ec)) {
+    capturedDiag = "failed creating temporary capture directory: " + ec.message();
     return false;
   }
+  const fs::path outTmp = ioDir / "stdout.log";
+  const fs::path errTmp = ioDir / "stderr.log";
 
   std::vector<std::string> ownedArgs = {
       gitExe, "-c", "protocol.file.allow=always",
-      "-c",   "advice.detachedHead=false"};
+      "-c",   "advice.detachedHead=false",
+      "-c",   "core.fsmonitor=false",
+      "-c",   "gc.auto=0"};
   ownedArgs.insert(ownedArgs.end(), gitArgs.begin(), gitArgs.end());
 
-  llvm::SmallVector<llvm::StringRef> argvRefs;
-  argvRefs.reserve(ownedArgs.size());
-  for (const auto &a : ownedArgs)
-    argvRefs.push_back(a);
-
-  std::array<std::optional<llvm::StringRef>, 3> redirects = {
-      std::nullopt, llvm::StringRef(outTmp), llvm::StringRef(errTmp)};
-
   std::string execErr;
-  int rc = llvm::sys::ExecuteAndWait(gitExe, argvRefs, std::nullopt, redirects,
-                                     kGitCommandTimeoutSeconds, 0, &execErr);
+  int rc = runProcessRedirected(gitExe, ownedArgs, outTmp, errTmp, execErr);
   std::string unusedIoMsg;
   (void)readTextFile(outTmp, capturedOut, unusedIoMsg);
   (void)readTextFile(errTmp, capturedDiag, unusedIoMsg);
-  removeFileQuietly(outTmp);
-  removeFileQuietly(errTmp);
+  fs::remove_all(ioDir, ec);
 
   if (rc != 0 && capturedDiag.empty() && !execErr.empty())
     capturedDiag = execErr;
@@ -803,8 +1089,8 @@ bool checkoutGitDependency(const DependencySpec &dep,
   if (fs::is_regular_file(okMarker, ec))
     return true;
 
-  auto gitProg = llvm::sys::findProgramByName("git");
-  if (!gitProg) {
+  std::string gitProg = findGitExecutable();
+  if (gitProg.empty()) {
     errOut = "dependency '" + dep.name + "': git executable not found";
     return false;
   }
@@ -815,19 +1101,17 @@ bool checkoutGitDependency(const DependencySpec &dep,
     return false;
   }
 
-  llvm::SmallString<128> stageBuf;
-  std::string stagePrefix =
-      (cacheDir.parent_path() / (cacheDir.filename().string() + ".tmp"))
-          .string();
-  if (std::error_code uec =
-          llvm::sys::fs::createUniqueDirectory(stagePrefix, stageBuf)) {
+  fs::path stagePrefix =
+      cacheDir.parent_path() / (cacheDir.filename().string() + ".tmp");
+  fs::path stageDir;
+  std::error_code uec;
+  if (!createUniqueDirectory(stagePrefix, stageDir, uec)) {
     errOut = "dependency '" + dep.name +
              "': cannot create staging directory: " + uec.message();
     return false;
   }
-  fs::path stageDir = std::string(stageBuf);
 
-  if (!populateGitStagingDir(*gitProg, dep, gitSource, stageDir, errOut)) {
+  if (!populateGitStagingDir(gitProg, dep, gitSource, stageDir, errOut)) {
     removeDirTreeWritable(stageDir);
     return false;
   }
