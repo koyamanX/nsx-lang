@@ -127,6 +127,20 @@ def verify_single_line_expansion_and_multi_file_selection(nsx_bin: Path, root: P
     inner_chk = invoke_nsx(nsx_bin, ["fmt", "--check", "--lines", "4:6", "target.nsl"], proj / "src")
     assert inner_chk.returncode == 0, inner_chk.stderr
 
+    # Canonical CWD identity must win over manifest-relative name collision ("main.nsl" vs "src/main.nsl")
+    root_raw = b"declare RootMod{output y;}\nmodule RootMod{y=1'b0;}\n"
+    sub_raw = b"declare SubMod{output y;}\nmodule SubMod{y=1'b1;}\n"
+    ambig = setup_project(
+        root,
+        "cwd_precedence",
+        {"main.nsl": root_raw, "src/main.nsl": sub_raw},
+        sources=["main.nsl", "src/main.nsl"],
+    )
+    cwd_run = invoke_nsx(nsx_bin, ["fmt", "--lines", "1:2", "main.nsl"], ambig / "src")
+    assert cwd_run.returncode == 0, cwd_run.stderr
+    assert (ambig / "main.nsl").read_bytes() == root_raw
+    assert (ambig / "src/main.nsl").read_bytes() != sub_raw
+
 
 def verify_boundaries_clamping_straddling_and_cli_errors(nsx_bin: Path, root: Path) -> None:
     empty_proj = setup_project(root, "empty_doc", {"src/empty.nsl": b""})
@@ -139,6 +153,8 @@ def verify_boundaries_clamping_straddling_and_cli_errors(nsx_bin: Path, root: Pa
 
     # Malformed CLI options must fail with exit code 2
     for bad_args in (
+        ["fmt", ""],
+        ["fmt", "--lines", "1:1", ""],
         ["fmt", "--unknown-flag"],
         ["fmt", "--lines"],
         ["fmt", "--lines", "abc"],
@@ -207,6 +223,25 @@ def verify_boundaries_clamping_straddling_and_cli_errors(nsx_bin: Path, root: Pa
     )
     assert s_path.read_bytes() == expected_straddle
     assert invoke_nsx(nsx_bin, ["fmt", "--check", "--lines", "5:6"], s_proj).returncode == 0
+
+    # Blank line terminating a trailing backslash-continuation directive must be preserved
+    cont_blank_raw = (
+        b"#define UNUSED \\\n"
+        b"   \n"
+        b"declare ContM { output y; }\n"
+        b"module ContM {\n"
+        b"  y=1'b0; /* c1 */ /* c2 */ /* c3 */\n"
+        b"}\n"
+    )
+    cb_proj = setup_project(root, "cont_blank", {"src/cb.nsl": cont_blank_raw})
+    cb_path = cb_proj / "src/cb.nsl"
+    assert invoke_nsx(nsx_bin, ["fmt", "--lines", "2:2"], cb_proj).returncode == 0
+    assert cb_path.read_bytes().startswith(b"#define UNUSED \\\n\ndeclare ContM")
+    assert invoke_nsx(nsx_bin, ["fmt", "--lines", "2:2"], cb_proj).returncode == 0
+    assert invoke_nsx(nsx_bin, ["fmt"], cb_proj).returncode == 0
+    assert b"#define UNUSED \\\n\ndeclare ContM {\n" in cb_path.read_bytes()
+    assert b"y = 1'b0; /* c1 */ /* c2 */ /* c3 */\n" in cb_path.read_bytes()
+    assert invoke_nsx(nsx_bin, ["fmt", "--check"], cb_proj).returncode == 0
 
 
 def verify_comments_preprocessor_and_long_expressions(nsx_bin: Path, root: Path) -> None:
@@ -319,7 +354,22 @@ def verify_comments_preprocessor_and_long_expressions(nsx_bin: Path, root: Path)
     for line in expr_out.splitlines():
         assert len(line) <= 100, f"soft-wrapped line exceeded 100 cols ({len(line)}): {line}"
 
-    # Full-file range 1:999 via `nsx fmt --lines` must produce zero diff against `nsx fmt`
+    # Full-file range 1:999 on fresh unformatted copies must match `nsx fmt` byte-for-byte
+    fresh_range_proj = setup_project(
+        root,
+        "fresh_full_range",
+        {
+            "src/defs.nh": b"#define USE_ALT 1\n",
+            "src/edge.nsl": edge_src,
+            "src/expr.nsl": expr_src,
+        },
+        sources=["src/edge.nsl", "src/expr.nsl"],
+        build_opts=["--compat", "nsl"],
+    )
+    assert invoke_nsx(nsx_bin, ["fmt", "--lines", "1:999", "src/edge.nsl"], fresh_range_proj).returncode == 0
+    assert invoke_nsx(nsx_bin, ["fmt", "--lines", "1:999", "src/expr.nsl"], fresh_range_proj).returncode == 0
+    assert (fresh_range_proj / "src/edge.nsl").read_bytes() == (proj / "src/edge.nsl").read_bytes()
+    assert (fresh_range_proj / "src/expr.nsl").read_bytes() == (proj / "src/expr.nsl").read_bytes()
     assert invoke_nsx(nsx_bin, ["fmt", "--check", "--lines", "1:999", "src/edge.nsl"], proj).returncode == 0
     assert invoke_nsx(nsx_bin, ["fmt", "--check", "--lines", "1:999", "src/expr.nsl"], proj).returncode == 0
 

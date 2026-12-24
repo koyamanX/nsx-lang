@@ -210,6 +210,7 @@ struct FmtFile {
 struct FmtOptions {
   bool checkOnly = false;
   bool hasLineRange = false;
+  bool hasTargetFile = false;
   int startLine = 0;
   int endLine = 0;
   std::string targetFile;
@@ -259,6 +260,22 @@ bool applyLinesOption(const std::string &spec, FmtOptions &opts) {
   return true;
 }
 
+bool acceptTargetFileArg(const std::string &a, FmtOptions &opts) {
+  if (a.empty()) {
+    // @req CLI-3.0-002
+    std::cerr << "nsx fmt: empty file path argument\n";
+    return false;
+  }
+  if (opts.hasTargetFile) {
+    // @req CLI-3.0-002
+    std::cerr << "nsx fmt: unexpected extra argument '" << a << "'\n";
+    return false;
+  }
+  opts.hasTargetFile = true;
+  opts.targetFile = a;
+  return true;
+}
+
 bool parseFmtArgs(const std::vector<std::string> &args, FmtOptions &opts) {
   opts = FmtOptions{};
   for (size_t i = 0; i < args.size(); ++i) {
@@ -288,14 +305,10 @@ bool parseFmtArgs(const std::vector<std::string> &args, FmtOptions &opts) {
       std::cerr << "nsx fmt: unknown option '" << a << "'\n";
       return false;
     }
-    if (!opts.targetFile.empty()) {
-      // @req CLI-3.0-002
-      std::cerr << "nsx fmt: unexpected extra argument '" << a << "'\n";
+    if (!acceptTargetFileArg(a, opts))
       return false;
-    }
-    opts.targetFile = a;
   }
-  if (!opts.targetFile.empty() && !opts.hasLineRange) {
+  if (opts.hasTargetFile && !opts.hasLineRange) {
     // @req CLI-3.0-002
     std::cerr << "nsx fmt: unexpected argument '" << opts.targetFile << "'\n";
     return false;
@@ -366,7 +379,7 @@ int countSpanLines(const std::string &s) {
 
 bool resolveRangeTargetIndex(const std::vector<FmtFile> &files,
                              const FmtOptions &opts, size_t &targetIdx) {
-  if (opts.targetFile.empty()) {
+  if (!opts.hasTargetFile) {
     if (files.size() != 1) {
       std::cerr << "nsx fmt: --lines requires a target FILE when build.sources "
                    "contains multiple files\n";
@@ -379,10 +392,16 @@ bool resolveRangeTargetIndex(const std::vector<FmtFile> &files,
   std::error_code ec;
   fs::path reqAbs =
       fs::weakly_canonical(fs::absolute(fs::path(opts.targetFile), ec), ec);
+  if (!reqAbs.empty()) {
+    for (size_t i = 0; i < files.size(); ++i) {
+      if (fs::weakly_canonical(files[i].absPath, ec) == reqAbs) {
+        targetIdx = i;
+        return true;
+      }
+    }
+  }
   for (size_t i = 0; i < files.size(); ++i) {
-    fs::path candAbs = fs::weakly_canonical(files[i].absPath, ec);
-    if (files[i].relPath == opts.targetFile ||
-        (!reqAbs.empty() && candAbs == reqAbs)) {
+    if (files[i].relPath == opts.targetFile) {
       targetIdx = i;
       return true;
     }

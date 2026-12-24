@@ -616,6 +616,24 @@ std::string indentStr(int depth) {
   return std::string(static_cast<size_t>(std::max(0, depth) * 4), ' ');
 }
 
+std::vector<unsigned char>
+computeTrailingCommentToEolFlags(const std::vector<FmtTok> &toks) {
+  std::vector<unsigned char> flags(toks.size(), 0);
+  bool onlyCommentsToEol = true;
+  for (size_t k = toks.size(); k > 0; --k) {
+    const FmtTok &t = toks[k - 1];
+    if (t.kind == FmtTok::Kind::Newline) {
+      onlyCommentsToEol = true;
+    } else if (t.kind == FmtTok::Kind::LineComment ||
+               t.kind == FmtTok::Kind::BlockComment) {
+      flags[k - 1] = onlyCommentsToEol ? 1U : 0U;
+    } else {
+      onlyCommentsToEol = false;
+    }
+  }
+  return flags;
+}
+
 struct FormatBuffer {
   std::string full;
   std::vector<std::string> byLine;
@@ -688,6 +706,7 @@ struct FormatEmitter {
   };
 
   const std::vector<FmtTok> &toks;
+  std::vector<unsigned char> trailingCommentFlags;
   std::vector<BraceEntry> braceStack;
   std::vector<ParenEntry> parenStack;
   std::vector<int> bracketTernaryStack;
@@ -714,7 +733,8 @@ struct FormatEmitter {
 
   FormatEmitter(const std::vector<FmtTok> &tokens, size_t reserveHint,
                 int totalLines = 0)
-      : toks(tokens) {
+      : toks(tokens),
+        trailingCommentFlags(computeTrailingCommentToEolFlags(tokens)) {
     buf.init(reserveHint, totalLines);
   }
 
@@ -822,15 +842,7 @@ struct FormatEmitter {
   }
 
   bool isTrailingCommentToEol(size_t idx) const {
-    for (size_t k = idx + 1; k < toks.size(); ++k) {
-      if (toks[k].kind == FmtTok::Kind::Newline)
-        return true;
-      if (toks[k].kind == FmtTok::Kind::LineComment ||
-          toks[k].kind == FmtTok::Kind::BlockComment)
-        continue;
-      return false;
-    }
-    return true;
+    return idx < trailingCommentFlags.size() && trailingCommentFlags[idx] != 0;
   }
 
   size_t findMatchingRBrace(size_t lbraceIdx) const {
@@ -879,7 +891,12 @@ struct FormatEmitter {
 
   void handleNewline() {
     if (pendingNewline) {
+      bool blankAfterContinuation = !buf.empty() && buf.back() == '\n';
+      if (blankAfterContinuation)
+        buf.pushChar('\n');
       flushLineBreak(false);
+      if (blankAfterContinuation)
+        consecutiveBlankLines = 1;
       pendingNewline = false;
       return;
     }
