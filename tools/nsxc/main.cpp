@@ -32,7 +32,10 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm> // IWYU pragma: keep
 #include <array>
+#include <cstddef> // IWYU pragma: keep
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <optional>
