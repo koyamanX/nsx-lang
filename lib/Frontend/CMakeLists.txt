@@ -5,6 +5,7 @@ add_mlir_library(NSXFrontend
   Lexer.cpp
   Parser.cpp
   CoreIR.cpp
+  SemanticIndex.cpp
   Sema.cpp
   SemaConstEval.cpp
   SemaHierarchy.cpp
