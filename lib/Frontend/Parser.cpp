@@ -102,13 +102,21 @@ private:
     return true;
   }
 
-  void errorAt(const Token &tok, const std::string &code,
-               const std::string &msg) {
-    diag_.error(code, "parse", tok.loc, msg);
+  const SourceLoc &lastConsumedLoc() const {
+    return idx_ > 0 ? tokens_[idx_ - 1].loc : peek().loc;
   }
 
-  void errorAtCurrent(const std::string &code, const std::string &msg) {
-    errorAt(peek(), code, msg);
+  void errorAt(const Token &tok, const std::string &code,
+               const std::string &msg, std::string reqId = "",
+               std::vector<FixItEdit> fixits = {}) {
+    diag_.error(code, "parse", tok.loc, msg, std::move(reqId),
+                std::move(fixits));
+  }
+
+  void errorAtCurrent(const std::string &code, const std::string &msg,
+                      std::string reqId = "",
+                      std::vector<FixItEdit> fixits = {}) {
+    errorAt(peek(), code, msg, std::move(reqId), std::move(fixits));
   }
 
   bool expect(TokKind k, const std::string &msg) {
@@ -120,6 +128,23 @@ private:
     return false;
   }
 
+  bool expectSemicolonWithFixIt(const std::string &msg, const char *reqId,
+                                const char *fixItDesc) {
+    if (check(TokKind::Semicolon)) {
+      advance();
+      return true;
+    }
+    std::vector<FixItEdit> fixits;
+    if (idx_ > 0) {
+      const SourceLoc &prev = lastConsumedLoc();
+      SourceLoc insertPt{prev.file, prev.resolvedEndLine(),
+                         prev.resolvedEndColumn()};
+      fixits.push_back(FixItEdit::insert(insertPt, ";", fixItDesc));
+    }
+    errorAtCurrent("E2001", msg, reqId, std::move(fixits));
+    return false;
+  }
+
   bool expectStmtSemicolon(const std::string &msg) {
     // @req NSX-1.1-013
     // @req NSX-1.1-014
@@ -127,7 +152,8 @@ private:
     addReqOnce(seenStmtSemicolon_, "NSX-1.1-013");
     addReqOnce(seenStmtSemicolon_, "NSX-1.1-014");
     addReqOnce(seenStmtSemicolon_, "NSX-3.4-007");
-    return expect(TokKind::Semicolon, msg);
+    return expectSemicolonWithFixIt(msg, "NSX-1.1-013",
+                                    "insert ';' at end of statement");
   }
 
   static bool isKeywordToken(TokKind k) {
@@ -182,8 +208,10 @@ private:
     if (check(TokKind::ReservedUnsupported) || check(TokKind::BuiltinIdent) ||
         isKeywordToken(peek().kind)) {
       addReq("NSX-A.2-004");
-      errorAtCurrent("E2002", "reserved word '" + peek().text +
-                                  "' cannot be used as an identifier");
+      errorAtCurrent("E2002",
+                     "reserved word '" + peek().text +
+                         "' cannot be used as an identifier",
+                     "NSX-A.2-004");
       advance();
       return "<invalid>";
     }
@@ -243,6 +271,8 @@ private:
             errorAtCurrent("E2001", "expected width expression inside '[]'");
           } else {
             m.widthExpr = parseExpr();
+            if (m.widthExpr)
+              m.widthLoc = SourceLoc::span(m.widthLoc, m.widthExpr->loc);
           }
           expect(TokKind::RBracket, "expected ']' after struct member width");
         }
@@ -256,8 +286,11 @@ private:
     }
     expect(TokKind::RBrace, "expected '}' to close struct definition");
     // @req NSX-1.1-016
-    if (!expect(TokKind::Semicolon, "expected ';' after struct '}'"))
+    if (!expectSemicolonWithFixIt("expected ';' after struct '}'",
+                                  "NSX-1.1-016",
+                                  "insert ';' after struct definition")) {
       addReq("NSX-1.1-016");
+    }
     return sd;
   }
 
@@ -415,11 +448,14 @@ private:
         Token wt = advance();
         uint64_t w = parseUIntText(wt);
         s.width = -static_cast<int64_t>(w);
+        s.widthLoc = SourceLoc::span(s.widthLoc, wt.loc);
       } else if (check(TokKind::RBracket)) {
         errorAtCurrent("E2001", "expected bitwidth expression inside '[]'");
         s.width = 1;
       } else {
         s.widthExpr = parseExpr();
+        if (s.widthExpr)
+          s.widthLoc = SourceLoc::span(s.widthLoc, s.widthExpr->loc);
         s.width = 1;
       }
       expect(TokKind::RBracket, "expected ']' after bitwidth");
@@ -547,10 +583,14 @@ private:
     expect(TokKind::LBracket, "expected '[' and depth after memory name");
     md.depthLoc = peek().loc;
     md.depthExpr = parseExpr();
+    if (md.depthExpr)
+      md.depthLoc = SourceLoc::span(md.depthLoc, md.depthExpr->loc);
     expect(TokKind::RBracket, "expected ']' after memory depth");
     if (match(TokKind::LBracket)) {
       md.widthLoc = peek().loc;
       md.widthExpr = parseExpr();
+      if (md.widthExpr)
+        md.widthLoc = SourceLoc::span(md.widthLoc, md.widthExpr->loc);
       expect(TokKind::RBracket, "expected ']' after memory word width");
     }
     if (match(TokKind::Assign)) {
@@ -1958,7 +1998,7 @@ private:
       std::string name = parseIdent("expected register name after '++'/'--'");
       auto node = std::make_unique<ExprAST>();
       node->kind = ExprAST::Kind::IncDec;
-      node->loc = op.loc;
+      node->loc = SourceLoc::span(op.loc, lastConsumedLoc());
       node->name = name;
       node->incDecOp = (op.kind == TokKind::PlusPlus) ? IncDecKind::PreInc
                                                       : IncDecKind::PreDec;
@@ -2297,12 +2337,13 @@ private:
       addReq("NSX-4.1-013");
       auto callNode = std::make_unique<ExprAST>();
       callNode->kind = ExprAST::Kind::Call;
-      callNode->loc = base->loc;
+      SourceLoc callStart = base->loc;
       if (base->kind == ExprAST::Kind::Ident)
         callNode->name = base->name;
       callNode->callee = std::move(base);
       callNode->callArgs = parseCallArgs();
       expect(TokKind::RParen, "expected ')' after call arguments");
+      callNode->loc = SourceLoc::span(callStart, lastConsumedLoc());
       base = std::move(callNode);
       return true;
     }

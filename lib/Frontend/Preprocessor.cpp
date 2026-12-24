@@ -1478,6 +1478,36 @@ private:
                   curLoc, state.out);
   }
 
+  void handlePragmaDirective(const LogicalLine &ll, const std::string &rest,
+                             const SourceLoc &curLoc,
+                             const std::string &filename) {
+    std::string trimmed = trimHoriz(rest);
+    if (trimmed == "once") {
+      pragmaOnceSet_.insert(canonicalFileKey(filename));
+      return;
+    }
+    if (trimmed.rfind("nsx ", 0) != 0 && trimmed.rfind("nsx\t", 0) != 0)
+      return;
+    std::string body = trimHoriz(trimmed.substr(3));
+    std::string level = extractLeadingIdentCont(body);
+    std::string msg = trimHoriz(body.substr(level.size()));
+    if (msg.empty())
+      msg = "diagnostic pragma";
+
+    size_t startIdx = 0;
+    skipHorizWs(ll.text, startIdx);
+    int startCol = static_cast<int>(startIdx) + 1;
+    int endCol = static_cast<int>(ll.text.size()) + 1;
+    SourceLoc span{curLoc.file, curLoc.line, startCol, curLoc.line, endCol};
+
+    if (level == "warning")
+      diag_.warning("W1010", "preprocess", span, msg);
+    else if (level == "info")
+      diag_.info("I1010", "preprocess", span, msg);
+    else if (level == "hint")
+      diag_.hint("H1010", "preprocess", span, msg);
+  }
+
   void handleDirectiveLine(const LogicalLine &ll, const SourceLoc &curLoc,
                            BufferProcessState &state) {
     ParsedDirective pd = parseDirectiveLine(ll.text, state.inBlockComment);
@@ -1497,8 +1527,7 @@ private:
       return;
     }
     if (pd.keyword == "pragma") {
-      if (trimHoriz(pd.rest) == "once")
-        pragmaOnceSet_.insert(canonicalFileKey(state.filename));
+      handlePragmaDirective(ll, pd.rest, curLoc, state.filename);
       return;
     }
     if (pd.keyword == "include") {

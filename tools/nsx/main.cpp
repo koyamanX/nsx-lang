@@ -220,6 +220,21 @@ bool parseFmtArgs(const std::vector<std::string> &args, bool &checkOnly) {
   return true;
 }
 
+void printFmtDiagnostics(const DiagnosticEngine &diag,
+                         const std::vector<FmtFile> &files) {
+  const std::string emptySrc;
+  for (const auto &d : diag.diags) {
+    const std::string *srcPtr = &emptySrc;
+    for (const auto &f : files) {
+      if (f.relPath == d.loc.file || f.absPath.string() == d.loc.file) {
+        srcPtr = &f.original;
+        break;
+      }
+    }
+    std::cerr << formatDiagnosticRich(d, *srcPtr);
+  }
+}
+
 // @req CLI-1.2-003
 bool loadAndCheckFmtSources(const Manifest &m, std::vector<FmtFile> &files) {
   files.reserve(m.sources.size());
@@ -265,10 +280,7 @@ bool loadAndCheckFmtSources(const Manifest &m, std::vector<FmtFile> &files) {
     // @req CLI-1.2-007
     // @req CLI-3.0-001
     // @req CLI-3.0-004
-    for (const auto &d : diag.diags) {
-      std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
-                << ": error [" << d.code << "]: " << d.reason << "\n";
-    }
+    printFmtDiagnostics(diag, files);
     return false;
   }
   return true;
