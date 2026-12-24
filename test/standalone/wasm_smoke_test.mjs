@@ -100,16 +100,33 @@ const wsFiles = {
   "top.nsx":
     '#include "defs.h"\ndeclare WsTop simulation { input idx[2]; output out[DATA_W]; }\nmodule WsTop {\n  mem rom[4][DATA_W];\n  Leaf u;\n  _init { _readmemh("rom.mem", rom); }\n  u.a = rom[idx];\n  out = u.b;\n}\n',
 };
+// Inject explicit UTF-16 surrogate pair escape (\ud83d\ude00) in JSON text to
+// verify 4-byte UTF-8 surrogate decoding in the Wasm JSON cursor.
+const wsFilesJson = JSON.stringify(wsFiles).replace(
+  '#define DATA_W 16\\n',
+  '// \\ud83d\\ude00 emoji comment\\n#define DATA_W 16\\n',
+);
 const wsRes = nsx.compileWorkspace(
-  JSON.stringify(wsFiles),
+  wsFilesJson,
   JSON.stringify(["leaf.nsx", "top.nsx"]),
-  JSON.stringify({ top: "WsTop", target: "sim" }),
+  JSON.stringify({ top: "WsTop", target: "sim", defines: { EXTRA_TAG: "1" } }),
 );
 assert.equal(wsRes.ok, true, `Workspace compile failed: ${wsRes.errorMessage} ${wsRes.diagnosticsJson}`);
 const wsCore = JSON.parse(wsRes.coreIrJson);
 assert.equal(wsCore.module, "WsTop");
 assert.equal(wsCore.memories.length, 1);
 assert.deepEqual(wsCore.memories[0].init_hex, ["1234", "ABCD", "FF", "8001"]);
+
+// Trailing characters after top-level JSON documents must be rejected.
+assert.equal(nsx.compileSource("x.nsx", complexDesign, "{} trailing").ok, false);
+assert.equal(
+  nsx.compileWorkspace('{"a.nsx":""} trailing', '["a.nsx"]', "{}").ok,
+  false,
+);
+assert.equal(
+  nsx.compileWorkspace('{"a.nsx":""}', '["a.nsx"] trailing', "{}").ok,
+  false,
+);
 
 // 3. Diagnostics JSON verification (lex + sema errors with accurate locations).
 const badLoopSrc =

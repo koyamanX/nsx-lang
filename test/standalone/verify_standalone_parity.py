@@ -69,12 +69,12 @@ def invoke_binary(
     src_path: Path,
     tmp_dir: Path,
     tag: str,
-) -> tuple[bool, str, list[dict], str]:
+) -> tuple[int, str, list[dict], str]:
     cmd, core_out, diag_out = build_frontend_cmd(binary, req, src_path, tmp_dir, tag)
     proc = subprocess.run(cmd, capture_output=True, text=True)
     core_raw = core_out.read_text(encoding="utf-8") if core_out.exists() else ""
     diags = json.loads(diag_out.read_text(encoding="utf-8")) if diag_out.exists() else []
-    return proc.returncode == 0, core_raw, diags, proc.stderr
+    return proc.returncode, core_raw, diags, proc.stderr
 
 
 def check_case_expectations(case: Case, ok: bool, diags: list[dict]) -> str | None:
@@ -114,9 +114,15 @@ def check_single_case(
         if src_path is None:
             return f"{case_path}: failed materializing temporary workspace"
 
-        st_ok, st_core, st_diags, st_err = invoke_binary(
+        st_rc, st_core, st_diags, st_err = invoke_binary(
             standalone_bin, req, src_path, tmp_dir, "standalone"
         )
+        if st_rc < 0 or st_rc not in (0, 1):
+            return (
+                f"{case_path}: standalone terminated abnormally with exit code {st_rc}\n"
+                f"stderr: {st_err.strip()}"
+            )
+        st_ok = st_rc == 0
         exp_err = check_case_expectations(case, st_ok, st_diags)
         if exp_err is not None:
             return f"{exp_err}\nstderr: {st_err.strip()}"
@@ -129,9 +135,15 @@ def check_single_case(
         if nsxc_bin is None:
             return None
 
-        ref_ok, ref_core, ref_diags, _ = invoke_binary(
+        ref_rc, ref_core, ref_diags, ref_err = invoke_binary(
             nsxc_bin, req, src_path, tmp_dir, "nsxc"
         )
+        if ref_rc < 0 or ref_rc not in (0, 1):
+            return (
+                f"{case_path}: nsxc terminated abnormally with exit code {ref_rc}\n"
+                f"stderr: {ref_err.strip()}"
+            )
+        ref_ok = ref_rc == 0
         if st_ok != ref_ok:
             return (
                 f"{case_path}: status mismatch (nsxc={ref_ok}, standalone={st_ok})"

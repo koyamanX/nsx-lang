@@ -10,13 +10,14 @@
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/Token.h"
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <ios> // IWYU pragma: keep
-#include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -38,14 +39,26 @@ constexpr bool isAsciiIdentContinue(unsigned char ch) {
 
 bool readTextFile(const std::filesystem::path &path, std::string &out,
                   std::string &errOut) {
+  std::error_code ec;
+  if (std::filesystem::is_directory(path, ec)) {
+    errOut = "cannot read directory as file: " + path.string();
+    return false;
+  }
   std::ifstream is(path, std::ios::binary);
   if (!is) {
     errOut = "cannot open file for reading: " + path.string();
     return false;
   }
-  std::ostringstream ss;
-  ss << is.rdbuf();
-  out = ss.str();
+  out.clear();
+  std::array<char, 4096> buf{};
+  while (is.read(buf.data(), static_cast<std::streamsize>(buf.size())) ||
+         is.gcount() > 0) {
+    out.append(buf.data(), static_cast<size_t>(is.gcount()));
+  }
+  if (is.bad() || (is.fail() && !is.eof())) {
+    errOut = "failed reading file: " + path.string();
+    return false;
+  }
   return true;
 }
 
@@ -57,6 +70,8 @@ bool writeTextFile(const std::filesystem::path &path, const std::string &content
     return false;
   }
   os.write(content.data(), static_cast<std::streamsize>(content.size()));
+  os.flush();
+  os.close();
   if (!os) {
     errOut = "failed writing file: " + path.string();
     return false;
@@ -429,6 +444,8 @@ FrontendCompileResult
 compileSourceToCoreIR(const std::string &filename, const std::string &source,
                       const FrontendCompileOptions &opts) {
   FrontendCompileResult res;
+  if (opts.recordCliReqIds)
+    recordFrontendCliReqIds(opts, 1, res.reqIds);
   SourceUnitAST ast =
       parseSingleSourceSyntax(filename, source, opts.ppOpts, res.diag,
                               res.reqIds);

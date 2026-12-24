@@ -36,7 +36,7 @@ bool toConstMathDouble(DiagnosticEngine &diag, const std::string &bn,
     return true;
   }
   if (ai.kind == ExprEvalInfo::Kind::UnsizedInt) {
-    outD = ai.intVal.signedRoundToDouble();
+    outD = apIntSignedToDouble(ai.intVal);
     return true;
   }
   diag.error("E4010", "sema", aloc,
@@ -243,10 +243,10 @@ ExprEvalInfo evalRealBinaryExpr(DiagnosticEngine &diag, const ExprAST *e,
   }
   double ld = (lhs.kind == ExprEvalInfo::Kind::ConstReal)
                   ? lhs.realVal
-                  : lhs.intVal.signedRoundToDouble();
+                  : apIntSignedToDouble(lhs.intVal);
   double rd = (rhs.kind == ExprEvalInfo::Kind::ConstReal)
                   ? rhs.realVal
-                  : rhs.intVal.signedRoundToDouble();
+                  : apIntSignedToDouble(rhs.intVal);
   return evalRealBinaryArithOrCmp(diag, e->binaryOp, ld, rd, e->loc);
 }
 
@@ -809,7 +809,10 @@ ExprEvalInfo ModuleElaborator::analyzeCallExpr(const ExprAST *e,
   if (sym.funcReturn.empty())
     return makeUniformSizedSigInfo(1);
 
-  const auto &rSym = syms_.at(sym.funcReturn);
+  auto retIt = syms_.find(sym.funcReturn);
+  if (retIt == syms_.end())
+    return {};
+  const auto &rSym = retIt->second;
   if (rSym.kind == SymbolEntry::Kind::Output)
     referencedOutputs_.insert(sym.funcReturn);
   return makeUniformSizedSigInfo(rSym.width);

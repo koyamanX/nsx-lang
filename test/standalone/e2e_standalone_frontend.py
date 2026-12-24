@@ -141,8 +141,10 @@ module RealFold {
     Fp32 reg rFloat = (1.5 + 0.75);
     Fp64 reg rDouble = (-1.5 * _sqrt(4.0));
     Fp64 reg rLogPow = (_pow(2.0, 3.0) + _log10(1000.0));
+    Fp64 reg rWideReal = _real(1 << 64);
+    Fp64 reg rNegIntReal = _real(-42);
     y32 = rFloat;
-    y64 = rDouble ^ rLogPow;
+    y64 = rDouble ^ rLogPow ^ rWideReal ^ rNegIntReal;
 }
 """
     nsx_file = work_dir / "real_fold.nsx"
@@ -161,6 +163,14 @@ module RealFold {
     assert regs["rDouble__m__sign"]["init_hex"] == "1"
     assert regs["rDouble__m__exp"]["init_hex"] == "400"
     assert regs["rDouble__m__frac"]["init_hex"] == "8000000000000"
+    # _real(1 << 64) == 2^64 == 0x43F0000000000000 -> sign=0, exp=0x43F, frac=0
+    assert regs["rWideReal__m__sign"]["init_hex"] == "0"
+    assert regs["rWideReal__m__exp"]["init_hex"] == "43F"
+    assert regs["rWideReal__m__frac"]["init_hex"] == "0"
+    # _real(-42) == -42.0 == 0xC045000000000000 -> sign=1, exp=0x404, frac=0x5000000000000
+    assert regs["rNegIntReal__m__sign"]["init_hex"] == "1"
+    assert regs["rNegIntReal__m__exp"]["init_hex"] == "404"
+    assert regs["rNegIntReal__m__frac"]["init_hex"] == "5000000000000"
 
     if ref_nsxc is not None:
         ref_core = work_dir / "real.nsxc.core.json"
@@ -194,6 +204,9 @@ def check_preprocess_format_and_diagnostics_e2e(
 
     target_file = messy_file
     if has_format_flag:
+        # Directory read must fail rather than emitting empty output.
+        dir_fmt = run_cli([str(primary_bin), "--format", str(inc_dir)])
+        assert dir_fmt.returncode != 0
         fmt1 = run_cli([str(primary_bin), "--format", str(messy_file)])
         assert fmt1.returncode == 0, fmt1.stderr
         formatted_file = work_dir / "formatted.nsl"
@@ -240,6 +253,23 @@ def check_preprocess_format_and_diagnostics_e2e(
     )
     assert nsl_res.returncode == 0, nsl_res.stderr
     assert json.loads(nsl_core.read_text(encoding="utf-8"))["module"] == "FmtMod"
+
+    if has_format_flag:
+        # Writing --diagnostics-json to a missing directory on valid compilation must return nonzero.
+        bad_diag = work_dir / "missing_subdir" / "diag.json"
+        bad_diag_res = run_cli(
+            [
+                str(primary_bin),
+                "--check",
+                "--compat=nsl",
+                "-I",
+                str(inc_dir),
+                "--diagnostics-json",
+                str(bad_diag),
+                str(target_file),
+            ]
+        )
+        assert bad_diag_res.returncode != 0
 
 
 def main() -> int:

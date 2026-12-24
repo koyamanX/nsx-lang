@@ -13,7 +13,7 @@ namespace {
 using PureParamMap = std::unordered_map<std::string, std::optional<int32_t>>;
 
 double pureConstToDouble(const PureConstVal &v) {
-  return v.isReal ? v.realVal : v.intVal.signedRoundToDouble();
+  return v.isReal ? v.realVal : apIntSignedToDouble(v.intVal);
 }
 
 PureConstVal makePureIntVal(const FeAPInt &v) {

@@ -74,17 +74,46 @@ struct MiniJsonCursor {
     return true;
   }
 
+  bool atDocumentEnd() {
+    skipWs();
+    return pos == src.size();
+  }
+
   static void appendUtf8(uint32_t cp, std::string &out) {
     if (cp <= 0x7FU) {
       out.push_back(static_cast<char>(cp));
     } else if (cp <= 0x7FFU) {
       out.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
       out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
-    } else {
+    } else if (cp <= 0xFFFFU) {
       out.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
       out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
       out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else {
+      out.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
+      out.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
+      out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+      out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
     }
+  }
+
+  bool parseUnicodeEscape(std::string &out) {
+    uint32_t cp = 0;
+    if (!parseHex4(cp))
+      return false;
+    if (cp >= 0xD800U && cp <= 0xDBFFU) {
+      if (pos + 2 > src.size() || src[pos] != '\\' || src[pos + 1] != 'u')
+        return false;
+      pos += 2;
+      uint32_t lo = 0;
+      if (!parseHex4(lo) || lo < 0xDC00U || lo > 0xDFFFU)
+        return false;
+      cp = 0x10000U + (((cp - 0xD800U) << 10U) | (lo - 0xDC00U));
+    } else if (cp >= 0xDC00U && cp <= 0xDFFFU) {
+      return false;
+    }
+    appendUtf8(cp, out);
+    return true;
   }
 
   bool parseEscape(std::string &out) {
@@ -112,13 +141,8 @@ struct MiniJsonCursor {
     case 't':
       out.push_back('\t');
       return true;
-    case 'u': {
-      uint32_t cp = 0;
-      if (!parseHex4(cp))
-        return false;
-      appendUtf8(cp, out);
-      return true;
-    }
+    case 'u':
+      return parseUnicodeEscape(out);
     default:
       return false;
     }
@@ -249,8 +273,13 @@ bool parseWasmCompileOptions(const std::string &optionsJson,
     errOut = "optionsJson must be a JSON object";
     return false;
   }
-  if (cur.consumeChar('}'))
+  if (cur.consumeChar('}')) {
+    if (!cur.atDocumentEnd()) {
+      errOut = "unexpected trailing characters after optionsJson";
+      return false;
+    }
     return true;
+  }
   while (true) {
     std::string key;
     if (!cur.parseString(key) || !cur.consumeChar(':')) {
@@ -266,8 +295,7 @@ bool parseWasmCompileOptions(const std::string &optionsJson,
     errOut = "expected ',' or '}' in optionsJson";
     return false;
   }
-  cur.skipWs();
-  if (cur.pos != optionsJson.size()) {
+  if (!cur.atDocumentEnd()) {
     errOut = "unexpected trailing characters after optionsJson";
     return false;
   }
@@ -361,13 +389,15 @@ WasmCompileResult wasmCompileWorkspace(const std::string &filesJson,
 
   std::vector<std::pair<std::string, std::string>> vfiles;
   MiniJsonCursor filesCur{filesJson, 0};
-  if (!parseJsonStringMap(filesCur, vfiles))
+  if (!parseJsonStringMap(filesCur, vfiles) || !filesCur.atDocumentEnd())
     return makeErrorResult("filesJson must be a JSON string map");
 
   std::vector<std::string> entryRel;
   MiniJsonCursor entryCur{entryFilesJson, 0};
-  if (!parseJsonStringArray(entryCur, entryRel) || entryRel.empty())
+  if (!parseJsonStringArray(entryCur, entryRel) || !entryCur.atDocumentEnd() ||
+      entryRel.empty()) {
     return makeErrorResult("entryFilesJson must be a non-empty JSON string array");
+  }
 
   static uint64_t nextSeq = 1;
   ScopedVirtualDir ws(nextSeq++);

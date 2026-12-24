@@ -13,6 +13,10 @@
 #endif
 // IWYU pragma: end_exports
 
+#ifndef NSX_STANDALONE_FRONTEND
+#include <cmath>
+#include <limits>
+#endif
 #include <cstdint>
 #include <string>
 
@@ -28,6 +32,10 @@ inline std::string apIntToHex(const FeAPInt &val) {
 inline unsigned log2Ceil32(uint32_t value) {
   return compat::Log2_32_Ceil(value);
 }
+
+inline double apIntSignedToDouble(const FeAPInt &val) {
+  return val.signedRoundToDouble();
+}
 #else
 using FeAPInt = llvm::APInt;
 
@@ -39,6 +47,31 @@ inline std::string apIntToHex(const FeAPInt &val) {
 
 inline unsigned log2Ceil32(uint32_t value) {
   return llvm::Log2_32_Ceil(value);
+}
+
+inline double apIntSignedToDouble(const FeAPInt &val) {
+  if (val.isZero())
+    return 0.0;
+  const bool neg = val.isNegative();
+  llvm::APInt mag = neg ? -val : val;
+  const unsigned active = mag.getActiveBits();
+  if (active <= 64U) {
+    const auto exact = static_cast<double>(mag.getZExtValue());
+    return neg ? -exact : exact;
+  }
+  if (active > 1024U) {
+    const double inf = std::numeric_limits<double>::infinity();
+    return neg ? -inf : inf;
+  }
+  const uint64_t top54 = mag.extractBitsAsZExtValue(54U, active - 54U);
+  uint64_t mantissa = top54 >> 1U;
+  const bool halfBit = (top54 & 1U) != 0;
+  const bool tailNonZero = !mag.trunc(active - 54U).isZero();
+  if (halfBit && (tailNonZero || ((mantissa & 1U) != 0)))
+    ++mantissa;
+  const double scaled =
+      std::ldexp(static_cast<double>(mantissa), static_cast<int>(active - 53U));
+  return neg ? -scaled : scaled;
 }
 #endif
 

@@ -52,6 +52,11 @@ bool emitDestination(const std::string &dest, const std::string &payload) {
     return true;
   if (dest == "-") {
     std::cout << payload;
+    std::cout.flush();
+    if (!std::cout) {
+      std::cerr << "nsx-frontend-standalone: failed writing to stdout\n";
+      return false;
+    }
     return true;
   }
   std::string err;
@@ -62,14 +67,16 @@ bool emitDestination(const std::string &dest, const std::string &payload) {
   return true;
 }
 
-void reportDiagnostics(const DiagnosticEngine &diag,
+bool reportDiagnostics(const DiagnosticEngine &diag,
                        const std::string &diagPath) {
+  bool wroteOk = true;
   if (!diagPath.empty())
-    (void)emitDestination(diagPath, diagnosticsToJson(diag.diags) + "\n");
+    wroteOk = emitDestination(diagPath, diagnosticsToJson(diag.diags) + "\n");
   for (const auto &d : diag.diags) {
     std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
               << ": error [" << d.code << "]: " << d.reason << "\n";
   }
+  return wroteOk;
 }
 
 bool isSettingKeyFlag(std::string_view key) {
@@ -243,7 +250,7 @@ int executePreprocessMode(const StandaloneAppConfig &app) {
     return 1;
   }
   if (diag.hasError) {
-    reportDiagnostics(diag, app.diagJsonOutPath);
+    (void)reportDiagnostics(diag, app.diagJsonOutPath);
     return 1;
   }
   std::string dest = app.outputPath.empty() ? "-" : app.outputPath;
@@ -277,7 +284,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (res.diag.hasError) {
-    reportDiagnostics(res.diag, app.diagJsonOutPath);
+    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
     return 1;
   }
   if (res.selectedModule != nullptr &&
@@ -287,6 +294,7 @@ int main(int argc, char **argv) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
-  reportDiagnostics(res.diag, app.diagJsonOutPath);
+  if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
+    return 1;
   return 0;
 }

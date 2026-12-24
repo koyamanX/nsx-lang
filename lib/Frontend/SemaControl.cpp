@@ -667,6 +667,9 @@ void ModuleElaborator::recordFuncCallEffects(
     // @req NSX-2.2-018
     addReqOnce("NSX-2.2-005");
     addReqOnce("NSX-2.2-018");
+    auto paramIt = syms_.find(pnameFq);
+    if (paramIt == syms_.end())
+      continue;
     RawGuardedStmt gs;
     gs.conds = condStack;
     gs.pathKey = pathKey;
@@ -674,7 +677,7 @@ void ModuleElaborator::recordFuncCallEffects(
     gs.rhs = argExpr;
     gs.rhsScopeId = scopeId;
     gs.loc = callE->loc;
-    prepareGuardedStmt(gs, syms_.at(pnameFq).width);
+    prepareGuardedStmt(gs, paramIt->second.width);
     addCombOrInoutWrite(pnameFq, std::move(gs));
   }
 
@@ -2117,6 +2120,9 @@ void ModuleElaborator::collectReturnStmt(
     }
     collectExprSideEffects(st->rhs.get(), scopeId, condStack, pathKey,
                            isDeadBranch);
+    auto retIt = syms_.find(retName);
+    if (retIt == syms_.end())
+      return;
     RawGuardedStmt gs;
     gs.conds = condStack;
     gs.pathKey = pathKey;
@@ -2124,7 +2130,7 @@ void ModuleElaborator::collectReturnStmt(
     gs.rhs = st->rhs.get();
     gs.rhsScopeId = scopeId;
     gs.loc = st->loc;
-    prepareGuardedStmt(gs, syms_.at(retName).width);
+    prepareGuardedStmt(gs, retIt->second.width);
     addCombOrInoutWrite(retName, std::move(gs));
 }
 
