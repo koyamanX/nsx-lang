@@ -7,6 +7,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Sema.h"
+#include "nsx/Frontend/SemanticIndex.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/SmallString.h"
@@ -46,17 +47,22 @@ struct ExprEvalInfo {
 
 struct StructMemberLayout {
   std::string name;
+  SourceLoc loc;
   unsigned width = 1;
   unsigned msb = 0;
   unsigned lsb = 0;
-  SourceLoc loc;
+  SymbolId symbolId = kInvalidSymbolId;
+  bool isPoisoned = false;
 };
 
 struct StructLayout {
   std::string name;
-  unsigned totalWidth = 1;
   SourceLoc loc;
   std::vector<StructMemberLayout> members;
+  std::unordered_set<std::string> poisonedMembers;
+  unsigned totalWidth = 1;
+  SymbolId symbolId = kInvalidSymbolId;
+  bool hasParseError = false;
 
   const StructMemberLayout *findMember(const std::string &nm) const {
     for (const auto &m : members)
@@ -118,8 +124,10 @@ struct SymbolEntry {
   unsigned structArrayLen = 0; // 0 = scalar, >= 1 = array
   unsigned subArrayLen = 0;    // 0 = scalar, >= 1 = array
   unsigned declScopeId = 0;
+  SymbolId symbolId = kInvalidSymbolId;
 
   bool isImplicit = false;
+  bool isPoisoned = false;
   bool isInoutWire = false;
   bool isChildControl = false;
   bool isExtOutput = false;
@@ -246,6 +254,8 @@ struct NonFuncCallInfo {
 };
 
 // Shared constant/AST equivalence helpers (SemaConstEval.cpp)
+bool exprHasParseError(const ExprAST *e);
+bool exprContainsStringLit(const ExprAST *e);
 std::optional<PureConstVal> evalPureConstExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
@@ -279,12 +289,24 @@ std::shared_ptr<CoreExpr> makeResize(std::shared_ptr<CoreExpr> arg,
 std::shared_ptr<CoreExpr> toBool1(std::shared_ptr<CoreExpr> arg,
                                   const SourceLoc &loc);
 
+struct SharedIndexMaps {
+  std::unordered_map<std::string, SymbolId> topParamIds;
+  std::unordered_map<std::string, SymbolId> declareIds;
+  std::unordered_map<std::string, std::unordered_map<std::string, SymbolId>>
+      declareMemberIds;
+  std::unordered_set<std::string> indexedModuleBodies;
+};
+
 struct SemaSharedEnv {
   const CompileConfig &config;
   const std::unordered_map<std::string, StructLayout> &structDefs;
   const std::unordered_map<std::string, const DeclareAST *> &availDeclares;
   const std::unordered_map<std::string, const ModuleAST *> &allModules;
   const std::unordered_map<const ModuleAST *, ModuleLexicalEnv> &moduleEnvs;
+  const std::unordered_set<std::string> &poisonedStructs;
+  const std::unordered_set<std::string> &poisonedDeclares;
+  SemanticIndex *index = nullptr;
+  SharedIndexMaps *indexMaps = nullptr;
 };
 
 class ModuleElaborator {
@@ -295,7 +317,10 @@ public:
       : decl_(decl), mod_(mod), config_(sharedEnv.config), diag_(diag),
         reqIds_(reqIds), structDefs_(sharedEnv.structDefs),
         availDeclares_(sharedEnv.availDeclares),
-        allModules_(sharedEnv.allModules), moduleEnvs_(sharedEnv.moduleEnvs) {}
+        allModules_(sharedEnv.allModules), moduleEnvs_(sharedEnv.moduleEnvs),
+        poisonedStructs_(sharedEnv.poisonedStructs),
+        poisonedDeclares_(sharedEnv.poisonedDeclares),
+        index_(sharedEnv.index), indexMaps_(sharedEnv.indexMaps) {}
 
   CoreModule run();
 
@@ -309,6 +334,12 @@ private:
   const std::unordered_map<std::string, const DeclareAST *> &availDeclares_;
   const std::unordered_map<std::string, const ModuleAST *> &allModules_;
   const std::unordered_map<const ModuleAST *, ModuleLexicalEnv> &moduleEnvs_;
+  const std::unordered_set<std::string> &poisonedStructs_;
+  const std::unordered_set<std::string> &poisonedDeclares_;
+  SemanticIndex *index_ = nullptr;
+  SharedIndexMaps *indexMaps_ = nullptr;
+  unsigned indexingScopeId_ = UINT32_MAX;
+  size_t modDiagStart_ = 0;
   ModuleLexicalEnv emptyEnv_;
 
   const ModuleLexicalEnv &envFor(const ModuleAST *m) const {
@@ -374,6 +405,7 @@ private:
     unsigned dispatchSid = 0;
     std::vector<std::string> stateNames;
     std::unordered_map<std::string, unsigned> stateIndex;
+    std::unordered_map<std::string, SymbolId> stateSymbolIds;
     std::set<std::string> definedStates;
     bool hasFirstState = false;
     std::string firstStateName;
@@ -414,6 +446,7 @@ private:
     bool isProcOwned = false;
     std::vector<std::string> declaredLabels;
     std::unordered_map<std::string, SourceLoc> labelDeclLocs;
+    std::unordered_map<std::string, SymbolId> labelSymbolIds;
     std::unordered_map<std::string, std::string> labelStepWire;
     std::unordered_map<std::string, std::vector<std::shared_ptr<CoreExpr>>> labelIncoming;
     std::set<std::string> definedLabels;
@@ -450,8 +483,8 @@ private:
   std::string resolveIdentReadFq(unsigned scopeId,
                                  const std::string &nm) const {
     std::string fq = qualify(scopeId, nm);
-    if (!syms_.count(fq) && scopeId < scopes_.size() &&
-        scopes_[scopeId].decl && !scopes_[scopeId].decl->isInterface) {
+    if (!syms_.count(fq) && scopes_[scopeId].decl &&
+        !scopes_[scopeId].decl->isInterface) {
       if (nm == config_.clockName && !scopes_[scopeId].clockSignal.empty())
         return scopes_[scopeId].clockSignal;
       if (nm == config_.resetName && !scopes_[scopeId].resetSignal.empty())
@@ -476,6 +509,48 @@ private:
     return it != structDefs_.end() ? &it->second : nullptr;
   }
 
+  bool thisModuleHasError() const {
+    return diag_.diags.size() > modDiagStart_ || mod_.hasParseError ||
+           decl_.hasParseError;
+  }
+
+  bool isIndexingScope(unsigned scopeId) const {
+    return index_ != nullptr && scopeId == indexingScopeId_;
+  }
+
+  struct DeclIndexSpec {
+    SemanticSymbolKind kind;
+    const std::string &name;
+    const SourceLoc &loc;
+    unsigned width = 1;
+    bool widthResolved = true;
+    std::string typeName;
+  };
+
+  struct RefIndexSpec {
+    SymbolId targetId = kInvalidSymbolId;
+    const SourceLoc &loc;
+    const std::string &ident;
+    unsigned width = 0;
+    bool isWrite = false;
+  };
+
+  std::string indexingModuleName(unsigned scopeId) const;
+  std::string indexingScopeName(unsigned scopeId) const;
+  SymbolId lookupDeclareMemberSymbolId(const std::string &declName,
+                                       const std::string &memberName) const;
+  SymbolId lookupParamSymbolId(unsigned scopeId,
+                               const std::string &paramName) const;
+  SymbolId recordSymbolDecl(unsigned scopeId, const DeclIndexSpec &spec);
+  void recordSymbolRef(unsigned scopeId, const RefIndexSpec &spec);
+  void recordFqRef(unsigned scopeId, const std::string &fq,
+                   const SourceLoc &loc, const std::string &ident,
+                   bool isWrite = false);
+  void recordExprEval(unsigned scopeId, const ExprAST *e,
+                      const ExprEvalInfo &info);
+  void preRegisterPoisonedNames(unsigned scopeId,
+                                const std::vector<std::string> &names);
+
   // Top-level phases orchestrated by run()
   void registerTopScopeAndPorts(CoreModule &out);
   void checkWriteConflicts();
@@ -491,6 +566,10 @@ private:
   // Constant evaluation & memory file loading (SemaConstEval.cpp)
   std::optional<int64_t> evalConstIntExpr(const ExprAST *e, unsigned scopeId,
                                           bool allowStmtInteger = true);
+  std::optional<int64_t> evalConstIntExprChecked(const ExprAST *e,
+                                                 unsigned scopeId,
+                                                 bool allowStmtInteger,
+                                                 bool &hadSubError);
   ExprEvalInfo getCachedInfo(const ExprAST *e, unsigned scopeId);
   std::optional<bool> evalConstCondTruth(const ExprAST *e, unsigned scopeId,
                                          bool useLsb0);
@@ -514,6 +593,15 @@ private:
   bool loadReadMemFile(const ReadMemRequest &req, SymbolEntry &memSym);
 
   // Hierarchy & symbol resolution (SemaHierarchy.cpp)
+  struct SignalWidthCheckSpec {
+    const char *nonConstMsg = "";
+    const char *minWidthMsg = "";
+    const char *minReq = nullptr;
+    bool allowStmtInt = true;
+  };
+  bool resolveDeclSignalWidth(const SignalDeclAST &s, unsigned scopeId,
+                              const SignalWidthCheckSpec &spec,
+                              unsigned &widthOut);
   void registerControlPorts(const DeclareAST &decl, unsigned scopeId,
                             const std::string &prefix, bool isChild,
                             std::vector<CorePort> *topOutPorts);
@@ -572,6 +660,8 @@ private:
                                  const std::string &name) const;
   void registerWireDecl(const DeclItemAST &d, unsigned scopeId);
   void registerMemDecl(const DeclItemAST &d, unsigned scopeId);
+  bool resolveMemDimensions(const MemDeclAST &m, unsigned scopeId,
+                            unsigned &depthOut, unsigned &wordWOut);
   void populateMemInitializers(const MemDeclAST &m, unsigned scopeId,
                                unsigned depth, unsigned wordW,
                                SymbolEntry &entry);
@@ -586,6 +676,11 @@ private:
   void registerFuncSelfDecl(const DeclItemAST &d, unsigned scopeId);
   void registerSingleFuncSelf(const ControlPortDeclAST &fs, unsigned scopeId);
   void registerStructVarDecl(const DeclItemAST &d, unsigned scopeId);
+  void registerPoisonedStructVars(const StructVarDeclAST &sv, unsigned scopeId);
+  void registerSingleStructVarItem(const StructVarDeclAST &sv,
+                                   const StructVarItemAST &item,
+                                   const StructLayout &layout,
+                                   unsigned scopeId);
   struct StructInitResult {
     llvm::APInt val;
     llvm::APInt zMask;
@@ -620,8 +715,12 @@ private:
                                                   bool emitDiag);
   ResolvedChild tryResolveChildExpr(const ExprAST *base, unsigned scopeId,
                                     bool emitDiag);
+  ResolvedStructElem resolveIndexedStructElem(const ExprAST *base,
+                                              unsigned scopeId, bool emitDiag);
   ResolvedStructElem tryResolveStructElem(const ExprAST *base, unsigned scopeId,
                                           bool emitDiag);
+  void reportInvalidMemberAccessBase(const ExprAST *e, const ExprAST *base,
+                                     unsigned scopeId);
   std::optional<std::string> resolveCompatCallMemberFq(const ExprAST *e,
                                                        const ExprAST *base,
                                                        unsigned scopeId,
@@ -652,9 +751,11 @@ private:
   ExprEvalInfo analyzeConstMathBuiltinCall(const ExprAST *e,
                                            const std::string &bn,
                                            unsigned scopeId);
-  ExprEvalInfo analyzeNonFuncCallExpr(const ExprAST *e,
+  ExprEvalInfo analyzeNonFuncCallExpr(const ExprAST *e, unsigned scopeId,
                                       const NonFuncCallInfo &nfc,
                                       bool &shouldCache);
+  void recordNamedControlCallArgRefs(unsigned scopeId, const ExprAST *e,
+                                     unsigned declScopeId);
   ExprEvalInfo analyzeCallExpr(const ExprAST *e, unsigned scopeId,
                                bool &shouldCache);
   ExprEvalInfo analyzeIncDecExpr(const ExprAST *e, unsigned scopeId);
@@ -808,6 +909,8 @@ private:
       std::vector<std::shared_ptr<CoreExpr>> combEntryConds,
       std::vector<std::shared_ptr<CoreExpr>> ffIncoming,
       bool isTopEntryChain);
+  std::optional<std::string> resolveOwnFuncBodyTargetFq(const StmtAST *st,
+                                                        unsigned scopeId);
   std::optional<std::string> resolveFuncBodyTargetFq(const StmtAST *st,
                                                      unsigned scopeId);
   void collectSimInitStmt(const StmtAST *st, unsigned scopeId,
@@ -817,6 +920,9 @@ private:
   void collectSeqStmt(const StmtAST *st, unsigned scopeId,
                       const std::vector<CondTerm> &condStack,
                       bool isDeadBranch);
+  SymbolEntry *resolveProcNameTarget(const StmtAST *st, unsigned scopeId,
+                                     const char *missingSuffix,
+                                     std::string &pFqOut);
   void collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
                            std::vector<CondTerm> &condStack,
                            GuardPathKey &pathKey, bool isDeadBranch,
@@ -860,11 +966,19 @@ private:
   struct UnpackLeafTarget;
   struct AssignTargetInfo;
   enum class LhsResolveStatus { Handled, Failed, Ready };
-  ExprEvalInfo analyzeGenerateElabExpr(const ExprAST *ex, unsigned scopeId);
+  bool evalGenerateIntExpr(const ExprAST *ex, unsigned scopeId,
+                           const SourceLoc &fallbackLoc, const char *errMsg,
+                           llvm::APInt &valOut, const char *reqId = nullptr);
+  bool applyGenerateIncDecUpdate(const StmtAST *upd, unsigned scopeId,
+                                 bool isDeadBranch);
+  bool applyGenerateAssignUpdate(const StmtAST *upd, unsigned scopeId,
+                                 bool isDeadBranch);
   bool applyGenerateUpdate(const StmtAST *st, unsigned scopeId,
                            bool isDeadBranch);
   void collectGenerateStmt(const StmtAST *st, const StmtWalkCtx &ctx);
   void collectSimDelayStmt(const StmtAST *st);
+  bool parseReadMemRangeArgs(const StmtAST *st, unsigned scopeId,
+                             int64_t &startOut, int64_t &endOut);
   void collectReadMemStmt(const StmtAST *st, unsigned scopeId,
                           bool isDeadBranch);
   void recordSimTaskKindReqs(const std::string &kind);
@@ -893,6 +1007,10 @@ private:
   void collectIncDecStmt(const StmtAST *st, unsigned scopeId,
                          std::vector<CondTerm> &condStack,
                          const GuardPathKey &pathKey, bool isDeadBranch);
+  bool appendUnpackStructVarTarget(const StmtAST *st, const ExprAST *te,
+                                   const std::string &fq,
+                                   const SymbolEntry &sym,
+                                   std::vector<UnpackLeafTarget> &leaves);
   bool appendUnpackIdentTarget(const StmtAST *st, const ExprAST *te,
                                unsigned scopeId,
                                std::vector<UnpackLeafTarget> &leaves);
@@ -905,6 +1023,10 @@ private:
   void collectUnpackAssignStmt(const StmtAST *st, unsigned scopeId,
                                std::vector<CondTerm> &condStack,
                                const GuardPathKey &pathKey, bool isDeadBranch);
+  LhsResolveStatus resolveChildPortLhs(const StmtAST *st, const ExprAST *lhs,
+                                       unsigned scopeId,
+                                       const ResolvedChild &rc,
+                                       AssignTargetInfo &out);
   LhsResolveStatus resolveMemberAccessLhs(const StmtAST *st, const ExprAST *lhs,
                                           unsigned scopeId,
                                           AssignTargetInfo &out);
@@ -915,8 +1037,7 @@ private:
                                        const StmtAssignCtx &ctx,
                                        AssignTargetInfo &out);
   LhsResolveStatus resolveSliceLhs(const StmtAST *st, const ExprAST *lhs,
-                                   const StmtAssignCtx &ctx,
-                                   AssignTargetInfo &out);
+                                   const StmtAssignCtx &ctx);
   void assignCombIntegerOrVar(const StmtAST *st, SymbolEntry &sym,
                               const std::string &fq, const StmtGuardCtx &ctx);
   LhsResolveStatus resolveCombScalarIdentLhs(const StmtAST *st,

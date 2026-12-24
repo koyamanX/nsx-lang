@@ -5,6 +5,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Token.h"
 
+#include <cstddef> // IWYU pragma: keep
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -33,6 +34,7 @@ public:
     addReq("NSX-A.1-001");
 
     while (!atEnd()) {
+      size_t beforeIdx = idx_;
       if (check(TokKind::KwStruct)) {
         size_t idx = unit.structs.size();
         unit.structs.push_back(parseStructDef());
@@ -54,8 +56,10 @@ public:
         unit.order.emplace_back(SourceUnitAST::TopItemKind::Module, idx);
       } else {
         errorAtCurrent("E2001", "expected 'struct', 'declare', or 'module' at top level");
-        synchronizeTop();
+        synchronizeTop(&unit);
       }
+      if (idx_ == beforeIdx && !atEnd())
+        advance();
     }
     return unit;
   }
@@ -64,6 +68,7 @@ private:
   const std::vector<Token> &tokens_;
   DiagnosticEngine &diag_;
   std::vector<std::string> &reqIds_;
+  std::vector<std::string> *activePoisonedNames_ = nullptr;
   CompatMode compatMode_ = CompatMode::Strict;
   size_t idx_ = 0;
   bool seenStmtSemicolon_ = false;
@@ -191,18 +196,218 @@ private:
     return "<invalid>";
   }
 
-  void synchronizeTop() {
-    while (!atEnd() && !check(TokKind::KwStruct) &&
-           !check(TokKind::KwParamInt) && !check(TokKind::KwParamStr) &&
-           !check(TokKind::KwDeclare) && !check(TokKind::KwModule))
-      advance();
+  static std::unique_ptr<ExprAST> makeErrorExpr(const SourceLoc &loc) {
+    auto err = std::make_unique<ExprAST>();
+    err->kind = ExprAST::Kind::Error;
+    err->loc = loc;
+    return err;
   }
 
-  void synchronizeStmt() {
-    while (!atEnd() && !check(TokKind::Semicolon) && !check(TokKind::RBrace))
+  bool isTopItemBoundary() const {
+    if (check(TokKind::KwStruct) && peek(1).kind == TokKind::Ident &&
+        peek(2).kind == TokKind::LBrace)
+      return true;
+    if (check(TokKind::KwModule) && peek(1).kind == TokKind::Ident &&
+        peek(2).kind == TokKind::LBrace)
+      return true;
+    if (check(TokKind::KwDeclare) && peek(1).kind == TokKind::Ident) {
+      TokKind k2 = peek(2).kind;
+      return k2 == TokKind::LBrace || k2 == TokKind::KwInterface ||
+             k2 == TokKind::KwSimulation;
+    }
+    return false;
+  }
+
+  bool canStartDeclareMember() const {
+    return check(TokKind::KwInput) || check(TokKind::KwOutput) ||
+           check(TokKind::KwInout) || check(TokKind::KwFuncIn) ||
+           check(TokKind::KwFuncOut) || check(TokKind::KwParamInt) ||
+           check(TokKind::KwParamStr);
+  }
+
+  static bool isModuleDeclKeyword(TokKind k) {
+    switch (k) {
+    case TokKind::KwWire:
+    case TokKind::KwReg:
+    case TokKind::KwMem:
+    case TokKind::KwFuncSelf:
+    case TokKind::KwProcName:
+    case TokKind::KwStateName:
+    case TokKind::KwFirstState:
+    case TokKind::KwLabelName:
+    case TokKind::KwInteger:
+    case TokKind::KwVariable:
+      return true;
+    default:
+      return false;
+    }
+  }
+
+  static bool isModuleActionKeyword(TokKind k) {
+    switch (k) {
+    case TokKind::KwSeq:
+    case TokKind::KwWhile:
+    case TokKind::KwFor:
+    case TokKind::KwProc:
+    case TokKind::KwState:
+    case TokKind::KwGoto:
+    case TokKind::KwFinish:
+    case TokKind::KwAlt:
+    case TokKind::KwAny:
+    case TokKind::KwFunc:
+    case TokKind::KwGenerate:
+    case TokKind::KwReturn:
+    case TokKind::KwIf:
+      return true;
+    default:
+      return false;
+    }
+  }
+
+  bool isModuleStmtSyncPoint() const {
+    return isModuleDeclKeyword(peek().kind) ||
+           isModuleActionKeyword(peek().kind) || startsDeclToken();
+  }
+
+  static bool isExprRecoveryStopToken(TokKind k) {
+    switch (k) {
+    case TokKind::Semicolon:
+    case TokKind::RBrace:
+    case TokKind::RParen:
+    case TokKind::RBracket:
+    case TokKind::Comma:
+    case TokKind::Colon:
+    case TokKind::KwElse:
+      return true;
+    default:
+      return isModuleDeclKeyword(k) ||
+             (isModuleActionKeyword(k) && k != TokKind::KwIf);
+    }
+  }
+
+  void synchronizeTop(SourceUnitAST *unit = nullptr) {
+    while (!atEnd() && !check(TokKind::KwStruct) &&
+           !check(TokKind::KwParamInt) && !check(TokKind::KwParamStr) &&
+           !check(TokKind::KwDeclare) && !check(TokKind::KwModule)) {
       advance();
-    if (check(TokKind::Semicolon))
+    }
+    (void)unit;
+  }
+
+  void recordPoisonedIfIdent(std::vector<std::string> *poisoned) const {
+    if (poisoned && check(TokKind::Ident))
+      poisoned->push_back(peek().text);
+  }
+
+  void skipBalancedBraces() {
+    if (!check(TokKind::LBrace))
+      return;
+    int depth = 0;
+    while (!atEnd()) {
+      if (check(TokKind::LBrace)) {
+        ++depth;
+        advance();
+      } else if (check(TokKind::RBrace)) {
+        --depth;
+        advance();
+        if (depth <= 0)
+          break;
+      } else if (isTopItemBoundary()) {
+        break;
+      } else {
+        advance();
+      }
+    }
+  }
+
+  bool isBracketRecoveryStopPoint() const {
+    if (canStartDeclareMember() || isModuleStmtSyncPoint())
+      return true;
+    return check(TokKind::Ident) && peek(1).kind == TokKind::LBracket;
+  }
+
+  void recoverCloseBracket(const std::string &msg) {
+    if (expect(TokKind::RBracket, msg))
+      return;
+    while (!atEnd() && !check(TokKind::RBracket) &&
+           !check(TokKind::Semicolon) && !check(TokKind::Comma) &&
+           !check(TokKind::LBrace) && !check(TokKind::RBrace) &&
+           !isTopItemBoundary() && !isBracketRecoveryStopPoint()) {
       advance();
+    }
+    match(TokKind::RBracket);
+  }
+
+  void recoverCloseParen(const std::string &msg) {
+    if (expect(TokKind::RParen, msg))
+      return;
+    while (!atEnd() && !check(TokKind::RParen) && !check(TokKind::Semicolon) &&
+           !check(TokKind::LBrace) && !check(TokKind::RBrace) &&
+           !isTopItemBoundary()) {
+      advance();
+    }
+    match(TokKind::RParen);
+  }
+
+  enum class SyncMode { StructMember, DeclareMember, ModuleStmt };
+
+  bool shouldStopSyncAtOuterLevel(SyncMode mode, bool hasStartIdx) const {
+    if (check(TokKind::RBrace))
+      return true;
+    if (mode == SyncMode::DeclareMember)
+      return canStartDeclareMember();
+    if (mode == SyncMode::ModuleStmt)
+      return hasStartIdx && isModuleStmtSyncPoint();
+    return false;
+  }
+
+  void synchronizeUntilBoundary(SyncMode mode, size_t startIdx,
+                                std::vector<std::string> *poisoned) {
+    int braceDepth = 0;
+    const bool hasStartIdx = (startIdx != SIZE_MAX);
+    if (hasStartIdx && idx_ == startIdx && !atEnd() &&
+        !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      if (check(TokKind::Semicolon)) {
+        advance();
+        return;
+      }
+      if (check(TokKind::LBrace))
+        ++braceDepth;
+      recordPoisonedIfIdent(poisoned);
+      advance();
+    }
+    while (!atEnd() && !isTopItemBoundary()) {
+      if (braceDepth == 0) {
+        if (check(TokKind::Semicolon)) {
+          advance();
+          return;
+        }
+        if (shouldStopSyncAtOuterLevel(mode, hasStartIdx))
+          return;
+      }
+      if (check(TokKind::LBrace))
+        ++braceDepth;
+      else if (check(TokKind::RBrace))
+        --braceDepth;
+      else
+        recordPoisonedIfIdent(poisoned);
+      advance();
+    }
+  }
+
+  void synchronizeStructMember(size_t startIdx,
+                               std::vector<std::string> &poisoned) {
+    synchronizeUntilBoundary(SyncMode::StructMember, startIdx, &poisoned);
+  }
+
+  void synchronizeDeclareMember(size_t startIdx,
+                                std::vector<std::string> &poisoned) {
+    synchronizeUntilBoundary(SyncMode::DeclareMember, startIdx, &poisoned);
+  }
+
+  void synchronizeStmt(size_t startIdx = SIZE_MAX,
+                       std::vector<std::string> *poisoned = nullptr) {
+    synchronizeUntilBoundary(SyncMode::ModuleStmt, startIdx, poisoned);
   }
 
   uint64_t parseUIntText(const Token &tok) {
@@ -215,11 +420,59 @@ private:
     return v;
   }
 
+  StructMemberAST parseOneStructMember() {
+    StructMemberAST m;
+    m.loc = peek().loc;
+    m.name = parseIdent("expected member name in struct");
+    if (match(TokKind::LBracket)) {
+      m.widthLoc = peek().loc;
+      if (check(TokKind::RBracket)) {
+        errorAtCurrent("E2001", "expected width expression inside '[]'");
+        m.widthExpr = makeErrorExpr(m.widthLoc);
+      } else {
+        m.widthExpr = parseExpr();
+      }
+      recoverCloseBracket("expected ']' after struct member width");
+    }
+    return m;
+  }
+
+  void parseStructMemberDeclLine(StructDefAST &sd) {
+    size_t iterStart = idx_;
+    StructMemberAST first = parseOneStructMember();
+    if (first.name == "<invalid>") {
+      synchronizeStructMember(iterStart, sd.poisonedNames);
+      return;
+    }
+    sd.members.push_back(std::move(first));
+    bool hadInvalidName = false;
+    while (match(TokKind::Comma)) {
+      if (check(TokKind::RBrace) || check(TokKind::Semicolon)) {
+        errorAtCurrent("E2001", "expected member name in struct");
+        break;
+      }
+      StructMemberAST next = parseOneStructMember();
+      if (next.name == "<invalid>") {
+        hadInvalidName = true;
+        break;
+      }
+      sd.members.push_back(std::move(next));
+    }
+    if (hadInvalidName ||
+        !expect(TokKind::Semicolon, "expected ';' after struct member")) {
+      if (hadInvalidName || !check(TokKind::Ident))
+        synchronizeStructMember(iterStart, sd.poisonedNames);
+    }
+    if (idx_ == iterStart && !atEnd())
+      advance();
+  }
+
   // @req EBNF-054
   // @req NSX-1.5-017
   StructDefAST parseStructDef() {
     addReq("EBNF-054");
     addReq("NSX-1.5-017");
+    size_t diagBefore = diag_.diags.size();
     StructDefAST sd;
     sd.loc = peek().loc;
     expect(TokKind::KwStruct, "expected 'struct'");
@@ -227,43 +480,29 @@ private:
     sd.name = parseIdent("expected struct name after 'struct'");
     if (sd.name != "<invalid>")
       sd.loc = nameLoc;
-    if (!expect(TokKind::LBrace, "expected '{' after struct name"))
+    if (!expect(TokKind::LBrace, "expected '{' after struct name")) {
+      sd.hasParseError = true;
       return sd;
+    }
     if (check(TokKind::RBrace)) {
       errorAtCurrent("E2001", "struct definition requires at least one member");
     }
-    while (!atEnd() && !check(TokKind::RBrace)) {
-      auto parseOneMember = [&]() {
-        StructMemberAST m;
-        m.loc = peek().loc;
-        m.name = parseIdent("expected member name in struct");
-        if (match(TokKind::LBracket)) {
-          m.widthLoc = peek().loc;
-          if (check(TokKind::RBracket)) {
-            errorAtCurrent("E2001", "expected width expression inside '[]'");
-          } else {
-            m.widthExpr = parseExpr();
-          }
-          expect(TokKind::RBracket, "expected ']' after struct member width");
-        }
-        sd.members.push_back(std::move(m));
-      };
-      parseOneMember();
-      while (match(TokKind::Comma))
-        parseOneMember();
-      if (!expect(TokKind::Semicolon, "expected ';' after struct member"))
-        synchronizeStmt();
-    }
+    while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary())
+      parseStructMemberDeclLine(sd);
     expect(TokKind::RBrace, "expected '}' to close struct definition");
     // @req NSX-1.1-016
     if (!expect(TokKind::Semicolon, "expected ';' after struct '}'"))
       addReq("NSX-1.1-016");
+    sd.hasParseError = (diag_.diags.size() > diagBefore);
     return sd;
   }
 
   // @req EBNF-053
-  std::vector<ParamDeclAST> parseParamDecls() {
+  std::vector<ParamDeclAST>
+  parseParamDecls(std::vector<std::string> *poisoned = nullptr,
+                  bool inDeclare = false) {
     addReq("EBNF-053");
+    size_t startIdx = idx_;
     bool isStr = check(TokKind::KwParamStr);
     if (isStr) {
       // @req NSX-1.5-010
@@ -295,7 +534,12 @@ private:
     parseOne();
     while (match(TokKind::Comma))
       parseOne();
-    expect(TokKind::Semicolon, "expected ';' after parameter declaration");
+    if (!expect(TokKind::Semicolon,
+                "expected ';' after parameter declaration") &&
+        inDeclare && poisoned && !canStartDeclareMember() &&
+        !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      synchronizeDeclareMember(startIdx, *poisoned);
+    }
     return out;
   }
 
@@ -324,28 +568,30 @@ private:
   }
 
   void parseDeclareMember(DeclareAST &d) {
+    size_t memberStart = idx_;
     if (check(TokKind::KwInput) || check(TokKind::KwOutput) ||
         check(TokKind::KwInout)) {
-      d.ports.push_back(parsePortDecl());
+      d.ports.push_back(parsePortDecl(&d.poisonedNames));
       return;
     }
     if (check(TokKind::KwFuncIn) || check(TokKind::KwFuncOut)) {
       auto k = check(TokKind::KwFuncIn) ? ControlPortDeclAST::Kind::FuncIn
                                         : ControlPortDeclAST::Kind::FuncOut;
       advance();
-      auto items = parseControlPortDecls(k, d.ports.size());
+      auto items =
+          parseControlPortDecls(k, d.ports.size(), &d.poisonedNames, true);
       for (auto &cp : items)
         d.controlPorts.push_back(std::move(cp));
       return;
     }
     if (check(TokKind::KwParamInt) || check(TokKind::KwParamStr)) {
-      auto params = parseParamDecls();
+      auto params = parseParamDecls(&d.poisonedNames, true);
       for (auto &pr : params)
         d.params.push_back(std::move(pr));
       return;
     }
     errorAtCurrent("E2001", "expected port or control port declaration");
-    synchronizeStmt();
+    synchronizeDeclareMember(memberStart, d.poisonedNames);
   }
 
   // @req EBNF-001
@@ -353,6 +599,7 @@ private:
   DeclareAST parseDeclare() {
     addReq("EBNF-001");
     addReq("EBNF-032");
+    size_t diagBefore = diag_.diags.size();
     DeclareAST d;
     d.loc = peek().loc;
     expect(TokKind::KwDeclare, "expected 'declare'");
@@ -361,22 +608,31 @@ private:
     if (d.name != "<invalid>")
       d.loc = nameLoc;
     parseDeclareModifiers(d);
-    if (!expect(TokKind::LBrace, "expected '{' after module name"))
+    if (!expect(TokKind::LBrace, "expected '{' after module name")) {
+      d.hasParseError = true;
+      d.failedOpenBrace = true;
       return d;
+    }
 
-    while (!atEnd() && !check(TokKind::RBrace))
+    while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      size_t iterStart = idx_;
       parseDeclareMember(d);
+      if (idx_ == iterStart && !atEnd())
+        advance();
+    }
     // @req NSX-1.1-015
     if (expect(TokKind::RBrace, "expected '}' to close 'declare'"))
       addReq("NSX-1.1-015");
+    d.hasParseError = (diag_.diags.size() > diagBefore);
     return d;
   }
 
   // @req EBNF-004
   // @req EBNF-033
-  PortDeclAST parsePortDecl() {
+  PortDeclAST parsePortDecl(std::vector<std::string> *poisoned = nullptr) {
     addReq("EBNF-004");
     addReq("EBNF-033");
+    size_t startIdx = idx_;
     PortDeclAST p;
     if (match(TokKind::KwInput)) {
       p.dir = PortDeclAST::Dir::Input;
@@ -388,9 +644,18 @@ private:
     }
     p.signals.push_back(parseSig());
     while (match(TokKind::Comma)) {
+      if (check(TokKind::Semicolon) || check(TokKind::RBrace) ||
+          canStartDeclareMember() || isTopItemBoundary()) {
+        errorAtCurrent("E2001", "expected signal identifier");
+        break;
+      }
       p.signals.push_back(parseSig());
     }
-    expect(TokKind::Semicolon, "expected ';' after port declaration");
+    if (!expect(TokKind::Semicolon, "expected ';' after port declaration") &&
+        poisoned && !canStartDeclareMember() && !check(TokKind::RBrace) &&
+        !isTopItemBoundary()) {
+      synchronizeDeclareMember(startIdx, *poisoned);
+    }
     return p;
   }
 
@@ -417,12 +682,13 @@ private:
         s.width = -static_cast<int64_t>(w);
       } else if (check(TokKind::RBracket)) {
         errorAtCurrent("E2001", "expected bitwidth expression inside '[]'");
+        s.widthExpr = makeErrorExpr(s.widthLoc);
         s.width = 1;
       } else {
         s.widthExpr = parseExpr();
         s.width = 1;
       }
-      expect(TokKind::RBracket, "expected ']' after bitwidth");
+      recoverCloseBracket("expected ']' after bitwidth");
     }
     return s;
   }
@@ -432,6 +698,7 @@ private:
   ModuleAST parseModule() {
     addReq("EBNF-002");
     addReq("EBNF-035");
+    size_t diagBefore = diag_.diags.size();
     ModuleAST m;
     m.loc = peek().loc;
     expect(TokKind::KwModule, "expected 'module'");
@@ -439,17 +706,27 @@ private:
     m.name = parseIdent("expected module name after 'module'");
     if (m.name != "<invalid>")
       m.loc = nameLoc;
-    if (!expect(TokKind::LBrace, "expected '{' after module name"))
+    if (!expect(TokKind::LBrace, "expected '{' after module name")) {
+      m.hasParseError = true;
       return m;
+    }
 
-    while (!atEnd() && !check(TokKind::RBrace)) {
+    auto *prevPoisoned = activePoisonedNames_;
+    activePoisonedNames_ = &m.poisonedNames;
+    while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      size_t iterStart = idx_;
       auto st = parseStmt();
       if (st)
         m.stmts.push_back(std::move(st));
+      if (idx_ == iterStart && !atEnd())
+        advance();
     }
+    activePoisonedNames_ = prevPoisoned;
+
     // @req NSX-1.1-015
     if (expect(TokKind::RBrace, "expected '}' to close 'module'"))
       addReq("NSX-1.1-015");
+    m.hasParseError = (diag_.diags.size() > diagBefore);
     return m;
   }
 
@@ -503,11 +780,13 @@ private:
   // @req EBNF-081
   // @req EBNF-087
   std::vector<ControlPortDeclAST>
-  parseControlPortDecls(ControlPortDeclAST::Kind kind,
-                        size_t portsCountBefore) {
+  parseControlPortDecls(ControlPortDeclAST::Kind kind, size_t portsCountBefore,
+                        std::vector<std::string> *poisoned = nullptr,
+                        bool inDeclare = false) {
     addReq(kind == ControlPortDeclAST::Kind::FuncSelf ? "EBNF-081"
                                                       : "EBNF-006");
     addReq("EBNF-087");
+    size_t startIdx = idx_;
     std::vector<ControlPortDeclAST> items;
 
     items.push_back(parseOneControlPortItem(kind, portsCountBefore));
@@ -525,18 +804,43 @@ private:
     } else {
       addReq("NSX-1.3-009");
     }
-    expect(TokKind::Semicolon, "expected ';' after control port declaration");
+    if (!expect(TokKind::Semicolon,
+                "expected ';' after control port declaration") &&
+        inDeclare && poisoned && !canStartDeclareMember() &&
+        !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      synchronizeDeclareMember(startIdx, *poisoned);
+    }
     return items;
+  }
+
+  void finishModuleDeclSemicolon(size_t startIdx, bool hadInvalidName,
+                                 const std::string &semiMsg) {
+    if (expect(TokKind::Semicolon, semiMsg))
+      return;
+    // Preserve exact E2001 pair for `wire w[8] = ...;` whenpeek() is '=' after
+    // a valid signal identifier, while recovering immediately on malformed decls.
+    if (hadInvalidName || (!check(TokKind::Assign) &&
+                           !isModuleStmtSyncPoint() &&
+                           !check(TokKind::RBrace) && !isTopItemBoundary())) {
+      synchronizeStmt(startIdx, activePoisonedNames_);
+    }
   }
 
   DeclItemAST parseSignalListDecl(DeclItemAST::Kind kind,
                                   const std::string &semiMsg) {
+    size_t startIdx = idx_;
     DeclItemAST d;
     d.kind = kind;
-    d.wires.push_back(parseSig());
-    while (match(TokKind::Comma))
-      d.wires.push_back(parseSig());
-    expect(TokKind::Semicolon, semiMsg);
+    SignalDeclAST first = parseSig();
+    bool hadInvalid = (first.name == "<invalid>");
+    d.wires.push_back(std::move(first));
+    while (match(TokKind::Comma)) {
+      SignalDeclAST next = parseSig();
+      if (next.name == "<invalid>")
+        hadInvalid = true;
+      d.wires.push_back(std::move(next));
+    }
+    finishModuleDeclSemicolon(startIdx, hadInvalid, semiMsg);
     return d;
   }
 
@@ -544,14 +848,28 @@ private:
     MemDeclAST md;
     md.loc = peek().loc;
     md.name = parseIdent("expected memory name after 'mem'");
-    expect(TokKind::LBracket, "expected '[' and depth after memory name");
-    md.depthLoc = peek().loc;
-    md.depthExpr = parseExpr();
-    expect(TokKind::RBracket, "expected ']' after memory depth");
+    if (expect(TokKind::LBracket, "expected '[' and depth after memory name")) {
+      md.depthLoc = peek().loc;
+      if (check(TokKind::RBracket)) {
+        errorAtCurrent("E2001", "expected memory depth inside '[]'");
+        md.depthExpr = makeErrorExpr(md.depthLoc);
+      } else {
+        md.depthExpr = parseExpr();
+      }
+      recoverCloseBracket("expected ']' after memory depth");
+    } else {
+      md.depthLoc = peek().loc;
+      md.depthExpr = makeErrorExpr(md.depthLoc);
+    }
     if (match(TokKind::LBracket)) {
       md.widthLoc = peek().loc;
-      md.widthExpr = parseExpr();
-      expect(TokKind::RBracket, "expected ']' after memory word width");
+      if (check(TokKind::RBracket)) {
+        errorAtCurrent("E2001", "expected memory word width inside '[]'");
+        md.widthExpr = makeErrorExpr(md.widthLoc);
+      } else {
+        md.widthExpr = parseExpr();
+      }
+      recoverCloseBracket("expected ']' after memory word width");
     }
     if (match(TokKind::Assign)) {
       md.hasInit = true;
@@ -576,12 +894,20 @@ private:
   // @req EBNF-051
   DeclItemAST parseMemDecl() {
     addReq("EBNF-051");
+    size_t startIdx = idx_;
     DeclItemAST d;
     d.kind = DeclItemAST::Kind::Mem;
-    d.mems.push_back(parseOneMemDecl());
-    while (match(TokKind::Comma))
-      d.mems.push_back(parseOneMemDecl());
-    expect(TokKind::Semicolon, "expected ';' after memory declaration");
+    MemDeclAST first = parseOneMemDecl();
+    bool hadInvalid = (first.name == "<invalid>");
+    d.mems.push_back(std::move(first));
+    while (match(TokKind::Comma)) {
+      MemDeclAST next = parseOneMemDecl();
+      if (next.name == "<invalid>")
+        hadInvalid = true;
+      d.mems.push_back(std::move(next));
+    }
+    finishModuleDeclSemicolon(startIdx, hadInvalid,
+                              "expected ';' after memory declaration");
     return d;
   }
 
@@ -612,30 +938,42 @@ private:
   DeclItemAST parseProcNameDecl() {
     addReq("EBNF-065");
     addReq("EBNF-086");
+    size_t startIdx = idx_;
     DeclItemAST d;
     d.kind = DeclItemAST::Kind::ProcName;
-    d.procDecls.push_back(parseOneProcDecl());
-    while (match(TokKind::Comma))
-      d.procDecls.push_back(parseOneProcDecl());
-    expect(TokKind::Semicolon, "expected ';' after 'proc_name' declaration");
+    ControlPortDeclAST first = parseOneProcDecl();
+    bool hadInvalid = (first.name == "<invalid>");
+    d.procDecls.push_back(std::move(first));
+    while (match(TokKind::Comma)) {
+      ControlPortDeclAST next = parseOneProcDecl();
+      if (next.name == "<invalid>")
+        hadInvalid = true;
+      d.procDecls.push_back(std::move(next));
+    }
+    finishModuleDeclSemicolon(startIdx, hadInvalid,
+                              "expected ';' after 'proc_name' declaration");
     return d;
   }
 
   DeclItemAST parseNameListDecl(DeclItemAST::Kind kind,
                                 const std::string &identMsg,
                                 const std::string &semiMsg) {
+    size_t startIdx = idx_;
     DeclItemAST d;
     d.kind = kind;
+    bool hadInvalid = false;
     auto parseOne = [&]() {
       SignalDeclAST sd;
       sd.loc = peek().loc;
       sd.name = parseIdent(identMsg);
+      if (sd.name == "<invalid>")
+        hadInvalid = true;
       d.nameDecls.push_back(std::move(sd));
     };
     parseOne();
     while (match(TokKind::Comma))
       parseOne();
-    expect(TokKind::Semicolon, semiMsg);
+    finishModuleDeclSemicolon(startIdx, hadInvalid, semiMsg);
     return d;
   }
 
@@ -643,13 +981,16 @@ private:
   // @req NSX-1.4-014
   DeclItemAST parseFirstStateDecl() {
     addReq("EBNF-090");
+    size_t startIdx = idx_;
     DeclItemAST d;
     d.kind = DeclItemAST::Kind::FirstState;
     SignalDeclAST sd;
     sd.loc = peek().loc;
     sd.name = parseIdent("expected state name after 'first_state'");
+    bool hadInvalid = (sd.name == "<invalid>");
     d.nameDecls.push_back(std::move(sd));
-    expect(TokKind::Semicolon, "expected ';' after 'first_state' declaration");
+    finishModuleDeclSemicolon(startIdx, hadInvalid,
+                              "expected ';' after 'first_state' declaration");
     return d;
   }
 
@@ -694,10 +1035,11 @@ private:
       item.countLoc = peek().loc;
       if (check(TokKind::RBracket)) {
         errorAtCurrent("E2001", "expected element count inside '[]'");
+        item.countExpr = makeErrorExpr(item.countLoc);
       } else {
         item.countExpr = parseExpr();
       }
-      expect(TokKind::RBracket, "expected ']' after struct array count");
+      recoverCloseBracket("expected ']' after struct array count");
     }
     if (match(TokKind::Assign))
       parseStructVarInitializer(item, isReg);
@@ -707,6 +1049,7 @@ private:
   // @req EBNF-080
   DeclItemAST parseStructVarDecl() {
     addReq("EBNF-080");
+    size_t startIdx = idx_;
     DeclItemAST d;
     d.kind = DeclItemAST::Kind::StructVar;
     d.structVar.typeLoc = peek().loc;
@@ -714,11 +1057,18 @@ private:
     d.structVar.isReg = match(TokKind::KwReg);
     if (!d.structVar.isReg)
       expect(TokKind::KwWire, "expected 'wire' or 'reg'");
-    d.structVar.vars.push_back(parseOneStructVarItem(d.structVar.isReg));
-    while (match(TokKind::Comma))
-      d.structVar.vars.push_back(parseOneStructVarItem(d.structVar.isReg));
-    expect(TokKind::Semicolon,
-           "expected ';' after struct variable declaration");
+    StructVarItemAST first = parseOneStructVarItem(d.structVar.isReg);
+    bool hadInvalid = (first.name == "<invalid>");
+    d.structVar.vars.push_back(std::move(first));
+    while (match(TokKind::Comma)) {
+      StructVarItemAST next = parseOneStructVarItem(d.structVar.isReg);
+      if (next.name == "<invalid>")
+        hadInvalid = true;
+      d.structVar.vars.push_back(std::move(next));
+    }
+    finishModuleDeclSemicolon(
+        startIdx, hadInvalid,
+        "expected ';' after struct variable declaration");
     return d;
   }
 
@@ -768,10 +1118,11 @@ private:
       if (check(TokKind::RBracket)) {
         addReq("EBNF-052");
         errorAtCurrent("E2001", "expected instance count inside '[]'");
+        inst.countExpr = makeErrorExpr(inst.countLoc);
       } else {
         inst.countExpr = parseExpr();
       }
-      expect(TokKind::RBracket, "expected ']' after instance count");
+      recoverCloseBracket("expected ']' after instance count");
     } else if (match(TokKind::LParen)) {
       parseSubmodInstParams(inst);
     }
@@ -781,27 +1132,43 @@ private:
   // @req EBNF-052
   DeclItemAST parseSubmoduleDecl() {
     addReq("EBNF-052");
+    size_t startIdx = idx_;
     DeclItemAST d;
     d.kind = DeclItemAST::Kind::Submodule;
     d.submodule.typeLoc = peek().loc;
     d.submodule.moduleName = parseIdent("expected module type name");
-    d.submodule.instances.push_back(parseOneSubmodInst());
-    while (match(TokKind::Comma))
-      d.submodule.instances.push_back(parseOneSubmodInst());
-    expect(TokKind::Semicolon, "expected ';' after submodule declaration");
+    SubmodInstItemAST first = parseOneSubmodInst();
+    bool hadInvalid = (first.name == "<invalid>");
+    d.submodule.instances.push_back(std::move(first));
+    while (match(TokKind::Comma)) {
+      SubmodInstItemAST next = parseOneSubmodInst();
+      if (next.name == "<invalid>")
+        hadInvalid = true;
+      d.submodule.instances.push_back(std::move(next));
+    }
+    finishModuleDeclSemicolon(startIdx, hadInvalid,
+                              "expected ';' after submodule declaration");
     return d;
   }
 
   // @req EBNF-037
   DeclItemAST parseRegDecl() {
+    size_t startIdx = idx_;
     expect(TokKind::KwReg, "expected 'reg'");
     addReq("EBNF-037");
     DeclItemAST d;
     d.kind = DeclItemAST::Kind::Reg;
-    d.regs.push_back(parseRegDef());
-    while (match(TokKind::Comma))
-      d.regs.push_back(parseRegDef());
-    expect(TokKind::Semicolon, "expected ';' after reg declaration");
+    RegDeclAST first = parseRegDef();
+    bool hadInvalid = (first.sig.name == "<invalid>");
+    d.regs.push_back(std::move(first));
+    while (match(TokKind::Comma)) {
+      RegDeclAST next = parseRegDef();
+      if (next.sig.name == "<invalid>")
+        hadInvalid = true;
+      d.regs.push_back(std::move(next));
+    }
+    finishModuleDeclSemicolon(startIdx, hadInvalid,
+                              "expected ';' after reg declaration");
     return d;
   }
 
@@ -880,6 +1247,8 @@ private:
       r.initLoc = peek().loc;
       if (check(TokKind::LBrace)) {
         errorAtCurrent("E2001", "expected integer expression or bit-string initial value");
+        r.initExpr = makeErrorExpr(r.initLoc);
+        skipBalancedBraces();
       } else {
         r.initExpr = parseExpr();
       }
@@ -915,13 +1284,16 @@ private:
     if (!expect(TokKind::LBrace, "expected '{' for loop body")) {
       return body;
     }
-    while (!atEnd() && !check(TokKind::RBrace)) {
+    while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      size_t iterStart = idx_;
       if (startsDeclToken(/*inSeq=*/true)) {
         errorAtCurrent("E2001", "declarations are not permitted directly in loop body");
       }
       auto s = parseStmt();
       if (s)
         body.push_back(std::move(s));
+      if (idx_ == iterStart && !atEnd())
+        advance();
     }
     expect(TokKind::RBrace, "expected '}' to close loop body");
     if (body.empty() && !diag_.hasError) {
@@ -941,10 +1313,12 @@ private:
     SourceLoc uLoc = peek().loc;
     if (check(TokKind::PlusPlus) || check(TokKind::MinusMinus)) {
       Token op = advance();
+      SourceLoc idLoc = peek().loc;
       std::string name = parseIdent("expected variable name in update");
       auto expr = std::make_unique<ExprAST>();
       expr->kind = ExprAST::Kind::IncDec;
       expr->loc = op.loc;
+      expr->idx1Loc = idLoc;
       expr->name = std::move(name);
       expr->incDecOp =
           (op.kind == TokKind::PlusPlus) ? IncDecKind::PreInc : IncDecKind::PreDec;
@@ -961,6 +1335,7 @@ private:
       auto expr = std::make_unique<ExprAST>();
       expr->kind = ExprAST::Kind::IncDec;
       expr->loc = id.loc;
+      expr->idx1Loc = id.loc;
       expr->name = id.text;
       expr->incDecOp =
           (op.kind == TokKind::PlusPlus) ? IncDecKind::PostInc : IncDecKind::PostDec;
@@ -992,7 +1367,8 @@ private:
     }
     errorAtCurrent("E2001", isSync ? "invalid 'for' update clause"
                                    : "invalid 'generate' update clause");
-    while (!atEnd() && !check(TokKind::RParen))
+    while (!atEnd() && !check(TokKind::RParen) && !check(TokKind::LBrace) &&
+           !check(TokKind::RBrace) && !isTopItemBoundary())
       advance();
     return nullptr;
   }
@@ -1009,13 +1385,16 @@ private:
     if (!expect(TokKind::LBrace, "expected '{' after 'seq'"))
       return seqSt;
     bool seenItem = false;
-    while (!atEnd() && !check(TokKind::RBrace)) {
+    while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      size_t iterStart = idx_;
       if (!seenItem && startsDeclToken(/*inSeq=*/true)) {
         auto dst = std::make_unique<StmtAST>();
         dst->kind = StmtAST::Kind::Decl;
         dst->loc = peek().loc;
         dst->declItem = parseDecl();
         seqSt->stmts.push_back(std::move(dst));
+        if (idx_ == iterStart && !atEnd())
+          advance();
         continue;
       }
       seenItem = true;
@@ -1035,6 +1414,8 @@ private:
       auto s = parseStmt();
       if (s)
         seqSt->stmts.push_back(std::move(s));
+      if (idx_ == iterStart && !atEnd())
+        advance();
     }
     expect(TokKind::RBrace, "expected '}' to close 'seq'");
     return seqSt;
@@ -1047,9 +1428,12 @@ private:
     auto wSt = std::make_unique<StmtAST>();
     wSt->kind = StmtAST::Kind::While;
     wSt->loc = kw.loc;
-    expect(TokKind::LParen, "expected '(' after 'while'");
-    wSt->cond = parseExpr();
-    expect(TokKind::RParen, "expected ')' after 'while' condition");
+    if (expect(TokKind::LParen, "expected '(' after 'while'")) {
+      wSt->cond = parseExpr();
+      recoverCloseParen("expected ')' after 'while' condition");
+    } else {
+      wSt->cond = makeErrorExpr(peek().loc);
+    }
     wSt->stmts = parseLoopBody(wSt->loc);
     return wSt;
   }
@@ -1069,6 +1453,46 @@ private:
     return item;
   }
 
+  void parseCompatForInitBlock(StmtAST &fSt) {
+    while (!atEnd() && !check(TokKind::RBrace) && !check(TokKind::RParen) &&
+           !isTopItemBoundary()) {
+      if (match(TokKind::Semicolon) || match(TokKind::Comma))
+        continue;
+      size_t initBefore = idx_;
+      fSt.forInits.push_back(parseOneForInit());
+      if (idx_ == initBefore && !check(TokKind::RBrace) &&
+          !check(TokKind::RParen) && !check(TokKind::Semicolon) &&
+          !check(TokKind::Comma)) {
+        advance();
+      }
+    }
+    expect(TokKind::RBrace, "expected '}' after 'for' initializer block");
+    if (match(TokKind::Semicolon))
+      fSt.forHasSemicolons = true;
+  }
+
+  void parseForHeaderClauses(StmtAST &fSt) {
+    if (match(TokKind::Semicolon)) {
+      fSt.forHasSemicolons = true;
+    } else if (compatMode_ == CompatMode::Nsl && match(TokKind::LBrace)) {
+      parseCompatForInitBlock(fSt);
+    } else {
+      fSt.forInits.push_back(parseOneForInit());
+      while (match(TokKind::Comma))
+        fSt.forInits.push_back(parseOneForInit());
+      if (match(TokKind::Semicolon))
+        fSt.forHasSemicolons = true;
+    }
+    if (fSt.forHasSemicolons) {
+      if (!check(TokKind::Semicolon))
+        fSt.cond = parseExpr();
+      expect(TokKind::Semicolon, "expected ';' after 'for' condition");
+      if (!check(TokKind::RParen))
+        fSt.forUpdateStmt = parseForUpdate();
+    }
+    recoverCloseParen("expected ')' after 'for' header");
+  }
+
   // @req EBNF-020
   // @req EBNF-021
   // @req EBNF-022
@@ -1081,33 +1505,8 @@ private:
     auto fSt = std::make_unique<StmtAST>();
     fSt->kind = StmtAST::Kind::For;
     fSt->loc = kw.loc;
-    expect(TokKind::LParen, "expected '(' after 'for'");
-    if (match(TokKind::Semicolon)) {
-      fSt->forHasSemicolons = true;
-    } else if (compatMode_ == CompatMode::Nsl && match(TokKind::LBrace)) {
-      while (!atEnd() && !check(TokKind::RBrace)) {
-        if (match(TokKind::Semicolon) || match(TokKind::Comma))
-          continue;
-        fSt->forInits.push_back(parseOneForInit());
-      }
-      expect(TokKind::RBrace, "expected '}' after 'for' initializer block");
-      if (match(TokKind::Semicolon))
-        fSt->forHasSemicolons = true;
-    } else {
-      fSt->forInits.push_back(parseOneForInit());
-      while (match(TokKind::Comma))
-        fSt->forInits.push_back(parseOneForInit());
-      if (match(TokKind::Semicolon))
-        fSt->forHasSemicolons = true;
-    }
-    if (fSt->forHasSemicolons) {
-      if (!check(TokKind::Semicolon))
-        fSt->cond = parseExpr();
-      expect(TokKind::Semicolon, "expected ';' after 'for' condition");
-      if (!check(TokKind::RParen))
-        fSt->forUpdateStmt = parseForUpdate();
-    }
-    expect(TokKind::RParen, "expected ')' after 'for' header");
+    if (expect(TokKind::LParen, "expected '(' after 'for'"))
+      parseForHeaderClauses(*fSt);
     fSt->stmts = parseLoopBody(fSt->loc);
     return fSt;
   }
@@ -1221,7 +1620,8 @@ private:
       return selSt;
     }
     bool hasElse = false;
-    while (!atEnd() && !check(TokKind::RBrace)) {
+    while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      size_t armStart = idx_;
       if (match(TokKind::KwElse)) {
         parseSelectionElseBranch(*selSt, hasElse);
       } else {
@@ -1230,7 +1630,7 @@ private:
         SourceLoc brLoc = peek().loc;
         auto condExpr = parseExpr();
         if (!expect(TokKind::Colon, "expected ':' after branch condition")) {
-          synchronizeStmt();
+          synchronizeStmt(armStart);
           continue;
         }
         auto bodyStmt = parseStmt();
@@ -1240,6 +1640,8 @@ private:
         gb.body = std::move(bodyStmt);
         selSt->branches.push_back(std::move(gb));
       }
+      if (idx_ == armStart && !atEnd())
+        advance();
     }
     expect(TokKind::RBrace, "expected '}' to close selection statement");
     if (!hasElse && !selSt->branches.empty()) {
@@ -1296,17 +1698,21 @@ private:
     auto genSt = std::make_unique<StmtAST>();
     genSt->kind = StmtAST::Kind::Generate;
     genSt->loc = kw.loc;
-    expect(TokKind::LParen, "expected '(' after 'generate'");
-    genSt->lhsLoc = peek().loc;
-    genSt->lhsName =
-        parseIdent("expected 'integer' variable in 'generate' initializer");
-    expect(TokKind::Assign, "expected '=' in 'generate' initializer");
-    genSt->rhs = parseExpr();
-    expect(TokKind::Semicolon, "expected ';' after 'generate' initializer");
-    genSt->cond = parseExpr();
-    expect(TokKind::Semicolon, "expected ';' after 'generate' condition");
-    genSt->forUpdateStmt = parseForUpdate(/*isSync=*/false);
-    expect(TokKind::RParen, "expected ')' after 'generate' header");
+    if (expect(TokKind::LParen, "expected '(' after 'generate'")) {
+      genSt->lhsLoc = peek().loc;
+      genSt->lhsName =
+          parseIdent("expected 'integer' variable in 'generate' initializer");
+      expect(TokKind::Assign, "expected '=' in 'generate' initializer");
+      genSt->rhs = parseExpr();
+      expect(TokKind::Semicolon, "expected ';' after 'generate' initializer");
+      genSt->cond = parseExpr();
+      expect(TokKind::Semicolon, "expected ';' after 'generate' condition");
+      genSt->forUpdateStmt = parseForUpdate(/*isSync=*/false);
+      recoverCloseParen("expected ')' after 'generate' header");
+    } else {
+      genSt->rhs = makeErrorExpr(peek().loc);
+      genSt->cond = makeErrorExpr(peek().loc);
+    }
     genSt->thenBranch = parseStmt();
     return genSt;
   }
@@ -1508,6 +1914,7 @@ private:
   }
 
   std::unique_ptr<StmtAST> parseBraceStmt() {
+    size_t startIdx = idx_;
     if (isLhsConcatAhead()) {
       // @req NSX-2.2-019
       // @req NSX-3.1-024
@@ -1520,7 +1927,7 @@ private:
       errorAtCurrent(
           "E2003",
           "concatenation is not permitted on the left-hand side of a transfer");
-      synchronizeStmt();
+      synchronizeStmt(startIdx);
       return nullptr;
     }
     // @req EBNF-012
@@ -1531,10 +1938,13 @@ private:
     auto blk = std::make_unique<StmtAST>();
     blk->kind = StmtAST::Kind::Block;
     blk->loc = lbrace.loc;
-    while (!atEnd() && !check(TokKind::RBrace)) {
+    while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary()) {
+      size_t iterStart = idx_;
       auto s = parseStmt();
       if (s)
         blk->stmts.push_back(std::move(s));
+      if (idx_ == iterStart && !atEnd())
+        advance();
     }
     expect(TokKind::RBrace, "expected '}'");
     return blk;
@@ -1549,9 +1959,12 @@ private:
     auto ifSt = std::make_unique<StmtAST>();
     ifSt->kind = StmtAST::Kind::If;
     ifSt->loc = kw.loc;
-    expect(TokKind::LParen, "expected '(' after 'if'");
-    ifSt->cond = parseExpr();
-    expect(TokKind::RParen, "expected ')' after condition");
+    if (expect(TokKind::LParen, "expected '(' after 'if'")) {
+      ifSt->cond = parseExpr();
+      recoverCloseParen("expected ')' after condition");
+    } else {
+      ifSt->cond = makeErrorExpr(peek().loc);
+    }
     ifSt->thenBranch = parseStmt();
     if (match(TokKind::KwElse)) {
       // @req NSX-3.4-008
@@ -1570,12 +1983,14 @@ private:
     addReq("NSX-3.1-031");
     addReqOnce(seenSimpleStmt_, "NSX-3.4-002");
     Token opTok = advance();
+    SourceLoc idLoc = peek().loc;
     std::string regName =
         parseIdent("expected register name after increment/decrement");
     expectStmtSemicolon("expected ';' after increment/decrement statement");
     auto expr = std::make_unique<ExprAST>();
     expr->kind = ExprAST::Kind::IncDec;
     expr->loc = opTok.loc;
+    expr->idx1Loc = idLoc;
     expr->name = regName;
     expr->incDecOp = (opTok.kind == TokKind::PlusPlus) ? IncDecKind::PreInc
                                                        : IncDecKind::PreDec;
@@ -1648,17 +2063,24 @@ private:
   }
 
   std::unique_ptr<StmtAST> parseAtomLedStmt() {
+    size_t stmtStartIdx = idx_;
+    if (check(TokKind::KwElse)) {
+      errorAtCurrent("E2001", "unexpected 'else' without matching 'if'");
+      advance();
+      return nullptr;
+    }
     if (!(check(TokKind::Ident) || check(TokKind::ReservedUnsupported) ||
           isKeywordToken(peek().kind))) {
       errorAtCurrent("E2001", "expected statement or assignment target");
-      synchronizeStmt();
+      synchronizeStmt(stmtStartIdx);
       return nullptr;
     }
 
     SourceLoc stmtLoc = peek().loc;
     auto lhs = parseAtom();
-    if (lhs->kind == ExprAST::Kind::Ident && lhs->name == "<invalid>") {
-      synchronizeStmt();
+    if (lhs->kind == ExprAST::Kind::Error ||
+        (lhs->kind == ExprAST::Kind::Ident && lhs->name == "<invalid>")) {
+      synchronizeStmt(stmtStartIdx);
       return nullptr;
     }
     if (lhs->kind == ExprAST::Kind::IncDec) {
@@ -1697,7 +2119,7 @@ private:
       st->opLoc = advance().loc;
     } else {
       errorAtCurrent("E2001", "expected '=' or ':=' in assignment statement");
-      synchronizeStmt();
+      synchronizeStmt(stmtStartIdx);
       return nullptr;
     }
     st->rhs = parseExpr();
@@ -1796,7 +2218,7 @@ private:
       auto t = parseExpr();
       if (!match(TokKind::KwElse)) {
         errorAtCurrent("E2001", "conditional expression requires 'else' branch");
-        return condExpr;
+        return makeErrorExpr(condExpr->loc);
       }
       auto f = parseExpr();
       if ((t && t->kind == ExprAST::Kind::Cond) ||
@@ -1955,10 +2377,12 @@ private:
       addReq("NSX-2.5-002");
       addReq("NSX-2.5-005");
       Token op = advance();
+      SourceLoc idLoc = peek().loc;
       std::string name = parseIdent("expected register name after '++'/'--'");
       auto node = std::make_unique<ExprAST>();
       node->kind = ExprAST::Kind::IncDec;
       node->loc = op.loc;
+      node->idx1Loc = idLoc;
       node->name = name;
       node->incDecOp = (op.kind == TokKind::PlusPlus) ? IncDecKind::PreInc
                                                       : IncDecKind::PreDec;
@@ -2039,11 +2463,7 @@ private:
       return base;
     }
     errorAt(bt, "E2001", "'" + bt.text + "' cannot be used in an expression");
-    auto base = std::make_unique<ExprAST>();
-    base->kind = ExprAST::Kind::UIntLit;
-    base->loc = bt.loc;
-    base->uintText = "0";
-    return base;
+    return makeErrorExpr(bt.loc);
   }
 
   std::unique_ptr<ExprAST> parsePrimaryBase() {
@@ -2052,6 +2472,8 @@ private:
         (isKeywordToken(k) && k != TokKind::KwIf && k != TokKind::KwElse)) {
       Token idTok = peek();
       std::string name = parseIdent("expected identifier");
+      if (name == "<invalid>")
+        return makeErrorExpr(idTok.loc);
       auto base = std::make_unique<ExprAST>();
       base->loc = idTok.loc;
       base->name = name;
@@ -2144,11 +2566,14 @@ private:
       expect(TokKind::RBrace, "expected '}' at end of concatenation");
       return base;
     }
-    default:
+    default: {
+      SourceLoc errLoc = peek().loc;
       errorAtCurrent("E2001", "expected expression");
-      if (!atEnd())
+      if (!atEnd() && !isExprRecoveryStopToken(peek().kind) &&
+          !isTopItemBoundary())
         advance();
-      return nullptr;
+      return makeErrorExpr(errLoc);
+    }
     }
   }
 
@@ -2348,6 +2773,7 @@ private:
       addReq("NSX-2.5-003");
       addReq("NSX-2.5-005");
       Token op = advance();
+      base->idx1Loc = base->loc;
       base->kind = ExprAST::Kind::IncDec;
       base->incDecOp = (op.kind == TokKind::PlusPlus) ? IncDecKind::PostInc
                                                       : IncDecKind::PostDec;
@@ -2361,13 +2787,10 @@ private:
   std::unique_ptr<ExprAST> parseAtom() {
     addReq("EBNF-049");
     auto base = parsePrimaryBase();
-    if (!base) {
-      auto fallback = std::make_unique<ExprAST>();
-      fallback->kind = ExprAST::Kind::UIntLit;
-      fallback->loc = peek().loc;
-      fallback->uintText = "0";
-      return fallback;
-    }
+    if (!base)
+      return makeErrorExpr(peek().loc);
+    if (base->kind == ExprAST::Kind::Error)
+      return base;
     base = parseAtomWidthOrReplicate(std::move(base));
     while (parseAtomPostfixStep(base)) {
     }
