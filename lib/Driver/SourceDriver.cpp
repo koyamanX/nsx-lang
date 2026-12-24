@@ -10,6 +10,7 @@
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/Token.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -377,6 +378,13 @@ void addPreprocessorDefineSpec(PreprocessorOptions &ppOpts,
     ppOpts.defines.emplace_back(spec.substr(0, eq), spec.substr(eq + 1));
 }
 
+bool hasPreprocOrLexError(const DiagnosticEngine &diag) {
+  return std::any_of(diag.diags.begin(), diag.diags.end(),
+                     [](const Diagnostic &d) {
+                       return d.stage == "preprocess" || d.stage == "lex";
+                     });
+}
+
 const CoreModule *selectTargetCoreModule(const CoreProgram &prog,
                                          const std::string &topName) {
   if (prog.modules.empty())
@@ -449,7 +457,7 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   SourceUnitAST ast =
       parseSingleSourceSyntax(filename, source, opts.ppOpts, res.diag,
                               res.reqIds);
-  if (!res.diag.hasError)
+  if (!hasPreprocOrLexError(res.diag))
     res.program = elaborateAndCheck(ast, opts.config, res.diag, res.reqIds);
   finalizeFrontendProgram(opts, filename, ast.modules.size(), res);
   return res;
@@ -466,7 +474,7 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
                         ioErrOut)) {
     return false;
   }
-  if (!out.diag.hasError)
+  if (!hasPreprocOrLexError(out.diag))
     out.program = elaborateAndCheck(ast, opts.config, out.diag, out.reqIds);
   finalizeFrontendProgram(opts, inputFiles.front(), ast.modules.size(), out);
   return true;

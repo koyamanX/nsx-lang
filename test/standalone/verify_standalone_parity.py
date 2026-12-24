@@ -51,16 +51,15 @@ def build_frontend_cmd(
         "--emit-core-ir",
         str(core_out),
     ]
-    if req.get("top"):
-        cmd.extend(["--top", req["top"]])
-    if cfg.get("clock_edge"):
-        cmd.extend(["--clock-edge", cfg["clock_edge"]])
-    if req.get("source_dir"):
-        cmd.extend(["-I", req["source_dir"]])
-    cmd.append(str(src_path))
-    for extra in req.get("extra_sources", []):
-        cmd.append(str(tmp_dir / extra))
-    return cmd, core_out, diag_out
+    for opt_flag, opt_val in (
+        ("--top", req.get("top")),
+        ("--clock-edge", cfg.get("clock_edge")),
+        ("-I", req.get("source_dir")),
+    ):
+        if opt_val:
+            cmd += [opt_flag, str(opt_val)]
+    extra_paths = [str(tmp_dir / rel) for rel in req.get("extra_sources", [])]
+    return [*cmd, str(src_path), *extra_paths], core_out, diag_out
 
 
 def invoke_binary(

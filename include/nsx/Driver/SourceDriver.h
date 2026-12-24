@@ -99,6 +99,9 @@ void recordFrontendCliReqIds(const FrontendCompileOptions &opts,
 void addPreprocessorDefineSpec(nsx::fe::PreprocessorOptions &ppOpts,
                                const std::string &spec);
 
+/// Returns true if `diag` contains any preprocessor or lexer error.
+bool hasPreprocOrLexError(const nsx::fe::DiagnosticEngine &diag);
+
 /// Selects the target module matching `topName`, or the last module when empty.
 const nsx::fe::CoreModule *
 selectTargetCoreModule(const nsx::fe::CoreProgram &prog,

@@ -98,6 +98,8 @@ std::optional<PureConstVal> evalPureCallExpr(const ExprAST *e,
 
 std::optional<PureConstVal> evalPureUnaryExpr(const ExprAST *e,
                                               const PureParamMap *params) {
+  if (e->children.empty())
+    return std::nullopt;
   auto s = evalPureConstExpr(e->children[0].get(), params);
   if (!s)
     return std::nullopt;
@@ -204,6 +206,8 @@ std::optional<PureConstVal> evalPureIntBinaryOp(BinaryOpKind op,
 
 std::optional<PureConstVal> evalPureBinaryExpr(const ExprAST *e,
                                                const PureParamMap *params) {
+  if (e->children.size() < 2)
+    return std::nullopt;
   auto l = evalPureConstExpr(e->children[0].get(), params);
   auto r = evalPureConstExpr(e->children[1].get(), params);
   if (!l || !r)
@@ -216,6 +220,8 @@ std::optional<PureConstVal> evalPureBinaryExpr(const ExprAST *e,
 
 std::optional<PureConstVal> evalPureCondExpr(const ExprAST *e,
                                              const PureParamMap *params) {
+  if (e->children.size() < 3)
+    return std::nullopt;
   auto c = evalPureConstExpr(e->children[0].get(), params);
   if (!c)
     return std::nullopt;
@@ -329,7 +335,45 @@ void decodeAndStoreMemWord(const std::string &tok, bool isBin,
   memSym.memInitHasZ[idx] = hasZ && !zBits.isZero();
 }
 
+bool isMalformedExprArity(const ExprAST *e) {
+  if (e->kind == ExprAST::Kind::Cond)
+    return e->children.size() < 3;
+  if (e->kind == ExprAST::Kind::Binary)
+    return e->children.size() < 2;
+  if (e->kind == ExprAST::Kind::Unary)
+    return e->children.empty();
+  return false;
+}
+
+template <typename Pred> bool anyExprNodeMatches(const ExprAST *e, Pred pred) {
+  if (!e)
+    return false;
+  if (pred(e) || anyExprNodeMatches(e->callee.get(), pred))
+    return true;
+  if (std::any_of(e->children.begin(), e->children.end(), [&](const auto &ch) {
+        return anyExprNodeMatches(ch.get(), pred);
+      })) {
+    return true;
+  }
+  return std::any_of(
+      e->callArgs.begin(), e->callArgs.end(), [&](const CallArgAST &ca) {
+        return anyExprNodeMatches(ca.expr.get(), pred);
+      });
+}
+
 } // namespace
+
+bool exprHasParseError(const ExprAST *e) {
+  return anyExprNodeMatches(e, [](const ExprAST *node) {
+    return node->kind == ExprAST::Kind::Error || isMalformedExprArity(node);
+  });
+}
+
+bool exprContainsStringLit(const ExprAST *e) {
+  return anyExprNodeMatches(e, [](const ExprAST *node) {
+    return node->kind == ExprAST::Kind::StringLit;
+  });
+}
 
 std::optional<PureConstVal> evalPureConstExpr(const ExprAST *e,
                                               const PureParamMap *params) {
@@ -418,7 +462,7 @@ void decodeNamedBitsDigits(unsigned rawWidth, int radix,
 std::optional<int64_t>
 ModuleElaborator::evalConstIntExpr(const ExprAST *e, unsigned scopeId,
                                    bool allowStmtInteger) {
-  if (!e)
+  if (!e || e->kind == ExprAST::Kind::Error)
     return std::nullopt;
   bool prevForbid = forbidStmtInteger_;
   if (!allowStmtInteger)
@@ -430,6 +474,20 @@ ModuleElaborator::evalConstIntExpr(const ExprAST *e, unsigned scopeId,
   if (info.intVal.getSignificantBits() > 64)
     return std::nullopt;
   return info.intVal.getSExtValue();
+}
+
+std::optional<int64_t>
+ModuleElaborator::evalConstIntExprChecked(const ExprAST *e, unsigned scopeId,
+                                          bool allowStmtInteger,
+                                          bool &hadSubError) {
+  hadSubError = exprHasParseError(e);
+  if (!e || hadSubError)
+    return std::nullopt;
+  size_t prevDiags = diag_.diags.size();
+  auto res = evalConstIntExpr(e, scopeId, allowStmtInteger);
+  if (diag_.diags.size() > prevDiags)
+    hadSubError = true;
+  return res;
 }
 
 ExprEvalInfo ModuleElaborator::getCachedInfo(const ExprAST *e,

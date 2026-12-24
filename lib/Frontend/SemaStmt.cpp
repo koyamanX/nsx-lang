@@ -384,69 +384,119 @@ void ModuleElaborator::makeGuardedExprWrite(const std::string &targetFq,
   }
 }
 
-ExprEvalInfo ModuleElaborator::analyzeGenerateElabExpr(const ExprAST *ex,
-                                                       unsigned scopeId) {
+bool ModuleElaborator::evalGenerateIntExpr(const ExprAST *ex, unsigned scopeId,
+                                           const SourceLoc &fallbackLoc,
+                                           const char *errMsg,
+                                           FeAPInt &valOut,
+                                           const char *reqId) {
+  if (!ex || exprHasParseError(ex))
+    return false;
   size_t baseDiag = diag_.diags.size();
   auto info = analyzeExpr(ex, /*inConcat=*/false, scopeId);
-  if (info.kind != ExprEvalInfo::Kind::UnsizedInt &&
-      diag_.diags.size() > baseDiag) {
-    diag_.diags.erase(
-        std::remove_if(diag_.diags.begin() + static_cast<ptrdiff_t>(baseDiag),
-                       diag_.diags.end(),
-                       [](const Diagnostic &d) {
-                         return d.code == "E4018" || d.code == "E4016";
-                       }),
-        diag_.diags.end());
+  if (info.kind == ExprEvalInfo::Kind::UnsizedInt) {
+    valOut = info.intVal;
+    return true;
+  }
+  bool erased = false;
+  if (diag_.diags.size() > baseDiag) {
+    auto newEnd = std::remove_if(
+        diag_.diags.begin() + static_cast<ptrdiff_t>(baseDiag),
+        diag_.diags.end(), [](const Diagnostic &d) {
+          return d.code == "E4018" || d.code == "E4016";
+        });
+    erased = (newEnd != diag_.diags.end());
+    diag_.diags.erase(newEnd, diag_.diags.end());
     diag_.hasError = !diag_.diags.empty();
   }
-  return info;
+  if (diag_.diags.size() > baseDiag ||
+      (info.kind == ExprEvalInfo::Kind::Invalid && !erased &&
+       !exprContainsStringLit(ex))) {
+    return false;
+  }
+  if (reqId)
+    addReq(reqId);
+  diag_.error("E3002", "sema", exprOrStmtLoc(ex, fallbackLoc), errMsg);
+  return false;
+}
+
+bool ModuleElaborator::applyGenerateIncDecUpdate(const StmtAST *upd,
+                                                 unsigned scopeId,
+                                                 bool isDeadBranch) {
+  if (upd->incDecExpr->name == "<invalid>")
+    return false;
+  std::string uFq = qualify(scopeId, upd->incDecExpr->name);
+  auto uit = syms_.find(uFq);
+  if (uit != syms_.end()) {
+    const SourceLoc &uloc = upd->incDecExpr->idx1Loc.file.empty()
+                                ? upd->loc
+                                : upd->incDecExpr->idx1Loc;
+    recordSymbolRef(scopeId,
+                    {uit->second.symbolId, uloc, upd->incDecExpr->name,
+                     uit->second.width, true});
+    if (uit->second.isPoisoned)
+      return false;
+  }
+  if (uit == syms_.end() || uit->second.kind != SymbolEntry::Kind::Integer ||
+      !uit->second.intHasVal) {
+    diag_.error("E3002", "sema", upd->loc,
+                "invalid 'generate' increment/decrement update target");
+    return false;
+  }
+  if (!isDeadBranch) {
+    int32_t delta = isIncrementOp(upd->incDecExpr->incDecOp) ? 1 : -1;
+    uit->second.intVal = static_cast<int32_t>(
+        static_cast<uint32_t>(uit->second.intVal) +
+        static_cast<uint32_t>(delta));
+    ++elabEpoch_;
+  }
+  return true;
+}
+
+bool ModuleElaborator::applyGenerateAssignUpdate(const StmtAST *upd,
+                                                 unsigned scopeId,
+                                                 bool isDeadBranch) {
+  if (upd->lhsName == "<invalid>" ||
+      (upd->lhsExpr && upd->lhsExpr->kind == ExprAST::Kind::Error)) {
+    return false;
+  }
+  std::string uFq = qualify(scopeId, upd->lhsName);
+  auto uit = syms_.find(uFq);
+  if (uit != syms_.end()) {
+    recordSymbolRef(scopeId, {uit->second.symbolId, upd->lhsLoc, upd->lhsName,
+                              uit->second.width, true});
+    if (uit->second.isPoisoned)
+      return false;
+  }
+  if (uit == syms_.end() || uit->second.kind != SymbolEntry::Kind::Integer) {
+    diag_.error("E3002", "sema", upd->loc,
+                "'generate' update target must be declared 'integer'");
+    return false;
+  }
+  FeAPInt uVal(256, 0);
+  if (!evalGenerateIntExpr(
+          upd->rhs.get(), scopeId, upd->loc,
+          "'generate' update expression must be computable at elaboration time",
+          uVal)) {
+    return false;
+  }
+  if (!isDeadBranch) {
+    uit->second.intHasVal = true;
+    uit->second.intAssignedByStmt = true;
+    uit->second.intVal = static_cast<int32_t>(uVal.trunc(32).getSExtValue());
+    ++elabEpoch_;
+  }
+  return true;
 }
 
 bool ModuleElaborator::applyGenerateUpdate(const StmtAST *st, unsigned scopeId,
                                            bool isDeadBranch) {
   const StmtAST *upd = st->forUpdateStmt.get();
-  if (upd && upd->kind == StmtAST::Kind::IncDec && upd->incDecExpr) {
-    std::string uFq = qualify(scopeId, upd->incDecExpr->name);
-    auto uit = syms_.find(uFq);
-    if (uit == syms_.end() || uit->second.kind != SymbolEntry::Kind::Integer ||
-        !uit->second.intHasVal) {
-      diag_.error("E3002", "sema", upd->loc,
-                  "invalid 'generate' increment/decrement update target");
-      return false;
-    }
-    if (!isDeadBranch) {
-      int32_t delta = isIncrementOp(upd->incDecExpr->incDecOp) ? 1 : -1;
-      uit->second.intVal = static_cast<int32_t>(
-          static_cast<uint32_t>(uit->second.intVal) +
-          static_cast<uint32_t>(delta));
-      ++elabEpoch_;
-    }
-    return true;
-  }
-  if (upd && upd->kind == StmtAST::Kind::Assign) {
-    std::string uFq = qualify(scopeId, upd->lhsName);
-    auto uit = syms_.find(uFq);
-    if (uit == syms_.end() || uit->second.kind != SymbolEntry::Kind::Integer) {
-      diag_.error("E3002", "sema", upd->loc,
-                  "'generate' update target must be declared 'integer'");
-      return false;
-    }
-    auto uInfo = analyzeGenerateElabExpr(upd->rhs.get(), scopeId);
-    if (uInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
-      diag_.error(
-          "E3002", "sema", exprOrStmtLoc(upd->rhs.get(), upd->loc),
-          "'generate' update expression must be computable at elaboration time");
-      return false;
-    }
-    if (!isDeadBranch) {
-      uit->second.intHasVal = true;
-      uit->second.intAssignedByStmt = true;
-      uit->second.intVal =
-          static_cast<int32_t>(uInfo.intVal.trunc(32).getSExtValue());
-      ++elabEpoch_;
-    }
-    return true;
-  }
+  if (upd && upd->kind == StmtAST::Kind::IncDec && upd->incDecExpr)
+    return applyGenerateIncDecUpdate(upd, scopeId, isDeadBranch);
+  if (upd && upd->kind == StmtAST::Kind::Assign)
+    return applyGenerateAssignUpdate(upd, scopeId, isDeadBranch);
+  if (upd && upd->kind == StmtAST::Kind::EmptyStep)
+    return false;
   diag_.error("E3002", "sema", st->loc, "invalid 'generate' update clause");
   return false;
 }
@@ -468,6 +518,8 @@ void ModuleElaborator::collectGenerateStmt(const StmtAST *st,
   addReq("NSX-5.2-005");
   addReqOnce("NSX-5.2-008");
   addReqOnce("NSX-5.2-009");
+  if (st->lhsName == "<invalid>")
+    return;
   std::string idxFq = qualify(ctx.scopeId, st->lhsName);
   auto it = syms_.find(idxFq);
   if (it == syms_.end()) {
@@ -476,18 +528,22 @@ void ModuleElaborator::collectGenerateStmt(const StmtAST *st,
                     "' in 'generate'");
     return;
   }
+  recordSymbolRef(ctx.scopeId, {it->second.symbolId, st->lhsLoc, st->lhsName,
+                                it->second.width, true});
+  if (it->second.isPoisoned)
+    return;
   if (it->second.kind != SymbolEntry::Kind::Integer) {
     diag_.error("E4012", "sema", st->lhsLoc,
                 "'generate' index variable '" + st->lhsName +
                     "' must be declared as 'integer'");
     return;
   }
-  auto initInfo = analyzeGenerateElabExpr(st->rhs.get(), ctx.scopeId);
-  if (initInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
-    // @req NSX-5.3-011
-    addReq("NSX-5.3-011");
-    diag_.error("E3002", "sema", exprOrStmtLoc(st->rhs.get(), st->loc),
-                "'generate' initializer must evaluate at elaboration time");
+  // @req NSX-5.3-011
+  FeAPInt initVal(256, 0);
+  if (!evalGenerateIntExpr(
+          st->rhs.get(), ctx.scopeId, st->loc,
+          "'generate' initializer must evaluate at elaboration time", initVal,
+          "NSX-5.3-011")) {
     return;
   }
   if (!ctx.isDeadBranch) {
@@ -495,21 +551,20 @@ void ModuleElaborator::collectGenerateStmt(const StmtAST *st,
     idxSym.intHasVal = true;
     idxSym.intAssignedByStmt = true;
     idxSym.intVal =
-        static_cast<int32_t>(initInfo.intVal.trunc(32).getSExtValue());
+        static_cast<int32_t>(initVal.trunc(32).getSExtValue());
     ++elabEpoch_;
   }
   const unsigned kMaxGenIters = 10000;
   unsigned iterCount = 0;
   while (true) {
-    auto condInfo = analyzeGenerateElabExpr(st->cond.get(), ctx.scopeId);
-    if (condInfo.kind != ExprEvalInfo::Kind::UnsizedInt) {
-      addReq("NSX-5.3-011");
-      diag_.error(
-          "E3002", "sema", exprOrStmtLoc(st->cond.get(), st->loc),
-          "'generate' condition must be computable at elaboration time");
+    FeAPInt condVal(256, 0);
+    if (!evalGenerateIntExpr(
+            st->cond.get(), ctx.scopeId, st->loc,
+            "'generate' condition must be computable at elaboration time",
+            condVal, "NSX-5.3-011")) {
       return;
     }
-    if (condInfo.intVal.isZero())
+    if (condVal.isZero())
       break;
     if (iterCount >= kMaxGenIters) {
       // @req NSX-5.3-010
@@ -543,6 +598,39 @@ void ModuleElaborator::collectSimDelayStmt(const StmtAST *st) {
               "'_delay' is only permitted inside '_init' or 'seq'");
 }
 
+bool ModuleElaborator::parseReadMemRangeArgs(const StmtAST *st,
+                                             unsigned scopeId,
+                                             int64_t &startOut,
+                                             int64_t &endOut) {
+  startOut = 0;
+  endOut = -1;
+  if (st->simArgs.size() >= 3) {
+    bool hadStartErr = false;
+    auto sv = evalConstIntExprChecked(st->simArgs[2].get(), scopeId, true,
+                                      hadStartErr);
+    if (!sv || *sv < 0) {
+      if (!hadStartErr)
+        diag_.error("E4010", "sema", st->simArgs[2]->loc,
+                    "invalid start index in '_" + st->lhsName + "'");
+      return false;
+    }
+    startOut = *sv;
+  }
+  if (st->simArgs.size() >= 4) {
+    bool hadEndErr = false;
+    auto ev =
+        evalConstIntExprChecked(st->simArgs[3].get(), scopeId, true, hadEndErr);
+    if (!ev || *ev < startOut) {
+      if (!hadEndErr)
+        diag_.error("E4010", "sema", st->simArgs[3]->loc,
+                    "invalid end index in '_" + st->lhsName + "'");
+      return false;
+    }
+    endOut = *ev;
+  }
+  return true;
+}
+
 void ModuleElaborator::collectReadMemStmt(const StmtAST *st, unsigned scopeId,
                                           bool isDeadBranch) {
   // @req NSX-6.3-013
@@ -553,13 +641,23 @@ void ModuleElaborator::collectReadMemStmt(const StmtAST *st, unsigned scopeId,
   if (st->simArgs.size() < 2)
     return;
   const ExprAST *fArg = st->simArgs[0].get();
+  const ExprAST *mArg = st->simArgs[1].get();
+  if (fArg->kind == ExprAST::Kind::Ident &&
+      scopes_[scopeId].paramStrs.count(fArg->name)) {
+    recordSymbolRef(scopeId,
+                    {lookupParamSymbolId(scopeId, fArg->name), fArg->loc,
+                     fArg->name, 0, false});
+  }
+  if (fArg->kind == ExprAST::Kind::Error)
+    return;
   auto fnameOpt = resolveConstStringArg(fArg, scopes_[scopeId].paramStrs);
   if (!fnameOpt.has_value()) {
     diag_.error("E5003", "sema", fArg->loc,
                 "expected memory file name string in '_" + st->lhsName + "'");
     return;
   }
-  const ExprAST *mArg = st->simArgs[1].get();
+  if (mArg->kind == ExprAST::Kind::Error)
+    return;
   if (mArg->kind != ExprAST::Kind::Ident) {
     addReq("NSX-6.3-015");
     addReq("NSX-6.3-034");
@@ -569,6 +667,13 @@ void ModuleElaborator::collectReadMemStmt(const StmtAST *st, unsigned scopeId,
   }
   std::string mFq = qualify(scopeId, mArg->name);
   auto mit = syms_.find(mFq);
+  if (mit != syms_.end()) {
+    recordSymbolRef(scopeId,
+                    {mit->second.symbolId, mArg->loc, mArg->name,
+                     mit->second.width, true});
+    if (mit->second.isPoisoned)
+      return;
+  }
   if (mit == syms_.end() || mit->second.kind != SymbolEntry::Kind::Mem) {
     addReq("NSX-6.3-015");
     addReq("NSX-6.3-034");
@@ -579,24 +684,8 @@ void ModuleElaborator::collectReadMemStmt(const StmtAST *st, unsigned scopeId,
   }
   int64_t startIdx = 0;
   int64_t endIdx = -1;
-  if (st->simArgs.size() >= 3) {
-    auto sv = evalConstIntExpr(st->simArgs[2].get(), scopeId);
-    if (!sv || *sv < 0) {
-      diag_.error("E4010", "sema", st->simArgs[2]->loc,
-                  "invalid start index in '_" + st->lhsName + "'");
-      return;
-    }
-    startIdx = *sv;
-  }
-  if (st->simArgs.size() >= 4) {
-    auto ev = evalConstIntExpr(st->simArgs[3].get(), scopeId);
-    if (!ev || *ev < startIdx) {
-      diag_.error("E4010", "sema", st->simArgs[3]->loc,
-                  "invalid end index in '_" + st->lhsName + "'");
-      return;
-    }
-    endIdx = *ev;
-  }
+  if (!parseReadMemRangeArgs(st, scopeId, startIdx, endIdx))
+    return;
   if (!isDeadBranch) {
     // @req NSX-6.3-016
     addReq("NSX-6.3-016");
@@ -668,6 +757,17 @@ void ModuleElaborator::collectSimTaskStmt(
       addReqOnce("NSX-6.3-009");
     }
     const ExprAST *fmtE = st->simArgs[0].get();
+    if (fmtE->kind == ExprAST::Kind::Ident &&
+        scopes_[scopeId].paramStrs.count(fmtE->name)) {
+      recordSymbolRef(scopeId,
+                      {lookupParamSymbolId(scopeId, fmtE->name), fmtE->loc,
+                       fmtE->name, 0, false});
+    }
+    if (fmtE->kind == ExprAST::Kind::Error) {
+      for (size_t i = 1; i < st->simArgs.size(); ++i)
+        analyzeExpr(st->simArgs[i].get(), /*inConcat=*/false, scopeId);
+      return;
+    }
     auto fmtOpt = resolveConstStringArg(fmtE, scopes_[scopeId].paramStrs);
     if (!fmtOpt.has_value()) {
       diag_.error("E4012", "sema", fmtE->loc,
@@ -727,7 +827,7 @@ void ModuleElaborator::collectBlockStmt(
   bool seenStmtInBlock = false;
   for (const auto &s : st->stmts) {
     if (s->kind == StmtAST::Kind::Decl) {
-      if (seenStmtInBlock && !diag_.hasError) {
+      if (seenStmtInBlock && !thisModuleHasError()) {
         addReq("EBNF-012");
         diag_.error(
             "E2001", "parse", s->loc,
@@ -928,7 +1028,7 @@ void ModuleElaborator::collectGuardedElseBranch(const StmtAST *st, unsigned sid,
 void ModuleElaborator::collectIncDecStmt(
     const StmtAST *st, unsigned scopeId, std::vector<CondTerm> &condStack,
     const GuardPathKey &pathKey, bool isDeadBranch) {
-  if (!st->incDecExpr) {
+  if (!st->incDecExpr || st->incDecExpr->name == "<invalid>") {
     analyzeExpr(nullptr, /*inConcat=*/false, scopeId);
     collectExprSideEffects(nullptr, scopeId, condStack, pathKey, isDeadBranch);
     return;
@@ -938,7 +1038,15 @@ void ModuleElaborator::collectIncDecStmt(
   const auto opKind = isInc ? CoreExpr::Kind::Add : CoreExpr::Kind::Sub;
   std::string fq = qualify(scopeId, st->incDecExpr->name);
   auto it = syms_.find(fq);
+  const SourceLoc &idLoc = st->incDecExpr->idx1Loc.file.empty()
+                               ? st->loc
+                               : st->incDecExpr->idx1Loc;
   if (it != syms_.end() && it->second.kind == SymbolEntry::Kind::Integer) {
+    recordSymbolRef(scopeId,
+                    {it->second.symbolId, idLoc, st->incDecExpr->name,
+                     it->second.width, true});
+    if (it->second.isPoisoned)
+      return;
     if (!it->second.intHasVal) {
       diag_.error("E3016", "sema", st->loc,
                   "unassigned 'integer' '" + st->incDecExpr->name + "'");
@@ -951,6 +1059,11 @@ void ModuleElaborator::collectIncDecStmt(
     return;
   }
   if (it != syms_.end() && it->second.kind == SymbolEntry::Kind::Variable) {
+    recordSymbolRef(scopeId,
+                    {it->second.symbolId, idLoc, st->incDecExpr->name,
+                     it->second.width, true});
+    if (it->second.isPoisoned)
+      return;
     if (!isDeadBranch) {
       auto oldV = it->second.varBinding;
       if (!oldV)
@@ -970,6 +1083,30 @@ void ModuleElaborator::collectIncDecStmt(
                          isDeadBranch);
 }
 
+bool ModuleElaborator::appendUnpackStructVarTarget(
+    const StmtAST *st, const ExprAST *te, const std::string &fq,
+    const SymbolEntry &sym, std::vector<UnpackLeafTarget> &leaves) {
+  if (sym.structArrayLen > 0) {
+    diag_.error("E4016", "sema", te->loc,
+                "struct array '" + te->name + "' requires an index");
+    return false;
+  }
+  if (sym.structIsReg != st->isSync) {
+    diag_.error("E4012", "sema", st->opLoc,
+                st->isSync
+                    ? ("cannot use synchronous ':=' on struct wire '" +
+                       te->name + "'")
+                    : ("cannot use combinational '=' on struct reg '" +
+                       te->name + "'"));
+    return false;
+  }
+  addReq("NSX-1.5-021");
+  const auto &layout = structDefs_.at(sym.structName);
+  for (const auto &ml : layout.members)
+    leaves.push_back({false, fq + "__m__" + ml.name, ml.width, te->loc});
+  return true;
+}
+
 bool ModuleElaborator::appendUnpackIdentTarget(
     const StmtAST *st, const ExprAST *te, unsigned scopeId,
     std::vector<UnpackLeafTarget> &leaves) {
@@ -981,6 +1118,12 @@ bool ModuleElaborator::appendUnpackIdentTarget(
                 "undeclared target identifier '" + te->name + "'");
     return false;
   }
+  recordSymbolRef(
+      scopeId, {it->second.symbolId, te->loc, te->name, it->second.width, true});
+  if (it->second.isPoisoned ||
+      it->second.kind == SymbolEntry::Kind::PoisonedInstance) {
+    return false;
+  }
   auto k = it->second.kind;
   if (k == SymbolEntry::Kind::Mem) {
     addReq("NSX-3.1-020");
@@ -989,27 +1132,8 @@ bool ModuleElaborator::appendUnpackIdentTarget(
                     "' is not allowed");
     return false;
   }
-  if (k == SymbolEntry::Kind::StructVar) {
-    if (it->second.structArrayLen > 0) {
-      diag_.error("E4016", "sema", te->loc,
-                  "struct array '" + te->name + "' requires an index");
-      return false;
-    }
-    if (it->second.structIsReg != st->isSync) {
-      diag_.error("E4012", "sema", st->opLoc,
-                  st->isSync
-                      ? ("cannot use synchronous ':=' on struct wire '" +
-                         te->name + "'")
-                      : ("cannot use combinational '=' on struct reg '" +
-                         te->name + "'"));
-      return false;
-    }
-    addReq("NSX-1.5-021");
-    const auto &layout = structDefs_.at(it->second.structName);
-    for (const auto &ml : layout.members)
-      leaves.push_back({false, fq + "__m__" + ml.name, ml.width, te->loc});
-    return true;
-  }
+  if (k == SymbolEntry::Kind::StructVar)
+    return appendUnpackStructVarTarget(st, te, fq, it->second, leaves);
   if (k == SymbolEntry::Kind::Reg) {
     if (st->isSync) {
       leaves.push_back({false, fq, it->second.width, te->loc});
@@ -1063,12 +1187,19 @@ bool ModuleElaborator::appendUnpackMemberTarget(
     std::string childFq = rc.instPrefix + "__" + te->name;
     auto mit = syms_.find(childFq);
     if (mit == syms_.end()) {
-      addReq("NSX-5.3-002");
-      diag_.error("E4021", "sema", te->loc,
-                  "child module '" + rc.decl->name + "' has no port '" +
-                      te->name + "'");
+      if (!rc.decl->hasParseError) {
+        addReq("NSX-5.3-002");
+        diag_.error("E4021", "sema", te->loc,
+                    "child module '" + rc.decl->name + "' has no port '" +
+                        te->name + "'");
+      }
       return false;
     }
+    recordSymbolRef(scopeId,
+                    {mit->second.symbolId, te->loc, te->name,
+                     mit->second.width, true});
+    if (mit->second.isPoisoned)
+      return false;
     if (mit->second.role == "child_input" ||
         mit->second.role == "child_inout") {
       addReq("NSX-1.3-002");
@@ -1083,21 +1214,28 @@ bool ModuleElaborator::appendUnpackMemberTarget(
   auto rs =
       tryResolveStructElem(te->children[0].get(), scopeId, /*emitDiag=*/true);
   if (!rs.matched) {
-    diag_.error("E4016", "sema", te->loc, "invalid member assignment target");
+    if (te->children[0]->kind != ExprAST::Kind::Error)
+      diag_.error("E4016", "sema", te->loc, "invalid member assignment target");
     return false;
   }
   if (!rs.valid)
     return false;
   const auto *ml = rs.layout->findMember(te->name);
   if (!ml) {
-    // @req NSX-5.3-008
-    addReq("NSX-1.2-012");
-    addReq("NSX-5.3-008");
-    diag_.error("E4021", "sema", te->loc,
-                "struct '" + rs.layout->name + "' has no member '" + te->name +
-                    "'");
+    if (!rs.layout->hasParseError &&
+        !rs.layout->poisonedMembers.count(te->name)) {
+      // @req NSX-5.3-008
+      addReq("NSX-1.2-012");
+      addReq("NSX-5.3-008");
+      diag_.error("E4021", "sema", te->loc,
+                  "struct '" + rs.layout->name + "' has no member '" +
+                      te->name + "'");
+    }
     return false;
   }
+  recordSymbolRef(scopeId, {ml->symbolId, te->loc, te->name, ml->width, true});
+  if (ml->isPoisoned)
+    return false;
   if (rs.isReg) {
     diag_.error("E4012", "sema", st->opLoc,
                 "cannot use combinational '=' on struct reg member '" +
@@ -1114,7 +1252,7 @@ bool ModuleElaborator::appendUnpackMemberTarget(
 bool ModuleElaborator::appendUnpackTarget(
     const StmtAST *st, const ExprAST *te, unsigned scopeId,
     std::vector<UnpackLeafTarget> &leaves) {
-  if (!te)
+  if (!te || te->kind == ExprAST::Kind::Error)
     return false;
   if (te->kind == ExprAST::Kind::Ident)
     return appendUnpackIdentTarget(st, te, scopeId, leaves);
@@ -1214,6 +1352,49 @@ void ModuleElaborator::collectUnpackAssignStmt(
   }
 }
 
+ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveChildPortLhs(
+    const StmtAST *st, const ExprAST *lhs, unsigned scopeId,
+    const ResolvedChild &rc, AssignTargetInfo &out) {
+  std::string childFq = rc.instPrefix + "__" + lhs->name;
+  auto mit = syms_.find(childFq);
+  if (mit == syms_.end()) {
+    if (rc.decl->hasParseError) {
+      analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+      return LhsResolveStatus::Handled;
+    }
+    addReq("NSX-5.3-002");
+    diag_.error("E4021", "sema", lhs->loc,
+                "child module '" + rc.decl->name + "' has no port '" +
+                    lhs->name + "'");
+    return LhsResolveStatus::Failed;
+  }
+  recordSymbolRef(
+      scopeId, {mit->second.symbolId, lhs->loc, lhs->name, mit->second.width, true});
+  if (mit->second.isPoisoned) {
+    analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+    return LhsResolveStatus::Handled;
+  }
+  if (mit->second.role != "child_input" && mit->second.role != "child_inout") {
+    addReq("NSX-1.3-002");
+    diag_.error("E4013", "sema", lhs->loc,
+                "cannot drive child module port '" + lhs->name + "'");
+    return LhsResolveStatus::Failed;
+  }
+  // @req NSX-1.3-002
+  // @req NSX-3.1-004
+  // @req NSX-3.1-015
+  addReq("NSX-1.3-002");
+  addReqOnce("NSX-3.1-004");
+  addReqOnce("NSX-3.1-015");
+  if (st->isSync) {
+    diag_.error("E4012", "sema", st->opLoc,
+                "child port '" + lhs->name + "' must use '='");
+    return LhsResolveStatus::Failed;
+  }
+  out.targetFq = childFq;
+  return LhsResolveStatus::Ready;
+}
+
 ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveMemberAccessLhs(
     const StmtAST *st, const ExprAST *lhs, unsigned scopeId,
     AssignTargetInfo &out) {
@@ -1223,40 +1404,15 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveMemberAccessLhs(
     analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
     return LhsResolveStatus::Handled;
   }
-  if (rc.valid) {
-    std::string childFq = rc.instPrefix + "__" + lhs->name;
-    auto mit = syms_.find(childFq);
-    if (mit == syms_.end()) {
-      addReq("NSX-5.3-002");
-      diag_.error("E4021", "sema", lhs->loc,
-                  "child module '" + rc.decl->name + "' has no port '" +
-                      lhs->name + "'");
-      return LhsResolveStatus::Failed;
-    }
-    if (mit->second.role != "child_input" &&
-        mit->second.role != "child_inout") {
-      addReq("NSX-1.3-002");
-      diag_.error("E4013", "sema", lhs->loc,
-                  "cannot drive child module port '" + lhs->name + "'");
-      return LhsResolveStatus::Failed;
-    }
-    // @req NSX-1.3-002
-    // @req NSX-3.1-004
-    // @req NSX-3.1-015
-    addReq("NSX-1.3-002");
-    addReqOnce("NSX-3.1-004");
-    addReqOnce("NSX-3.1-015");
-    if (st->isSync) {
-      diag_.error("E4012", "sema", st->opLoc,
-                  "child port '" + lhs->name + "' must use '='");
-      return LhsResolveStatus::Failed;
-    }
-    out.targetFq = childFq;
-    return LhsResolveStatus::Ready;
-  }
+  if (rc.valid)
+    return resolveChildPortLhs(st, lhs, scopeId, rc, out);
   auto rs =
       tryResolveStructElem(lhs->children[0].get(), scopeId, /*emitDiag=*/true);
   if (!rs.matched) {
+    if (lhs->children[0]->kind == ExprAST::Kind::Error) {
+      analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+      return LhsResolveStatus::Handled;
+    }
     diag_.error("E4016", "sema", lhs->loc, "invalid member assignment target");
     return LhsResolveStatus::Failed;
   }
@@ -1264,12 +1420,22 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveMemberAccessLhs(
     return LhsResolveStatus::Failed;
   const auto *ml = rs.layout->findMember(lhs->name);
   if (!ml) {
+    if (rs.layout->hasParseError ||
+        rs.layout->poisonedMembers.count(lhs->name)) {
+      analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+      return LhsResolveStatus::Handled;
+    }
     addReq("NSX-1.2-012");
     addReq("NSX-5.3-008");
     diag_.error("E4021", "sema", lhs->loc,
                 "struct '" + rs.layout->name + "' has no member '" + lhs->name +
                     "'");
     return LhsResolveStatus::Failed;
+  }
+  recordSymbolRef(scopeId, {ml->symbolId, lhs->loc, lhs->name, ml->width, true});
+  if (ml->isPoisoned) {
+    analyzeExpr(st->rhs.get(), /*inConcat=*/false, scopeId);
+    return LhsResolveStatus::Handled;
   }
   // @req NSX-1.5-022
   // @req NSX-2.4-019
@@ -1307,11 +1473,14 @@ void ModuleElaborator::collectVariableBitAssign(
                 "variable bit assignment must use '='");
     return;
   }
-  auto idxOpt = evalConstIntExpr(lhs->children[1].get(), ctx.scopeId);
+  bool hadIdxErr = false;
+  auto idxOpt =
+      evalConstIntExprChecked(lhs->children[1].get(), ctx.scopeId, true, hadIdxErr);
   auto rhsInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
   if (!idxOpt || *idxOpt < 0 || static_cast<unsigned>(*idxOpt) >= varWidth) {
-    diag_.error("E4015", "sema", lhs->idx1Loc,
-                "variable bit index out of range");
+    if (!hadIdxErr)
+      diag_.error("E4015", "sema", lhs->idx1Loc,
+                  "variable bit index out of range");
     return;
   }
   if (!ctx.isDeadBranch && rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
@@ -1335,6 +1504,15 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveBitSelectLhs(
                 "undeclared target identifier '" + lhs->children[0]->name +
                     "'");
     return LhsResolveStatus::Failed;
+  }
+  recordSymbolRef(ctx.scopeId,
+                  {it->second.symbolId, lhs->children[0]->loc,
+                   lhs->children[0]->name, it->second.width, true});
+  if (it->second.isPoisoned ||
+      it->second.kind == SymbolEntry::Kind::PoisonedInstance) {
+    analyzeExpr(lhs->children[1].get(), /*inConcat=*/false, ctx.scopeId);
+    analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
+    return LhsResolveStatus::Handled;
   }
   if (it->second.kind == SymbolEntry::Kind::Mem) {
     out.isMemTarget = true;
@@ -1395,6 +1573,18 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveSliceLhs(
     const StmtAST *st, const ExprAST *lhs, const StmtAssignCtx &ctx) {
   std::string baseFq = qualify(ctx.scopeId, lhs->children[0]->name);
   auto it = syms_.find(baseFq);
+  if (it != syms_.end()) {
+    recordSymbolRef(ctx.scopeId,
+                    {it->second.symbolId, lhs->children[0]->loc,
+                     lhs->children[0]->name, it->second.width, true});
+    if (it->second.isPoisoned ||
+        it->second.kind == SymbolEntry::Kind::PoisonedInstance) {
+      analyzeExpr(lhs->children[1].get(), /*inConcat=*/false, ctx.scopeId);
+      analyzeExpr(lhs->children[2].get(), /*inConcat=*/false, ctx.scopeId);
+      analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
+      return LhsResolveStatus::Handled;
+    }
+  }
   if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::Variable) {
     addReq("NSX-2.4-018");
     addReq("NSX-A.2-024");
@@ -1414,14 +1604,19 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveSliceLhs(
                 "variable slice assignment must use '='");
     return LhsResolveStatus::Handled;
   }
-  auto i1Opt = evalConstIntExpr(lhs->children[1].get(), ctx.scopeId);
-  auto i2Opt = evalConstIntExpr(lhs->children[2].get(), ctx.scopeId);
+  bool hadI1Err = false;
+  bool hadI2Err = false;
+  auto i1Opt =
+      evalConstIntExprChecked(lhs->children[1].get(), ctx.scopeId, true, hadI1Err);
+  auto i2Opt =
+      evalConstIntExprChecked(lhs->children[2].get(), ctx.scopeId, true, hadI2Err);
   auto rhsInfo = analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
   if (!i1Opt || !i2Opt || *i1Opt < 0 || *i2Opt < 0 ||
       static_cast<unsigned>(*i1Opt) >= it->second.width ||
       static_cast<unsigned>(*i2Opt) >= it->second.width) {
-    diag_.error("E4015", "sema", lhs->idx1Loc,
-                "variable slice bounds out of range");
+    if (!hadI1Err && !hadI2Err)
+      diag_.error("E4015", "sema", lhs->idx1Loc,
+                  "variable slice bounds out of range");
     return LhsResolveStatus::Handled;
   }
   if (!ctx.isDeadBranch && rhsInfo.kind != ExprEvalInfo::Kind::Invalid &&
@@ -1604,6 +1799,14 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveIdentLhs(
                 "undeclared target identifier '" + targetRaw + "'");
     return LhsResolveStatus::Failed;
   }
+  recordSymbolRef(ctx.scopeId,
+                  {it->second.symbolId, st->lhsLoc, targetRaw,
+                   it->second.width, true});
+  if (it->second.isPoisoned ||
+      it->second.kind == SymbolEntry::Kind::PoisonedInstance) {
+    analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
+    return LhsResolveStatus::Handled;
+  }
   if (it->second.kind == SymbolEntry::Kind::Mem) {
     addReq("NSX-3.1-020");
     diag_.error("E4011", "sema", st->lhsLoc,
@@ -1646,8 +1849,19 @@ ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveIdentLhs(
 ModuleElaborator::LhsResolveStatus ModuleElaborator::resolveAssignLhs(
     const StmtAST *st, const StmtAssignCtx &ctx, AssignTargetInfo &out) {
   const ExprAST *lhs = st->lhsExpr.get();
+  if (lhs && lhs->kind == ExprAST::Kind::Error) {
+    analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
+    return LhsResolveStatus::Handled;
+  }
   if (lhs && lhs->kind == ExprAST::Kind::MemberAccess)
     return resolveMemberAccessLhs(st, lhs, ctx.scopeId, out);
+  if (lhs &&
+      (lhs->kind == ExprAST::Kind::BitSelect ||
+       lhs->kind == ExprAST::Kind::Slice) &&
+      !lhs->children.empty() && lhs->children[0]->kind == ExprAST::Kind::Error) {
+    analyzeExpr(st->rhs.get(), /*inConcat=*/false, ctx.scopeId);
+    return LhsResolveStatus::Handled;
+  }
   if (lhs && lhs->kind == ExprAST::Kind::BitSelect &&
       lhs->children.size() == 2 &&
       lhs->children[0]->kind == ExprAST::Kind::Ident) {

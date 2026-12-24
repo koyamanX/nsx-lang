@@ -104,7 +104,150 @@ std::shared_ptr<CoreExpr> toBool1(std::shared_ptr<CoreExpr> arg,
   return cmp;
 }
 
+std::string ModuleElaborator::indexingModuleName(unsigned scopeId) const {
+  if (scopeId < scopes_.size() && scopes_[scopeId].mod)
+    return scopes_[scopeId].mod->name;
+  return mod_.name;
+}
+
+std::string ModuleElaborator::indexingScopeName(unsigned scopeId) const {
+  std::string base = indexingModuleName(scopeId);
+  if (!currentFuncFq_.empty())
+    return base + "." + displayNameFor(currentFuncFq_);
+  if (!currentProcFq_.empty())
+    return base + "." + displayNameFor(currentProcFq_);
+  return base;
+}
+
+SymbolId ModuleElaborator::lookupDeclareMemberSymbolId(
+    const std::string &declName, const std::string &memberName) const {
+  if (!indexMaps_)
+    return kInvalidSymbolId;
+  auto dIt = indexMaps_->declareMemberIds.find(declName);
+  if (dIt == indexMaps_->declareMemberIds.end())
+    return kInvalidSymbolId;
+  auto mIt = dIt->second.find(memberName);
+  return mIt != dIt->second.end() ? mIt->second : kInvalidSymbolId;
+}
+
+SymbolId
+ModuleElaborator::lookupParamSymbolId(unsigned scopeId,
+                                      const std::string &paramName) const {
+  if (!indexMaps_)
+    return kInvalidSymbolId;
+  if (scopeId < scopes_.size() && scopes_[scopeId].decl) {
+    SymbolId id =
+        lookupDeclareMemberSymbolId(scopes_[scopeId].decl->name, paramName);
+    if (id != kInvalidSymbolId)
+      return id;
+  }
+  auto tIt = indexMaps_->topParamIds.find(paramName);
+  return tIt != indexMaps_->topParamIds.end() ? tIt->second : kInvalidSymbolId;
+}
+
+SymbolId ModuleElaborator::recordSymbolDecl(unsigned scopeId,
+                                            const DeclIndexSpec &spec) {
+  if (!isIndexingScope(scopeId) || spec.name.empty() ||
+      spec.name == "<invalid>")
+    return kInvalidSymbolId;
+  SemanticSymbol sym;
+  sym.moduleName = indexingModuleName(scopeId);
+  sym.scopeName = indexingScopeName(scopeId);
+  sym.name = spec.name;
+  sym.typeName = spec.typeName;
+  sym.kind = spec.kind;
+  sym.declSpan = makeIdentifierSpan(spec.loc, spec.name);
+  sym.width = {spec.width, spec.width, spec.width};
+  sym.isSigned = (spec.kind == SemanticSymbolKind::Integer ||
+                  spec.kind == SemanticSymbolKind::ParamInt);
+  sym.widthResolved = spec.widthResolved;
+  return index_->addSymbol(std::move(sym));
+}
+
+void ModuleElaborator::recordSymbolRef(unsigned scopeId,
+                                       const RefIndexSpec &spec) {
+  if (!isIndexingScope(scopeId) || spec.targetId == kInvalidSymbolId ||
+      spec.ident.empty() || spec.ident == "<invalid>")
+    return;
+  const SemanticSymbol *target = index_->getSymbol(spec.targetId);
+  if (!target)
+    return;
+  SemanticReference ref;
+  ref.refSpan = makeIdentifierSpan(spec.loc, spec.ident);
+  ref.moduleName = indexingModuleName(scopeId);
+  ref.targetId = spec.targetId;
+  if (spec.width > 0) {
+    ref.resolvedWidth = {spec.width, spec.width, spec.width};
+    ref.widthResolved = target->widthResolved;
+  } else {
+    ref.resolvedWidth = target->width;
+    ref.widthResolved = target->widthResolved;
+  }
+  ref.isSigned = target->isSigned;
+  ref.isWrite = spec.isWrite;
+  index_->addReference(std::move(ref));
+}
+
+void ModuleElaborator::recordFqRef(unsigned scopeId, const std::string &fq,
+                                   const SourceLoc &loc,
+                                   const std::string &ident, bool isWrite) {
+  if (!isIndexingScope(scopeId))
+    return;
+  auto it = syms_.find(fq);
+  if (it == syms_.end())
+    return;
+  recordSymbolRef(scopeId,
+                  {it->second.symbolId, loc, ident, it->second.width, isWrite});
+}
+
+void ModuleElaborator::recordExprEval(unsigned scopeId, const ExprAST *e,
+                                      const ExprEvalInfo &info) {
+  if (!isIndexingScope(scopeId) || !e || e->kind == ExprAST::Kind::Error)
+    return;
+  SemanticExprInfo ei;
+  ei.loc = e->loc;
+  ei.moduleName = indexingModuleName(scopeId);
+  if (info.kind == ExprEvalInfo::Kind::SizedSig) {
+    ei.width = {info.w.t, info.w.v, info.w.s};
+    ei.isSigned = (e->kind == ExprAST::Kind::WidthCast && e->isSignedCast);
+    ei.widthResolved = true;
+  } else if (info.kind == ExprEvalInfo::Kind::UnsizedInt) {
+    unsigned bits = std::max(1U, info.intVal.getActiveBits());
+    ei.width = {bits, bits, bits};
+    ei.isSigned = info.intVal.isNegative();
+    ei.isUnsized = true;
+    ei.widthResolved = true;
+  } else {
+    return;
+  }
+  index_->addExprInfo(std::move(ei));
+}
+
+void ModuleElaborator::preRegisterPoisonedNames(
+    unsigned scopeId, const std::vector<std::string> &names) {
+  for (const auto &nm : names) {
+    if (nm.empty() || nm == "<invalid>")
+      continue;
+    std::string fq = qualify(scopeId, nm);
+    if (syms_.count(fq))
+      continue;
+    SymbolEntry pe;
+    pe.kind = SymbolEntry::Kind::Wire;
+    pe.width = 1;
+    pe.displayName = nm;
+    pe.declScopeId = scopeId;
+    pe.isPoisoned = true;
+    syms_[fq] = std::move(pe);
+  }
+}
+
 CoreModule ModuleElaborator::run() {
+  modDiagStart_ = diag_.diags.size();
+  if (index_ && indexMaps_ &&
+      indexMaps_->indexedModuleBodies.insert(mod_.name).second) {
+    indexingScopeId_ = 0;
+  }
+
   CoreModule out;
   out.name = mod_.name;
   out.isInterface = decl_.isInterface;
@@ -120,7 +263,7 @@ CoreModule ModuleElaborator::run() {
   finalizeControlHardware();
 
   checkWriteConflicts();
-  if (diag_.hasError)
+  if (thisModuleHasError())
     return out;
 
   std::unordered_map<std::string, std::vector<CoreGuardedValue>> funcDrives;
@@ -1368,6 +1511,8 @@ ModuleElaborator::lowerExpr(const ExprAST *e, unsigned scopeId, unsigned reqW) {
     mux->args = {condVal, tVal, fVal};
     return mux;
   }
+  case ExprAST::Kind::Error:
+    break;
   }
 
   return makeConst(reqW, FeAPInt(256, 0), e->loc);
@@ -1393,12 +1538,203 @@ struct UnitElabContext {
   std::unordered_map<std::string, std::optional<std::string>> topParamStrs;
   std::unordered_set<std::string> curVisibleStructs;
   std::unordered_set<std::string> curVisibleDeclares;
+  std::unordered_set<std::string> poisonedStructs;
+  std::unordered_set<std::string> poisonedDeclares;
   std::unordered_map<const ModuleAST *, ModuleLexicalEnv> moduleEnvs;
   std::set<std::string> seenModules;
   std::set<std::string> seenTopParams;
   std::set<std::string> instantiatedModules;
   std::vector<std::pair<size_t, size_t>> modulesToElaborate;
+  SemanticIndex *index = nullptr;
+  SharedIndexMaps indexMaps;
 };
+
+void indexPureExprParamRefs(
+    const ExprAST *e, const std::string &moduleName, SemanticIndex &index,
+    const std::unordered_map<std::string, SymbolId> *localMembers,
+    const std::unordered_map<std::string, SymbolId> &topParams) {
+  if (!e || e->kind == ExprAST::Kind::Error)
+    return;
+  if (e->kind == ExprAST::Kind::Ident) {
+    SymbolId targetId = kInvalidSymbolId;
+    if (localMembers) {
+      auto lIt = localMembers->find(e->name);
+      if (lIt != localMembers->end())
+        targetId = lIt->second;
+    }
+    if (targetId == kInvalidSymbolId) {
+      auto tIt = topParams.find(e->name);
+      if (tIt != topParams.end())
+        targetId = tIt->second;
+    }
+    if (const auto *sym = index.getSymbol(targetId)) {
+      SemanticReference ref;
+      ref.refSpan = makeIdentifierSpan(e->loc, e->name);
+      ref.moduleName = moduleName;
+      ref.targetId = targetId;
+      ref.resolvedWidth = sym->width;
+      ref.isSigned = sym->isSigned;
+      ref.widthResolved = sym->widthResolved;
+      index.addReference(std::move(ref));
+    }
+  }
+  indexPureExprParamRefs(e->callee.get(), moduleName, index, localMembers,
+                         topParams);
+  for (const auto &ch : e->children)
+    indexPureExprParamRefs(ch.get(), moduleName, index, localMembers, topParams);
+  for (const auto &ca : e->callArgs)
+    indexPureExprParamRefs(ca.expr.get(), moduleName, index, localMembers,
+                           topParams);
+}
+
+SemanticSymbolKind toPortSemanticKind(PortDeclAST::Dir dir) {
+  if (dir == PortDeclAST::Dir::Input)
+    return SemanticSymbolKind::Input;
+  if (dir == PortDeclAST::Dir::Output)
+    return SemanticSymbolKind::Output;
+  return SemanticSymbolKind::Inout;
+}
+
+void indexDeclarePorts(
+    const DeclareAST &d, UnitElabContext &ctx,
+    const std::unordered_map<std::string, std::optional<int32_t>> &paramMap,
+    std::unordered_map<std::string, SymbolId> &memberIds) {
+  for (const auto &port : d.ports) {
+    SemanticSymbolKind pKind = toPortSemanticKind(port.dir);
+    for (const auto &s : port.signals) {
+      if (s.name == "<invalid>" || memberIds.count(s.name))
+        continue;
+      unsigned w = 1;
+      bool resolved = true;
+      if (s.hasExplicitWidth) {
+        if (s.widthExpr) {
+          indexPureExprParamRefs(s.widthExpr.get(), d.name, *ctx.index,
+                                 &memberIds, ctx.indexMaps.topParamIds);
+          auto ev = evalPureIntExpr(s.widthExpr.get(), &paramMap);
+          if (ev && ev->sgt(0) && ev->ult(65536))
+            w = static_cast<unsigned>(ev->getZExtValue());
+          else
+            resolved = false;
+        } else if (s.width >= 1 && s.width <= 65535) {
+          w = static_cast<unsigned>(s.width);
+        } else {
+          resolved = false;
+        }
+      }
+      SemanticSymbol sym;
+      sym.moduleName = d.name;
+      sym.scopeName = d.name;
+      sym.name = s.name;
+      sym.kind = pKind;
+      sym.declSpan = makeIdentifierSpan(s.loc, s.name);
+      sym.width = {w, w, w};
+      sym.widthResolved = resolved;
+      memberIds[s.name] = ctx.index->addSymbol(std::move(sym));
+    }
+  }
+}
+
+void addIndexedMemberRef(
+    SemanticIndex &index, const std::string &moduleName,
+    const std::unordered_map<std::string, SymbolId> &memberIds,
+    const std::string &memberName, const SourceLoc &loc) {
+  auto it = memberIds.find(memberName);
+  if (it == memberIds.end())
+    return;
+  const auto *target = index.getSymbol(it->second);
+  if (!target)
+    return;
+  SemanticReference ref;
+  ref.refSpan = makeIdentifierSpan(loc, memberName);
+  ref.moduleName = moduleName;
+  ref.targetId = it->second;
+  ref.resolvedWidth = target->width;
+  ref.widthResolved = target->widthResolved;
+  index.addReference(std::move(ref));
+}
+
+void indexDeclareControlPorts(
+    const DeclareAST &d, UnitElabContext &ctx,
+    std::unordered_map<std::string, SymbolId> &memberIds) {
+  for (const auto &cp : d.controlPorts) {
+    if (cp.name == "<invalid>" || memberIds.count(cp.name))
+      continue;
+    SemanticSymbol sym;
+    sym.moduleName = d.name;
+    sym.scopeName = d.name;
+    sym.name = cp.name;
+    sym.kind = (cp.kind == ControlPortDeclAST::Kind::FuncIn)
+                   ? SemanticSymbolKind::FuncIn
+                   : SemanticSymbolKind::FuncOut;
+    sym.declSpan = makeIdentifierSpan(cp.loc, cp.name);
+    sym.width = {1, 1, 1};
+    sym.widthResolved = true;
+    memberIds[cp.name] = ctx.index->addSymbol(std::move(sym));
+
+    for (size_t k = 0; k < cp.paramNames.size(); ++k) {
+      const SourceLoc &ploc =
+          (k < cp.paramLocs.size()) ? cp.paramLocs[k] : cp.loc;
+      addIndexedMemberRef(*ctx.index, d.name, memberIds, cp.paramNames[k],
+                          ploc);
+    }
+    if (!cp.returnName.empty() && cp.returnName != "<invalid>") {
+      addIndexedMemberRef(*ctx.index, d.name, memberIds, cp.returnName,
+                          cp.returnLoc);
+    }
+  }
+}
+
+SemanticSymbol makeParamSemanticSymbol(const ParamDeclAST &pr,
+                                       const std::string &moduleName,
+                                       bool valueResolved) {
+  SemanticSymbol pSym;
+  pSym.moduleName = moduleName;
+  pSym.scopeName = moduleName;
+  pSym.name = pr.name;
+  pSym.kind = pr.isString ? SemanticSymbolKind::ParamStr
+                          : SemanticSymbolKind::ParamInt;
+  pSym.declSpan = makeIdentifierSpan(pr.loc, pr.name);
+  pSym.width =
+      pr.isString ? SemanticWidth{0, 0, 0} : SemanticWidth{32, 32, 32};
+  pSym.isSigned = !pr.isString;
+  pSym.widthResolved = !pr.isString && valueResolved;
+  return pSym;
+}
+
+void indexTopDeclareSymbols(const DeclareAST &d, UnitElabContext &ctx) {
+  if (!ctx.index)
+    return;
+  SemanticSymbol declSym;
+  declSym.moduleName = d.name;
+  declSym.name = d.name;
+  declSym.kind = SemanticSymbolKind::Declare;
+  declSym.declSpan = makeIdentifierSpan(d.loc, d.name);
+  declSym.width = {0, 0, 0};
+  ctx.indexMaps.declareIds[d.name] = ctx.index->addSymbol(std::move(declSym));
+
+  auto &memberIds = ctx.indexMaps.declareMemberIds[d.name];
+  auto localParams = ctx.topParamInts;
+  for (const auto &pr : d.params) {
+    if (pr.name == "<invalid>" || memberIds.count(pr.name))
+      continue;
+    std::optional<int32_t> resolvedVal;
+    if (!pr.isString && pr.defaultIntExpr) {
+      indexPureExprParamRefs(pr.defaultIntExpr.get(), d.name, *ctx.index,
+                             &memberIds, ctx.indexMaps.topParamIds);
+      if (auto pv = evalPureIntExpr(pr.defaultIntExpr.get(), &localParams)) {
+        if (pv->getSignificantBits() <= 64)
+          resolvedVal = static_cast<int32_t>(pv->getSExtValue());
+      }
+    }
+    if (!pr.isString)
+      localParams[pr.name] = resolvedVal;
+    const bool resolved = !pr.hasDefault || resolvedVal.has_value();
+    memberIds[pr.name] =
+        ctx.index->addSymbol(makeParamSemanticSymbol(pr, d.name, resolved));
+  }
+  indexDeclarePorts(d, ctx, localParams, memberIds);
+  indexDeclareControlPorts(d, ctx, memberIds);
+}
 
 void scanSubmodsInStmt(const StmtAST *st,
                        std::set<std::string> &instantiatedModules) {
@@ -1438,14 +1774,73 @@ bool structMembersEqual(const std::vector<StructMemberLayout> &a,
   return true;
 }
 
+void indexStructLayout(StructLayout &sl, bool structErr, UnitElabContext &ctx) {
+  if (!ctx.index)
+    return;
+  SemanticSymbol sSym;
+  sSym.scopeName = sl.name;
+  sSym.name = sl.name;
+  sSym.kind = SemanticSymbolKind::Struct;
+  sSym.declSpan = makeIdentifierSpan(sl.loc, sl.name);
+  sSym.width = {sl.totalWidth, sl.totalWidth, sl.totalWidth};
+  sSym.widthResolved = !structErr && !sl.hasParseError;
+  sl.symbolId = ctx.index->addSymbol(std::move(sSym));
+  for (auto &ml : sl.members) {
+    SemanticSymbol mSym;
+    mSym.scopeName = sl.name;
+    mSym.name = ml.name;
+    mSym.kind = SemanticSymbolKind::StructMember;
+    mSym.declSpan = makeIdentifierSpan(ml.loc, ml.name);
+    mSym.width = {ml.width, ml.width, ml.width};
+    mSym.widthResolved = !ml.isPoisoned;
+    ml.symbolId = ctx.index->addSymbol(std::move(mSym));
+  }
+}
+
+StructMemberLayout evalSingleStructMember(const StructMemberAST &m,
+                                          DiagnosticEngine &diag,
+                                          bool &structErr) {
+  unsigned mw = 1;
+  bool memberPoisoned = false;
+  if (m.widthExpr) {
+    if (exprHasParseError(m.widthExpr.get())) {
+      memberPoisoned = true;
+      structErr = true;
+    } else {
+      auto ev = evalPureIntExpr(m.widthExpr.get());
+      if (!ev || ev->sle(0) || ev->uge(65536)) {
+        diag.error("E4010", "sema", m.widthLoc,
+                   "struct member width must be a positive integer");
+        memberPoisoned = true;
+        structErr = true;
+      } else {
+        mw = static_cast<unsigned>(ev->getZExtValue());
+      }
+    }
+  }
+  StructMemberLayout ml;
+  ml.name = m.name;
+  ml.loc = m.loc;
+  ml.width = mw;
+  ml.isPoisoned = memberPoisoned;
+  return ml;
+}
+
 void processTopStruct(const StructDefAST &sd, UnitElabContext &ctx,
                       DiagnosticEngine &diag,
                       std::vector<std::string> &reqIds) {
   if (sd.name == "<invalid>")
     return;
+  if (sd.hasParseError && sd.members.empty())
+    ctx.poisonedStructs.insert(sd.name);
   StructLayout sl;
   sl.name = sd.name;
   sl.loc = sd.loc;
+  sl.hasParseError = sd.hasParseError;
+  for (const auto &pn : sd.poisonedNames) {
+    if (!pn.empty() && pn != "<invalid>")
+      sl.poisonedMembers.insert(pn);
+  }
   std::set<std::string> seenMems;
   unsigned totalW = 0;
   bool structErr = false;
@@ -1461,23 +1856,9 @@ void processTopStruct(const StructDefAST &sd, UnitElabContext &ctx,
       structErr = true;
       continue;
     }
-    unsigned mw = 1;
-    if (m.widthExpr) {
-      auto ev = evalPureIntExpr(m.widthExpr.get());
-      if (!ev || ev->sle(0) || ev->uge(65536)) {
-        diag.error("E4010", "sema", m.widthLoc,
-                   "struct member width must be a positive integer");
-        structErr = true;
-        continue;
-      }
-      mw = static_cast<unsigned>(ev->getZExtValue());
-    }
-    StructMemberLayout ml;
-    ml.name = m.name;
-    ml.width = mw;
-    ml.loc = m.loc;
+    StructMemberLayout ml = evalSingleStructMember(m, diag, structErr);
+    totalW += ml.width;
     sl.members.push_back(std::move(ml));
-    totalW += mw;
   }
   auto prevStructIt = ctx.structDefs.find(sd.name);
   if (prevStructIt != ctx.structDefs.end()) {
@@ -1504,6 +1885,7 @@ void processTopStruct(const StructDefAST &sd, UnitElabContext &ctx,
     ml.lsb = curMsb - ml.width;
     curMsb -= ml.width;
   }
+  indexStructLayout(sl, structErr, ctx);
   ctx.structDefs[sd.name] = std::move(sl);
   ctx.curVisibleStructs.insert(sd.name);
 }
@@ -1558,6 +1940,15 @@ void processTopParam(const ParamDeclAST &pr, UnitElabContext &ctx,
   } else {
     ctx.topParamInts[pr.name] = candInt;
   }
+  if (ctx.index) {
+    if (!pr.isString && pr.defaultIntExpr) {
+      indexPureExprParamRefs(pr.defaultIntExpr.get(), "", *ctx.index, nullptr,
+                             ctx.indexMaps.topParamIds);
+    }
+    const bool resolved = !pr.hasDefault || candInt.has_value();
+    ctx.indexMaps.topParamIds[pr.name] =
+        ctx.index->addSymbol(makeParamSemanticSymbol(pr, "", resolved));
+  }
 }
 
 void processTopDeclare(const SourceUnitAST &unit, size_t idx, size_t orderIdx,
@@ -1566,6 +1957,8 @@ void processTopDeclare(const SourceUnitAST &unit, size_t idx, size_t orderIdx,
   const auto &d = unit.declares[idx];
   if (d.name == "<invalid>")
     return;
+  if (d.failedOpenBrace)
+    ctx.poisonedDeclares.insert(d.name);
   // @req NSX-1.2-002
   reqIds.emplace_back("NSX-1.2-002");
   auto prevDeclIt = ctx.declareByName.find(d.name);
@@ -1588,6 +1981,7 @@ void processTopDeclare(const SourceUnitAST &unit, size_t idx, size_t orderIdx,
   ctx.declareOrderPos[d.name] = orderIdx;
   ctx.availDeclares[d.name] = &d;
   ctx.curVisibleDeclares.insert(d.name);
+  indexTopDeclareSymbols(d, ctx);
 }
 
 void processTopModule(const SourceUnitAST &unit, size_t idx, size_t orderIdx,
@@ -1600,12 +1994,15 @@ void processTopModule(const SourceUnitAST &unit, size_t idx, size_t orderIdx,
   reqIds.emplace_back("NSX-1.2-003");
   auto declIt = ctx.declareByName.find(m.name);
   if (declIt == ctx.declareByName.end()) {
-    // @req NSX-1.2-004
-    // @req NSX-A.2-015
-    reqIds.emplace_back("NSX-1.2-004");
-    reqIds.emplace_back("NSX-A.2-015");
-    diag.error("E4021", "sema", m.loc,
-               "'declare " + m.name + "' must precede 'module " + m.name + "'");
+    if (!ctx.poisonedDeclares.count(m.name)) {
+      // @req NSX-1.2-004
+      // @req NSX-A.2-015
+      reqIds.emplace_back("NSX-1.2-004");
+      reqIds.emplace_back("NSX-A.2-015");
+      diag.error("E4021", "sema", m.loc,
+                 "'declare " + m.name + "' must precede 'module " + m.name +
+                     "'");
+    }
     return;
   }
   if (ctx.declareOrderPos[m.name] + 1 < orderIdx) {
@@ -1621,6 +2018,20 @@ void processTopModule(const SourceUnitAST &unit, size_t idx, size_t orderIdx,
   ctx.moduleEnvs[&m] =
       ModuleLexicalEnv{ctx.curVisibleStructs, ctx.curVisibleDeclares,
                        ctx.topParamInts, ctx.topParamStrs};
+  if (ctx.index) {
+    SemanticSymbol mSym;
+    mSym.moduleName = m.name;
+    mSym.name = m.name;
+    mSym.kind = SemanticSymbolKind::Module;
+    mSym.declSpan = makeIdentifierSpan(m.loc, m.name);
+    mSym.width = {0, 0, 0};
+    auto dSymIt = ctx.indexMaps.declareIds.find(m.name);
+    if (dSymIt != ctx.indexMaps.declareIds.end())
+      mSym.declareId = dSymIt->second;
+    ctx.index->addSymbol(std::move(mSym));
+  }
+  if (unit.declares[declIt->second].failedOpenBrace)
+    return;
   ctx.modulesToElaborate.emplace_back(idx, declIt->second);
 }
 
@@ -1646,10 +2057,25 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                               const CompileConfig &config,
                               DiagnosticEngine &diag,
                               std::vector<std::string> &reqIds) {
+  return elaborateAndCheck(unit, config, diag, reqIds, nullptr);
+}
+
+CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
+                              const CompileConfig &config,
+                              DiagnosticEngine &diag,
+                              std::vector<std::string> &reqIds,
+                              SemanticIndex *indexOut) {
   CoreProgram prog;
+  if (indexOut)
+    indexOut->clear();
   // @req NSX-1.2-023
   reqIds.emplace_back("NSX-1.2-023");
   UnitElabContext ctx;
+  ctx.index = indexOut;
+  for (const auto &ps : unit.poisonedStructs)
+    ctx.poisonedStructs.insert(ps);
+  for (const auto &pd : unit.poisonedDeclares)
+    ctx.poisonedDeclares.insert(pd);
 
   // Collect modules instantiated as children across the compilation unit
   collectInstantiatedSubmodules(unit, ctx.instantiatedModules);
@@ -1689,8 +2115,10 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
     if (hasUnsetRequiredModuleParam(mDecl, mEnv) &&
         ctx.instantiatedModules.count(m.name))
       continue;
-    const SemaSharedEnv sharedEnv{config, ctx.structDefs, ctx.availDeclares,
-                                  ctx.allModules, ctx.moduleEnvs};
+    const SemaSharedEnv sharedEnv{
+        config,          ctx.structDefs,      ctx.availDeclares,
+        ctx.allModules,  ctx.moduleEnvs,      ctx.poisonedStructs,
+        ctx.poisonedDeclares, ctx.index,      &ctx.indexMaps};
     ModuleElaborator elab(mDecl, m, sharedEnv, diag, reqIds);
     CoreModule cm = elab.run();
     if (!diag.hasError)
