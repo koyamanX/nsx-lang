@@ -230,7 +230,7 @@ bool parseSignedInt(const std::string &s, int &out) {
   for (; idx < s.size(); ++idx) {
     if (s[idx] < '0' || s[idx] > '9')
       return false;
-    acc = acc * 10 + (s[idx] - '0');
+    acc = (acc * 10) + (s[idx] - '0');
     if (acc > 100000000LL)
       return false;
   }
