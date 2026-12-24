@@ -11,10 +11,18 @@
 
 namespace nsx::fe {
 
+class SemanticIndex;
+
 CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                               const CompileConfig &config,
                               DiagnosticEngine &diag,
                               std::vector<std::string> &reqIds);
+
+CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
+                              const CompileConfig &config,
+                              DiagnosticEngine &diag,
+                              std::vector<std::string> &reqIds,
+                              SemanticIndex *indexOut);
 
 } // namespace nsx::fe
 

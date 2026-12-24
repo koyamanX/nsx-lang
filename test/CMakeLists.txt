@@ -27,6 +27,12 @@ add_test(
 )
 
 add_test(
+  NAME nsx_error_recovery_semantic_index_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_error_recovery_index.py"
+          --nsxc $<TARGET_FILE:nsxc>
+)
+
+add_test(
   NAME nsx_opt_datapath_mlir
   COMMAND $<TARGET_FILE:nsx-opt> --lower-nsx-to-circt "${CMAKE_SOURCE_DIR}/test/datapath.mlir"
           -o "${CMAKE_BINARY_DIR}/datapath.hw.mlir"
@@ -99,5 +105,12 @@ if(NSX_FIRTOOL_EXE)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/specs/tools/check_cli.py"
             --nsx $<TARGET_FILE:nsx>
             --nsxc $<TARGET_FILE:nsxc>
+  )
+  add_test(
+    NAME nsx_error_recovery_semantic_index_sv_e2e
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_error_recovery_index.py"
+            --nsxc $<TARGET_FILE:nsxc>
+            --firtool "${NSX_FIRTOOL_EXE}"
+            --with-firtool
   )
 endif()
