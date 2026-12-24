@@ -2,7 +2,6 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 add_llvm_executable(nsx-unit-tests
-  unit/FormatRangeTests.cpp
   unit/FrontendDriverFormatTests.cpp
 )
 
@@ -19,6 +18,12 @@ target_link_libraries(nsx-unit-tests
 add_test(
   NAME nsx_cpp_unit_tests
   COMMAND $<TARGET_FILE:nsx-unit-tests>
+)
+
+add_test(
+  NAME nsx_format_range_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_format_range.py"
+          --nsx $<TARGET_FILE:nsx>
 )
 
 add_test(

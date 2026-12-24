@@ -439,6 +439,15 @@ bool isCurClosingOrPostfixTight(const FmtTok &cur) {
           cur.text == "," || cur.text == "++" || cur.text == "--");
 }
 
+SpaceDecision decideOpenParenSpace(const FmtTok &prev) {
+  if (prev.kind == FmtTok::Kind::Punct &&
+      (isBinaryOrAssignOp(prev.text) || prev.text == ":"))
+    return SpaceDecision::Undecided;
+  bool sp = prev.kind == FmtTok::Kind::Word &&
+            (isKeywordNeedingParenSpace(prev.text) || prev.text == "return");
+  return sp ? SpaceDecision::Space : SpaceDecision::NoSpace;
+}
+
 SpaceDecision decideDelimiterSpace(const FmtTok &prev, const FmtTok &cur,
                                    const FmtTok *prevPrev,
                                    bool colonIsLabelOrPortOrBranch) {
@@ -448,15 +457,12 @@ SpaceDecision decideDelimiterSpace(const FmtTok &prev, const FmtTok &cur,
     return SpaceDecision::NoSpace;
   if (isCurClosingOrPostfixTight(cur))
     return SpaceDecision::NoSpace;
-  if (isPunct(cur, "(")) {
-    bool sp = prev.kind == FmtTok::Kind::Word &&
-              (isKeywordNeedingParenSpace(prev.text) || prev.text == "return");
-    return sp ? SpaceDecision::Space : SpaceDecision::NoSpace;
-  }
-  if (isPunct(cur, "["))
-    return SpaceDecision::NoSpace;
   if (isPunct(prev, ",") || isPunct(prev, ";"))
     return SpaceDecision::Space;
+  if (isPunct(cur, "("))
+    return decideOpenParenSpace(prev);
+  if (isPunct(cur, "["))
+    return SpaceDecision::NoSpace;
   if (isPunct(prev, ":")) {
     bool sp = colonIsLabelOrPortOrBranch ||
               (prevPrev && (isValueEndToken(*prevPrev) ||
@@ -963,6 +969,10 @@ struct FormatEmitter {
       const FmtTok &cur = toks[k];
       if (!isCodeToken(cur))
         break;
+      if (localBracket == 0 && cur.kind == FmtTok::Kind::Word &&
+          cur.text == "else") {
+        break;
+      }
       if (localBracket == 0 && prev.kind == FmtTok::Kind::Punct &&
           (prev.text == "," || prev.text == ";" || prev.text == ":" ||
            isSoftWrapBinaryOp(prev.text))) {
@@ -979,9 +989,16 @@ struct FormatEmitter {
     return width;
   }
 
+  bool isExprElseBreakToken(const FmtTok &tok) const {
+    return tok.kind == FmtTok::Kind::Word && tok.text == "else" &&
+           (inExpr || !parenStack.empty() || inlineBraceDepth > 0) &&
+           bracketDepth() == 0;
+  }
+
   void maybeSoftWrapBefore(size_t idx, const FmtTok &tok, bool colonSpecial,
                            bool isUnarySign) {
-    if (atLineStart || !canSoftWrapAfterLast || !lastLineTok ||
+    bool allowBreak = canSoftWrapAfterLast || isExprElseBreakToken(tok);
+    if (atLineStart || !allowBreak || !lastLineTok ||
         !isSoftWrapAllowedOnLine(tok.startLine))
       return;
     if (isCurClosingOrPostfixTight(tok) || isPunct(tok, "}") ||

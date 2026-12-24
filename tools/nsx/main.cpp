@@ -12,6 +12,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Program.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -32,7 +33,8 @@ void printHelp() {
   std::cout << "Usage: nsx <command> [options]\n\n"
             << "Commands:\n"
             << "  new <NAME>      Create a new NSX project directory\n"
-            << "  fmt [--check]   Format files listed in build.sources\n"
+            << "  fmt [options]   Format files listed in build.sources\n"
+            << "                  (--check, --lines START:END [FILE])\n"
             << "  check           Run syntax and semantic checks on project sources\n"
             << "  build           Compile project sources to target/<package.name>.sv\n\n"
             << "Options:\n"
@@ -205,17 +207,98 @@ struct FmtFile {
   std::string formatted;
 };
 
-bool parseFmtArgs(const std::vector<std::string> &args, bool &checkOnly) {
-  checkOnly = false;
-  for (const auto &a : args) {
+struct FmtOptions {
+  bool checkOnly = false;
+  bool hasLineRange = false;
+  int startLine = 0;
+  int endLine = 0;
+  std::string targetFile;
+};
+
+bool parseSignedInt(const std::string &s, int &out) {
+  if (s.empty())
+    return false;
+  size_t idx = 0;
+  bool neg = false;
+  if (s[idx] == '-' || s[idx] == '+') {
+    neg = (s[idx] == '-');
+    ++idx;
+  }
+  if (idx >= s.size())
+    return false;
+  long long acc = 0;
+  for (; idx < s.size(); ++idx) {
+    if (s[idx] < '0' || s[idx] > '9')
+      return false;
+    acc = acc * 10 + (s[idx] - '0');
+    if (acc > 100000000LL)
+      return false;
+  }
+  out = static_cast<int>(neg ? -acc : acc);
+  return true;
+}
+
+bool parseLineRangeSpec(const std::string &spec, int &startOut, int &endOut) {
+  size_t colon = spec.find(':');
+  if (colon == std::string::npos ||
+      spec.find(':', colon + 1) != std::string::npos) {
+    return false;
+  }
+  return parseSignedInt(spec.substr(0, colon), startOut) &&
+         parseSignedInt(spec.substr(colon + 1), endOut);
+}
+
+bool applyLinesOption(const std::string &spec, FmtOptions &opts) {
+  if (!parseLineRangeSpec(spec, opts.startLine, opts.endLine)) {
+    // @req CLI-3.0-002
+    std::cerr << "nsx fmt: invalid --lines range '" << spec
+              << "' (expected START:END)\n";
+    return false;
+  }
+  opts.hasLineRange = true;
+  return true;
+}
+
+bool parseFmtArgs(const std::vector<std::string> &args, FmtOptions &opts) {
+  opts = FmtOptions{};
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &a = args[i];
     if (a == "--check") {
       // @req CLI-1.0-003
-      checkOnly = true;
-    } else {
+      opts.checkOnly = true;
+      continue;
+    }
+    if (a == "--lines") {
+      if (i + 1 >= args.size()) {
+        // @req CLI-3.0-002
+        std::cerr << "nsx fmt: missing value for '--lines'\n";
+        return false;
+      }
+      if (!applyLinesOption(args[++i], opts))
+        return false;
+      continue;
+    }
+    if (a.rfind("--lines=", 0) == 0) {
+      if (!applyLinesOption(a.substr(8), opts))
+        return false;
+      continue;
+    }
+    if (!a.empty() && a[0] == '-') {
       // @req CLI-3.0-002
       std::cerr << "nsx fmt: unknown option '" << a << "'\n";
       return false;
     }
+    if (!opts.targetFile.empty()) {
+      // @req CLI-3.0-002
+      std::cerr << "nsx fmt: unexpected extra argument '" << a << "'\n";
+      return false;
+    }
+    opts.targetFile = a;
+  }
+  if (!opts.targetFile.empty() && !opts.hasLineRange) {
+    // @req CLI-3.0-002
+    std::cerr << "nsx fmt: unexpected argument '" << opts.targetFile << "'\n";
+    return false;
   }
   return true;
 }
@@ -274,16 +357,84 @@ bool loadAndCheckFmtSources(const Manifest &m, std::vector<FmtFile> &files) {
   return true;
 }
 
+int countSpanLines(const std::string &s) {
+  if (s.empty())
+    return 0;
+  int lines = static_cast<int>(std::count(s.begin(), s.end(), '\n'));
+  return (s.back() == '\n') ? lines : (lines + 1);
+}
+
+bool resolveRangeTargetIndex(const std::vector<FmtFile> &files,
+                             const FmtOptions &opts, size_t &targetIdx) {
+  if (opts.targetFile.empty()) {
+    if (files.size() != 1) {
+      std::cerr << "nsx fmt: --lines requires a target FILE when build.sources "
+                   "contains multiple files\n";
+      return false;
+    }
+    targetIdx = 0;
+    return true;
+  }
+
+  std::error_code ec;
+  fs::path reqAbs =
+      fs::weakly_canonical(fs::absolute(fs::path(opts.targetFile), ec), ec);
+  for (size_t i = 0; i < files.size(); ++i) {
+    fs::path candAbs = fs::weakly_canonical(files[i].absPath, ec);
+    if (files[i].relPath == opts.targetFile ||
+        (!reqAbs.empty() && candAbs == reqAbs)) {
+      targetIdx = i;
+      return true;
+    }
+  }
+  std::cerr << "nsx fmt: target file '" << opts.targetFile
+            << "' is not listed in build.sources\n";
+  return false;
+}
+
+bool formatRangeTarget(FmtFile &file, const FmtOptions &opts,
+                       bool &changedOut) {
+  FormatTextEdit edit =
+      computeNsxRangeEdit(file.original, opts.startLine, opts.endLine);
+  file.formatted = formatNsxRange(file.original, opts.startLine, opts.endLine);
+  changedOut = edit.hasChange;
+  if (!edit.hasChange)
+    return true;
+
+  int newLines = countSpanLines(edit.replacement);
+  if (newLines > 0) {
+    int adjEnd = edit.startLine + newLines - 1;
+    if (computeNsxRangeEdit(file.formatted, edit.startLine, adjEnd).hasChange) {
+      std::cerr << "nsx fmt: internal error: non-idempotent range format on '"
+                << file.relPath << "'\n";
+      return false;
+    }
+  }
+  return true;
+}
+
 // @req CLI-1.2-001
 // @req CLI-1.2-002
 bool formatAndCollectChanges(std::vector<FmtFile> &files,
+                             const FmtOptions &opts,
                              std::vector<size_t> &changedIndices) {
-  // Pass 2: Format and verify idempotence
+  if (opts.hasLineRange) {
+    size_t targetIdx = 0;
+    if (!resolveRangeTargetIndex(files, opts, targetIdx))
+      return false;
+    bool changed = false;
+    if (!formatRangeTarget(files[targetIdx], opts, changed))
+      return false;
+    if (changed)
+      changedIndices.push_back(targetIdx);
+    return true;
+  }
+
+  // Pass 2: Format all sources and verify idempotence
   for (size_t i = 0; i < files.size(); ++i) {
     files[i].formatted = formatNsxSource(files[i].original);
     std::string second = formatNsxSource(files[i].formatted);
     if (second != files[i].formatted) {
-      // Fall back carefully or report internal non-idempotence bug
       std::cerr << "nsx fmt: internal error: non-idempotent format on '"
                 << files[i].relPath << "'\n";
       return false;
@@ -295,8 +446,8 @@ bool formatAndCollectChanges(std::vector<FmtFile> &files,
 }
 
 int cmdFmt(const std::vector<std::string> &args) {
-  bool checkOnly = false;
-  if (!parseFmtArgs(args, checkOnly))
+  FmtOptions opts;
+  if (!parseFmtArgs(args, opts))
     return 2;
 
   Manifest m;
@@ -311,11 +462,11 @@ int cmdFmt(const std::vector<std::string> &args) {
     return 2;
 
   std::vector<size_t> changedIndices;
-  if (!formatAndCollectChanges(files, changedIndices))
+  if (!formatAndCollectChanges(files, opts, changedIndices))
     return 2;
 
   // Pass 3: Check or selective write-back
-  if (checkOnly) {
+  if (opts.checkOnly) {
     // @req CLI-1.0-004
     for (size_t idx : changedIndices)
       std::cout << files[idx].relPath << "\n";
