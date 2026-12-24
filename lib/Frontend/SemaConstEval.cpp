@@ -336,6 +336,20 @@ void decodeAndStoreMemWord(const std::string &tok, bool isBin,
 
 } // namespace
 
+bool exprHasParseError(const ExprAST *e) {
+  if (!e)
+    return false;
+  if (e->kind == ExprAST::Kind::Error || exprHasParseError(e->callee.get()))
+    return true;
+  if (std::any_of(e->children.begin(), e->children.end(),
+                  [](const auto &ch) { return exprHasParseError(ch.get()); })) {
+    return true;
+  }
+  return std::any_of(
+      e->callArgs.begin(), e->callArgs.end(),
+      [](const CallArgAST &ca) { return exprHasParseError(ca.expr.get()); });
+}
+
 std::optional<PureConstVal> evalPureConstExpr(const ExprAST *e,
                                               const PureParamMap *params) {
   if (!e)
@@ -429,7 +443,7 @@ void decodeNamedBitsDigits(unsigned rawWidth, int radix,
 std::optional<int64_t>
 ModuleElaborator::evalConstIntExpr(const ExprAST *e, unsigned scopeId,
                                    bool allowStmtInteger) {
-  if (!e)
+  if (!e || e->kind == ExprAST::Kind::Error)
     return std::nullopt;
   bool prevForbid = forbidStmtInteger_;
   if (!allowStmtInteger)
@@ -441,6 +455,20 @@ ModuleElaborator::evalConstIntExpr(const ExprAST *e, unsigned scopeId,
   if (info.intVal.getSignificantBits() > 64)
     return std::nullopt;
   return info.intVal.getSExtValue();
+}
+
+std::optional<int64_t>
+ModuleElaborator::evalConstIntExprChecked(const ExprAST *e, unsigned scopeId,
+                                          bool allowStmtInteger,
+                                          bool &hadSubError) {
+  hadSubError = exprHasParseError(e);
+  if (!e || hadSubError)
+    return std::nullopt;
+  size_t prevDiags = diag_.diags.size();
+  auto res = evalConstIntExpr(e, scopeId, allowStmtInteger);
+  if (diag_.diags.size() > prevDiags)
+    hadSubError = true;
+  return res;
 }
 
 ExprEvalInfo ModuleElaborator::getCachedInfo(const ExprAST *e,

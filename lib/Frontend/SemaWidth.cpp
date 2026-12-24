@@ -388,6 +388,8 @@ ExprEvalInfo ModuleElaborator::analyzeUnregisteredIdentExpr(const ExprAST *e,
                                                             unsigned scopeId) {
   auto psit = scopes_[scopeId].paramStrs.find(e->name);
   if (psit != scopes_[scopeId].paramStrs.end()) {
+    recordSymbolRef(
+        scopeId, {lookupParamSymbolId(scopeId, e->name), e->loc, e->name, 0, false});
     addReq("NSX-1.5-010");
     diag_.error("E4012", "sema", e->loc,
                 "string parameter '" + e->name +
@@ -396,7 +398,11 @@ ExprEvalInfo ModuleElaborator::analyzeUnregisteredIdentExpr(const ExprAST *e,
   }
   auto pit = scopes_[scopeId].paramInts.find(e->name);
   if (pit != scopes_[scopeId].paramInts.end()) {
-    if (!pit->second.has_value()) {
+    const std::optional<int32_t> paramVal = pit->second;
+    recordSymbolRef(scopeId,
+                    {lookupParamSymbolId(scopeId, e->name), e->loc, e->name, 32,
+                     false});
+    if (!paramVal.has_value()) {
       // @req NSX-1.5-012
       // @req NSX-1.5-014
       // @req NSX-1.5-015
@@ -409,7 +415,7 @@ ExprEvalInfo ModuleElaborator::analyzeUnregisteredIdentExpr(const ExprAST *e,
     addReq("NSX-1.5-012");
     ExprEvalInfo res;
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
-    res.intVal = makeSignedInt256(static_cast<int64_t>(*pit->second));
+    res.intVal = makeSignedInt256(static_cast<int64_t>(*paramVal));
     return res;
   }
   // @req NSX-1.2-008
@@ -455,6 +461,8 @@ void ModuleElaborator::recordIdentSignalReqs(const std::string &fq,
 ExprEvalInfo ModuleElaborator::analyzeSymbolIdentExpr(const ExprAST *e,
                                                       const std::string &fq,
                                                       const SymbolEntry &sym) {
+  if (sym.isPoisoned || sym.kind == SymbolEntry::Kind::PoisonedInstance)
+    return {};
   if (sym.kind == SymbolEntry::Kind::Integer) {
     // @req NSX-2.1-001
     // @req NSX-5.1-001
@@ -552,6 +560,9 @@ ExprEvalInfo ModuleElaborator::analyzeIdentExpr(const ExprAST *e,
   auto it = syms_.find(fq);
   if (it == syms_.end())
     return analyzeUnregisteredIdentExpr(e, scopeId);
+  recordSymbolRef(scopeId,
+                  {it->second.symbolId, e->loc, e->name, it->second.width,
+                   false});
   return analyzeSymbolIdentExpr(e, fq, it->second);
 }
 
@@ -565,13 +576,18 @@ ExprEvalInfo ModuleElaborator::analyzeMemberAccessExpr(const ExprAST *e,
         return {};
       const auto *ml = layout->findMember(e->name);
       if (!ml) {
-        addReq("NSX-1.2-012");
-        addReq("NSX-5.3-008");
-        diag_.error("E4021", "sema", e->loc,
-                    "struct '" + layout->name + "' has no member '" + e->name +
-                        "'");
+        if (!layout->hasParseError && !layout->poisonedMembers.count(e->name)) {
+          addReq("NSX-1.2-012");
+          addReq("NSX-5.3-008");
+          diag_.error("E4021", "sema", e->loc,
+                      "struct '" + layout->name + "' has no member '" +
+                          e->name + "'");
+        }
         return {};
       }
+      recordSymbolRef(scopeId, {ml->symbolId, e->loc, e->name, ml->width, false});
+      if (ml->isPoisoned)
+        return {};
       return makeUniformSizedSigInfo(ml->width);
     }
     if (config_.compatMode == CompatMode::Nsl &&
@@ -585,6 +601,8 @@ ExprEvalInfo ModuleElaborator::analyzeMemberAccessExpr(const ExprAST *e,
   if (!fqOpt)
     return {};
   const auto &sym = syms_.at(*fqOpt);
+  if (sym.isPoisoned)
+    return {};
   return makeUniformSizedSigInfo(sym.width);
 }
 
@@ -719,8 +737,17 @@ ExprEvalInfo ModuleElaborator::analyzeConstMathBuiltinCall(
 }
 
 ExprEvalInfo ModuleElaborator::analyzeNonFuncCallExpr(
-    const ExprAST *e, const NonFuncCallInfo &nfc, bool &shouldCache) {
+    const ExprAST *e, unsigned scopeId, const NonFuncCallInfo &nfc,
+    bool &shouldCache) {
   if (nfc.kind == NonFuncCallInfo::Kind::StateCall) {
+    if (currentFsmId_ >= 0) {
+      const auto &fsm = fsms_[static_cast<size_t>(currentFsmId_)];
+      auto sit = fsm.stateSymbolIds.find(nfc.target);
+      if (sit != fsm.stateSymbolIds.end()) {
+        const SourceLoc &sloc = e->callee ? e->callee->loc : e->loc;
+        recordSymbolRef(scopeId, {sit->second, sloc, nfc.target, 0, false});
+      }
+    }
     // @req NSX-4.3-013
     if (!e->callArgs.empty()) {
       diag_.error("E4014", "sema", e->loc,
@@ -736,6 +763,15 @@ ExprEvalInfo ModuleElaborator::analyzeNonFuncCallExpr(
   if (nfc.kind == NonFuncCallInfo::Kind::ProcInvoke)
     addReq("NSX-4.2-030");
   const auto &pSym = syms_.at(nfc.target);
+  SourceLoc ploc = e->callee ? e->callee->loc : e->loc;
+  if (nfc.kind == NonFuncCallInfo::Kind::ProcInvoke && e->callee &&
+      !e->callee->children.empty()) {
+    ploc = e->callee->children[0]->loc;
+  }
+  recordSymbolRef(
+      scopeId, {pSym.symbolId, ploc, pSym.displayName, pSym.width, false});
+  if (pSym.isPoisoned)
+    return {};
   size_t fCnt = pSym.procFormalRegs.size();
   for (const auto &ca : e->callArgs) {
     if (!ca.paramName.empty()) {
@@ -758,10 +794,28 @@ ExprEvalInfo ModuleElaborator::analyzeNonFuncCallExpr(
   return makeUniformSizedSigInfo(1);
 }
 
+void ModuleElaborator::recordNamedControlCallArgRefs(unsigned scopeId,
+                                                     const ExprAST *e,
+                                                     unsigned declScopeId) {
+  for (const auto &ca : e->callArgs) {
+    if (ca.paramName.empty())
+      continue;
+    auto pit = syms_.find(qualify(declScopeId, ca.paramName));
+    if (pit != syms_.end()) {
+      recordSymbolRef(scopeId,
+                      {pit->second.symbolId, ca.loc, ca.paramName,
+                       pit->second.width, true});
+    }
+  }
+}
+
 ExprEvalInfo ModuleElaborator::analyzeCallExpr(const ExprAST *e,
                                                unsigned scopeId,
                                                bool &shouldCache) {
   if (const auto *layout = tryGetCompatStructCast(e)) {
+    recordSymbolRef(scopeId,
+                    {layout->symbolId, e->callee->loc, layout->name,
+                     layout->totalWidth, false});
     if (e->callArgs.size() != 1 || !e->callArgs[0].paramName.empty()) {
       diag_.error("E4014", "sema", e->loc,
                   "struct cast '(" + layout->name + ")(expr)' expects 1 value");
@@ -791,12 +845,15 @@ ExprEvalInfo ModuleElaborator::analyzeCallExpr(const ExprAST *e,
     analyzeExpr(ca.expr.get(), /*inConcat=*/false, scopeId);
   auto nfc = classifyNonFuncCall(e, scopeId);
   if (nfc.kind != NonFuncCallInfo::Kind::None)
-    return analyzeNonFuncCallExpr(e, nfc, shouldCache);
+    return analyzeNonFuncCallExpr(e, scopeId, nfc, shouldCache);
 
   auto fqOpt = resolveCalleeFq(e, scopeId, /*emitDiag=*/true);
   if (!fqOpt)
     return {};
   const auto &sym = syms_.at(*fqOpt);
+  recordNamedControlCallArgRefs(scopeId, e, sym.declScopeId);
+  if (sym.isPoisoned)
+    return {};
   const auto &params = sym.funcParams;
   std::string prefix = scopes_[sym.declScopeId].prefix;
   std::string callDisplayName = e->callee ? e->callee->name : e->name;
@@ -808,6 +865,8 @@ ExprEvalInfo ModuleElaborator::analyzeCallExpr(const ExprAST *e,
     return makeUniformSizedSigInfo(1);
 
   const auto &rSym = syms_.at(sym.funcReturn);
+  if (rSym.isPoisoned)
+    return {};
   if (rSym.kind == SymbolEntry::Kind::Output)
     referencedOutputs_.insert(sym.funcReturn);
   return makeUniformSizedSigInfo(rSym.width);
@@ -827,6 +886,11 @@ ExprEvalInfo ModuleElaborator::analyzeIncDecExpr(const ExprAST *e,
                 "undeclared identifier '" + e->name + "'");
     return {};
   }
+  const SourceLoc &idLoc = e->idx1Loc.file.empty() ? e->loc : e->idx1Loc;
+  recordSymbolRef(
+      scopeId, {it->second.symbolId, idLoc, e->name, it->second.width, true});
+  if (it->second.isPoisoned)
+    return {};
   bool isStructReg = (it->second.kind == SymbolEntry::Kind::StructVar &&
                       it->second.structIsReg &&
                       it->second.structArrayLen == 0);
@@ -861,9 +925,13 @@ bool ModuleElaborator::tryAnalyzeSpecialBitSelect(const ExprAST *e,
     std::string fq = qualify(scopeId, e->children[0]->name);
     auto mit = syms_.find(fq);
     if (mit != syms_.end() && mit->second.kind == SymbolEntry::Kind::Mem) {
+      recordSymbolRef(scopeId,
+                      {mit->second.symbolId, e->children[0]->loc,
+                       e->children[0]->name, mit->second.width, false});
       auto idxInfo =
           analyzeExpr(e->children[1].get(), /*inConcat=*/false, scopeId);
-      if (idxInfo.kind == ExprEvalInfo::Kind::Invalid) {
+      if (mit->second.isPoisoned ||
+          idxInfo.kind == ExprEvalInfo::Kind::Invalid) {
         out = {};
         return true;
       }
@@ -944,9 +1012,14 @@ ExprEvalInfo ModuleElaborator::analyzeSliceExpr(const ExprAST *e,
     std::string fq = qualify(scopeId, e->children[0]->name);
     auto mit = syms_.find(fq);
     if (mit != syms_.end() && mit->second.kind == SymbolEntry::Kind::Mem) {
-      diag_.error("E4015", "sema", e->loc,
-                  "cannot slice memory '" + e->children[0]->name +
-                      "' directly without word address");
+      recordSymbolRef(scopeId,
+                      {mit->second.symbolId, e->children[0]->loc,
+                       e->children[0]->name, mit->second.width, false});
+      if (!mit->second.isPoisoned) {
+        diag_.error("E4015", "sema", e->loc,
+                    "cannot slice memory '" + e->children[0]->name +
+                        "' directly without word address");
+      }
       return {};
     }
   }
@@ -998,13 +1071,17 @@ ModuleElaborator::resolveNamedBitsWidth(const ExprAST *e, unsigned scopeId) {
   if (!syms_.count(fq)) {
     auto pit = scopes_[scopeId].paramInts.find(e->name);
     if (pit != scopes_[scopeId].paramInts.end()) {
-      if (!pit->second.has_value()) {
+      const std::optional<int32_t> paramVal = pit->second;
+      recordSymbolRef(scopeId,
+                      {lookupParamSymbolId(scopeId, e->name), e->loc, e->name,
+                       32, false});
+      if (!paramVal.has_value()) {
         addReq("NSX-1.5-015");
         diag_.error("E4010", "sema", e->loc,
                     "unset parameter '" + e->name + "' used as literal width");
         return std::nullopt;
       }
-      return static_cast<int64_t>(*pit->second);
+      return static_cast<int64_t>(*paramVal);
     }
   }
   auto sit = syms_.find(fq);
@@ -1014,6 +1091,11 @@ ModuleElaborator::resolveNamedBitsWidth(const ExprAST *e, unsigned scopeId) {
                     "' used as literal width");
     return std::nullopt;
   }
+  recordSymbolRef(scopeId,
+                  {sit->second.symbolId, e->loc, e->name, sit->second.width,
+                   false});
+  if (sit->second.isPoisoned)
+    return std::nullopt;
   if (sit->second.kind != SymbolEntry::Kind::Integer) {
     diag_.error("E4010", "sema", e->loc,
                 "named literal width '" + e->name +
@@ -1414,6 +1496,8 @@ ExprEvalInfo ModuleElaborator::analyzeUncachedExpr(const ExprAST *e,
                                                    unsigned scopeId,
                                                    bool &shouldCache) {
   switch (e->kind) {
+  case ExprAST::Kind::Error:
+    return {};
   case ExprAST::Kind::Ident:
     return analyzeIdentExpr(e, scopeId);
   case ExprAST::Kind::MemberAccess:
@@ -1475,6 +1559,7 @@ ExprEvalInfo ModuleElaborator::analyzeExpr(const ExprAST *e, bool inConcat,
 
   bool shouldCache = true;
   ExprEvalInfo res = analyzeUncachedExpr(e, scopeId, shouldCache);
+  recordExprEval(scopeId, e, res);
   if (!shouldCache)
     return res;
 

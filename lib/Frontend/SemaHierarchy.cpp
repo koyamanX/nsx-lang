@@ -55,6 +55,33 @@ bool isOutputCapableCtrlPort(const SymbolEntry &sym, bool isChild) {
 
 } // namespace
 
+bool ModuleElaborator::resolveDeclSignalWidth(
+    const SignalDeclAST &s, unsigned scopeId, const SignalWidthCheckSpec &spec,
+    unsigned &widthOut) {
+  int64_t val = s.width;
+  if (s.hasExplicitWidth && s.widthExpr) {
+    bool hadSubErr = false;
+    auto ev = evalConstIntExprChecked(s.widthExpr.get(), scopeId,
+                                      spec.allowStmtInt, hadSubErr);
+    if (!ev) {
+      if (!hadSubErr)
+        diag_.error("E4010", "sema", s.widthLoc, spec.nonConstMsg);
+      widthOut = 1;
+      return false;
+    }
+    val = *ev;
+  }
+  if (s.hasExplicitWidth && (val < 1 || val > 65535)) {
+    if (spec.minReq)
+      addReq(spec.minReq);
+    diag_.error("E4010", "sema", s.widthLoc, spec.minWidthMsg);
+    widthOut = 1;
+    return false;
+  }
+  widthOut = static_cast<unsigned>(val);
+  return true;
+}
+
 void ModuleElaborator::registerTopPortSignal(const SignalDeclAST &s,
                                              PortDeclAST::Dir dir,
                                              size_t portGroupIdx,
@@ -71,28 +98,20 @@ void ModuleElaborator::registerTopPortSignal(const SignalDeclAST &s,
                     "' in non-interface module");
     return;
   }
-  int64_t sigW = 1;
+  unsigned sigW = 1;
+  bool widthPoisoned = false;
   if (s.hasExplicitWidth) {
     // @req NSX-A.2-017
-    if (s.widthExpr) {
-      auto ev = evalConstIntExpr(s.widthExpr.get(), 0);
-      if (!ev) {
-        diag_.error("E4010", "sema", s.widthLoc,
-                    "signal width must be an elaboration-time integer");
-        return;
-      }
-      sigW = *ev;
-    } else {
-      sigW = s.width;
-    }
-    if (sigW < 1 || sigW > 65535) {
-      // @req NSX-1.3-003
-      // @req NSX-A.2-018
-      addReq("NSX-1.3-003");
-      addReq("NSX-A.2-018");
-      diag_.error("E4010", "sema", s.widthLoc,
-                  "signal width must be at least 1");
-      return;
+    // @req NSX-1.3-003
+    // @req NSX-A.2-018
+    if (!resolveDeclSignalWidth(
+            s, 0,
+            {"signal width must be an elaboration-time integer",
+             "signal width must be at least 1", "NSX-A.2-018", true},
+            sigW)) {
+      if (s.width < 1 && !s.widthExpr)
+        addReq("NSX-1.3-003");
+      widthPoisoned = true;
     }
   } else {
     // @req NSX-1.3-004
@@ -114,11 +133,18 @@ void ModuleElaborator::registerTopPortSignal(const SignalDeclAST &s,
   entry.kind = toTopPortSymbolKind(dir);
   if (cdir == CorePort::Dir::Inout)
     entry.resolvedWire = s.name + "__resolved";
-  entry.width = static_cast<unsigned>(sigW);
+  entry.width = sigW;
   entry.portGroupIdx = portGroupIdx;
   entry.loc = s.loc;
   entry.displayName = s.name;
   entry.declScopeId = 0;
+  entry.isPoisoned = widthPoisoned;
+  entry.symbolId = lookupDeclareMemberSymbolId(decl_.name, s.name);
+  if (index_ && entry.symbolId != kInvalidSymbolId) {
+    index_->updateSymbolWidth(entry.symbolId,
+                              {entry.width, entry.width, entry.width}, false,
+                              !widthPoisoned);
+  }
   syms_[s.name] = entry;
 
   CorePort cp;
@@ -136,6 +162,8 @@ void ModuleElaborator::registerTopPortSignal(const SignalDeclAST &s,
     rEntry.width = entry.width;
     rEntry.loc = s.loc;
     rEntry.isInoutWire = true;
+    rEntry.isPoisoned = widthPoisoned;
+    rEntry.symbolId = entry.symbolId;
     rEntry.displayName = s.name;
     syms_[entry.resolvedWire] = rEntry;
     wireOrder_.push_back(entry.resolvedWire);
@@ -169,6 +197,18 @@ void ModuleElaborator::registerTopImplicitPorts(CoreModule &out) {
       e.isImplicit = true;
       e.role = role;
       e.displayName = nm;
+      if (isIndexingScope(0)) {
+        SemanticSymbol isym;
+        isym.moduleName = mod_.name;
+        isym.scopeName = mod_.name;
+        isym.name = nm;
+        isym.kind = SemanticSymbolKind::Input;
+        isym.declSpan = makeIdentifierSpan(mod_.loc, nm);
+        isym.width = {1, 1, 1};
+        isym.widthResolved = true;
+        isym.isImplicit = true;
+        e.symbolId = index_->addSymbol(std::move(isym));
+      }
       syms_[nm] = e;
 
       CorePort cp;
@@ -241,6 +281,7 @@ void ModuleElaborator::registerTopScopeAndPorts(CoreModule &out) {
   // 1.5 Register control ports from top declare (func_in / func_out)
   registerControlPorts(decl_, 0, "", /*isChild=*/false, &out.ports);
   registerTopImplicitPorts(out);
+  preRegisterPoisonedNames(0, decl_.poisonedNames);
 }
 
 void ModuleElaborator::validateControlPortParam(
@@ -364,6 +405,7 @@ void ModuleElaborator::registerSingleControlPort(
   entry.displayName = cp.name;
   entry.isChildControl = isChild;
   entry.declScopeId = scopeId;
+  entry.symbolId = lookupDeclareMemberSymbolId(decl.name, cp.name);
   entry.funcParams = std::move(paramFqs);
   entry.funcReturn = retFq;
   syms_[cpFq] = entry;
@@ -406,7 +448,7 @@ void ModuleElaborator::elaborateModuleBody(const ModuleAST &m, unsigned scopeId,
   bool seenStmtInModule = false;
   for (const auto &st : m.stmts) {
     if (st->kind == StmtAST::Kind::Decl) {
-      if (reportParseDeclOrder && seenStmtInModule && !diag_.hasError) {
+      if (reportParseDeclOrder && seenStmtInModule && !thisModuleHasError()) {
         addReq("EBNF-002");
         diag_.error(
             "E2001", "parse", st->loc,
@@ -414,15 +456,21 @@ void ModuleElaborator::elaborateModuleBody(const ModuleAST &m, unsigned scopeId,
       }
       registerDeclItem(st->declItem, scopeId);
     } else {
-      if (!seenStmtInModule && currentFsmId_ >= 0)
-        finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
+      if (!seenStmtInModule) {
+        preRegisterPoisonedNames(scopeId, m.poisonedNames);
+        if (currentFsmId_ >= 0)
+          finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
+      }
       seenStmtInModule = true;
       collectStmt(st.get(), {scopeId, condStack, pathKey,
                              /*isDeadBranch=*/false, /*allowFunc=*/true});
     }
   }
-  if (!seenStmtInModule && currentFsmId_ >= 0)
-    finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
+  if (!seenStmtInModule) {
+    preRegisterPoisonedNames(scopeId, m.poisonedNames);
+    if (currentFsmId_ >= 0)
+      finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
+  }
 
   currentFsmId_ = prevFsm;
   currentRegionOwner_ = prevOwner;
@@ -446,6 +494,10 @@ void ModuleElaborator::applySingleChildParamOverride(
                   "duplicate parameter override '" + arg.paramName + "'");
       return;
     }
+    recordSymbolRef(
+        ctx.parentScopeId,
+        {lookupDeclareMemberSymbolId(ctx.cDecl.name, arg.paramName), arg.loc,
+         arg.paramName, 32, true});
   } else {
     if (idx >= ctx.cDecl.params.size()) {
       diag_.error("E4014", "sema", arg.loc,
@@ -473,11 +525,15 @@ void ModuleElaborator::applySingleChildParamOverride(
     cep.strVal = arg.strVal;
     cs.paramStrs[targetP->name] = arg.strVal;
   } else {
-    auto iv = evalConstIntExpr(arg.intExpr.get(), ctx.parentScopeId);
+    bool hadSubErr = false;
+    auto iv = evalConstIntExprChecked(arg.intExpr.get(), ctx.parentScopeId,
+                                      true, hadSubErr);
     if (!iv) {
-      diag_.error("E4010", "sema", arg.loc,
-                  "parameter override '" + targetP->name +
-                      "' must be a constant integer");
+      if (!hadSubErr) {
+        diag_.error("E4010", "sema", arg.loc,
+                    "parameter override '" + targetP->name +
+                        "' must be a constant integer");
+      }
       return;
     }
     cep.intVal = static_cast<int32_t>(*iv);
@@ -508,10 +564,13 @@ unsigned ModuleElaborator::evalChildPortWidth(const SignalDeclAST &s,
     return 1;
   int64_t w = 1;
   if (s.widthExpr) {
-    auto ev = evalConstIntExpr(s.widthExpr.get(), childScopeId);
+    bool hadSubErr = false;
+    auto ev = evalConstIntExprChecked(s.widthExpr.get(), childScopeId, true,
+                                      hadSubErr);
     if (!ev) {
-      diag_.error("E4010", "sema", s.widthLoc,
-                  "child port width must be constant");
+      if (!hadSubErr)
+        diag_.error("E4010", "sema", s.widthLoc,
+                    "child port width must be constant");
       return 1;
     }
     w = *ev;
@@ -542,6 +601,7 @@ void ModuleElaborator::registerChildDataPorts(
       entry.loc = s.loc;
       entry.displayName = ctx.instPrefix + "." + s.name;
       entry.declScopeId = ctx.childScopeId;
+      entry.symbolId = lookupDeclareMemberSymbolId(ctx.cDecl.name, s.name);
       if (p.dir == PortDeclAST::Dir::Input) {
         entry.role = "child_input";
       } else if (p.dir == PortDeclAST::Dir::Output) {
@@ -588,8 +648,14 @@ void ModuleElaborator::emitChildBodyOrExtern(
       return;
     }
     activeModules_.insert(ctx.cDecl.name);
+    unsigned prevIndexingScope = indexingScopeId_;
+    if (index_ && indexMaps_ &&
+        indexMaps_->indexedModuleBodies.insert(ctx.cMod->name).second) {
+      indexingScopeId_ = ctx.childScopeId;
+    }
     elaborateModuleBody(*ctx.cMod, ctx.childScopeId,
                         /*reportParseDeclOrder=*/false);
+    indexingScopeId_ = prevIndexingScope;
     activeModules_.erase(ctx.cDecl.name);
     return;
   }
@@ -733,22 +799,12 @@ void ModuleElaborator::registerWireDecl(const DeclItemAST &d,
                   "cannot redeclare implicit signal '" + w.name + "'");
       continue;
     }
-    int64_t ww = w.width;
-    if (w.hasExplicitWidth && w.widthExpr) {
-      auto ev = evalConstIntExpr(w.widthExpr.get(), scopeId);
-      if (!ev) {
-        diag_.error("E4010", "sema", w.widthLoc,
-                    "wire width must be constant");
-        continue;
-      }
-      ww = *ev;
-    }
-    if (w.hasExplicitWidth && (ww < 1 || ww > 65535)) {
-      addReq("NSX-A.2-018");
-      diag_.error("E4010", "sema", w.widthLoc,
-                  "wire width must be at least 1");
-      continue;
-    }
+    unsigned resolvedW = 1;
+    bool widthOk = resolveDeclSignalWidth(
+        w, scopeId,
+        {"wire width must be constant", "wire width must be at least 1",
+         "NSX-A.2-018", true},
+        resolvedW);
     if (syms_.count(fq)) {
       addReq("NSX-A.2-016");
       addReq("NSX-A.2-020");
@@ -762,10 +818,14 @@ void ModuleElaborator::registerWireDecl(const DeclItemAST &d,
     addReqOnce("NSX-1.4-024");
     SymbolEntry entry;
     entry.kind = SymbolEntry::Kind::Wire;
-    entry.width = static_cast<unsigned>(ww);
+    entry.width = resolvedW;
     entry.loc = w.loc;
     entry.displayName = w.name;
     entry.declScopeId = scopeId;
+    entry.isPoisoned = !widthOk;
+    entry.symbolId = recordSymbolDecl(
+        scopeId,
+        {SemanticSymbolKind::Wire, w.name, w.loc, entry.width, widthOk});
     syms_[fq] = entry;
     wireOrder_.push_back(fq);
   }
@@ -820,6 +880,45 @@ void ModuleElaborator::populateMemInitializers(const MemDeclAST &m,
   }
 }
 
+bool ModuleElaborator::resolveMemDimensions(const MemDeclAST &m,
+                                            unsigned scopeId,
+                                            unsigned &depthOut,
+                                            unsigned &wordWOut) {
+  bool memPoisoned = false;
+  bool hadDepthSubErr = false;
+  auto dVal =
+      evalConstIntExprChecked(m.depthExpr.get(), scopeId, true, hadDepthSubErr);
+  depthOut = 1;
+  if (!dVal || *dVal < 1 || *dVal > 65536) {
+    if (!hadDepthSubErr) {
+      diag_.error("E4010", "sema", m.depthLoc,
+                  "memory depth must be a positive elaboration-time integer");
+    }
+    memPoisoned = true;
+  } else {
+    depthOut = static_cast<unsigned>(*dVal);
+  }
+  wordWOut = 1;
+  if (m.widthExpr) {
+    bool hadWidthSubErr = false;
+    auto wVal = evalConstIntExprChecked(m.widthExpr.get(), scopeId, true,
+                                        hadWidthSubErr);
+    if (!wVal || *wVal < 1 || *wVal > 65535) {
+      if (!hadWidthSubErr) {
+        diag_.error(
+            "E4010", "sema", m.widthLoc,
+            "memory word width must be a positive elaboration-time integer");
+      }
+      memPoisoned = true;
+    } else {
+      wordWOut = static_cast<unsigned>(*wVal);
+    }
+  } else {
+    addReq("NSX-1.4-008");
+  }
+  return !memPoisoned;
+}
+
 void ModuleElaborator::registerMemDecl(const DeclItemAST &d, unsigned scopeId) {
   // @req NSX-1.4-007
   // @req NSX-1.4-008
@@ -840,26 +939,9 @@ void ModuleElaborator::registerMemDecl(const DeclItemAST &d, unsigned scopeId) {
                   "duplicate declaration of memory '" + m.name + "'");
       continue;
     }
-    auto dVal = evalConstIntExpr(m.depthExpr.get(), scopeId);
-    if (!dVal || *dVal < 1 || *dVal > 65536) {
-      diag_.error("E4010", "sema", m.depthLoc,
-                  "memory depth must be a positive elaboration-time integer");
-      continue;
-    }
-    auto depth = static_cast<unsigned>(*dVal);
+    unsigned depth = 1;
     unsigned wordW = 1;
-    if (m.widthExpr) {
-      auto wVal = evalConstIntExpr(m.widthExpr.get(), scopeId);
-      if (!wVal || *wVal < 1 || *wVal > 65535) {
-        diag_.error(
-            "E4010", "sema", m.widthLoc,
-            "memory word width must be a positive elaboration-time integer");
-        continue;
-      }
-      wordW = static_cast<unsigned>(*wVal);
-    } else {
-      addReq("NSX-1.4-008");
-    }
+    bool memPoisoned = !resolveMemDimensions(m, scopeId, depth, wordW);
     SymbolEntry entry;
     entry.kind = SymbolEntry::Kind::Mem;
     entry.width = wordW;
@@ -867,11 +949,17 @@ void ModuleElaborator::registerMemDecl(const DeclItemAST &d, unsigned scopeId) {
     entry.loc = m.loc;
     entry.displayName = m.name;
     entry.declScopeId = scopeId;
+    entry.isPoisoned = memPoisoned;
+    entry.symbolId = recordSymbolDecl(
+        scopeId,
+        {SemanticSymbolKind::Mem, m.name, m.loc, wordW, !memPoisoned});
+    if (index_ && entry.symbolId != kInvalidSymbolId)
+      index_->updateSymbolMemDepth(entry.symbolId, depth);
     entry.clockSignal = scopes_[scopeId].clockSignal;
     entry.resetSignal = scopes_[scopeId].resetSignal;
     entry.hasReset = scopes_[scopeId].hasReset;
     entry.regHasInit = m.hasInit;
-    if (m.hasInit)
+    if (m.hasInit && !memPoisoned)
       populateMemInitializers(m, scopeId, depth, wordW, entry);
     syms_[fq] = std::move(entry);
     memOrder_.push_back(fq);
@@ -894,6 +982,8 @@ ModuleElaborator::collectProcFormalRegs(const ControlPortDeclAST &pr,
                   "undeclared formal parameter '" + pn + "' in 'proc_name " +
                       pr.name + "'");
     } else {
+      recordSymbolRef(scopeId,
+                      {it->second.symbolId, ploc, pn, it->second.width, true});
       bool isValidScalarReg = (it->second.kind == SymbolEntry::Kind::Reg);
       bool isValidStructReg =
           (it->second.kind == SymbolEntry::Kind::StructVar &&
@@ -954,6 +1044,8 @@ void ModuleElaborator::registerProcNameDecl(const DeclItemAST &d,
     entry.loc = pr.loc;
     entry.displayName = pr.name;
     entry.declScopeId = scopeId;
+    entry.symbolId = recordSymbolDecl(
+        scopeId, {SemanticSymbolKind::ProcName, pr.name, pr.loc, 1, true});
     entry.procActiveRegFq = actReg;
     entry.procStartWireFq = startW;
     entry.procFinishWireFq = finishW;
@@ -1003,6 +1095,10 @@ void ModuleElaborator::registerStateNameDecl(const DeclItemAST &d,
     auto idx = static_cast<unsigned>(fsm.stateNames.size());
     fsm.stateNames.push_back(sd.name);
     fsm.stateIndex[sd.name] = idx;
+    SymbolId stSymId = recordSymbolDecl(
+        scopeId, {SemanticSymbolKind::StateName, sd.name, sd.loc, 1, true});
+    if (stSymId != kInvalidSymbolId)
+      fsm.stateSymbolIds[sd.name] = stSymId;
   }
 }
 
@@ -1048,6 +1144,12 @@ void ModuleElaborator::registerLabelNameDecl(const DeclItemAST &d) {
     }
     activeSeqCtx_->declaredLabels.push_back(ld.name);
     activeSeqCtx_->labelDeclLocs[ld.name] = ld.loc;
+    SymbolId lblId =
+        recordSymbolDecl(activeSeqCtx_->scopeId,
+                         {SemanticSymbolKind::LabelName, ld.name, ld.loc, 1,
+                          true});
+    if (lblId != kInvalidSymbolId)
+      activeSeqCtx_->labelSymbolIds[ld.name] = lblId;
   }
 }
 
@@ -1077,6 +1179,9 @@ void ModuleElaborator::registerIntegerDecl(const DeclItemAST &d,
     entry.loc = idDecl.loc;
     entry.displayName = idDecl.name;
     entry.declScopeId = scopeId;
+    entry.symbolId = recordSymbolDecl(
+        scopeId,
+        {SemanticSymbolKind::Integer, idDecl.name, idDecl.loc, 32, true});
     entry.intHasVal = false;
     entry.intVal = 0;
     syms_[fq] = std::move(entry);
@@ -1103,27 +1208,22 @@ void ModuleElaborator::registerVariableDecl(const DeclItemAST &d,
                   "duplicate declaration of variable '" + v.name + "'");
       continue;
     }
-    int64_t vw = v.width;
-    if (v.hasExplicitWidth && v.widthExpr) {
-      auto ev = evalConstIntExpr(v.widthExpr.get(), scopeId);
-      if (!ev) {
-        diag_.error("E4010", "sema", v.widthLoc,
-                    "variable width must be an elaboration-time integer");
-        continue;
-      }
-      vw = *ev;
-    }
-    if (v.hasExplicitWidth && (vw < 1 || vw > 65535)) {
-      diag_.error("E4010", "sema", v.widthLoc,
-                  "variable width must be at least 1");
-      continue;
-    }
+    unsigned resolvedW = 1;
+    bool widthOk = resolveDeclSignalWidth(
+        v, scopeId,
+        {"variable width must be an elaboration-time integer",
+         "variable width must be at least 1", nullptr, true},
+        resolvedW);
     SymbolEntry entry;
     entry.kind = SymbolEntry::Kind::Variable;
-    entry.width = static_cast<unsigned>(vw);
+    entry.width = resolvedW;
     entry.loc = v.loc;
     entry.displayName = v.name;
     entry.declScopeId = scopeId;
+    entry.isPoisoned = !widthOk;
+    entry.symbolId = recordSymbolDecl(
+        scopeId,
+        {SemanticSymbolKind::Variable, v.name, v.loc, entry.width, widthOk});
     entry.varBinding = makeConst(entry.width, llvm::APInt(256, 0), v.loc);
     entry.varDeclCondDepth = currentCondDepth_;
     syms_[fq] = std::move(entry);
@@ -1158,10 +1258,15 @@ void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
       diag_.error("E4021", "sema", ploc,
                   "undeclared wire parameter '" + pn + "' in func_self '" +
                       fs.name + "'");
-    } else if (it->second.kind != SymbolEntry::Kind::Wire ||
-               !it->second.role.empty()) {
-      diag_.error("E4012", "sema", ploc,
-                  "'func_self' parameter '" + pn + "' must be a 'wire'");
+    } else {
+      recordSymbolRef(scopeId,
+                      {it->second.symbolId, ploc, pn, it->second.width, true});
+      if (!it->second.isPoisoned &&
+          (it->second.kind != SymbolEntry::Kind::Wire ||
+           !it->second.role.empty())) {
+        diag_.error("E4012", "sema", ploc,
+                    "'func_self' parameter '" + pn + "' must be a 'wire'");
+      }
     }
     paramFqs.push_back(pnFq);
   }
@@ -1172,11 +1277,16 @@ void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
     if (it == syms_.end()) {
       diag_.error("E4021", "sema", fs.returnLoc,
                   "undeclared wire return signal '" + fs.returnName + "'");
-    } else if (it->second.kind != SymbolEntry::Kind::Wire ||
-               !it->second.role.empty()) {
-      diag_.error("E4012", "sema", fs.returnLoc,
-                  "'func_self' return signal '" + fs.returnName +
-                      "' must be a 'wire'");
+    } else {
+      recordSymbolRef(scopeId, {it->second.symbolId, fs.returnLoc,
+                                fs.returnName, it->second.width, false});
+      if (!it->second.isPoisoned &&
+          (it->second.kind != SymbolEntry::Kind::Wire ||
+           !it->second.role.empty())) {
+        diag_.error("E4012", "sema", fs.returnLoc,
+                    "'func_self' return signal '" + fs.returnName +
+                        "' must be a 'wire'");
+      }
     }
   }
   SymbolEntry entry;
@@ -1185,6 +1295,8 @@ void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
   entry.loc = fs.loc;
   entry.displayName = fs.name;
   entry.declScopeId = scopeId;
+  entry.symbolId = recordSymbolDecl(
+      scopeId, {SemanticSymbolKind::FuncSelf, fs.name, fs.loc, 1, true});
   // @req NSX-1.3-018
   // @req NSX-1.3-019
   entry.funcParams = std::move(paramFqs);
@@ -1258,6 +1370,8 @@ void ModuleElaborator::registerStructVarMembers(const StructVarElabCtx &ctx,
       me.loc = ctx.item.loc;
       me.displayName = elemDisplay + "." + ml.name;
       me.declScopeId = ctx.scopeId;
+      me.symbolId = ml.symbolId;
+      me.isPoisoned = ml.isPoisoned;
       if (ctx.sv.isReg) {
         me.clockSignal = scopes_[ctx.scopeId].clockSignal;
         me.resetSignal = scopes_[ctx.scopeId].resetSignal;
@@ -1284,6 +1398,95 @@ void ModuleElaborator::registerStructVarMembers(const StructVarElabCtx &ctx,
   }
 }
 
+void ModuleElaborator::registerPoisonedStructVars(const StructVarDeclAST &sv,
+                                                  unsigned scopeId) {
+  if (!poisonedStructs_.count(sv.structName) && sv.structName != "<invalid>") {
+    diag_.error("E4021", "sema", sv.typeLoc,
+                "undeclared struct type '" + sv.structName + "'");
+  }
+  for (const auto &item : sv.vars) {
+    if (item.name == "<invalid>")
+      continue;
+    std::string fq = qualify(scopeId, item.name);
+    if (syms_.count(fq))
+      continue;
+    SymbolEntry pe;
+    pe.kind = sv.isReg ? SymbolEntry::Kind::Reg : SymbolEntry::Kind::Wire;
+    pe.width = 1;
+    pe.loc = item.loc;
+    pe.displayName = item.name;
+    pe.declScopeId = scopeId;
+    pe.isPoisoned = true;
+    pe.symbolId = recordSymbolDecl(
+        scopeId, {SemanticSymbolKind::StructVar, item.name, item.loc, 1, false,
+                  sv.structName});
+    syms_[fq] = std::move(pe);
+  }
+}
+
+void ModuleElaborator::registerSingleStructVarItem(
+    const StructVarDeclAST &sv, const StructVarItemAST &item,
+    const StructLayout &layout, unsigned scopeId) {
+  if (item.name == "<invalid>")
+    return;
+  std::string fq = qualify(scopeId, item.name);
+  if (isImplicitSignalCollision(scopeId, item.name)) {
+    addReq("NSX-A.2-005");
+    diag_.error("E4020", "sema", item.loc,
+                "cannot redeclare implicit signal '" + item.name + "'");
+    return;
+  }
+  if (syms_.count(fq)) {
+    addReq("NSX-1.2-013");
+    diag_.error("E4020", "sema", item.loc,
+                "duplicate declaration of '" + item.name + "'");
+    return;
+  }
+  unsigned arrCount = 1;
+  bool isArr = false;
+  bool arrPoisoned = false;
+  if (item.countExpr) {
+    isArr = true;
+    bool hadSubErr = false;
+    auto cv =
+        evalConstIntExprChecked(item.countExpr.get(), scopeId, true, hadSubErr);
+    if (!cv || *cv < 1 || *cv > 65536) {
+      if (!hadSubErr) {
+        diag_.error("E4010", "sema", item.countLoc,
+                    "struct array size must be a positive integer");
+      }
+      arrPoisoned = true;
+    } else {
+      arrCount = static_cast<unsigned>(*cv);
+    }
+  }
+
+  StructVarElabCtx varCtx{sv, item, layout, scopeId, fq, isArr, arrCount};
+  StructInitResult init{llvm::APInt(layout.totalWidth, 0),
+                        llvm::APInt(layout.totalWidth, 0), false};
+  if (item.hasInit && !arrPoisoned)
+    evalStructVarInit(varCtx, init);
+
+  SymbolEntry se;
+  se.kind = SymbolEntry::Kind::StructVar;
+  se.width = layout.totalWidth;
+  se.loc = item.loc;
+  se.displayName = item.name;
+  se.declScopeId = scopeId;
+  se.structName = sv.structName;
+  se.structIsReg = sv.isReg;
+  se.structArrayLen = isArr ? arrCount : 0;
+  se.isPoisoned = arrPoisoned;
+  se.symbolId = recordSymbolDecl(
+      scopeId, {SemanticSymbolKind::StructVar, item.name, item.loc,
+                layout.totalWidth, !arrPoisoned && !layout.hasParseError,
+                sv.structName});
+  syms_[fq] = se;
+
+  if (!arrPoisoned)
+    registerStructVarMembers(varCtx, init);
+}
+
 void ModuleElaborator::registerStructVarDecl(const DeclItemAST &d,
                                              unsigned scopeId) {
   // @req NSX-1.5-019
@@ -1294,60 +1497,14 @@ void ModuleElaborator::registerStructVarDecl(const DeclItemAST &d,
   const auto &sEnv = envFor(scopes_[scopeId].mod);
   auto sit = structDefs_.find(sv.structName);
   if (sit == structDefs_.end() || !sEnv.visibleStructs.count(sv.structName)) {
-    diag_.error("E4021", "sema", sv.typeLoc,
-                "undeclared struct type '" + sv.structName + "'");
+    registerPoisonedStructVars(sv, scopeId);
     return;
   }
   const StructLayout &layout = sit->second;
-  for (const auto &item : sv.vars) {
-    if (item.name == "<invalid>")
-      continue;
-    std::string fq = qualify(scopeId, item.name);
-    if (isImplicitSignalCollision(scopeId, item.name)) {
-      addReq("NSX-A.2-005");
-      diag_.error("E4020", "sema", item.loc,
-                  "cannot redeclare implicit signal '" + item.name + "'");
-      continue;
-    }
-    if (syms_.count(fq)) {
-      addReq("NSX-1.2-013");
-      diag_.error("E4020", "sema", item.loc,
-                  "duplicate declaration of '" + item.name + "'");
-      continue;
-    }
-    unsigned arrCount = 1;
-    bool isArr = false;
-    if (item.countExpr) {
-      isArr = true;
-      auto cv = evalConstIntExpr(item.countExpr.get(), scopeId);
-      if (!cv || *cv < 1 || *cv > 65536) {
-        diag_.error("E4010", "sema", item.countLoc,
-                    "struct array size must be a positive integer");
-        continue;
-      }
-      arrCount = static_cast<unsigned>(*cv);
-    }
-
-    StructVarElabCtx varCtx{sv, item, layout, scopeId, fq, isArr, arrCount};
-    StructInitResult init{llvm::APInt(layout.totalWidth, 0),
-                          llvm::APInt(layout.totalWidth, 0), false};
-    if (item.hasInit) {
-      evalStructVarInit(varCtx, init);
-    }
-
-    SymbolEntry se;
-    se.kind = SymbolEntry::Kind::StructVar;
-    se.width = layout.totalWidth;
-    se.loc = item.loc;
-    se.displayName = item.name;
-    se.declScopeId = scopeId;
-    se.structName = sv.structName;
-    se.structIsReg = sv.isReg;
-    se.structArrayLen = isArr ? arrCount : 0;
-    syms_[fq] = se;
-
-    registerStructVarMembers(varCtx, init);
-  }
+  recordSymbolRef(scopeId, {layout.symbolId, sv.typeLoc, sv.structName,
+                            layout.totalWidth, false});
+  for (const auto &item : sv.vars)
+    registerSingleStructVarItem(sv, item, layout, scopeId);
 }
 
 void ModuleElaborator::registerSingleSubmoduleInst(
@@ -1379,6 +1536,9 @@ void ModuleElaborator::registerSingleSubmoduleInst(
     se.subArrayLen = 0;
     se.subInstPrefix = fq;
     se.subIsExternal = (cMod == nullptr);
+    se.symbolId = recordSymbolDecl(
+        scopeId, {SemanticSymbolKind::Submodule, inst.name, inst.loc, 0, false,
+                  cDecl->name});
     syms_[fq] = se;
 
     flattenChildInstance(cDecl, cMod, fq, scopeId, inst.params, inst.loc);
@@ -1388,17 +1548,23 @@ void ModuleElaborator::registerSingleSubmoduleInst(
   addReq("NSX-1.5-002");
   addReq("NSX-1.5-003");
   addReq("NSX-5.1-003");
-  auto cv = evalConstIntExpr(inst.countExpr.get(), scopeId,
-                             /*allowStmtInteger=*/false);
+  bool hadSubErr = false;
+  auto cv = evalConstIntExprChecked(inst.countExpr.get(), scopeId,
+                                    /*allowStmtInteger=*/false, hadSubErr);
   if (!cv || *cv < 1 || *cv > 65536) {
     // @req NSX-5.3-002
     // @req NSX-5.3-004
     addReq("NSX-5.3-002");
-    diag_.error("E4010", "sema", inst.countLoc,
-                "submodule instance array size must be a positive integer");
+    if (!hadSubErr) {
+      diag_.error("E4010", "sema", inst.countLoc,
+                  "submodule instance array size must be a positive integer");
+    }
     SymbolEntry pe;
     pe.kind = SymbolEntry::Kind::PoisonedInstance;
     pe.loc = inst.loc;
+    pe.symbolId = recordSymbolDecl(
+        scopeId, {SemanticSymbolKind::Submodule, inst.name, inst.loc, 0, false,
+                  cDecl->name});
     syms_[fq] = pe;
     return;
   }
@@ -1412,6 +1578,9 @@ void ModuleElaborator::registerSingleSubmoduleInst(
   se.subArrayLen = n;
   se.subInstPrefix = fq;
   se.subIsExternal = (cMod == nullptr);
+  se.symbolId = recordSymbolDecl(
+      scopeId, {SemanticSymbolKind::Submodule, inst.name, inst.loc, 0, false,
+                cDecl->name});
   syms_[fq] = se;
 
   for (unsigned k = 0; k < n; ++k) {
@@ -1428,19 +1597,32 @@ void ModuleElaborator::registerSubmoduleDecl(const DeclItemAST &d,
   auto dit = availDeclares_.find(sm.moduleName);
   if (dit == availDeclares_.end() ||
       !sEnv.visibleDeclares.count(sm.moduleName)) {
-    addReq("NSX-1.2-006");
-    diag_.error("E4021", "sema", sm.typeLoc,
-                "child module '" + sm.moduleName +
-                    "' must be declared before instantiation");
+    if (!poisonedDeclares_.count(sm.moduleName) &&
+        sm.moduleName != "<invalid>") {
+      addReq("NSX-1.2-006");
+      diag_.error("E4021", "sema", sm.typeLoc,
+                  "child module '" + sm.moduleName +
+                      "' must be declared before instantiation");
+    }
     for (const auto &inst : sm.instances) {
       if (inst.name == "<invalid>")
         continue;
       SymbolEntry pe;
       pe.kind = SymbolEntry::Kind::PoisonedInstance;
       pe.loc = inst.loc;
+      pe.symbolId = recordSymbolDecl(
+          scopeId, {SemanticSymbolKind::Submodule, inst.name, inst.loc, 0,
+                    false, sm.moduleName});
       syms_[qualify(scopeId, inst.name)] = pe;
     }
     return;
+  }
+  if (indexMaps_) {
+    auto dSymIt = indexMaps_->declareIds.find(sm.moduleName);
+    if (dSymIt != indexMaps_->declareIds.end()) {
+      recordSymbolRef(scopeId,
+                      {dSymIt->second, sm.typeLoc, sm.moduleName, 0, false});
+    }
   }
   const DeclareAST *cDecl = dit->second;
   const ModuleAST *cMod = nullptr;
@@ -1464,23 +1646,12 @@ void ModuleElaborator::registerSingleReg(const RegDeclAST &r,
                 "cannot redeclare implicit signal '" + s.name + "'");
     return;
   }
-  int64_t rw = s.width;
-  if (s.hasExplicitWidth && s.widthExpr) {
-    auto ev = evalConstIntExpr(s.widthExpr.get(), scopeId,
-                               /*allowStmtInteger=*/false);
-    if (!ev) {
-      diag_.error("E4010", "sema", s.widthLoc,
-                  "register width must be constant");
-      return;
-    }
-    rw = *ev;
-  }
-  if (s.hasExplicitWidth && (rw < 1 || rw > 65535)) {
-    addReq("NSX-A.2-018");
-    diag_.error("E4010", "sema", s.widthLoc,
-                "register width must be at least 1");
-    return;
-  }
+  unsigned resolvedW = 1;
+  bool widthOk = resolveDeclSignalWidth(
+      s, scopeId,
+      {"register width must be constant", "register width must be at least 1",
+       "NSX-A.2-018", false},
+      resolvedW);
   if (syms_.count(fq)) {
     addReq("NSX-A.2-016");
     addReq("NSX-A.2-020");
@@ -1490,15 +1661,19 @@ void ModuleElaborator::registerSingleReg(const RegDeclAST &r,
   }
   SymbolEntry entry;
   entry.kind = SymbolEntry::Kind::Reg;
-  entry.width = static_cast<unsigned>(rw);
+  entry.width = resolvedW;
   entry.loc = s.loc;
   entry.displayName = s.name;
   entry.declScopeId = scopeId;
+  entry.isPoisoned = !widthOk;
+  entry.symbolId = recordSymbolDecl(
+      scopeId, {SemanticSymbolKind::Reg, s.name, s.loc, entry.width, widthOk});
   entry.clockSignal = scopes_[scopeId].clockSignal;
   entry.resetSignal = scopes_[scopeId].resetSignal;
   entry.hasReset = scopes_[scopeId].hasReset;
   entry.regHasInit = r.hasInit;
-  if (r.hasInit && r.initExpr) {
+  if (r.hasInit && r.initExpr && !exprHasParseError(r.initExpr.get()) &&
+      widthOk) {
     addReq("EBNF-094");
     addReqOnce("NSX-2.2-006");
     llvm::APInt v;
@@ -1589,8 +1764,15 @@ ResolvedChild ModuleElaborator::resolveIndexedChildExpr(const ExprAST *base,
   ResolvedChild rc;
   const SymbolEntry *sym =
       lookupSubmoduleSymbol(scopeId, base->children[0]->name, rc);
-  if (!sym)
+  if (!sym) {
+    if (rc.poisoned) {
+      recordFqRef(scopeId, qualify(scopeId, base->children[0]->name),
+                  base->children[0]->loc, base->children[0]->name, false);
+    }
     return rc;
+  }
+  recordSymbolRef(scopeId, {sym->symbolId, base->children[0]->loc,
+                            base->children[0]->name, 0, false});
   if (sym->subArrayLen == 0) {
     if (emitDiag)
       diag_.error("E4016", "sema", base->loc,
@@ -1600,9 +1782,11 @@ ResolvedChild ModuleElaborator::resolveIndexedChildExpr(const ExprAST *base,
     return rc;
   }
   addReq("NSX-1.5-004");
-  auto idxOpt = evalConstIntExpr(base->children[1].get(), scopeId);
+  bool hadSubErr = false;
+  auto idxOpt = evalConstIntExprChecked(base->children[1].get(), scopeId, true,
+                                        hadSubErr);
   if (!idxOpt) {
-    if (emitDiag) {
+    if (emitDiag && !hadSubErr) {
       // @req NSX-1.5-005
       addReq("NSX-1.5-005");
       diag_.error("E4015", "sema", base->idx1Loc,
@@ -1637,8 +1821,13 @@ ResolvedChild ModuleElaborator::tryResolveChildExpr(const ExprAST *base,
     return rc;
   if (base->kind == ExprAST::Kind::Ident) {
     const SymbolEntry *sym = lookupSubmoduleSymbol(scopeId, base->name, rc);
-    if (!sym)
+    if (!sym) {
+      if (rc.poisoned)
+        recordFqRef(scopeId, qualify(scopeId, base->name), base->loc,
+                    base->name, false);
       return rc;
+    }
+    recordSymbolRef(scopeId, {sym->symbolId, base->loc, base->name, 0, false});
     if (sym->subArrayLen > 0) {
       if (emitDiag) {
         addReq("NSX-1.5-004");
@@ -1661,6 +1850,37 @@ ResolvedChild ModuleElaborator::tryResolveChildExpr(const ExprAST *base,
   return rc;
 }
 
+ResolvedStructElem ModuleElaborator::resolveIndexedStructElem(
+    const ExprAST *base, unsigned scopeId, bool emitDiag) {
+  ResolvedStructElem rs;
+  std::string fq = qualify(scopeId, base->children[0]->name);
+  auto it = syms_.find(fq);
+  if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::StructVar)
+    return rs;
+  if (it->second.structArrayLen == 0 && !it->second.isPoisoned)
+    return rs;
+  recordSymbolRef(scopeId, {it->second.symbolId, base->children[0]->loc,
+                            base->children[0]->name, it->second.width, false});
+  rs.matched = true;
+  if (it->second.isPoisoned)
+    return rs;
+  bool hadSubErr = false;
+  auto idxOpt =
+      evalConstIntExprChecked(base->children[1].get(), scopeId, true, hadSubErr);
+  if (!idxOpt || *idxOpt < 0 ||
+      static_cast<uint64_t>(*idxOpt) >= it->second.structArrayLen) {
+    if (emitDiag && !hadSubErr)
+      diag_.error("E4015", "sema", base->idx1Loc,
+                  "struct array index out of bounds");
+    return rs;
+  }
+  rs.valid = true;
+  rs.elemFq = fq + "__" + std::to_string(*idxOpt);
+  rs.layout = &structDefs_.at(it->second.structName);
+  rs.isReg = it->second.structIsReg;
+  return rs;
+}
+
 ResolvedStructElem ModuleElaborator::tryResolveStructElem(const ExprAST *base,
                                                           unsigned scopeId,
                                                           bool emitDiag) {
@@ -1672,7 +1892,11 @@ ResolvedStructElem ModuleElaborator::tryResolveStructElem(const ExprAST *base,
     auto it = syms_.find(fq);
     if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::StructVar)
       return rs;
+    recordSymbolRef(scopeId, {it->second.symbolId, base->loc, base->name,
+                              it->second.width, false});
     rs.matched = true;
+    if (it->second.isPoisoned)
+      return rs;
     if (it->second.structArrayLen > 0) {
       if (emitDiag)
         diag_.error("E4016", "sema", base->loc,
@@ -1687,28 +1911,32 @@ ResolvedStructElem ModuleElaborator::tryResolveStructElem(const ExprAST *base,
   }
   if (base->kind == ExprAST::Kind::BitSelect && base->children.size() == 2 &&
       base->children[0]->kind == ExprAST::Kind::Ident) {
-    std::string fq = qualify(scopeId, base->children[0]->name);
-    auto it = syms_.find(fq);
-    if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::StructVar)
-      return rs;
-    if (it->second.structArrayLen == 0)
-      return rs; // Plain bit-select on packed scalar struct
-    rs.matched = true;
-    auto idxOpt = evalConstIntExpr(base->children[1].get(), scopeId);
-    if (!idxOpt || *idxOpt < 0 ||
-        static_cast<uint64_t>(*idxOpt) >= it->second.structArrayLen) {
-      if (emitDiag)
-        diag_.error("E4015", "sema", base->idx1Loc,
-                    "struct array index out of bounds");
-      return rs;
-    }
-    rs.valid = true;
-    rs.elemFq = fq + "__" + std::to_string(*idxOpt);
-    rs.layout = &structDefs_.at(it->second.structName);
-    rs.isReg = it->second.structIsReg;
-    return rs;
+    return resolveIndexedStructElem(base, scopeId, emitDiag);
   }
   return rs;
+}
+
+void ModuleElaborator::reportInvalidMemberAccessBase(const ExprAST *e,
+                                                     const ExprAST *base,
+                                                     unsigned scopeId) {
+  if (base->kind != ExprAST::Kind::Ident) {
+    diag_.error("E4016", "sema", e->loc,
+                "member access target is neither a struct nor a submodule");
+    return;
+  }
+  std::string bFq = qualify(scopeId, base->name);
+  auto bIt = syms_.find(bFq);
+  if (bIt == syms_.end()) {
+    diag_.error("E4021", "sema", base->loc,
+                "undeclared identifier '" + base->name + "'");
+    return;
+  }
+  if (!bIt->second.isPoisoned) {
+    recordSymbolRef(scopeId, {bIt->second.symbolId, base->loc, base->name,
+                              bIt->second.width, false});
+    diag_.error("E4016", "sema", e->loc,
+                "signal '" + base->name + "' has no members");
+  }
 }
 
 // Returns canonical wire/port symbol fq if `e` resolves to a direct scalar / member / child port
@@ -1718,7 +1946,6 @@ std::optional<std::string> ModuleElaborator::resolveMemberAccessFq(
     return std::nullopt;
   const ExprAST *base = e->children[0].get();
 
-  // Check child instance
   auto rc = tryResolveChildExpr(base, scopeId, emitDiag);
   if (rc.poisoned)
     return std::nullopt;
@@ -1726,7 +1953,7 @@ std::optional<std::string> ModuleElaborator::resolveMemberAccessFq(
     std::string memberFq = rc.instPrefix + "__" + e->name;
     auto mit = syms_.find(memberFq);
     if (mit == syms_.end()) {
-      if (emitDiag) {
+      if (emitDiag && !rc.decl->hasParseError) {
         addReq("NSX-5.3-002");
         diag_.error("E4021", "sema", e->loc,
                     "child module '" + rc.decl->name + "' has no member '" +
@@ -1734,17 +1961,19 @@ std::optional<std::string> ModuleElaborator::resolveMemberAccessFq(
       }
       return std::nullopt;
     }
+    recordSymbolRef(scopeId, {mit->second.symbolId, e->loc, e->name,
+                              mit->second.width, false});
     return memberFq;
   }
 
-  // Check struct variable / array element
   auto rs = tryResolveStructElem(base, scopeId, emitDiag);
   if (rs.matched) {
     if (!rs.valid)
       return std::nullopt;
     const auto *ml = rs.layout->findMember(e->name);
     if (!ml) {
-      if (emitDiag) {
+      if (emitDiag && !rs.layout->hasParseError &&
+          !rs.layout->poisonedMembers.count(e->name)) {
         // @req NSX-1.2-012
         // @req NSX-5.3-008
         addReq("NSX-1.2-012");
@@ -1755,6 +1984,7 @@ std::optional<std::string> ModuleElaborator::resolveMemberAccessFq(
       }
       return std::nullopt;
     }
+    recordSymbolRef(scopeId, {ml->symbolId, e->loc, e->name, ml->width, false});
     return rs.elemFq + "__m__" + ml->name;
   }
 
@@ -1763,22 +1993,8 @@ std::optional<std::string> ModuleElaborator::resolveMemberAccessFq(
     return resolveCompatCallMemberFq(e, base, scopeId, emitDiag);
   }
 
-  if (!emitDiag)
-    return std::nullopt;
-
-  if (base->kind == ExprAST::Kind::Ident) {
-    std::string bFq = qualify(scopeId, base->name);
-    if (!syms_.count(bFq)) {
-      diag_.error("E4021", "sema", base->loc,
-                  "undeclared identifier '" + base->name + "'");
-    } else {
-      diag_.error("E4016", "sema", e->loc,
-                  "signal '" + base->name + "' has no members");
-    }
-  } else {
-    diag_.error("E4016", "sema", e->loc,
-                "member access target is neither a struct nor a submodule");
-  }
+  if (emitDiag && base->kind != ExprAST::Kind::Error)
+    reportInvalidMemberAccessBase(e, base, scopeId);
   return std::nullopt;
 }
 
@@ -1855,7 +2071,7 @@ std::optional<std::string> ModuleElaborator::resolveChildCalleeFq(
   std::string fq = rc.instPrefix + "__" + ma->name;
   auto it = syms_.find(fq);
   if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::FuncIn) {
-    if (emitDiag) {
+    if (emitDiag && !rc.decl->hasParseError) {
       addReq("NSX-5.3-002");
       diag_.error("E4021", "sema", ma->loc,
                   "child module '" + rc.decl->name +
@@ -1863,6 +2079,7 @@ std::optional<std::string> ModuleElaborator::resolveChildCalleeFq(
     }
     return std::nullopt;
   }
+  recordSymbolRef(scopeId, {it->second.symbolId, ma->loc, ma->name, 1, false});
   // @req NSX-1.3-012
   // @req NSX-1.3-026
   // @req NSX-1.3-027
@@ -1882,6 +2099,7 @@ std::optional<std::string> ModuleElaborator::resolveCalleeFq(
     return resolveChildCalleeFq(callE->callee.get(), scopeId, emitDiag);
 
   std::string fnName = callE->callee ? callE->callee->name : callE->name;
+  SourceLoc fnLoc = callE->callee ? callE->callee->loc : callE->loc;
   std::string fq = qualify(scopeId, fnName);
   auto it = syms_.find(fq);
   if (it == syms_.end()) {
@@ -1890,6 +2108,9 @@ std::optional<std::string> ModuleElaborator::resolveCalleeFq(
                   "undeclared control port '" + fnName + "'");
     return std::nullopt;
   }
+  recordSymbolRef(scopeId, {it->second.symbolId, fnLoc, fnName, 1, false});
+  if (it->second.isPoisoned)
+    return std::nullopt;
   if (it->second.kind != SymbolEntry::Kind::FuncOut &&
       it->second.kind != SymbolEntry::Kind::FuncSelf) {
     if (emitDiag)

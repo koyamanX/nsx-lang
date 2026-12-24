@@ -8,6 +8,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
+#include "nsx/Frontend/SemanticIndex.h"
 
 #include "mlir/IR/AsmState.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -31,6 +32,7 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <filesystem>
@@ -69,6 +71,8 @@ void printHelp() {
       << "  --emit-mlir FILE             Emit pre-lowering NSX MLIR\n"
       << "  --emit-hw-mlir FILE          Emit lowered CIRCT HW/Comb/Seq MLIR\n"
       << "  --emit-trace FILE            Emit requirement traceability JSON\n"
+      << "  --emit-semantic-index FILE   Emit SemanticIndex JSON\n"
+      << "  --semantic-query LOC         Query SemanticIndex at FILE:LINE:COL\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON array\n"
       << "  --firtool PATH               Path to firtool executable\n"
       << "  --help                       Show this help message\n"
@@ -131,6 +135,8 @@ struct CliOptions {
   std::string emitMLIRPath;
   std::string emitHWMLIRPath;
   std::string emitTracePath;
+  std::string emitSemanticIndexPath;
+  std::vector<SemanticCursorQuery> semanticQueries;
   std::string diagJsonPath;
   std::string firtoolOverride;
   std::vector<std::string> inputFiles;
@@ -411,6 +417,30 @@ ArgAction parseClockResetOption(const std::string &arg, int argc, char **argv,
   return ArgAction::Unhandled;
 }
 
+bool parseSemanticCursorQuery(const char *raw, SemanticCursorQuery &out) {
+  std::string text(raw ? raw : "");
+  size_t c2 = text.rfind(':');
+  if (c2 == std::string::npos || c2 == 0)
+    return false;
+  size_t c1 = text.rfind(':', c2 - 1);
+  if (c1 == std::string::npos || c1 == 0)
+    return false;
+  char *endLine = nullptr;
+  char *endCol = nullptr;
+  std::string lineStr = text.substr(c1 + 1, c2 - c1 - 1);
+  std::string colStr = text.substr(c2 + 1);
+  long ln = std::strtol(lineStr.c_str(), &endLine, 10);
+  long col = std::strtol(colStr.c_str(), &endCol, 10);
+  if (!endLine || *endLine != '\0' || !endCol || *endCol != '\0' || ln < 1 ||
+      col < 1) {
+    return false;
+  }
+  out.file = text.substr(0, c1);
+  out.line = static_cast<int>(ln);
+  out.column = static_cast<int>(col);
+  return true;
+}
+
 ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
                                  int &index, CliOptions &opts) {
   if (arg == "--emit-core-ir") {
@@ -432,6 +462,24 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
     // @req CLI-2.0-009
     return assignEmitPathOption(argc, argv, index, arg, opts,
                                 opts.emitTracePath);
+  }
+  if (arg == "--emit-semantic-index") {
+    // @req CLI-2.0-009
+    return assignEmitPathOption(argc, argv, index, arg, opts,
+                                opts.emitSemanticIndexPath);
+  }
+  if (arg == "--semantic-query") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    SemanticCursorQuery q;
+    if (!parseSemanticCursorQuery(v, q)) {
+      std::cerr << "nsxc: invalid --semantic-query '" << v
+                << "' (expected FILE:LINE:COL)\n";
+      return ArgAction::ExitError;
+    }
+    opts.semanticQueries.push_back(std::move(q));
+    return ArgAction::Handled;
   }
   if (arg == "--diagnostics-json") {
     // @req CLI-2.0-009
@@ -651,6 +699,27 @@ const CoreModule *selectTargetModule(const CoreProgram &prog,
       selected = &m;
   }
   return selected;
+}
+
+bool hasPreprocOrLexError(const DiagnosticEngine &diag) {
+  return std::any_of(diag.diags.begin(), diag.diags.end(),
+                     [](const Diagnostic &d) {
+                       return d.stage == "pp" || d.stage == "lex";
+                     });
+}
+
+bool emitSemanticIndexIfRequested(const CliOptions &opts,
+                                  const SemanticIndex &semIndex) {
+  if (opts.emitSemanticIndexPath.empty())
+    return true;
+  std::string err;
+  if (!writeTextFile(opts.emitSemanticIndexPath,
+                     semanticIndexToJson(semIndex, opts.semanticQueries),
+                     err)) {
+    std::cerr << "nsxc: " << err << "\n";
+    return false;
+  }
+  return true;
 }
 
 bool emitCoreIRIfRequested(const CliOptions &opts,
@@ -878,9 +947,14 @@ int main(int argc, char **argv) {
     }
   }
 
+  SemanticIndex semIndex;
+  SemanticIndex *indexPtr =
+      opts.emitSemanticIndexPath.empty() ? nullptr : &semIndex;
   CoreProgram prog;
-  if (!diag.hasError)
-    prog = elaborateAndCheck(ast, opts.config, diag, reqIds);
+  if (!hasPreprocOrLexError(diag) || indexPtr != nullptr)
+    prog = elaborateAndCheck(ast, opts.config, diag, reqIds, indexPtr);
+  if (!emitSemanticIndexIfRequested(opts, semIndex))
+    return 1;
 
   filterSimulationModulesForSynth(opts, ast, prog, diag, reqIds);
   validateTopModuleExists(opts, prog, diag);

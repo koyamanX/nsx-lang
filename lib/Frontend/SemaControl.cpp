@@ -151,6 +151,13 @@ void ModuleElaborator::finalizeFsmInit(FsmInfo &fsm) {
   fsm.finalizedInit = true;
   auto n = static_cast<unsigned>(fsm.stateNames.size());
   fsm.width = (n <= 2) ? 1U : llvm::Log2_32_Ceil(n);
+  if (index_) {
+    for (const auto &[sName, symId] : fsm.stateSymbolIds) {
+      (void)sName;
+      index_->updateSymbolWidth(symId, {fsm.width, fsm.width, fsm.width}, false,
+                                true);
+    }
+  }
   if (fsm.hasFirstState) {
     auto it = fsm.stateIndex.find(fsm.firstStateName);
     if (it == fsm.stateIndex.end()) {
@@ -160,6 +167,12 @@ void ModuleElaborator::finalizeFsmInit(FsmInfo &fsm) {
       fsm.initIdx = 0;
     } else {
       fsm.initIdx = it->second;
+      auto idIt = fsm.stateSymbolIds.find(fsm.firstStateName);
+      if (idIt != fsm.stateSymbolIds.end()) {
+        recordSymbolRef(fsm.scopeId,
+                        {idIt->second, fsm.firstStateLoc, fsm.firstStateName,
+                         fsm.width, false});
+      }
     }
   } else {
     fsm.initIdx = 0;
@@ -940,8 +953,12 @@ ModuleElaborator::collectPendingSeqLabels(const SeqScopeCtx &sctx) {
 
 std::shared_ptr<CoreExpr>
 ModuleElaborator::lowerSeqBoolCond(const ExprAST *cond, unsigned scopeId) {
+  if (!cond)
+    return makeConst(1, llvm::APInt(256, 0), mod_.loc);
   analyzeExpr(cond, /*inConcat=*/false, scopeId);
   auto cInfo = getCachedInfo(cond, scopeId);
+  if (cInfo.kind == ExprEvalInfo::Kind::Invalid)
+    return makeConst(1, llvm::APInt(256, 0), cond->loc);
   unsigned cw = (cInfo.kind == ExprEvalInfo::Kind::UnsizedInt) ? 32 : cInfo.w.s;
   return toBool1(lowerExpr(cond, scopeId, cw), cond->loc);
 }
@@ -997,7 +1014,15 @@ void ModuleElaborator::handleSeqLabelDef(const StmtAST *st, SeqScopeCtx &sctx) {
     diag_.error("E4021", "sema", st->loc,
                 "position label '" + st->lhsName +
                     "' must be declared with 'label_name' before definition");
-  } else if (!sctx.definedLabels.insert(st->lhsName).second) {
+    return;
+  }
+  auto idIt = sctx.labelSymbolIds.find(st->lhsName);
+  if (idIt != sctx.labelSymbolIds.end()) {
+    const SourceLoc &lloc = st->lhsLoc.file.empty() ? st->loc : st->lhsLoc;
+    recordSymbolRef(sctx.scopeId,
+                    {idIt->second, lloc, st->lhsName, 1, false});
+  }
+  if (!sctx.definedLabels.insert(st->lhsName).second) {
     diag_.error("E4020", "sema", st->loc,
                 "duplicate position label definition '" + st->lhsName + "'");
   } else {
@@ -1138,27 +1163,34 @@ void ModuleElaborator::elaborateSeqForInits(const StmtAST *st,
     analyzeExpr(fi.expr.get(), /*inConcat=*/false, flow.scopeId);
     collectExprSideEffects(fi.expr.get(), flow.scopeId, ic, ik,
                            flow.isDeadBranch);
-    if (!fi.isAssign)
+    if (!fi.isAssign || fi.name == "<invalid>")
       continue;
     std::string rFq = qualify(flow.scopeId, fi.name);
     auto rit = syms_.find(rFq);
     if (rit == syms_.end()) {
       diag_.error("E4021", "sema", fi.loc,
                   "undeclared loop variable '" + fi.name + "' in 'for' init");
-    } else if (rit->second.kind != SymbolEntry::Kind::Reg) {
-      diag_.error("E4012", "sema", fi.loc,
-                  "'for' initializer target '" + fi.name +
-                      "' must be a register");
     } else {
-      RawGuardedStmt gs;
-      gs.conds = ic;
-      gs.pathKey = ik;
-      gs.dead = flow.isDeadBranch;
-      gs.rhs = fi.expr.get();
-      gs.rhsScopeId = flow.scopeId;
-      gs.loc = fi.loc;
-      combDeps_.try_emplace(rFq);
-      regWrites_[rFq].push_back(std::move(gs));
+      recordSymbolRef(flow.scopeId,
+                      {rit->second.symbolId, fi.loc, fi.name,
+                       rit->second.width, true});
+      if (rit->second.isPoisoned)
+        continue;
+      if (rit->second.kind != SymbolEntry::Kind::Reg) {
+        diag_.error("E4012", "sema", fi.loc,
+                    "'for' initializer target '" + fi.name +
+                        "' must be a register");
+      } else {
+        RawGuardedStmt gs;
+        gs.conds = ic;
+        gs.pathKey = ik;
+        gs.dead = flow.isDeadBranch;
+        gs.rhs = fi.expr.get();
+        gs.rhsScopeId = flow.scopeId;
+        gs.loc = fi.loc;
+        combDeps_.try_emplace(rFq);
+        regWrites_[rFq].push_back(std::move(gs));
+      }
     }
   }
 }
@@ -1178,6 +1210,10 @@ void ModuleElaborator::emitNslRangeForUpdate(
   const ExprAST *endAst = st->forInits[1].expr.get();
   const ExprEvalInfo initInfo = getCachedInfo(initAst, flow.scopeId);
   const ExprEvalInfo endInfo = getCachedInfo(endAst, flow.scopeId);
+  if (endInfo.kind == ExprEvalInfo::Kind::Invalid) {
+    seqStepFFs_[loop0FFIdx].nextExprs.push_back(trig);
+    return;
+  }
   const bool endInt = (endInfo.kind == ExprEvalInfo::Kind::UnsizedInt);
   const unsigned cmpW = endInt ? rw : std::max(rw, endInfo.w.s);
 
@@ -1380,10 +1416,13 @@ void ModuleElaborator::buildSeqSimDelayItem(const StmtAST *st,
   addReq("NSX-6.3-024");
   addReq("NSX-6.3-025");
   addReq("NSX-6.3-026");
-  auto dv = evalConstIntExpr(st->cond.get(), flow.scopeId);
+  bool hadDelayErr = false;
+  auto dv =
+      evalConstIntExprChecked(st->cond.get(), flow.scopeId, true, hadDelayErr);
   if (!dv || *dv < 0 || *dv > 1000000) {
-    diag_.error("E4010", "sema", st->loc,
-                "'_delay' argument must be a non-negative constant integer");
+    if (!hadDelayErr)
+      diag_.error("E4010", "sema", st->loc,
+                  "'_delay' argument must be a non-negative constant integer");
     return;
   }
   int64_t nCyc = *dv;
@@ -1793,6 +1832,8 @@ void ModuleElaborator::collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
       diag_.error("E4012", "sema", st->loc,
                   "'proc' body is only permitted at module top level");
     }
+    if (st->lhsName == "<invalid>")
+      return;
     std::string pFq = qualify(scopeId, st->lhsName);
     auto it = syms_.find(pFq);
     if (it == syms_.end()) {
@@ -1800,6 +1841,11 @@ void ModuleElaborator::collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
                   "undeclared procedure '" + st->lhsName + "'");
       return;
     }
+    recordSymbolRef(scopeId,
+                    {it->second.symbolId, st->lhsLoc, st->lhsName,
+                     it->second.width, false});
+    if (it->second.isPoisoned)
+      return;
     if (it->second.kind != SymbolEntry::Kind::ProcName) {
       diag_.error("E4012", "sema", st->lhsLoc,
                   "'" + st->lhsName + "' is not a 'proc_name'");
@@ -1845,6 +1891,8 @@ void ModuleElaborator::collectStateBodyStmt(const StmtAST *st, unsigned scopeId,
     addReq("NSX-4.3-002");
     addReq("NSX-4.3-006");
     addReq("NSX-4.3-009");
+    if (st->lhsName == "<invalid>")
+      return;
     if (currentFsmId_ < 0 ||
         fsms_[static_cast<size_t>(currentFsmId_)].owner !=
             currentRegionOwner_) {
@@ -1859,12 +1907,18 @@ void ModuleElaborator::collectStateBodyStmt(const StmtAST *st, unsigned scopeId,
                   "state '" + st->lhsName + "' does not belong to current FSM region");
       return;
     }
+    finalizeFsmInit(fsm);
+    auto idIt = fsm.stateSymbolIds.find(st->lhsName);
+    if (idIt != fsm.stateSymbolIds.end()) {
+      recordSymbolRef(scopeId,
+                      {idIt->second, st->lhsLoc, st->lhsName, fsm.width,
+                       false});
+    }
     if (!fsm.definedStates.insert(st->lhsName).second) {
       diag_.error("E4020", "sema", st->lhsLoc,
                   "duplicate body definition for state '" + st->lhsName + "'");
       return;
     }
-    finalizeFsmInit(fsm);
     unsigned sIdx = sit->second;
     auto cmp = std::make_shared<CoreExpr>();
     cmp->kind = CoreExpr::Kind::Cmp;
@@ -1900,9 +1954,16 @@ void ModuleElaborator::collectStateBodyStmt(const StmtAST *st, unsigned scopeId,
 void ModuleElaborator::collectGotoStmt(const StmtAST *st,
                                        const std::vector<CondTerm> &condStack,
                                        const GuardPathKey &pathKey, bool isDeadBranch) {
+    if (st->lhsName == "<invalid>")
+      return;
     // @req NSX-3.4-010
     addReq("NSX-3.4-010");
     if (activeSeqCtx_ && activeSeqCtx_->labelDeclLocs.count(st->lhsName)) {
+      auto idIt = activeSeqCtx_->labelSymbolIds.find(st->lhsName);
+      if (idIt != activeSeqCtx_->labelSymbolIds.end()) {
+        recordSymbolRef(activeSeqCtx_->scopeId,
+                        {idIt->second, st->lhsLoc, st->lhsName, 1, false});
+      }
       // @req NSX-3.3-021
       addReq("NSX-3.3-021");
       if (!isDeadBranch) {
@@ -1926,6 +1987,13 @@ void ModuleElaborator::collectGotoStmt(const StmtAST *st,
       auto &fsm = fsms_[static_cast<size_t>(currentFsmId_)];
       auto sit = fsm.stateIndex.find(st->lhsName);
       if (sit != fsm.stateIndex.end()) {
+        finalizeFsmInit(fsm);
+        auto idIt = fsm.stateSymbolIds.find(st->lhsName);
+        if (idIt != fsm.stateSymbolIds.end()) {
+          recordSymbolRef(fsm.scopeId,
+                          {idIt->second, st->lhsLoc, st->lhsName, fsm.width,
+                           false});
+        }
         // @req NSX-4.3-004
         // @req NSX-4.3-007
         // @req NSX-4.3-011
@@ -1969,6 +2037,8 @@ void ModuleElaborator::collectFinishStmt(const StmtAST *st, unsigned scopeId,
       finv.loc = st->loc;
       procs_[currentProcFq_].finishReqs.push_back(std::move(finv));
     } else {
+      if (st->lhsName == "<invalid>")
+        return;
       addReq("NSX-4.2-028");
       std::string pFq = qualify(scopeId, st->lhsName);
       auto it = syms_.find(pFq);
@@ -1977,6 +2047,11 @@ void ModuleElaborator::collectFinishStmt(const StmtAST *st, unsigned scopeId,
                     "undeclared procedure '" + st->lhsName + "' in finish");
         return;
       }
+      recordSymbolRef(scopeId,
+                      {it->second.symbolId, st->lhsLoc, st->lhsName,
+                       it->second.width, false});
+      if (it->second.isPoisoned)
+        return;
       if (it->second.kind != SymbolEntry::Kind::ProcName) {
         diag_.error("E4012", "sema", st->lhsLoc,
                     "'" + st->lhsName + "' is not a 'proc_name'");
@@ -1990,24 +2065,36 @@ void ModuleElaborator::collectFinishStmt(const StmtAST *st, unsigned scopeId,
 }
 
 std::optional<std::string>
-ModuleElaborator::resolveFuncBodyTargetFq(const StmtAST *st, unsigned scopeId) {
-  if (st->funcInstName.empty()) {
-    std::string fnFq = qualify(scopeId, st->funcName);
-    auto it = syms_.find(fnFq);
-    if (it == syms_.end()) {
-      diag_.error("E4021", "sema", st->funcNameLoc,
-                  "undeclared control port '" + st->funcName + "'");
-      return std::nullopt;
-    }
-    if (it->second.kind != SymbolEntry::Kind::FuncIn &&
-        it->second.kind != SymbolEntry::Kind::FuncSelf) {
-      diag_.error("E4012", "sema", st->funcNameLoc,
-                  "'func' body target '" + st->funcName +
-                      "' must be 'func_in' or 'func_self'");
-      return std::nullopt;
-    }
-    return fnFq;
+ModuleElaborator::resolveOwnFuncBodyTargetFq(const StmtAST *st,
+                                             unsigned scopeId) {
+  std::string fnFq = qualify(scopeId, st->funcName);
+  auto it = syms_.find(fnFq);
+  if (it == syms_.end()) {
+    diag_.error("E4021", "sema", st->funcNameLoc,
+                "undeclared control port '" + st->funcName + "'");
+    return std::nullopt;
   }
+  recordSymbolRef(scopeId,
+                  {it->second.symbolId, st->funcNameLoc, st->funcName,
+                   it->second.width, false});
+  if (it->second.isPoisoned)
+    return std::nullopt;
+  if (it->second.kind != SymbolEntry::Kind::FuncIn &&
+      it->second.kind != SymbolEntry::Kind::FuncSelf) {
+    diag_.error("E4012", "sema", st->funcNameLoc,
+                "'func' body target '" + st->funcName +
+                    "' must be 'func_in' or 'func_self'");
+    return std::nullopt;
+  }
+  return fnFq;
+}
+
+std::optional<std::string>
+ModuleElaborator::resolveFuncBodyTargetFq(const StmtAST *st, unsigned scopeId) {
+  if (st->funcName == "<invalid>" || st->funcInstName == "<invalid>")
+    return std::nullopt;
+  if (st->funcInstName.empty())
+    return resolveOwnFuncBodyTargetFq(st, scopeId);
 
   addReq("NSX-1.3-027");
   std::string instPrefix = qualify(scopeId, st->funcInstName);
@@ -2017,7 +2104,11 @@ ModuleElaborator::resolveFuncBodyTargetFq(const StmtAST *st, unsigned scopeId) {
                 "undeclared child instance '" + st->funcInstName + "'");
     return std::nullopt;
   }
-  if (sit->second.kind == SymbolEntry::Kind::PoisonedInstance)
+  recordSymbolRef(scopeId,
+                  {sit->second.symbolId, st->funcInstLoc, st->funcInstName, 0,
+                   false});
+  if (sit->second.isPoisoned ||
+      sit->second.kind == SymbolEntry::Kind::PoisonedInstance)
     return std::nullopt;
   if (sit->second.kind != SymbolEntry::Kind::Submodule) {
     diag_.error("E4016", "sema", st->funcInstLoc,
@@ -2025,11 +2116,14 @@ ModuleElaborator::resolveFuncBodyTargetFq(const StmtAST *st, unsigned scopeId) {
     return std::nullopt;
   }
   if (st->funcInstIndexExpr) {
-    auto idxOpt = evalConstIntExpr(st->funcInstIndexExpr.get(), scopeId);
+    bool hadIdxErr = false;
+    auto idxOpt = evalConstIntExprChecked(st->funcInstIndexExpr.get(), scopeId,
+                                          true, hadIdxErr);
     if (!idxOpt || *idxOpt < 0 ||
         static_cast<uint64_t>(*idxOpt) >= sit->second.subArrayLen) {
-      diag_.error("E4015", "sema", st->funcInstLoc,
-                  "child instance index out of range in 'func'");
+      if (!hadIdxErr)
+        diag_.error("E4015", "sema", st->funcInstLoc,
+                    "child instance index out of range in 'func'");
       return std::nullopt;
     }
     instPrefix += "__" + std::to_string(*idxOpt);
@@ -2040,9 +2134,17 @@ ModuleElaborator::resolveFuncBodyTargetFq(const StmtAST *st, unsigned scopeId) {
   }
   std::string fnFq = instPrefix + "__" + st->funcName;
   auto it = syms_.find(fnFq);
+  if (it != syms_.end()) {
+    recordSymbolRef(scopeId,
+                    {it->second.symbolId, st->funcNameLoc, st->funcName,
+                     it->second.width, false});
+  }
   if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::FuncOut) {
-    diag_.error("E4021", "sema", st->funcNameLoc,
-                "child instance has no 'func_out' port '" + st->funcName + "'");
+    if (!sit->second.subDecl || !sit->second.subDecl->hasParseError) {
+      diag_.error("E4021", "sema", st->funcNameLoc,
+                  "child instance has no 'func_out' port '" + st->funcName +
+                      "'");
+    }
     return std::nullopt;
   }
   return fnFq;

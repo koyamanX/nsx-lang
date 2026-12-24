@@ -34,7 +34,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 509,
+          "line": 557,
           "via": "req-tag"
         }
       ],
@@ -69,7 +69,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 728,
+          "line": 797,
           "via": "req-tag"
         }
       ],
@@ -752,7 +752,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 124,
+          "line": 129,
           "via": "req-tag"
         }
       ],
@@ -779,7 +779,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 125,
+          "line": 130,
           "via": "req-tag"
         }
       ],
@@ -804,12 +804,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 369,
+          "line": 617,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 450,
+          "line": 720,
           "via": "req-tag"
         }
       ],
@@ -834,7 +834,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 258,
+          "line": 487,
           "via": "req-tag"
         }
       ],
@@ -1487,7 +1487,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 230,
+          "line": 270,
           "via": "req-tag"
         }
       ],
@@ -1513,7 +1513,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1572,
+          "line": 1965,
           "via": "req-tag"
         }
       ],
@@ -1538,7 +1538,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1602,
+          "line": 1996,
           "via": "req-tag"
         }
       ],
@@ -1563,7 +1563,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1606,
+          "line": 2001,
           "via": "req-tag"
         }
       ],
@@ -1588,7 +1588,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1615,
+          "line": 2012,
           "via": "req-tag"
         }
       ],
@@ -1614,7 +1614,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 692,
+          "line": 758,
           "via": "req-tag"
         }
       ],
@@ -1639,7 +1639,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 597,
+          "line": 663,
           "via": "req-tag"
         }
       ],
@@ -1665,7 +1665,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 415,
+          "line": 421,
           "via": "req-tag"
         }
       ],
@@ -1693,12 +1693,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1788,
+          "line": 1827,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 920,
+          "line": 1010,
           "via": "req-tag"
         }
       ],
@@ -1723,7 +1723,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 711,
+          "line": 810,
           "via": "req-tag"
         }
       ],
@@ -1748,7 +1748,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 977,
+          "line": 1069,
           "via": "req-tag"
         }
       ],
@@ -1773,12 +1773,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1459,
+          "line": 1846,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1748,
+          "line": 1977,
           "via": "req-tag"
         }
       ],
@@ -1804,7 +1804,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 342,
+          "line": 383,
           "via": "req-tag"
         }
       ],
@@ -1827,7 +1827,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 416,
+          "line": 422,
           "via": "req-tag"
         }
       ],
@@ -1852,7 +1852,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 417,
+          "line": 423,
           "via": "req-tag"
         }
       ],
@@ -1877,7 +1877,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 66,
+          "line": 93,
           "via": "req-tag"
         }
       ],
@@ -1904,7 +1904,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 704,
+          "line": 770,
           "via": "req-tag"
         }
       ],
@@ -1930,12 +1930,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 147,
+          "line": 175,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 549,
+          "line": 557,
           "via": "req-tag"
         }
       ],
@@ -1960,7 +1960,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 191,
+          "line": 231,
           "via": "req-tag"
         }
       ],
@@ -1988,7 +1988,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 192,
+          "line": 232,
           "via": "req-tag"
         }
       ],
@@ -2016,7 +2016,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 193,
+          "line": 233,
           "via": "req-tag"
         }
       ],
@@ -2043,12 +2043,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 316,
+          "line": 554,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 591,
+          "line": 639,
           "via": "req-tag"
         }
       ],
@@ -2074,7 +2074,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1653,
+          "line": 2074,
           "via": "req-tag"
         }
       ],
@@ -2099,7 +2099,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 510,
+          "line": 558,
           "via": "req-tag"
         }
       ],
@@ -2125,17 +2125,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1487,
+          "line": 1860,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1541,
+          "line": 1915,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1576,
+          "line": 1969,
           "via": "req-tag"
         }
       ],
@@ -2162,7 +2162,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 231,
+          "line": 271,
           "via": "req-tag"
         }
       ],
@@ -2189,7 +2189,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1243,
+          "line": 1382,
           "via": "req-tag"
         }
       ],
@@ -2216,7 +2216,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 89,
+          "line": 105,
           "via": "req-tag"
         }
       ],
@@ -2242,7 +2242,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 98,
+          "line": 117,
           "via": "req-tag"
         }
       ],
@@ -2268,7 +2268,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 349,
+          "line": 390,
           "via": "req-tag"
         }
       ],
@@ -2294,7 +2294,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 288,
+          "line": 329,
           "via": "req-tag"
         }
       ],
@@ -2319,7 +2319,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 289,
+          "line": 330,
           "via": "req-tag"
         }
       ],
@@ -2345,7 +2345,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 481,
+          "line": 752,
           "via": "req-tag"
         }
       ],
@@ -2371,7 +2371,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 517,
+          "line": 790,
           "via": "req-tag"
         }
       ],
@@ -2396,7 +2396,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 163,
+          "line": 306,
           "via": "req-tag"
         }
       ],
@@ -2423,7 +2423,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 457,
+          "line": 728,
           "via": "req-tag"
         }
       ],
@@ -2448,7 +2448,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1866,
+          "line": 2083,
           "via": "req-tag"
         }
       ],
@@ -2475,7 +2475,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 350,
+          "line": 391,
           "via": "req-tag"
         }
       ],
@@ -2502,7 +2502,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 290,
+          "line": 331,
           "via": "req-tag"
         }
       ],
@@ -2527,7 +2527,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 153,
+          "line": 296,
           "via": "req-tag"
         }
       ],
@@ -2554,7 +2554,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 351,
+          "line": 392,
           "via": "req-tag"
         }
       ],
@@ -2581,7 +2581,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 291,
+          "line": 332,
           "via": "req-tag"
         }
       ],
@@ -2606,7 +2606,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1188,
+          "line": 1300,
           "via": "req-tag"
         }
       ],
@@ -2633,7 +2633,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1189,
+          "line": 1301,
           "via": "req-tag"
         }
       ],
@@ -2658,7 +2658,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1900,
+          "line": 2121,
           "via": "req-tag"
         }
       ],
@@ -2683,7 +2683,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 170,
+          "line": 313,
           "via": "req-tag"
         }
       ],
@@ -2708,7 +2708,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 440,
+          "line": 446,
           "via": "req-tag"
         }
       ],
@@ -2734,7 +2734,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1903,
+          "line": 2124,
           "via": "req-tag"
         }
       ],
@@ -2760,7 +2760,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 276,
+          "line": 317,
           "via": "req-tag"
         }
       ],
@@ -2786,7 +2786,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 277,
+          "line": 318,
           "via": "req-tag"
         }
       ],
@@ -2813,12 +2813,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 2055,
+          "line": 2157,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1867,
+          "line": 2084,
           "via": "req-tag"
         }
       ],
@@ -2845,7 +2845,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1868,
+          "line": 2085,
           "via": "req-tag"
         }
       ],
@@ -2871,12 +2871,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 2056,
+          "line": 2158,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1869,
+          "line": 2086,
           "via": "req-tag"
         }
       ],
@@ -2901,7 +2901,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 759,
+          "line": 815,
           "via": "req-tag"
         }
       ],
@@ -2926,7 +2926,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1514,
+          "line": 1706,
           "via": "req-tag"
         }
       ],
@@ -2951,7 +2951,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 248,
+          "line": 391,
           "via": "req-tag"
         }
       ],
@@ -2976,7 +2976,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 277,
+          "line": 420,
           "via": "req-tag"
         }
       ],
@@ -3001,7 +3001,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 305,
+          "line": 448,
           "via": "req-tag"
         }
       ],
@@ -3026,7 +3026,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 280,
+          "line": 423,
           "via": "req-tag"
         }
       ],
@@ -3063,7 +3063,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 824,
+          "line": 923,
           "via": "req-tag"
         }
       ],
@@ -3094,7 +3094,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 825,
+          "line": 924,
           "via": "req-tag"
         }
       ],
@@ -3131,7 +3131,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 870,
+          "line": 938,
           "via": "req-tag"
         }
       ],
@@ -3168,7 +3168,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1677,
+          "line": 1888,
           "via": "req-tag"
         }
       ],
@@ -3193,12 +3193,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 611,
+          "line": 931,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 921,
+          "line": 1011,
           "via": "req-tag"
         }
       ],
@@ -3227,7 +3227,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 902,
+          "line": 992,
           "via": "req-tag"
         }
       ],
@@ -3252,12 +3252,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 833,
+          "line": 1194,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 978,
+          "line": 1070,
           "via": "req-tag"
         }
       ],
@@ -3282,12 +3282,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 643,
+          "line": 975,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1011,
+          "line": 1107,
           "via": "req-tag"
         }
       ],
@@ -3312,7 +3312,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1056,
+          "line": 1158,
           "via": "req-tag"
         }
       ],
@@ -3337,7 +3337,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1089,
+          "line": 1194,
           "via": "req-tag"
         }
       ],
@@ -3373,7 +3373,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 778,
+          "line": 838,
           "via": "req-tag"
         }
       ],
@@ -3409,7 +3409,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 779,
+          "line": 839,
           "via": "req-tag"
         }
       ],
@@ -3445,7 +3445,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 780,
+          "line": 840,
           "via": "req-tag"
         }
       ],
@@ -3481,7 +3481,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 362,
+          "line": 505,
           "via": "req-tag"
         }
       ],
@@ -3517,7 +3517,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 355,
+          "line": 498,
           "via": "req-tag"
         }
       ],
@@ -3558,7 +3558,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 356,
+          "line": 499,
           "via": "req-tag"
         }
       ],
@@ -3587,7 +3587,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 357,
+          "line": 500,
           "via": "req-tag"
         }
       ],
@@ -3613,7 +3613,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 760,
+          "line": 816,
           "via": "req-tag"
         }
       ],
@@ -3638,7 +3638,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 649,
+          "line": 715,
           "via": "req-tag"
         }
       ],
@@ -3663,7 +3663,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 650,
+          "line": 716,
           "via": "req-tag"
         }
       ],
@@ -3690,7 +3690,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 651,
+          "line": 717,
           "via": "req-tag"
         }
       ],
@@ -3715,7 +3715,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 579,
+          "line": 639,
           "via": "req-tag"
         }
       ],
@@ -3741,7 +3741,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1606,
+          "line": 1790,
           "via": "req-tag"
         }
       ],
@@ -3768,7 +3768,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 580,
+          "line": 640,
           "via": "req-tag"
         }
       ],
@@ -3793,7 +3793,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 581,
+          "line": 641,
           "via": "req-tag"
         }
       ],
@@ -3818,7 +3818,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 598,
+          "line": 664,
           "via": "req-tag"
         }
       ],
@@ -3843,7 +3843,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 671,
+          "line": 737,
           "via": "req-tag"
         }
       ],
@@ -3869,12 +3869,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 269,
+          "line": 502,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 459,
+          "line": 511,
           "via": "req-tag"
         }
       ],
@@ -3902,7 +3902,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 465,
+          "line": 517,
           "via": "req-tag"
         }
       ],
@@ -3927,7 +3927,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 400,
+          "line": 406,
           "via": "req-tag"
         }
       ],
@@ -3953,7 +3953,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1535,
+          "line": 1909,
           "via": "req-tag"
         }
       ],
@@ -3978,7 +3978,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 401,
+          "line": 407,
           "via": "req-tag"
         }
       ],
@@ -4004,7 +4004,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 402,
+          "line": 408,
           "via": "req-tag"
         }
       ],
@@ -4030,7 +4030,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 755,
+          "line": 1099,
           "via": "req-tag"
         }
       ],
@@ -4056,7 +4056,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 219,
+          "line": 465,
           "via": "req-tag"
         }
       ],
@@ -4081,7 +4081,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1499,
+          "line": 1872,
           "via": "req-tag"
         }
       ],
@@ -4106,7 +4106,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1500,
+          "line": 1873,
           "via": "req-tag"
         }
       ],
@@ -4131,7 +4131,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1289,
+          "line": 1492,
           "via": "req-tag"
         }
       ],
@@ -4157,7 +4157,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1290,
+          "line": 1493,
           "via": "req-tag"
         }
       ],
@@ -4182,7 +4182,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1634,
+          "line": 1834,
           "via": "req-tag"
         }
       ],
@@ -4207,7 +4207,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1274,
+          "line": 1439,
           "via": "req-tag"
         }
       ],
@@ -4232,7 +4232,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1214,
+          "line": 1326,
           "via": "req-tag"
         }
       ],
@@ -4257,7 +4257,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1215,
+          "line": 1327,
           "via": "req-tag"
         }
       ],
@@ -4283,7 +4283,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 459,
+          "line": 467,
           "via": "req-tag"
         }
       ],
@@ -4310,7 +4310,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1438,
+          "line": 1522,
           "via": "req-tag"
         }
       ],
@@ -4358,7 +4358,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 916,
+          "line": 984,
           "via": "req-tag"
         }
       ],
@@ -4433,7 +4433,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 148,
+          "line": 291,
           "via": "req-tag"
         }
       ],
@@ -5003,7 +5003,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1093,
+          "line": 1175,
           "via": "req-tag"
         }
       ],
@@ -5034,7 +5034,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 871,
+          "line": 939,
           "via": "req-tag"
         }
       ],
@@ -5068,7 +5068,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 449,
+          "line": 455,
           "via": "req-tag"
         }
       ],
@@ -5146,7 +5146,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 668,
+          "line": 681,
           "via": "req-tag"
         }
       ],
@@ -5177,7 +5177,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 807,
+          "line": 867,
           "via": "req-tag"
         }
       ],
@@ -5214,7 +5214,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1246,
+          "line": 1328,
           "via": "req-tag"
         }
       ],
@@ -5261,7 +5261,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1333,
+          "line": 1415,
           "via": "req-tag"
         }
       ],
@@ -5293,12 +5293,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaConstEval.cpp",
-          "line": 367,
+          "line": 381,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1343,
+          "line": 1425,
           "via": "req-tag"
         }
       ],
@@ -5329,7 +5329,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1344,
+          "line": 1426,
           "via": "req-tag"
         }
       ],
@@ -5365,7 +5365,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1357,
+          "line": 1439,
           "via": "req-tag"
         }
       ],
@@ -5396,7 +5396,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1358,
+          "line": 1440,
           "via": "req-tag"
         }
       ],
@@ -5427,7 +5427,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1786,
+          "line": 2202,
           "via": "req-tag"
         }
       ],
@@ -5525,7 +5525,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1563,
+          "line": 1755,
           "via": "req-tag"
         }
       ],
@@ -5561,7 +5561,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1515,
+          "line": 1707,
           "via": "req-tag"
         }
       ],
@@ -5655,7 +5655,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 669,
+          "line": 682,
           "via": "req-tag"
         }
       ],
@@ -5681,7 +5681,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1512,
+          "line": 1913,
           "via": "req-tag"
         }
       ],
@@ -5721,7 +5721,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1359,
+          "line": 1441,
           "via": "req-tag"
         }
       ],
@@ -5770,7 +5770,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1360,
+          "line": 1442,
           "via": "req-tag"
         }
       ],
@@ -5811,7 +5811,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1361,
+          "line": 1443,
           "via": "req-tag"
         }
       ],
@@ -5996,7 +5996,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 450,
+          "line": 456,
           "via": "req-tag"
         }
       ],
@@ -6180,7 +6180,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1240,
+          "line": 1322,
           "via": "req-tag"
         }
       ],
@@ -6371,7 +6371,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1255,
+          "line": 1337,
           "via": "req-tag"
         }
       ],
@@ -6555,7 +6555,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1272,
+          "line": 1354,
           "via": "req-tag"
         }
       ],
@@ -6745,12 +6745,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1167,
+          "line": 1249,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1207,
+          "line": 1289,
           "via": "req-tag"
         }
       ],
@@ -6934,7 +6934,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1208,
+          "line": 1290,
           "via": "req-tag"
         }
       ],
@@ -7119,12 +7119,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1175,
+          "line": 1257,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1297,
+          "line": 1379,
           "via": "req-tag"
         }
       ],
@@ -7309,7 +7309,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1362,
+          "line": 1444,
           "via": "req-tag"
         }
       ],
@@ -7514,7 +7514,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1094,
+          "line": 1176,
           "via": "req-tag"
         }
       ],
@@ -7555,7 +7555,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1256,
+          "line": 1338,
           "via": "req-tag"
         }
       ],
@@ -7634,7 +7634,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1257,
+          "line": 1339,
           "via": "req-tag"
         }
       ],
@@ -7671,7 +7671,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1258,
+          "line": 1340,
           "via": "req-tag"
         }
       ],
@@ -7817,7 +7817,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1259,
+          "line": 1341,
           "via": "req-tag"
         }
       ],
@@ -7980,7 +7980,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1273,
+          "line": 1355,
           "via": "req-tag"
         }
       ],
@@ -8026,7 +8026,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1181,
+          "line": 1263,
           "via": "req-tag"
         }
       ],
@@ -8069,7 +8069,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1197,
+          "line": 1279,
           "via": "req-tag"
         }
       ],
@@ -8118,7 +8118,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1192,
+          "line": 1274,
           "via": "req-tag"
         }
       ],
@@ -8160,7 +8160,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1209,
+          "line": 1291,
           "via": "req-tag"
         }
       ],
@@ -8210,7 +8210,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1210,
+          "line": 1292,
           "via": "req-tag"
         }
       ],
@@ -8266,7 +8266,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1211,
+          "line": 1293,
           "via": "req-tag"
         }
       ],
@@ -8333,7 +8333,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1230,
+          "line": 1373,
           "via": "req-tag"
         }
       ],
@@ -8400,7 +8400,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1231,
+          "line": 1374,
           "via": "req-tag"
         }
       ],
@@ -8439,7 +8439,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1249,
+          "line": 1392,
           "via": "req-tag"
         }
       ],
@@ -8488,7 +8488,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1250,
+          "line": 1393,
           "via": "req-tag"
         }
       ],
@@ -8519,7 +8519,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1370,
+          "line": 1452,
           "via": "req-tag"
         }
       ],
@@ -8550,7 +8550,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1371,
+          "line": 1453,
           "via": "req-tag"
         }
       ],
@@ -8587,7 +8587,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1372,
+          "line": 1454,
           "via": "req-tag"
         }
       ],
@@ -8619,7 +8619,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1291,
+          "line": 1373,
           "via": "req-tag"
         }
       ],
@@ -8656,7 +8656,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1251,
+          "line": 1394,
           "via": "req-tag"
         }
       ],
@@ -8694,7 +8694,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1373,
+          "line": 1455,
           "via": "req-tag"
         }
       ],
@@ -8731,7 +8731,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1374,
+          "line": 1456,
           "via": "req-tag"
         }
       ],
@@ -8768,7 +8768,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1375,
+          "line": 1457,
           "via": "req-tag"
         }
       ],
@@ -8813,7 +8813,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1821,
+          "line": 2237,
           "via": "req-tag"
         }
       ],
@@ -8840,7 +8840,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaConstEval.cpp",
-          "line": 368,
+          "line": 382,
           "via": "req-tag"
         }
       ],
@@ -8870,7 +8870,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1822,
+          "line": 2238,
           "via": "req-tag"
         }
       ],
@@ -8896,7 +8896,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1787,
+          "line": 2203,
           "via": "req-tag"
         }
       ],
@@ -8940,7 +8940,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1193,
+          "line": 1275,
           "via": "req-tag"
         }
       ],
@@ -8990,7 +8990,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1168,
+          "line": 1250,
           "via": "req-tag"
         }
       ],
@@ -9030,7 +9030,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1376,
+          "line": 1458,
           "via": "req-tag"
         }
       ],
@@ -9075,7 +9075,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1377,
+          "line": 1459,
           "via": "req-tag"
         }
       ],
@@ -9108,7 +9108,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 917,
+          "line": 985,
           "via": "req-tag"
         }
       ],
@@ -9141,7 +9141,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 918,
+          "line": 986,
           "via": "req-tag"
         }
       ],
@@ -9178,7 +9178,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 923,
+          "line": 991,
           "via": "req-tag"
         }
       ],
@@ -9211,7 +9211,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 971,
+          "line": 1044,
           "via": "req-tag"
         }
       ],
@@ -9236,7 +9236,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 977,
+          "line": 1050,
           "via": "req-tag"
         }
       ],
@@ -9269,7 +9269,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 978,
+          "line": 1051,
           "via": "req-tag"
         }
       ],
@@ -9429,7 +9429,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1095,
+          "line": 1177,
           "via": "req-tag"
         }
       ],
@@ -9460,7 +9460,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1178,
+          "line": 1315,
           "via": "req-tag"
         }
       ],
@@ -9492,7 +9492,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2254,
+          "line": 2673,
           "via": "req-tag"
         }
       ],
@@ -9527,7 +9527,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1135,
+          "line": 1217,
           "via": "req-tag"
         }
       ],
@@ -9559,7 +9559,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1141,
+          "line": 1223,
           "via": "req-tag"
         }
       ],
@@ -9829,7 +9829,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1380,
+          "line": 1557,
           "via": "req-tag"
         }
       ],
@@ -9854,7 +9854,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1275,
+          "line": 1440,
           "via": "req-tag"
         }
       ],
@@ -9879,12 +9879,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1299,
+          "line": 1464,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1408,
+          "line": 1595,
           "via": "req-tag"
         }
       ],
@@ -9911,7 +9911,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 924,
+          "line": 992,
           "via": "req-tag"
         }
       ],
@@ -9937,7 +9937,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 933,
+          "line": 1001,
           "via": "req-tag"
         }
       ],
@@ -9968,7 +9968,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 934,
+          "line": 1002,
           "via": "req-tag"
         }
       ],
@@ -10006,7 +10006,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1101,
+          "line": 1183,
           "via": "req-tag"
         }
       ],
@@ -10060,7 +10060,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2342,
+          "line": 2761,
           "via": "req-tag"
         }
       ],
@@ -10103,7 +10103,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 818,
+          "line": 877,
           "via": "req-tag"
         }
       ],
@@ -10151,12 +10151,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2343,
+          "line": 2762,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 819,
+          "line": 878,
           "via": "req-tag"
         }
       ],
@@ -10206,7 +10206,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 820,
+          "line": 879,
           "via": "req-tag"
         }
       ],
@@ -10254,12 +10254,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2344,
+          "line": 2763,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 821,
+          "line": 880,
           "via": "req-tag"
         }
       ],
@@ -10356,7 +10356,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 673,
+          "line": 691,
           "via": "req-tag"
         }
       ],
@@ -10384,7 +10384,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 674,
+          "line": 692,
           "via": "req-tag"
         }
       ],
@@ -10410,7 +10410,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 675,
+          "line": 693,
           "via": "req-tag"
         }
       ],
@@ -10435,7 +10435,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 647,
+          "line": 665,
           "via": "req-tag"
         }
       ],
@@ -10460,7 +10460,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 648,
+          "line": 666,
           "via": "req-tag"
         }
       ],
@@ -10491,7 +10491,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1682,
+          "line": 2108,
           "via": "req-tag"
         }
       ],
@@ -10528,7 +10528,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1683,
+          "line": 2109,
           "via": "req-tag"
         }
       ],
@@ -10565,7 +10565,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1702,
+          "line": 1741,
           "via": "req-tag"
         }
       ],
@@ -10605,12 +10605,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1244,
+          "line": 1383,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1516,
+          "line": 1708,
           "via": "req-tag"
         }
       ],
@@ -10643,7 +10643,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1517,
+          "line": 1709,
           "via": "req-tag"
         }
       ],
@@ -10680,7 +10680,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 249,
+          "line": 392,
           "via": "req-tag"
         }
       ],
@@ -10719,7 +10719,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1564,
+          "line": 1756,
           "via": "req-tag"
         }
       ],
@@ -10806,7 +10806,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 297,
+          "line": 440,
           "via": "req-tag"
         }
       ],
@@ -10894,7 +10894,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 298,
+          "line": 441,
           "via": "req-tag"
         }
       ],
@@ -10977,7 +10977,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 299,
+          "line": 442,
           "via": "req-tag"
         }
       ],
@@ -11019,7 +11019,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1678,
+          "line": 1889,
           "via": "req-tag"
         }
       ],
@@ -11066,7 +11066,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 872,
+          "line": 940,
           "via": "req-tag"
         }
       ],
@@ -11119,12 +11119,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 381,
+          "line": 524,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 873,
+          "line": 941,
           "via": "req-tag"
         }
       ],
@@ -11162,12 +11162,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1245,
+          "line": 1384,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 434,
+          "line": 440,
           "via": "req-tag"
         }
       ],
@@ -11198,7 +11198,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 229,
+          "line": 372,
           "via": "req-tag"
         }
       ],
@@ -11245,7 +11245,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 230,
+          "line": 373,
           "via": "req-tag"
         }
       ],
@@ -11290,7 +11290,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 231,
+          "line": 374,
           "via": "req-tag"
         }
       ],
@@ -11335,7 +11335,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 232,
+          "line": 375,
           "via": "req-tag"
         }
       ],
@@ -11385,7 +11385,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1382,
+          "line": 1559,
           "via": "req-tag"
         }
       ],
@@ -11416,7 +11416,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1383,
+          "line": 1560,
           "via": "req-tag"
         }
       ],
@@ -11441,7 +11441,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1276,
+          "line": 1441,
           "via": "req-tag"
         }
       ],
@@ -11466,12 +11466,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1300,
+          "line": 1465,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1409,
+          "line": 1596,
           "via": "req-tag"
         }
       ],
@@ -11498,7 +11498,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1513,
+          "line": 1914,
           "via": "req-tag"
         }
       ],
@@ -11529,7 +11529,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1518,
+          "line": 1710,
           "via": "req-tag"
         }
       ],
@@ -11561,7 +11561,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1514,
+          "line": 1915,
           "via": "req-tag"
         }
       ],
@@ -11587,7 +11587,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1515,
+          "line": 1916,
           "via": "req-tag"
         }
       ],
@@ -11628,7 +11628,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1679,
+          "line": 1890,
           "via": "req-tag"
         }
       ],
@@ -11669,7 +11669,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1680,
+          "line": 1891,
           "via": "req-tag"
         }
       ],
@@ -11717,7 +11717,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1565,
+          "line": 1972,
           "via": "req-tag"
         }
       ],
@@ -11760,7 +11760,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1566,
+          "line": 1973,
           "via": "req-tag"
         }
       ],
@@ -11804,7 +11804,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 842,
+          "line": 906,
           "via": "req-tag"
         }
       ],
@@ -11847,7 +11847,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 847,
+          "line": 911,
           "via": "req-tag"
         }
       ],
@@ -11892,7 +11892,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 852,
+          "line": 916,
           "via": "req-tag"
         }
       ],
@@ -11929,12 +11929,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1446,
+          "line": 1846,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1133,
+          "line": 1270,
           "via": "req-tag"
         }
       ],
@@ -11971,7 +11971,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1134,
+          "line": 1271,
           "via": "req-tag"
         }
       ],
@@ -12013,7 +12013,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 712,
+          "line": 811,
           "via": "req-tag"
         }
       ],
@@ -12071,7 +12071,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 713,
+          "line": 812,
           "via": "req-tag"
         }
       ],
@@ -12113,7 +12113,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 764,
+          "line": 863,
           "via": "req-tag"
         }
       ],
@@ -12155,7 +12155,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 767,
+          "line": 866,
           "via": "req-tag"
         }
       ],
@@ -12197,7 +12197,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 770,
+          "line": 869,
           "via": "req-tag"
         }
       ],
@@ -12249,7 +12249,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 820,
+          "line": 919,
           "via": "req-tag"
         }
       ],
@@ -12307,7 +12307,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 856,
+          "line": 955,
           "via": "req-tag"
         }
       ],
@@ -12359,7 +12359,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1183,
+          "line": 1576,
           "via": "req-tag"
         }
       ],
@@ -12397,7 +12397,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1246,
+          "line": 1642,
           "via": "req-tag"
         }
       ],
@@ -12454,7 +12454,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 821,
+          "line": 920,
           "via": "req-tag"
         }
       ],
@@ -12506,7 +12506,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1184,
+          "line": 1577,
           "via": "req-tag"
         }
       ],
@@ -12573,7 +12573,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 822,
+          "line": 921,
           "via": "req-tag"
         }
       ],
@@ -12610,7 +12610,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 857,
+          "line": 956,
           "via": "req-tag"
         }
       ],
@@ -12668,7 +12668,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 823,
+          "line": 922,
           "via": "req-tag"
         }
       ],
@@ -12716,7 +12716,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 824,
+          "line": 923,
           "via": "req-tag"
         }
       ],
@@ -12799,7 +12799,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 858,
+          "line": 957,
           "via": "req-tag"
         }
       ],
@@ -12847,7 +12847,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 859,
+          "line": 958,
           "via": "req-tag"
         }
       ],
@@ -12890,12 +12890,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 269,
+          "line": 282,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1703,
+          "line": 1742,
           "via": "req-tag"
         }
       ],
@@ -12938,12 +12938,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 270,
+          "line": 283,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1704,
+          "line": 1743,
           "via": "req-tag"
         }
       ],
@@ -12981,7 +12981,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1457,
+          "line": 1496,
           "via": "req-tag"
         }
       ],
@@ -13016,7 +13016,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1458,
+          "line": 1497,
           "via": "req-tag"
         }
       ],
@@ -13068,12 +13068,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 271,
+          "line": 284,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1459,
+          "line": 1498,
           "via": "req-tag"
         }
       ],
@@ -13116,7 +13116,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 992,
+          "line": 1009,
           "via": "req-tag"
         }
       ],
@@ -13153,7 +13153,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1468,
+          "line": 1507,
           "via": "req-tag"
         }
       ],
@@ -13196,7 +13196,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1472,
+          "line": 1511,
           "via": "req-tag"
         }
       ],
@@ -13234,7 +13234,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 306,
+          "line": 449,
           "via": "req-tag"
         }
       ],
@@ -13272,7 +13272,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 312,
+          "line": 455,
           "via": "req-tag"
         }
       ],
@@ -13310,7 +13310,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1720,
+          "line": 1759,
           "via": "req-tag"
         }
       ],
@@ -13350,7 +13350,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1721,
+          "line": 1760,
           "via": "req-tag"
         }
       ],
@@ -13388,7 +13388,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1705,
+          "line": 1744,
           "via": "req-tag"
         }
       ],
@@ -13427,7 +13427,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1706,
+          "line": 1745,
           "via": "req-tag"
         }
       ],
@@ -13466,7 +13466,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1707,
+          "line": 1746,
           "via": "req-tag"
         }
       ],
@@ -13504,7 +13504,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1476,
+          "line": 1515,
           "via": "req-tag"
         }
       ],
@@ -13542,7 +13542,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1477,
+          "line": 1516,
           "via": "req-tag"
         }
       ],
@@ -13579,7 +13579,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1464,
+          "line": 1503,
           "via": "req-tag"
         }
       ],
@@ -13619,7 +13619,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1031,
+          "line": 1127,
           "via": "req-tag"
         }
       ],
@@ -13658,7 +13658,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 993,
+          "line": 1010,
           "via": "req-tag"
         }
       ],
@@ -13700,12 +13700,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1482,
+          "line": 1521,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1906,
+          "line": 1967,
           "via": "req-tag"
         }
       ],
@@ -13743,12 +13743,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1012,
+          "line": 1037,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1268,
+          "line": 1304,
           "via": "req-tag"
         }
       ],
@@ -13790,7 +13790,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 928,
+          "line": 1294,
           "via": "req-tag"
         }
       ],
@@ -13828,7 +13828,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1013,
+          "line": 1038,
           "via": "req-tag"
         }
       ],
@@ -13866,7 +13866,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1063,
+          "line": 1088,
           "via": "req-tag"
         }
       ],
@@ -13915,7 +13915,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1014,
+          "line": 1039,
           "via": "req-tag"
         }
       ],
@@ -13958,7 +13958,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1015,
+          "line": 1040,
           "via": "req-tag"
         }
       ],
@@ -14006,7 +14006,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1016,
+          "line": 1041,
           "via": "req-tag"
         }
       ],
@@ -14055,7 +14055,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1017,
+          "line": 1042,
           "via": "req-tag"
         }
       ],
@@ -14097,7 +14097,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1018,
+          "line": 1043,
           "via": "req-tag"
         }
       ],
@@ -14141,7 +14141,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1269,
+          "line": 1305,
           "via": "req-tag"
         }
       ],
@@ -14180,7 +14180,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1270,
+          "line": 1306,
           "via": "req-tag"
         }
       ],
@@ -14219,7 +14219,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1272,
+          "line": 1308,
           "via": "req-tag"
         }
       ],
@@ -14256,7 +14256,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1273,
+          "line": 1309,
           "via": "req-tag"
         }
       ],
@@ -14305,7 +14305,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1274,
+          "line": 1310,
           "via": "req-tag"
         }
       ],
@@ -14348,7 +14348,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1276,
+          "line": 1312,
           "via": "req-tag"
         }
       ],
@@ -14390,7 +14390,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1277,
+          "line": 1313,
           "via": "req-tag"
         }
       ],
@@ -14427,7 +14427,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1278,
+          "line": 1314,
           "via": "req-tag"
         }
       ],
@@ -14465,7 +14465,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1279,
+          "line": 1315,
           "via": "req-tag"
         }
       ],
@@ -14502,7 +14502,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1115,
+          "line": 1140,
           "via": "req-tag"
         }
       ],
@@ -14539,7 +14539,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1116,
+          "line": 1141,
           "via": "req-tag"
         }
       ],
@@ -14576,7 +14576,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1133,
+          "line": 1158,
           "via": "req-tag"
         }
       ],
@@ -14613,7 +14613,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1134,
+          "line": 1159,
           "via": "req-tag"
         }
       ],
@@ -14656,7 +14656,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1280,
+          "line": 1316,
           "via": "req-tag"
         }
       ],
@@ -14687,7 +14687,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1709,
+          "line": 2125,
           "via": "req-tag"
         }
       ],
@@ -14717,7 +14717,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1686,
+          "line": 2102,
           "via": "req-tag"
         }
       ],
@@ -14742,7 +14742,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 935,
+          "line": 1301,
           "via": "req-tag"
         }
       ],
@@ -14768,7 +14768,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1527,
+          "line": 1928,
           "via": "req-tag"
         }
       ],
@@ -14793,7 +14793,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 910,
+          "line": 1273,
           "via": "req-tag"
         }
       ],
@@ -14818,7 +14818,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2134,
+          "line": 2550,
           "via": "req-tag"
         }
       ],
@@ -14844,7 +14844,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 126,
+          "line": 131,
           "via": "req-tag"
         }
       ],
@@ -14869,7 +14869,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1557,
+          "line": 1964,
           "via": "req-tag"
         }
       ],
@@ -14896,7 +14896,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1001,
+          "line": 1371,
           "via": "req-tag"
         }
       ],
@@ -14921,12 +14921,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1144,
+          "line": 1537,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1903,
+          "line": 1959,
           "via": "req-tag"
         }
       ],
@@ -14962,7 +14962,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 164,
+          "line": 307,
           "via": "req-tag"
         }
       ],
@@ -15011,7 +15011,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 154,
+          "line": 297,
           "via": "req-tag"
         }
       ],
@@ -15049,7 +15049,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 441,
+          "line": 447,
           "via": "req-tag"
         }
       ],
@@ -15092,7 +15092,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 445,
+          "line": 451,
           "via": "req-tag"
         }
       ],
@@ -15129,17 +15129,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2293,
+          "line": 2712,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 591,
+          "line": 604,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 652,
+          "line": 665,
           "via": "req-tag"
         }
       ],
@@ -15176,12 +15176,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 592,
+          "line": 605,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 653,
+          "line": 666,
           "via": "req-tag"
         }
       ],
@@ -15218,12 +15218,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 593,
+          "line": 606,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 659,
+          "line": 672,
           "via": "req-tag"
         }
       ],
@@ -15260,12 +15260,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 594,
+          "line": 607,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 660,
+          "line": 673,
           "via": "req-tag"
         }
       ],
@@ -15302,7 +15302,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 2057,
+          "line": 2159,
           "via": "req-tag"
         }
       ],
@@ -15344,7 +15344,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 2058,
+          "line": 2160,
           "via": "req-tag"
         },
         {
@@ -15387,7 +15387,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 2104,
+          "line": 2206,
           "via": "req-tag"
         }
       ],
@@ -15425,7 +15425,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 2105,
+          "line": 2207,
           "via": "req-tag"
         }
       ],
@@ -15462,17 +15462,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2294,
+          "line": 2713,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 595,
+          "line": 608,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 654,
+          "line": 667,
           "via": "req-tag"
         }
       ],
@@ -15509,7 +15509,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1716,
+          "line": 1755,
           "via": "req-tag"
         }
       ],
@@ -15546,7 +15546,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 192,
+          "line": 335,
           "via": "req-tag"
         }
       ],
@@ -15581,7 +15581,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 426,
+          "line": 569,
           "via": "req-tag"
         }
       ],
@@ -15619,7 +15619,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 922,
+          "line": 1012,
           "via": "req-tag"
         }
       ],
@@ -15661,7 +15661,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 923,
+          "line": 1013,
           "via": "req-tag"
         }
       ],
@@ -15700,7 +15700,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 734,
+          "line": 761,
           "via": "req-tag"
         }
       ],
@@ -15738,7 +15738,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 530,
+          "line": 543,
           "via": "req-tag"
         }
       ],
@@ -15775,7 +15775,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 531,
+          "line": 544,
           "via": "req-tag"
         }
       ],
@@ -15813,7 +15813,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 532,
+          "line": 545,
           "via": "req-tag"
         }
       ],
@@ -15850,7 +15850,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 196,
+          "line": 209,
           "via": "req-tag"
         }
       ],
@@ -15887,7 +15887,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1789,
+          "line": 1828,
           "via": "req-tag"
         }
       ],
@@ -15925,12 +15925,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 281,
+          "line": 294,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1790,
+          "line": 1829,
           "via": "req-tag"
         }
       ],
@@ -15967,7 +15967,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 282,
+          "line": 295,
           "via": "req-tag"
         }
       ],
@@ -16006,7 +16006,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 209,
+          "line": 222,
           "via": "req-tag"
         }
       ],
@@ -16043,7 +16043,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 210,
+          "line": 223,
           "via": "req-tag"
         }
       ],
@@ -16090,7 +16090,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 608,
+          "line": 621,
           "via": "req-tag"
         }
       ],
@@ -16137,7 +16137,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 609,
+          "line": 622,
           "via": "req-tag"
         }
       ],
@@ -16179,7 +16179,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 619,
+          "line": 632,
           "via": "req-tag"
         }
       ],
@@ -16221,7 +16221,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 620,
+          "line": 633,
           "via": "req-tag"
         }
       ],
@@ -16258,12 +16258,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 241,
+          "line": 254,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1957,
+          "line": 2025,
           "via": "req-tag"
         }
       ],
@@ -16311,12 +16311,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 610,
+          "line": 623,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1958,
+          "line": 2026,
           "via": "req-tag"
         }
       ],
@@ -16358,12 +16358,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 256,
+          "line": 269,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 626,
+          "line": 639,
           "via": "req-tag"
         }
       ],
@@ -16410,12 +16410,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 257,
+          "line": 270,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 627,
+          "line": 640,
           "via": "req-tag"
         }
       ],
@@ -16462,7 +16462,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 533,
+          "line": 546,
           "via": "req-tag"
         }
       ],
@@ -16504,7 +16504,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 283,
+          "line": 296,
           "via": "req-tag"
         }
       ],
@@ -16546,7 +16546,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 284,
+          "line": 297,
           "via": "req-tag"
         }
       ],
@@ -16588,7 +16588,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 285,
+          "line": 298,
           "via": "req-tag"
         }
       ],
@@ -16636,7 +16636,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 214,
+          "line": 227,
           "via": "req-tag"
         }
       ],
@@ -16684,7 +16684,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 215,
+          "line": 228,
           "via": "req-tag"
         }
       ],
@@ -16721,7 +16721,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1959,
+          "line": 2027,
           "via": "req-tag"
         }
       ],
@@ -16759,7 +16759,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 242,
+          "line": 255,
           "via": "req-tag"
         }
       ],
@@ -16797,7 +16797,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 735,
+          "line": 762,
           "via": "req-tag"
         }
       ],
@@ -16840,7 +16840,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 216,
+          "line": 229,
           "via": "req-tag"
         }
       ],
@@ -16883,7 +16883,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 286,
+          "line": 299,
           "via": "req-tag"
         }
       ],
@@ -16921,7 +16921,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 979,
+          "line": 1071,
           "via": "req-tag"
         }
       ],
@@ -16960,7 +16960,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1842,
+          "line": 1888,
           "via": "req-tag"
         }
       ],
@@ -17003,7 +17003,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 980,
+          "line": 1072,
           "via": "req-tag"
         }
       ],
@@ -17046,7 +17046,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1929,
+          "line": 1997,
           "via": "req-tag"
         }
       ],
@@ -17091,7 +17091,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 416,
+          "line": 429,
           "via": "req-tag"
         }
       ],
@@ -17129,7 +17129,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1843,
+          "line": 1889,
           "via": "req-tag"
         }
       ],
@@ -17178,7 +17178,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1930,
+          "line": 1998,
           "via": "req-tag"
         }
       ],
@@ -17227,7 +17227,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 417,
+          "line": 430,
           "via": "req-tag"
         }
       ],
@@ -17264,7 +17264,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1844,
+          "line": 1890,
           "via": "req-tag"
         }
       ],
@@ -17306,7 +17306,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 421,
+          "line": 434,
           "via": "req-tag"
         }
       ],
@@ -17343,7 +17343,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1931,
+          "line": 1999,
           "via": "req-tag"
         }
       ],
@@ -17385,7 +17385,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1012,
+          "line": 1108,
           "via": "req-tag"
         }
       ],
@@ -17422,7 +17422,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 724,
+          "line": 751,
           "via": "req-tag"
         }
       ],
@@ -17465,7 +17465,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 318,
+          "line": 331,
           "via": "req-tag"
         }
       ],
@@ -17517,7 +17517,7 @@
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 427,
+          "line": 440,
           "via": "req-tag"
         }
       ],
@@ -17564,12 +17564,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1729,
+          "line": 1768,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1880,
+          "line": 1934,
           "via": "req-tag"
         }
       ],
@@ -17612,7 +17612,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1883,
+          "line": 1937,
           "via": "req-tag"
         }
       ],
@@ -17654,7 +17654,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1884,
+          "line": 1938,
           "via": "req-tag"
         }
       ],
@@ -17696,7 +17696,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1885,
+          "line": 1939,
           "via": "req-tag"
         }
       ],
@@ -17727,7 +17727,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 460,
+          "line": 468,
           "via": "req-tag"
         }
       ],
@@ -17753,12 +17753,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1452,
+          "line": 1644,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1575,
+          "line": 1767,
           "via": "req-tag"
         }
       ],
@@ -17786,7 +17786,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1057,
+          "line": 1159,
           "via": "req-tag"
         }
       ],
@@ -17811,7 +17811,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1058,
+          "line": 1160,
           "via": "req-tag"
         }
       ],
@@ -17837,7 +17837,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1059,
+          "line": 1161,
           "via": "req-tag"
         }
       ],
@@ -17862,12 +17862,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1453,
+          "line": 1645,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1576,
+          "line": 1768,
           "via": "req-tag"
         }
       ],
@@ -17893,12 +17893,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1463,
+          "line": 1655,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1577,
+          "line": 1769,
           "via": "req-tag"
         }
       ],
@@ -17924,7 +17924,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 461,
+          "line": 469,
           "via": "req-tag"
         }
       ],
@@ -17951,12 +17951,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1454,
+          "line": 1646,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1578,
+          "line": 1770,
           "via": "req-tag"
         }
       ],
@@ -17983,12 +17983,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1455,
+          "line": 1647,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1579,
+          "line": 1771,
           "via": "req-tag"
         }
       ],
@@ -18013,7 +18013,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1090,
+          "line": 1195,
           "via": "req-tag"
         }
       ],
@@ -18038,7 +18038,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1091,
+          "line": 1196,
           "via": "req-tag"
         }
       ],
@@ -18063,7 +18063,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1092,
+          "line": 1197,
           "via": "req-tag"
         }
       ],
@@ -18088,12 +18088,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1487,
+          "line": 1679,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1580,
+          "line": 1772,
           "via": "req-tag"
         }
       ],
@@ -18118,12 +18118,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1488,
+          "line": 1680,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1581,
+          "line": 1773,
           "via": "req-tag"
         }
       ],
@@ -18149,12 +18149,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1301,
+          "line": 1466,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1410,
+          "line": 1597,
           "via": "req-tag"
         }
       ],
@@ -18179,12 +18179,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1489,
+          "line": 1681,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1582,
+          "line": 1774,
           "via": "req-tag"
         }
       ],
@@ -18207,12 +18207,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1490,
+          "line": 1682,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1583,
+          "line": 1775,
           "via": "req-tag"
         }
       ],
@@ -18338,7 +18338,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 456,
+          "line": 505,
           "via": "req-tag"
         }
       ],
@@ -18364,7 +18364,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 457,
+          "line": 506,
           "via": "req-tag"
         }
       ],
@@ -18390,7 +18390,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 458,
+          "line": 507,
           "via": "req-tag"
         }
       ],
@@ -18416,7 +18416,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 463,
+          "line": 512,
           "via": "req-tag"
         }
       ],
@@ -18441,7 +18441,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 464,
+          "line": 513,
           "via": "req-tag"
         }
       ],
@@ -18467,7 +18467,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 522,
+          "line": 576,
           "via": "req-tag"
         }
       ],
@@ -18493,7 +18493,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 523,
+          "line": 577,
           "via": "req-tag"
         }
       ],
@@ -18518,7 +18518,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 465,
+          "line": 514,
           "via": "req-tag"
         }
       ],
@@ -18545,7 +18545,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 466,
+          "line": 515,
           "via": "req-tag"
         }
       ],
@@ -18570,7 +18570,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 788,
+          "line": 887,
           "via": "req-tag"
         }
       ],
@@ -18595,7 +18595,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 789,
+          "line": 888,
           "via": "req-tag"
         }
       ],
@@ -18620,7 +18620,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 793,
+          "line": 892,
           "via": "req-tag"
         }
       ],
@@ -18645,7 +18645,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 784,
+          "line": 883,
           "via": "req-tag"
         }
       ],
@@ -18696,7 +18696,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1394,
+          "line": 1555,
           "via": "req-tag"
         }
       ],
@@ -18746,7 +18746,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1395,
+          "line": 1556,
           "via": "req-tag"
         }
       ],
@@ -18772,7 +18772,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 418,
+          "line": 424,
           "via": "req-tag"
         }
       ],
@@ -18823,7 +18823,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 149,
+          "line": 292,
           "via": "req-tag"
         }
       ],
@@ -18849,12 +18849,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1749,
+          "line": 1978,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1093,
+          "line": 1226,
           "via": "req-tag"
         }
       ],
@@ -18879,7 +18879,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1945,
+          "line": 2013,
           "via": "req-tag"
         }
       ],
@@ -18904,7 +18904,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 515,
+          "line": 569,
           "via": "req-tag"
         }
       ],
@@ -18930,7 +18930,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 487,
+          "line": 540,
           "via": "req-tag"
         }
       ],
@@ -18956,12 +18956,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1464,
+          "line": 1656,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1584,
+          "line": 1776,
           "via": "req-tag"
         }
       ],
@@ -18986,7 +18986,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 470,
+          "line": 478,
           "via": "req-tag"
         }
       ],
@@ -19180,7 +19180,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 825,
+          "line": 924,
           "via": "req-tag"
         }
       ],
@@ -19355,7 +19355,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1034,
+          "line": 1130,
           "via": "req-tag"
         }
       ],
@@ -19383,7 +19383,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 903,
+          "line": 993,
           "via": "req-tag"
         }
       ],
@@ -19408,7 +19408,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1946,
+          "line": 2014,
           "via": "req-tag"
         }
       ],
@@ -19458,7 +19458,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 419,
+          "line": 425,
           "via": "req-tag"
         }
       ],
@@ -19765,7 +19765,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 148,
+          "line": 176,
           "via": "req-tag"
         }
       ],
@@ -19802,7 +19802,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 396,
+          "line": 402,
           "via": "req-tag"
         }
       ],
@@ -19840,7 +19840,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 194,
+          "line": 234,
           "via": "req-tag"
         }
       ],
@@ -19878,7 +19878,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 693,
+          "line": 759,
           "via": "req-tag"
         }
       ],
@@ -19916,12 +19916,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 705,
+          "line": 771,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 382,
+          "line": 388,
           "via": "req-tag"
         }
       ],
@@ -20291,7 +20291,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 375,
+          "line": 381,
           "via": "req-tag"
         }
       ],
@@ -20371,7 +20371,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 199,
+          "line": 212,
           "via": "req-tag"
         }
       ],
@@ -20414,7 +20414,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 694,
+          "line": 760,
           "via": "req-tag"
         }
       ],
@@ -20855,7 +20855,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 634,
+          "line": 722,
           "via": "req-tag"
         }
       ],
@@ -20892,7 +20892,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 635,
+          "line": 723,
           "via": "req-tag"
         }
       ],
@@ -20934,7 +20934,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 515,
+          "line": 523,
           "via": "req-tag"
         }
       ],
@@ -20970,7 +20970,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 592,
+          "line": 640,
           "via": "req-tag"
         }
       ],
@@ -21022,12 +21022,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 488,
+          "line": 631,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 593,
+          "line": 641,
           "via": "req-tag"
         }
       ],
@@ -21055,7 +21055,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 636,
+          "line": 724,
           "via": "req-tag"
         }
       ],
@@ -21085,7 +21085,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 610,
+          "line": 698,
           "via": "req-tag"
         }
       ],
@@ -21116,7 +21116,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 619,
+          "line": 707,
           "via": "req-tag"
         }
       ],
@@ -21147,7 +21147,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 679,
+          "line": 778,
           "via": "req-tag"
         }
       ],
@@ -21179,7 +21179,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 622,
+          "line": 710,
           "via": "req-tag"
         }
       ],
@@ -21209,7 +21209,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 667,
+          "line": 755,
           "via": "req-tag"
         }
       ],
@@ -21235,7 +21235,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 641,
+          "line": 729,
           "via": "req-tag"
         }
       ],
@@ -21267,7 +21267,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 625,
+          "line": 713,
           "via": "req-tag"
         }
       ],
@@ -21290,7 +21290,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 642,
+          "line": 730,
           "via": "req-tag"
         }
       ],
@@ -21316,7 +21316,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 548,
+          "line": 635,
           "via": "req-tag"
         }
       ],
@@ -21342,7 +21342,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 549,
+          "line": 636,
           "via": "req-tag"
         }
       ],
@@ -21368,7 +21368,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 550,
+          "line": 637,
           "via": "req-tag"
         }
       ],
@@ -21391,7 +21391,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 601,
+          "line": 689,
           "via": "req-tag"
         }
       ],
@@ -21417,7 +21417,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 516,
+          "line": 524,
           "via": "req-tag"
         }
       ],
@@ -21442,7 +21442,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 517,
+          "line": 525,
           "via": "req-tag"
         }
       ],
@@ -21467,7 +21467,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 533,
+          "line": 541,
           "via": "req-tag"
         }
       ],
@@ -21493,7 +21493,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 534,
+          "line": 542,
           "via": "req-tag"
         }
       ],
@@ -21521,7 +21521,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1652,
+          "line": 1691,
           "via": "req-tag"
         }
       ],
@@ -21549,7 +21549,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1653,
+          "line": 1692,
           "via": "req-tag"
         }
       ],
@@ -21574,7 +21574,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1654,
+          "line": 1693,
           "via": "req-tag"
         }
       ],
@@ -21602,7 +21602,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1377,
+          "line": 1413,
           "via": "req-tag"
         }
       ],
@@ -21630,7 +21630,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1378,
+          "line": 1414,
           "via": "req-tag"
         }
       ],
@@ -21655,7 +21655,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1379,
+          "line": 1415,
           "via": "req-tag"
         }
       ],
@@ -21683,7 +21683,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 518,
+          "line": 526,
           "via": "req-tag"
         }
       ],
@@ -21708,7 +21708,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 643,
+          "line": 731,
           "via": "req-tag"
         }
       ],
@@ -21733,7 +21733,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 645,
+          "line": 733,
           "via": "req-tag"
         }
       ],
@@ -21762,7 +21762,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 646,
+          "line": 734,
           "via": "req-tag"
         }
       ],
@@ -21788,7 +21788,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 647,
+          "line": 735,
           "via": "req-tag"
         }
       ],
@@ -21816,7 +21816,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 519,
+          "line": 527,
           "via": "req-tag"
         }
       ],
@@ -21841,7 +21841,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 584,
+          "line": 597,
           "via": "req-tag"
         }
       ],
@@ -21867,7 +21867,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 551,
+          "line": 638,
           "via": "req-tag"
         }
       ],
@@ -21897,7 +21897,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 616,
+          "line": 704,
           "via": "req-tag"
         }
       ],
@@ -21922,7 +21922,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 593,
+          "line": 611,
           "via": "req-tag"
         }
       ],
@@ -21952,7 +21952,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 611,
+          "line": 699,
           "via": "req-tag"
         }
       ],
@@ -21981,7 +21981,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 544,
+          "line": 592,
           "via": "req-tag"
         }
       ],
@@ -22016,7 +22016,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 545,
+          "line": 593,
           "via": "req-tag"
         }
       ],
@@ -22051,7 +22051,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 824,
+          "line": 893,
           "via": "req-tag"
         }
       ],
@@ -22086,7 +22086,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 529,
+          "line": 577,
           "via": "req-tag"
         }
       ],
@@ -22121,7 +22121,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 532,
+          "line": 580,
           "via": "req-tag"
         }
       ],
@@ -22156,7 +22156,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 820,
+          "line": 889,
           "via": "req-tag"
         }
       ],
@@ -22191,7 +22191,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 821,
+          "line": 890,
           "via": "req-tag"
         }
       ],
@@ -22226,7 +22226,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 822,
+          "line": 891,
           "via": "req-tag"
         }
       ],
@@ -22261,7 +22261,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 823,
+          "line": 892,
           "via": "req-tag"
         }
       ],
@@ -22296,7 +22296,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 836,
+          "line": 905,
           "via": "req-tag"
         }
       ],
@@ -22333,7 +22333,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 153,
+          "line": 181,
           "via": "req-tag"
         }
       ],
@@ -22370,7 +22370,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 154,
+          "line": 182,
           "via": "req-tag"
         }
       ],
@@ -22408,7 +22408,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 155,
+          "line": 183,
           "via": "req-tag"
         }
       ],
@@ -22446,7 +22446,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 157,
+          "line": 185,
           "via": "req-tag"
         }
       ],
@@ -22484,7 +22484,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 158,
+          "line": 186,
           "via": "req-tag"
         }
       ],
@@ -22524,7 +22524,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 159,
+          "line": 187,
           "via": "req-tag"
         }
       ],
@@ -22562,7 +22562,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 161,
+          "line": 189,
           "via": "req-tag"
         }
       ],
@@ -22600,7 +22600,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 162,
+          "line": 190,
           "via": "req-tag"
         }
       ],
@@ -22638,7 +22638,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 163,
+          "line": 191,
           "via": "req-tag"
         }
       ],
@@ -23486,7 +23486,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1555,
+          "line": 1594,
           "via": "req-tag"
         }
       ],
@@ -23523,7 +23523,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1556,
+          "line": 1595,
           "via": "req-tag"
         }
       ],
@@ -23560,7 +23560,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1557,
+          "line": 1596,
           "via": "req-tag"
         }
       ],
@@ -23597,7 +23597,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1558,
+          "line": 1597,
           "via": "req-tag"
         }
       ],
@@ -23634,7 +23634,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1559,
+          "line": 1598,
           "via": "req-tag"
         }
       ],
@@ -23671,7 +23671,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1560,
+          "line": 1599,
           "via": "req-tag"
         }
       ],
@@ -23708,7 +23708,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1561,
+          "line": 1600,
           "via": "req-tag"
         }
       ],
@@ -23745,7 +23745,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1562,
+          "line": 1601,
           "via": "req-tag"
         }
       ],
@@ -23782,7 +23782,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1563,
+          "line": 1602,
           "via": "req-tag"
         }
       ],
@@ -23819,7 +23819,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1564,
+          "line": 1603,
           "via": "req-tag"
         }
       ],
@@ -23857,7 +23857,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1566,
+          "line": 1605,
           "via": "req-tag"
         }
       ],
@@ -23895,7 +23895,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1567,
+          "line": 1606,
           "via": "req-tag"
         }
       ],
@@ -23933,7 +23933,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1568,
+          "line": 1607,
           "via": "req-tag"
         }
       ],
@@ -23970,7 +23970,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1569,
+          "line": 1608,
           "via": "req-tag"
         }
       ],
@@ -24007,7 +24007,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1570,
+          "line": 1609,
           "via": "req-tag"
         }
       ],
@@ -24044,7 +24044,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1571,
+          "line": 1610,
           "via": "req-tag"
         }
       ],
@@ -24081,7 +24081,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1572,
+          "line": 1611,
           "via": "req-tag"
         }
       ],
@@ -24118,7 +24118,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1573,
+          "line": 1612,
           "via": "req-tag"
         }
       ],
@@ -24155,7 +24155,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1574,
+          "line": 1613,
           "via": "req-tag"
         }
       ],
@@ -24192,7 +24192,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1575,
+          "line": 1614,
           "via": "req-tag"
         }
       ],
@@ -24229,7 +24229,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1577,
+          "line": 1616,
           "via": "req-tag"
         }
       ],
@@ -24266,7 +24266,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1578,
+          "line": 1617,
           "via": "req-tag"
         }
       ],
@@ -24303,7 +24303,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1579,
+          "line": 1618,
           "via": "req-tag"
         }
       ],
@@ -24340,7 +24340,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1580,
+          "line": 1619,
           "via": "req-tag"
         }
       ],
@@ -24377,7 +24377,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1581,
+          "line": 1620,
           "via": "req-tag"
         }
       ],
@@ -24414,7 +24414,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1582,
+          "line": 1621,
           "via": "req-tag"
         }
       ],
@@ -24451,7 +24451,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1583,
+          "line": 1622,
           "via": "req-tag"
         }
       ],
@@ -24488,7 +24488,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1584,
+          "line": 1623,
           "via": "req-tag"
         }
       ],
@@ -24525,7 +24525,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 441,
+          "line": 454,
           "via": "req-tag"
         }
       ],
@@ -24563,7 +24563,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 442,
+          "line": 455,
           "via": "req-tag"
         }
       ],
@@ -24600,7 +24600,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 443,
+          "line": 456,
           "via": "req-tag"
         }
       ],
@@ -24637,7 +24637,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 444,
+          "line": 457,
           "via": "req-tag"
         }
       ],
@@ -24675,7 +24675,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 445,
+          "line": 458,
           "via": "req-tag"
         }
       ],
@@ -24713,7 +24713,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 447,
+          "line": 460,
           "via": "req-tag"
         }
       ],
@@ -24750,7 +24750,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 448,
+          "line": 461,
           "via": "req-tag"
         }
       ],
@@ -24787,7 +24787,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 449,
+          "line": 462,
           "via": "req-tag"
         }
       ],
@@ -24824,7 +24824,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 450,
+          "line": 463,
           "via": "req-tag"
         }
       ],
@@ -24861,7 +24861,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 451,
+          "line": 464,
           "via": "req-tag"
         }
       ],
@@ -24898,7 +24898,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 453,
+          "line": 466,
           "via": "req-tag"
         }
       ],
@@ -24936,7 +24936,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 454,
+          "line": 467,
           "via": "req-tag"
         }
       ],
@@ -24974,7 +24974,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 455,
+          "line": 468,
           "via": "req-tag"
         }
       ],
@@ -25012,7 +25012,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 456,
+          "line": 469,
           "via": "req-tag"
         }
       ],
@@ -25050,7 +25050,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 457,
+          "line": 470,
           "via": "req-tag"
         }
       ],
@@ -25087,7 +25087,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 459,
+          "line": 472,
           "via": "req-tag"
         }
       ],
@@ -25124,7 +25124,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 460,
+          "line": 473,
           "via": "req-tag"
         }
       ],
@@ -25161,7 +25161,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 461,
+          "line": 474,
           "via": "req-tag"
         }
       ],
@@ -25198,7 +25198,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 462,
+          "line": 475,
           "via": "req-tag"
         }
       ],
@@ -25245,7 +25245,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 336,
+          "line": 479,
           "via": "req-tag"
         }
       ],
@@ -25292,7 +25292,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 337,
+          "line": 480,
           "via": "req-tag"
         }
       ],
@@ -25339,7 +25339,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 338,
+          "line": 481,
           "via": "req-tag"
         }
       ],
@@ -25387,7 +25387,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 339,
+          "line": 482,
           "via": "req-tag"
         }
       ],
@@ -25434,7 +25434,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 340,
+          "line": 483,
           "via": "req-tag"
         }
       ],
@@ -25471,7 +25471,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 342,
+          "line": 485,
           "via": "req-tag"
         }
       ],
@@ -25518,7 +25518,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 343,
+          "line": 486,
           "via": "req-tag"
         }
       ],
@@ -25555,7 +25555,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 344,
+          "line": 487,
           "via": "req-tag"
         }
       ],
@@ -25602,7 +25602,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 345,
+          "line": 488,
           "via": "req-tag"
         }
       ],
@@ -25649,7 +25649,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 346,
+          "line": 489,
           "via": "req-tag"
         }
       ],
@@ -25696,7 +25696,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 348,
+          "line": 491,
           "via": "req-tag"
         }
       ],
@@ -25743,7 +25743,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 349,
+          "line": 492,
           "via": "req-tag"
         }
       ],
@@ -25790,7 +25790,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 350,
+          "line": 493,
           "via": "req-tag"
         }
       ],
@@ -25837,7 +25837,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 351,
+          "line": 494,
           "via": "req-tag"
         }
       ],
@@ -25884,7 +25884,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 352,
+          "line": 495,
           "via": "req-tag"
         }
       ],
@@ -25921,7 +25921,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 649,
+          "line": 737,
           "via": "req-tag"
         }
       ],
@@ -25958,7 +25958,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 650,
+          "line": 738,
           "via": "req-tag"
         }
       ],
@@ -25995,7 +25995,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 651,
+          "line": 739,
           "via": "req-tag"
         }
       ],
@@ -26032,7 +26032,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 652,
+          "line": 740,
           "via": "req-tag"
         }
       ],
@@ -26071,7 +26071,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 653,
+          "line": 741,
           "via": "req-tag"
         }
       ],
@@ -26110,7 +26110,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 654,
+          "line": 742,
           "via": "req-tag"
         }
       ],
@@ -26147,7 +26147,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1586,
+          "line": 1625,
           "via": "req-tag"
         }
       ],
@@ -26184,7 +26184,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1587,
+          "line": 1626,
           "via": "req-tag"
         }
       ],
@@ -26221,7 +26221,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1588,
+          "line": 1627,
           "via": "req-tag"
         }
       ],
@@ -26258,7 +26258,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1589,
+          "line": 1628,
           "via": "req-tag"
         }
       ],
@@ -26295,7 +26295,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1590,
+          "line": 1629,
           "via": "req-tag"
         }
       ],
@@ -26337,7 +26337,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaControl.cpp",
-          "line": 1591,
+          "line": 1630,
           "via": "req-tag"
         }
       ],
@@ -26377,7 +26377,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 828,
+          "line": 897,
           "via": "req-tag"
         }
       ],
@@ -26412,7 +26412,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 837,
+          "line": 906,
           "via": "req-tag"
         }
       ],
@@ -26447,7 +26447,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 838,
+          "line": 907,
           "via": "req-tag"
         }
       ],
@@ -26476,7 +26476,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 30,
+          "line": 31,
           "via": "req-tag"
         }
       ],
@@ -26527,7 +26527,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 28,
+          "line": 29,
           "via": "req-tag"
         }
       ],
@@ -26554,7 +26554,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 352,
+          "line": 592,
           "via": "req-tag"
         }
       ],
@@ -26582,7 +26582,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 376,
+          "line": 625,
           "via": "req-tag"
         }
       ],
@@ -26613,7 +26613,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 398,
+          "line": 657,
           "via": "req-tag"
         }
       ],
@@ -26640,7 +26640,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 431,
+          "line": 691,
           "via": "req-tag"
         }
       ],
@@ -26665,7 +26665,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 808,
+          "line": 1169,
           "via": "req-tag"
         }
       ],
@@ -26690,7 +26690,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 795,
+          "line": 1148,
           "via": "req-tag"
         }
       ],
@@ -26717,7 +26717,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1711,
+          "line": 2127,
           "via": "req-tag"
         }
       ],
@@ -26743,7 +26743,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1777,
+          "line": 2193,
           "via": "req-tag"
         }
       ],
@@ -26769,7 +26769,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1838,
+          "line": 2254,
           "via": "req-tag"
         }
       ],
@@ -26795,7 +26795,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1849,
+          "line": 2265,
           "via": "req-tag"
         }
       ],
@@ -26822,7 +26822,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1860,
+          "line": 2276,
           "via": "req-tag"
         }
       ],
@@ -26849,7 +26849,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1872,
+          "line": 2288,
           "via": "req-tag"
         }
       ],
@@ -26878,7 +26878,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1884,
+          "line": 2300,
           "via": "req-tag"
         }
       ],
@@ -26905,7 +26905,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1903,
+          "line": 2319,
           "via": "req-tag"
         }
       ],
@@ -26932,7 +26932,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1915,
+          "line": 2331,
           "via": "req-tag"
         }
       ],
@@ -26958,7 +26958,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1929,
+          "line": 2345,
           "via": "req-tag"
         }
       ],
@@ -26984,7 +26984,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1946,
+          "line": 2362,
           "via": "req-tag"
         }
       ],
@@ -27029,12 +27029,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2132,
+          "line": 2548,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2360,
+          "line": 2780,
           "via": "req-tag"
         }
       ],
@@ -27602,7 +27602,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 67,
+          "line": 94,
           "via": "req-tag"
         }
       ],
@@ -27879,7 +27879,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1607,
+          "line": 2002,
           "via": "req-tag"
         }
       ],
@@ -27905,7 +27905,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 99,
+          "line": 118,
           "via": "req-tag"
         }
       ],
@@ -27930,7 +27930,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 76,
+          "line": 104,
           "via": "req-tag"
         }
       ],
@@ -27963,7 +27963,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 90,
+          "line": 106,
           "via": "req-tag"
         }
       ],
@@ -27988,7 +27988,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1603,
+          "line": 1795,
           "via": "req-tag"
         }
       ],
@@ -28015,12 +28015,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1583,
+          "line": 1976,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 104,
+          "line": 123,
           "via": "req-tag"
         }
       ],
@@ -28047,7 +28047,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1519,
+          "line": 1711,
           "via": "req-tag"
         }
       ],
@@ -28075,7 +28075,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1565,
+          "line": 1757,
           "via": "req-tag"
         }
       ],
@@ -28101,7 +28101,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1533,
+          "line": 1725,
           "via": "req-tag"
         }
       ],
@@ -28127,7 +28127,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1381,
+          "line": 1558,
           "via": "req-tag"
         }
       ],
@@ -28152,7 +28152,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1544,
+          "line": 1948,
           "via": "req-tag"
         }
       ],
@@ -28192,7 +28192,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1778,
+          "line": 2194,
           "via": "req-tag"
         }
       ],
@@ -28232,7 +28232,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1779,
+          "line": 2195,
           "via": "req-tag"
         }
       ],
@@ -28258,7 +28258,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1916,
+          "line": 2332,
           "via": "req-tag"
         }
       ],
@@ -28402,7 +28402,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1523,
+          "line": 1715,
           "via": "req-tag"
         }
       ],
@@ -28434,7 +28434,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1524,
+          "line": 1716,
           "via": "req-tag"
         }
       ],
@@ -28472,7 +28472,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 351,
+          "line": 591,
           "via": "req-tag"
         }
       ],
@@ -28497,7 +28497,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 430,
+          "line": 690,
           "via": "req-tag"
         }
       ],
@@ -28526,7 +28526,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 302,
+          "line": 540,
           "via": "req-tag"
         }
       ],
@@ -28553,7 +28553,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 375,
+          "line": 624,
           "via": "req-tag"
         }
       ],
@@ -28583,7 +28583,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 397,
+          "line": 656,
           "via": "req-tag"
         }
       ],
@@ -28625,7 +28625,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 502,
+          "line": 773,
           "via": "req-tag"
         }
       ],
@@ -28657,7 +28657,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1708,
+          "line": 2124,
           "via": "req-tag"
         }
       ],
@@ -28683,7 +28683,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1526,
+          "line": 1927,
           "via": "req-tag"
         }
       ],
@@ -28712,7 +28712,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1210,
+          "line": 1603,
           "via": "req-tag"
         }
       ],
@@ -28738,7 +28738,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1228,
+          "line": 1622,
           "via": "req-tag"
         }
       ],
@@ -28764,7 +28764,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1543,
+          "line": 1947,
           "via": "req-tag"
         }
       ],
@@ -28794,7 +28794,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1000,
+          "line": 1370,
           "via": "req-tag"
         }
       ],
@@ -28820,7 +28820,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1023,
+          "line": 1396,
           "via": "req-tag"
         }
       ],
@@ -28849,7 +28849,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1043,
+          "line": 1418,
           "via": "req-tag"
         }
       ],
@@ -28878,7 +28878,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 909,
+          "line": 1272,
           "via": "req-tag"
         }
       ],
@@ -28911,7 +28911,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1072,
+          "line": 1490,
           "via": "req-tag"
         }
       ],
@@ -28938,7 +28938,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1073,
+          "line": 1491,
           "via": "req-tag"
         }
       ],
@@ -28967,7 +28967,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1074,
+          "line": 1492,
           "via": "req-tag"
         }
       ],
@@ -28992,7 +28992,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 576,
+          "line": 888,
           "via": "req-tag"
         }
       ],
@@ -29025,7 +29025,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 781,
+          "line": 1126,
           "via": "req-tag"
         }
       ],
@@ -29056,7 +29056,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 264,
+          "line": 494,
           "via": "req-tag"
         }
       ],
@@ -29082,7 +29082,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 218,
+          "line": 464,
           "via": "req-tag"
         }
       ],
@@ -29110,7 +29110,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2272,
+          "line": 2691,
           "via": "req-tag"
         }
       ],
@@ -29138,7 +29138,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1694,
+          "line": 2110,
           "via": "req-tag"
         }
       ],
@@ -29166,12 +29166,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1445,
+          "line": 1845,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1689,
+          "line": 2105,
           "via": "req-tag"
         }
       ],
@@ -29198,7 +29198,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1785,
+          "line": 2201,
           "via": "req-tag"
         }
       ],
@@ -29229,17 +29229,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1564,
+          "line": 1971,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1952,
+          "line": 2368,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2345,
+          "line": 2764,
           "via": "req-tag"
         }
       ],
@@ -29270,7 +29270,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2119,
+          "line": 2535,
           "via": "req-tag"
         }
       ],
@@ -29298,7 +29298,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2253,
+          "line": 2672,
           "via": "req-tag"
         }
       ],
@@ -29327,7 +29327,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2292,
+          "line": 2711,
           "via": "req-tag"
         }
       ],
@@ -29357,7 +29357,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1257,
+          "line": 1653,
           "via": "req-tag"
         }
       ],
@@ -29385,7 +29385,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1432,
+          "line": 1832,
           "via": "req-tag"
         }
       ],
@@ -29410,7 +29410,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 609,
+          "line": 929,
           "via": "req-tag"
         }
       ],
@@ -29436,7 +29436,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 610,
+          "line": 930,
           "via": "req-tag"
         }
       ],
@@ -29463,7 +29463,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1115,
+          "line": 1508,
           "via": "req-tag"
         }
       ],
@@ -29488,12 +29488,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1589,
+          "line": 1998,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2273,
+          "line": 2692,
           "via": "req-tag"
         }
       ],
@@ -29520,12 +29520,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1158,
+          "line": 1551,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2274,
+          "line": 2693,
           "via": "req-tag"
         }
       ],
@@ -29550,7 +29550,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 832,
+          "line": 1193,
           "via": "req-tag"
         }
       ],
@@ -29575,7 +29575,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1128,
+          "line": 1521,
           "via": "req-tag"
         }
       ],
@@ -29600,7 +29600,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1143,
+          "line": 1536,
           "via": "req-tag"
         }
       ],
@@ -29628,12 +29628,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 850,
+          "line": 1211,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 857,
+          "line": 1218,
           "via": "req-tag"
         }
       ],
@@ -29664,7 +29664,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1290,
+          "line": 1686,
           "via": "req-tag"
         }
       ],
@@ -29693,7 +29693,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2025,
+          "line": 2443,
           "via": "req-tag"
         }
       ],
@@ -29728,7 +29728,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1347,
+          "line": 1747,
           "via": "req-tag"
         }
       ],
@@ -29755,7 +29755,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1380,
+          "line": 1780,
           "via": "req-tag"
         }
       ],
@@ -29783,7 +29783,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1314,
+          "line": 1714,
           "via": "req-tag"
         }
       ],
@@ -29811,7 +29811,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1330,
+          "line": 1730,
           "via": "req-tag"
         }
       ],
@@ -29841,7 +29841,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2310,
+          "line": 2729,
           "via": "req-tag"
         }
       ],
@@ -29869,7 +29869,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 707,
+          "line": 1043,
           "via": "req-tag"
         }
       ],
@@ -29902,7 +29902,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 503,
+          "line": 774,
           "via": "req-tag"
         }
       ],
@@ -29935,7 +29935,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2133,
+          "line": 2549,
           "via": "req-tag"
         }
       ],
@@ -29986,7 +29986,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 504,
+          "line": 775,
           "via": "req-tag"
         }
       ],
@@ -30016,12 +30016,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 937,
+          "line": 1303,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1291,
+          "line": 1687,
           "via": "req-tag"
         }
       ],
@@ -30046,7 +30046,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 843,
+          "line": 1204,
           "via": "req-tag"
         }
       ],
@@ -30073,7 +30073,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 642,
+          "line": 974,
           "via": "req-tag"
         }
       ],
@@ -30104,7 +30104,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1129,
+          "line": 1522,
           "via": "req-tag"
         }
       ],
@@ -30135,7 +30135,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 938,
+          "line": 1304,
           "via": "req-tag"
         }
       ],
@@ -30161,7 +30161,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 29,
+          "line": 30,
           "via": "req-tag"
         }
       ],
@@ -30187,7 +30187,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 873,
+          "line": 1234,
           "via": "req-tag"
         }
       ],
@@ -30212,7 +30212,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1590,
+          "line": 1999,
           "via": "req-tag"
         }
       ],
@@ -30237,12 +30237,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1820,
+          "line": 2236,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaWidth.cpp",
-          "line": 1159,
+          "line": 1241,
           "via": "req-tag"
         }
       ],
@@ -30460,7 +30460,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 826,
+          "line": 895,
           "via": "req-tag"
         }
       ],
@@ -30495,7 +30495,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 695,
+          "line": 764,
           "via": "req-tag"
         }
       ],
@@ -30530,7 +30530,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 829,
+          "line": 898,
           "via": "req-tag"
         }
       ],
@@ -30565,7 +30565,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 830,
+          "line": 899,
           "via": "req-tag"
         }
       ],
@@ -30600,7 +30600,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 832,
+          "line": 901,
           "via": "req-tag"
         }
       ],
@@ -30635,7 +30635,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 827,
+          "line": 896,
           "via": "req-tag"
         }
       ],
@@ -30670,7 +30670,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 834,
+          "line": 903,
           "via": "req-tag"
         }
       ],
@@ -30705,7 +30705,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 831,
+          "line": 900,
           "via": "req-tag"
         }
       ],
@@ -30740,7 +30740,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 833,
+          "line": 902,
           "via": "req-tag"
         }
       ],
@@ -31245,7 +31245,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 508,
+          "line": 556,
           "via": "req-tag"
         }
       ],
@@ -31270,7 +31270,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 288,
+          "line": 294,
           "via": "req-tag"
         }
       ],
@@ -31295,7 +31295,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 283,
+          "line": 289,
           "via": "req-tag"
         }
       ],
@@ -31320,7 +31320,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 328,
+          "line": 334,
           "via": "req-tag"
         }
       ],
@@ -31345,17 +31345,17 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 333,
+          "line": 339,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 345,
+          "line": 351,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 357,
+          "line": 363,
           "via": "req-tag"
         }
       ],
@@ -31380,7 +31380,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 314,
+          "line": 320,
           "via": "req-tag"
         }
       ],
@@ -31405,7 +31405,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 297,
+          "line": 303,
           "via": "req-tag"
         }
       ],
@@ -31430,17 +31430,12 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 374,
+          "line": 380,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 381,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
-          "line": 389,
+          "line": 387,
           "via": "req-tag"
         },
         {
@@ -31450,7 +31445,12 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 404,
+          "line": 401,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 410,
           "via": "req-tag"
         }
       ],
@@ -31475,32 +31475,37 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 417,
+          "line": 447,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 422,
+          "line": 452,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 427,
+          "line": 457,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 432,
+          "line": 462,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 437,
+          "line": 467,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 442,
+          "line": 485,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 490,
           "via": "req-tag"
         }
       ],
@@ -31525,12 +31530,12 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 272,
+          "line": 278,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 278,
+          "line": 284,
           "via": "req-tag"
         }
       ],
@@ -31555,17 +31560,17 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 303,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
           "line": 309,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 518,
+          "line": 315,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 566,
           "via": "req-tag"
         }
       ],
@@ -31601,7 +31606,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 551,
+          "line": 599,
           "via": "req-tag"
         }
       ],
@@ -31643,7 +31648,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 464,
+          "line": 512,
           "via": "req-tag"
         }
       ],
@@ -31678,7 +31683,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 273,
+          "line": 279,
           "via": "req-tag"
         }
       ],
@@ -31714,7 +31719,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 888,
+          "line": 962,
           "via": "req-tag"
         }
       ],

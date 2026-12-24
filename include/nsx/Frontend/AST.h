@@ -81,6 +81,7 @@ struct ExprAST {
     Cond,
     IncDec,
     Call,
+    Error,
   };
 
   Kind kind;
@@ -154,6 +155,8 @@ struct StructDefAST {
   std::string name;
   SourceLoc loc;
   std::vector<StructMemberAST> members;
+  std::vector<std::string> poisonedNames;
+  bool hasParseError = false;
 };
 
 struct StructVarItemAST {
@@ -343,11 +346,14 @@ struct StmtAST {
 struct DeclareAST {
   std::string name;
   SourceLoc loc;
-  bool isInterface = false;
-  bool isSimulation = false;
   std::vector<PortDeclAST> ports;
   std::vector<ControlPortDeclAST> controlPorts;
   std::vector<ParamDeclAST> params;
+  std::vector<std::string> poisonedNames;
+  bool isInterface = false;
+  bool isSimulation = false;
+  bool hasParseError = false;
+  bool failedOpenBrace = false;
 };
 
 struct ModuleAST {
@@ -355,6 +361,8 @@ struct ModuleAST {
   SourceLoc loc;
   std::vector<DeclItemAST> decls;
   std::vector<std::unique_ptr<StmtAST>> stmts;
+  std::vector<std::string> poisonedNames;
+  bool hasParseError = false;
 };
 
 struct SourceUnitAST {
@@ -364,6 +372,8 @@ struct SourceUnitAST {
   std::vector<ModuleAST> modules;
   enum class TopItemKind { Struct, Param, Declare, Module };
   std::vector<std::pair<TopItemKind, size_t>> order;
+  std::vector<std::string> poisonedStructs;
+  std::vector<std::string> poisonedDeclares;
 };
 
 } // namespace nsx::fe
