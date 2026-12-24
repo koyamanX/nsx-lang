@@ -10,18 +10,16 @@ permissions:
   issues: write
   pull-requests: write
 
-concurrency:
-  group: coderabbit-gate-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
-
 jobs:
   enforce-branch-review-policy:
     name: Enforce CodeRabbit master/develop review policy
+    concurrency:
+      group: coderabbit-gate-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     if: >-
       ((github.event.pull_request.base.ref == 'master' || github.event.pull_request.base.ref == 'main') &&
        !startsWith(github.event.pull_request.head.ref, 'fix/')) ||
-      (github.event.pull_request.base.ref == 'develop' && github.event_name == 'pull_request_target' &&
-       github.event.action == 'edited')
+      (github.event.action == 'edited' && github.event.changes.base != null)
     runs-on: ubuntu-latest
     steps:
       - name: Sync skip-coderabbit label and pause/resume state
