@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+name: CodeRabbit branch policy
+
+on:
+  pull_request_target:
+    branches: [master, main, develop]
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  enforce-branch-review-policy:
+    name: Enforce CodeRabbit master/develop review policy
+    concurrency:
+      group: coderabbit-gate-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    if: >-
+      ((github.event.pull_request.base.ref == 'master' || github.event.pull_request.base.ref == 'main') &&
+       !startsWith(github.event.pull_request.head.ref, 'fix/')) ||
+      (github.event.action == 'edited' && github.event.changes.base != null)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync skip-coderabbit label and pause/resume state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          pr_json=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+          live_base=$(jq -r '.base.ref' <<<"$pr_json")
+          live_head=$(jq -r '.head.ref' <<<"$pr_json")
+
+          has_label=$(gh api --paginate --slurp "repos/$REPO/issues/$PR_NUMBER/labels" --jq '[.[][].name == "skip-coderabbit"] | any')
+          last_cmd=$(gh api --paginate --slurp "repos/$REPO/issues/$PR_NUMBER/comments" \
+            --jq '[.[][].body | select(contains("@coderabbitai pause") or contains("@coderabbitai resume"))] | last // ""')
+
+          if [[ "$live_base" == "develop" || "$live_head" == fix/* ]]; then
+            if [[ "$has_label" == "true" ]]; then
+              err_file=$(mktemp)
+              if ! gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/skip-coderabbit" >/dev/null 2>"$err_file"; then
+                if ! grep -q "HTTP 404" "$err_file"; then
+                  cat "$err_file" >&2
+                  rm -f "$err_file"
+                  exit 1
+                fi
+              fi
+              rm -f "$err_file"
+            fi
+            if [[ "$last_cmd" == *"@coderabbitai pause"* ]]; then
+              gh pr comment "$PR_NUMBER" --repo "$REPO" --body "@coderabbitai resume"
+            fi
+            exit 0
+          fi
+
+          if [[ "$live_base" == "master" || "$live_base" == "main" ]]; then
+            if [[ "$has_label" != "true" ]]; then
+              gh api -X POST "repos/$REPO/issues/$PR_NUMBER/labels" -f "labels[]=skip-coderabbit" >/dev/null
+            fi
+            if [[ "$last_cmd" != *"@coderabbitai pause"* ]]; then
+              gh pr comment "$PR_NUMBER" --repo "$REPO" --body "@coderabbitai pause"
+            fi
+          fi
