@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0",
   "summary": {
-    "total_ids": 850,
+    "total_ids": 857,
     "nsx_ids": 731,
     "ebnf_ids": 86,
-    "cli_ids": 33,
-    "with_compliance_cases": 808,
+    "cli_ids": 40,
+    "with_compliance_cases": 815,
     "with_quint": 425,
-    "with_compiler": 850,
+    "with_compiler": 857,
     "with_lean": 366,
     "with_traces": 0
   },
@@ -30762,7 +30762,7 @@
         "document": "specs/cli.md",
         "line": 16,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx new NAME` は、`package.name` を `NAME` とした `NAME/nsx.toml` と `NAME/src/main.nsl` を生成し、生成直後に `nsx build` が成功す"
+        "summary": "`[SHALL]` `nsx new NAME` は、`package.name` を `NAME`、`build.sources` を `[\"src/main.nsx\"]` とした `NAME/nsx.toml` および `NAME/sr"
       },
       "quint": [],
       "compliance_cases": [
@@ -30771,7 +30771,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 150,
+          "line": 167,
           "via": "req-tag"
         }
       ],
@@ -30787,16 +30787,22 @@
         "document": "specs/cli.md",
         "line": 17,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx fmt` は、`build.sources` の各ファイルを整形し、整形前後で差分のあるファイルだけを書き戻さなければならない。"
+        "summary": "`[SHALL]` `nsx fmt` は、自パッケージの `build.sources` と `test.sources` に列挙された各ファイルを出現順に重複なく整形し、整形前後で差分のあるファイルだけを書き戻さなければならない。"
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::fmt_preserve_idempotent_and_selective_write"
+        "specs/tools/check_cli.py::fmt_preserve_idempotent_and_selective_write",
+        "specs/tools/check_cli.py::fmt_test_sources_and_dep_isolation"
       ],
       "compiler": [
         {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1123,
+          "via": "req-tag"
+        },
+        {
           "file": "tools/nsx/main.cpp",
-          "line": 509,
+          "line": 545,
           "via": "req-tag"
         }
       ],
@@ -30816,12 +30822,13 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::fmt_preserve_idempotent_and_selective_write"
+        "specs/tools/check_cli.py::fmt_preserve_idempotent_and_selective_write",
+        "specs/tools/check_cli.py::fmt_test_sources_and_dep_isolation"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 284,
+          "line": 301,
           "via": "req-tag"
         }
       ],
@@ -30841,12 +30848,13 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::fmt_preserve_idempotent_and_selective_write"
+        "specs/tools/check_cli.py::fmt_preserve_idempotent_and_selective_write",
+        "specs/tools/check_cli.py::fmt_test_sources_and_dep_isolation"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 501,
+          "line": 537,
           "via": "req-tag"
         }
       ],
@@ -30862,16 +30870,18 @@
         "document": "specs/cli.md",
         "line": 20,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx check` は、`build.sources` と `build.options` を用いて `nsxc --check` 相当の構文・意味検査を実行しなければならない。"
+        "summary": "`[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を用いて `nsxc --check` 相当の構文・意味検査を実行し"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::upward_manifest_and_relative_paths"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 535,
+          "line": 578,
           "via": "req-tag"
         }
       ],
@@ -30891,13 +30901,15 @@
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::manifest_options_and_equivalence",
         "specs/tools/check_cli.py::nsx_new_and_build"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 536,
+          "line": 579,
           "via": "req-tag"
         }
       ],
@@ -30922,7 +30934,7 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 368,
+          "line": 1100,
           "via": "req-tag"
         }
       ],
@@ -30938,21 +30950,57 @@
         "document": "specs/cli.md",
         "line": 23,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx` は、マニフェスト内の相対パスおよび `target/` 出力先を、見つけた `nsx.toml` のあるディレクトリを基準として解決しなければならない。"
+        "summary": "`[SHALL]` `nsx` は、各マニフェスト内の相対パスをその `nsx.toml` のあるディレクトリを基準として解決し、`target/` 出力先をルートパッケージの `nsx.toml` のあるディレクトリを基準として解決しなけ"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
         "specs/tools/check_cli.py::upward_manifest_and_relative_paths"
       ],
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 369,
+          "line": 1101,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1145,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 102,
+          "line": 130,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.0-009",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 24,
+        "tag": "SHALL NOT",
+        "summary": "`[SHALL NOT]` `nsx fmt` および `nsx fmt --check` は、`dependencies` で参照された外部依存パッケージのファイルを検査または書き換えてはならない。"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::fmt_test_sources_and_dep_isolation"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1124,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 371,
           "via": "req-tag"
         }
       ],
@@ -30966,7 +31014,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 48,
+        "line": 60,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの必須キー `package.name`（空でない文字列）を検証し、生成する `.sv` のベース名に使用しなければならない。"
       },
@@ -30977,7 +31025,12 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 359,
+          "line": 309,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1065,
           "via": "req-tag"
         }
       ],
@@ -30991,9 +31044,9 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 49,
+        "line": 61,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx` は、マニフェストの必須キー `build.sources`（1個以上の文字列の配列）を検証し、配列の順番をコンパイル順としなければならない。"
+        "summary": "`[SHALL]` `nsx` は、マニフェストの必須キー `build.sources`（空でない文字列1個以上の配列）を検証し、配列の順番をパッケージ内のコンパイル順としなければならない。"
       },
       "quint": [],
       "compliance_cases": [
@@ -31002,7 +31055,12 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 360,
+          "line": 334,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1066,
           "via": "req-tag"
         }
       ],
@@ -31016,24 +31074,226 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 50,
+        "line": 62,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された7項目の回路設定以外のオプションまたは不正な型・未知のキーが含まれる場合はエラーを報告"
+        "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された7項目の回路設定以外のオプション、未知のテーブル・未知のキー、重複するテーブル・キー、"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::manifest_options_and_equivalence",
         "specs/tools/check_cli.py::nsxc_compat_nsl_mode"
       ],
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 330,
+          "line": 335,
           "via": "req-tag"
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 361,
+          "line": 1038,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1067,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.1-004",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 63,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `package.version`（省略時は `\"0.1.0\"`）を受け付け、空文字列または文字列以外の型が指定された場合はエラーを報告しなければならない。"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 310,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1068,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.1-005",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 64,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `package.edition`（省略時は `\"1.0\"`）を検証し、`\"1.0\"` 以外の値または文字列以外の型が指定された場合はエラーを報告しなければならない。"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 311,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1069,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.1-006",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 65,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.top` に有効な NSX 識別子が指定されたとき `nsx check` および `nsx build` で `--top <build.top>` を適用し、"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 336,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1070,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 84,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.1-007",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 66,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx` は、省略可能な `[test]` テーブルの `sources` キー（指定時は空でない文字列1個以上の配列）を検証して `nsx check` および `nsx build` の合成対象から分離し、空配列・"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::fmt_test_sources_and_dep_isolation",
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 359,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1071,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1125,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.1-008",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 67,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx` は、省略可能な `[dependencies]` テーブルの各項目 `<pkg>` について、`{ path = \"DIR\" }`、`{ git = \"URL\", tag = \"TAG\" }`、または `{ "
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::dependencies_path_git_and_cycles"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 449,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1072,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.1-009",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 68,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx check` および `nsx build` は、`[dependencies]` で宣言された依存パッケージの `nsx.toml` を再帰的に読み込んでトポロジカル順に依存先の `build.sources"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::dependencies_path_git_and_cycles"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1146,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 100,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 573,
           "via": "req-tag"
         }
       ],
@@ -31047,7 +31307,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 60,
+        "line": 78,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` の整形は、コメント、リテラルの表記、宣言順、および文の順序を保持しなければならない。"
       },
@@ -31064,7 +31324,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 447,
+          "line": 477,
           "via": "req-tag"
         }
       ],
@@ -31078,7 +31338,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 61,
+        "line": 79,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` の整形は冪等であり、整形済みのファイルを続けて整形したときに差分を生じない結果としなければならない。"
       },
@@ -31095,7 +31355,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 448,
+          "line": 478,
           "via": "req-tag"
         }
       ],
@@ -31109,18 +31369,19 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 62,
+        "line": 80,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx fmt` は、`build.sources` の全対象の構文を検査してから書き戻しを行わなければならない。"
+        "summary": "`[SHALL]` `nsx fmt` は、自パッケージの `build.sources` および `test.sources` の全対象の構文を検査してから書き戻しを行わなければならない。"
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::fmt_syntax_error_atomic_rollback"
+        "specs/tools/check_cli.py::fmt_syntax_error_atomic_rollback",
+        "specs/tools/check_cli.py::fmt_test_sources_and_dep_isolation"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 334,
+          "line": 372,
           "via": "req-tag"
         }
       ],
@@ -31134,18 +31395,19 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 63,
+        "line": 81,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `build.sources` のいずれかに構文エラーまたは入出力エラーがある場合、`nsx fmt` は全対象ファイルを元の状態に保たなければならない。"
+        "summary": "`[SHALL]` 自パッケージの `build.sources` または `test.sources` のいずれかに構文エラーまたは入出力エラーがある場合、`nsx fmt` は全対象ファイルを元の状態に保たなければならない。"
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::fmt_syntax_error_atomic_rollback"
+        "specs/tools/check_cli.py::fmt_syntax_error_atomic_rollback",
+        "specs/tools/check_cli.py::fmt_test_sources_and_dep_isolation"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 358,
+          "line": 388,
           "via": "req-tag"
         }
       ],
@@ -31159,7 +31421,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 64,
+        "line": 82,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、全対象が整形済みのとき終了コード `0` を返さなければならない。"
       },
@@ -31170,7 +31432,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 504,
+          "line": 540,
           "via": "req-tag"
         }
       ],
@@ -31184,7 +31446,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 65,
+        "line": 83,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、構文検査に成功し1個以上の対象に整形差分があるとき終了コード `1` を返さなければならない。"
       },
@@ -31195,7 +31457,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 505,
+          "line": 541,
           "via": "req-tag"
         }
       ],
@@ -31209,18 +31471,19 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 66,
+        "line": 84,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、構文エラー・マニフェスト不正・入出力エラー等で検査を完了できないとき終了コード `2` を返さなければならない。"
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::fmt_syntax_error_atomic_rollback"
+        "specs/tools/check_cli.py::fmt_syntax_error_atomic_rollback",
+        "specs/tools/check_cli.py::fmt_test_sources_and_dep_isolation"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 376,
+          "line": 406,
           "via": "req-tag"
         }
       ],
@@ -31234,7 +31497,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 110,
+        "line": 128,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、コマンドラインで指定された1個以上の入力ファイルを指定順に1つのコンパイル単位として処理し、通常のコンパイルでは対象モジュールを1個の SystemVerilog ファイルに出力しなければならない。"
       },
@@ -31259,7 +31522,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 111,
+        "line": 129,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--output FILE` 指定時に出力先を `FILE` とし、入力が1個で `--output` 省略時は入力と同じディレクトリで拡張子を `.sv` に置き換えたパスを用い、複数入力から HD"
       },
@@ -31284,7 +31547,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 112,
+        "line": 130,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc --check` は、構文・意味検査のみを実行して HDL ファイルを生成せず、`--output` と併用された場合はエラーを報告しなければならない。"
       },
@@ -31309,7 +31572,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 113,
+        "line": 131,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc -E` は、前処理のみを実行し、前処理済みソースを `--output` 指定先または標準出力へ出力しなければならない。"
       },
@@ -31334,7 +31597,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 114,
+        "line": 132,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`-I DIR`、`-D NAME[=VALUE]`（`=VALUE` 省略時は `1`）、および `-U NAME` を各入力ファイルの前処理に適用しなければならない。"
       },
@@ -31369,7 +31632,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 115,
+        "line": 133,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--top NAME` で対象トップモジュールを指定でき、省略時は最終モジュールを対象とし、指定した名前のモジュールが存在しない場合はエラーを報告しなければならない。"
       },
@@ -31394,7 +31657,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 116,
+        "line": 134,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--target synth|sim`（既定値 `synth`）を受け付け、`synth` では `simulation` モジュールと表示・終了タスクを除外しつつ `_readmemb`/`_rea"
       },
@@ -31419,7 +31682,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 117,
+        "line": 135,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--clock-edge rising|falling`（既定値 `rising`）、`--reset-polarity active-high|active-low`（既定値 `active-hig"
       },
@@ -31464,7 +31727,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 118,
+        "line": 136,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--diagnostics-jso"
       },
@@ -31519,7 +31782,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 119,
+        "line": 137,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--help` で使用法を、`--version` でバージョン情報を表示して終了コード `0` で終了しなければならない。"
       },
@@ -31549,7 +31812,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 120,
+        "line": 138,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--compat strict|nsl`（`--compat=strict` および `--compat=nsl` 形式も受理、既定値 `strict`）を受け付け、`strict` では本仕様の全制"
       },
@@ -31584,24 +31847,31 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 124,
+        "line": 142,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、診断メッセージを標準エラー出力に出力しなければならない。"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs",
         "specs/tools/check_cli.py::upward_manifest_and_relative_paths"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 377,
+          "line": 407,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 531,
+          "line": 567,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 574,
           "via": "req-tag"
         },
         {
@@ -31620,12 +31890,13 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 125,
+        "line": 143,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、未知のオプション、引数値の欠落、または規定外のオプション値をエラーとして拒否しなければならない。"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::manifest_options_and_equivalence",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs",
         "specs/tools/check_cli.py::nsxc_compat_nsl_mode"
@@ -31633,42 +31904,42 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 331,
+          "line": 1039,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 254,
+          "line": 271,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 265,
+          "line": 282,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 270,
+          "line": 287,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 290,
+          "line": 307,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 304,
+          "line": 321,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 312,
+          "line": 329,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 523,
+          "line": 559,
           "via": "req-tag"
         },
         {
@@ -31687,23 +31958,25 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 126,
+        "line": 144,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節に定める `nsx fmt --check` の終了コード（`0`/`1`/`2`）に従いつつ、エラー終了時に非ゼロの終了コードを返さな"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
+        "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs"
       ],
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 151,
+          "line": 168,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 516,
+          "line": 552,
           "via": "req-tag"
         },
         {
@@ -31722,7 +31995,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 127,
+        "line": 145,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイルまたは整形の検査に失敗した場合、`nsx` と `nsxc` は既存の出力ファイルおよび対象ファイルを書き換えずに保持しなければならない。"
       },
@@ -31734,12 +32007,12 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 378,
+          "line": 408,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 537,
+          "line": 580,
           "via": "req-tag"
         },
         {

@@ -33,7 +33,7 @@ void printHelp() {
   std::cout << "Usage: nsx <command> [options]\n\n"
             << "Commands:\n"
             << "  new <NAME>      Create a new NSX project directory\n"
-            << "  fmt [options]   Format files listed in build.sources\n"
+            << "  fmt [options]   Format project files in build.sources and test.sources\n"
             << "                  (--check, --lines START:END [FILE])\n"
             << "  check           Run syntax and semantic checks on project sources\n"
             << "  build           Compile project sources to target/<package.name>.sv\n\n"
@@ -75,7 +75,35 @@ std::string findNsxc(const char *argv0) {
   return "";
 }
 
-int runNsxcWithManifest(const char *argv0, const Manifest &m, bool checkMode) {
+void buildNsxcInvocationArgs(const std::string &nsxc, const Manifest &m,
+                             const ResolvedBuildPlan &plan, bool checkMode,
+                             std::vector<std::string> &ownedArgs) {
+  ownedArgs.push_back(nsxc);
+  for (const auto &opt : m.options)
+    ownedArgs.push_back(opt);
+  // @req CLI-1.1-006
+  if (!m.top.empty()) {
+    ownedArgs.emplace_back("--top");
+    ownedArgs.push_back(m.top);
+  }
+  for (const auto &incDir : plan.includeDirs) {
+    ownedArgs.emplace_back("-I");
+    ownedArgs.push_back(incDir);
+  }
+  std::string relOut = (fs::path("target") / (m.packageName + ".sv")).string();
+  if (checkMode) {
+    ownedArgs.emplace_back("--check");
+  } else {
+    ownedArgs.emplace_back("--output");
+    ownedArgs.push_back(relOut);
+  }
+  // @req CLI-1.1-009
+  for (const auto &src : plan.compileSources)
+    ownedArgs.push_back(src);
+}
+
+int runNsxcWithManifest(const char *argv0, const Manifest &m,
+                        const ResolvedBuildPlan &plan, bool checkMode) {
   std::string nsxc = findNsxc(argv0);
   if (nsxc.empty()) {
     std::cerr << "nsx: could not locate nsxc executable\n";
@@ -108,18 +136,7 @@ int runNsxcWithManifest(const char *argv0, const Manifest &m, bool checkMode) {
   }
 
   std::vector<std::string> ownedArgs;
-  ownedArgs.push_back(nsxc);
-  for (const auto &opt : m.options)
-    ownedArgs.push_back(opt);
-  std::string relOut = (fs::path("target") / (m.packageName + ".sv")).string();
-  if (checkMode) {
-    ownedArgs.emplace_back("--check");
-  } else {
-    ownedArgs.emplace_back("--output");
-    ownedArgs.push_back(relOut);
-  }
-  for (const auto &src : m.sources)
-    ownedArgs.push_back(src);
+  buildNsxcInvocationArgs(nsxc, m, plan, checkMode, ownedArgs);
 
   llvm::SmallVector<llvm::StringRef> args;
   args.reserve(ownedArgs.size());
@@ -181,8 +198,8 @@ int cmdNew(const std::vector<std::string> &args) {
   }
 
   std::string toml = "[package]\nname = \"" + name +
-                     "\"\n\n[build]\nsources = [\"src/main.nsl\"]\n";
-  std::string mainNsl =
+                     "\"\n\n[build]\nsources = [\"src/main.nsx\"]\n";
+  std::string mainNsx =
       "declare main {\n"
       "    input a[8];\n"
       "    output y[8];\n"
@@ -193,7 +210,7 @@ int cmdNew(const std::vector<std::string> &args) {
 
   std::string err;
   if (!writeTextFile(projDir / "nsx.toml", toml, err) ||
-      !writeTextFile(srcDir / "main.nsl", mainNsl, err)) {
+      !writeTextFile(srcDir / "main.nsx", mainNsx, err)) {
     std::cerr << "nsx new: " << err << "\n";
     return 1;
   }
@@ -331,12 +348,13 @@ void printFmtDiagnostics(const DiagnosticEngine &diag,
   }
 }
 
-// @req CLI-1.2-003
-bool loadAndCheckFmtSources(const Manifest &m, std::vector<FmtFile> &files) {
-  files.reserve(m.sources.size());
-
+PreprocessorOptions
+buildFmtPreprocessorOptions(const Manifest &m,
+                            const std::vector<std::string> &depIncludeDirs) {
   PreprocessorOptions ppOpts;
   ppOpts.includeDirs.push_back(m.rootDir.string());
+  for (const auto &incDir : depIncludeDirs)
+    ppOpts.includeDirs.push_back(incDir);
   for (size_t i = 0; i < m.options.size(); ++i) {
     if (m.options[i] == "--compat" && i + 1 < m.options.size()) {
       ppOpts.compatMode = (m.options[++i] == "nsl") ? CompatMode::Nsl
@@ -347,11 +365,23 @@ bool loadAndCheckFmtSources(const Manifest &m, std::vector<FmtFile> &files) {
                               : CompatMode::Strict;
     }
   }
+  return ppOpts;
+}
+
+// @req CLI-1.0-009
+// @req CLI-1.2-003
+bool loadAndCheckFmtSources(const Manifest &m,
+                            const std::vector<std::string> &depIncludeDirs,
+                            std::vector<FmtFile> &files) {
+  std::vector<std::string> targets = collectFormatSources(m);
+  files.reserve(targets.size());
+
+  PreprocessorOptions ppOpts = buildFmtPreprocessorOptions(m, depIncludeDirs);
   DiagnosticEngine diag;
   std::string err;
 
-  // Pass 1: Read & syntax-check ALL sources before modifying anything
-  for (const auto &rel : m.sources) {
+  // Pass 1: Read & syntax-check ALL own package sources before modifying anything
+  for (const auto &rel : targets) {
     fs::path absP = (m.rootDir / rel).lexically_normal();
     std::string orig;
     if (!readTextFile(absP, orig, err)) {
@@ -393,8 +423,8 @@ bool resolveRangeTargetIndex(const std::vector<FmtFile> &files,
                              const FmtOptions &opts, size_t &targetIdx) {
   if (!opts.hasTargetFile) {
     if (files.size() != 1) {
-      std::cerr << "nsx fmt: --lines requires a target FILE when build.sources "
-                   "contains multiple files\n";
+      std::cerr << "nsx fmt: --lines requires a target FILE when "
+                   "build.sources/test.sources contains multiple files\n";
       return false;
     }
     targetIdx = 0;
@@ -419,7 +449,7 @@ bool resolveRangeTargetIndex(const std::vector<FmtFile> &files,
     }
   }
   std::cerr << "nsx fmt: target file '" << opts.targetFile
-            << "' is not listed in build.sources\n";
+            << "' is not listed in build.sources or test.sources\n";
   return false;
 }
 
@@ -488,8 +518,14 @@ int cmdFmt(const std::vector<std::string> &args) {
     return 2;
   }
 
+  ResolvedBuildPlan plan;
+  if (!resolveBuildPlan(m, plan, err)) {
+    std::cerr << "nsx fmt: " << err << "\n";
+    return 2;
+  }
+
   std::vector<FmtFile> files;
-  if (!loadAndCheckFmtSources(m, files))
+  if (!loadAndCheckFmtSources(m, plan.includeDirs, files))
     return 2;
 
   std::vector<size_t> changedIndices;
@@ -532,10 +568,17 @@ int cmdCheckOrBuild(const char *argv0, const std::vector<std::string> &args,
     std::cerr << "nsx: " << err << "\n";
     return 1;
   }
+  ResolvedBuildPlan plan;
+  if (!resolveBuildPlan(m, plan, err)) {
+    // @req CLI-1.1-009
+    // @req CLI-3.0-001
+    std::cerr << "nsx: " << err << "\n";
+    return 1;
+  }
   // @req CLI-1.0-005
   // @req CLI-1.0-006
   // @req CLI-3.0-004
-  return runNsxcWithManifest(argv0, m, checkMode);
+  return runNsxcWithManifest(argv0, m, plan, checkMode);
 }
 
 } // namespace
