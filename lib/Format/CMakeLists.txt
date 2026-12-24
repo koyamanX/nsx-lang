@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-add_mlir_library(NSXFormat
+add_library(NSXFormat STATIC
   Format.cpp
-
-  DISABLE_INSTALL
-
-  LINK_LIBS PUBLIC
-  LLVMSupport
 )
+if(COMMAND llvm_update_compile_flags)
+  llvm_update_compile_flags(NSXFormat)
+endif()

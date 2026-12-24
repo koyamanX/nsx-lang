@@ -204,6 +204,7 @@ struct CoreProgram {
 void writeJsonLoc(std::ostream &os, const SourceLoc &loc);
 void writeJsonStrList(std::ostream &os, const std::vector<std::string> &v);
 std::string coreModuleToJson(const CoreModule &mod);
+std::string coreProgramToJson(const CoreProgram &prog);
 
 } // namespace nsx::fe
 

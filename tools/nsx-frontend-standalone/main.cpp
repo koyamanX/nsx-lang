@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "nsx/Driver/SourceDriver.h"
+#include "nsx/Format/Format.h"
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Preprocessor.h"
+
+#include <filesystem> // IWYU pragma: keep
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace nsx::driver;
+using namespace nsx::fe;
+using namespace nsx::format;
+
+namespace {
+
+struct StandaloneAppConfig {
+  FrontendCompileOptions fe;
+  bool preprocessMode = false;
+  bool formatMode = false;
+  bool showHelp = false;
+  bool showVersion = false;
+  std::string outputPath;
+  std::string coreIrOutPath;
+  std::string programIrOutPath;
+  std::string diagJsonOutPath;
+  std::vector<std::string> files;
+};
+
+void showStandaloneUsage() {
+  std::cout
+      << "Usage: nsx-frontend-standalone [OPTIONS] FILE...\n"
+      << "LLVMSupport-free standalone NSX frontend & formatter runner.\n\n"
+      << "  --check                      Run syntax & semantic analysis\n"
+      << "  --format                     Format input source via NSXFormat\n"
+      << "  -E                           Emit preprocessed source\n"
+      << "  -I DIR / -D NAME[=V] / -U N  Preprocessor search/macro flags\n"
+      << "  --emit-core-ir FILE          Write selected module CoreIR JSON ('-' stdout)\n"
+      << "  --emit-program-core-ir FILE  Write whole-program CoreIR JSON ('-' stdout)\n"
+      << "  --diagnostics-json FILE      Write diagnostics JSON ('-' stdout)\n"
+      << "  --output FILE                Destination path for --format or -E\n"
+      << "  --top / --target / --compat / --clock-edge / --reset-polarity /\n"
+      << "  --reset-mode / --clock-name / --reset-name\n";
+}
+
+bool emitDestination(const std::string &dest, const std::string &payload) {
+  if (dest.empty())
+    return true;
+  if (dest == "-") {
+    std::cout << payload;
+    std::cout.flush();
+    if (!std::cout) {
+      std::cerr << "nsx-frontend-standalone: failed writing to stdout\n";
+      return false;
+    }
+    return true;
+  }
+  std::string err;
+  if (!writeTextFile(dest, payload, err)) {
+    std::cerr << "nsx-frontend-standalone: " << err << "\n";
+    return false;
+  }
+  return true;
+}
+
+bool reportDiagnostics(const DiagnosticEngine &diag,
+                       const std::string &diagPath) {
+  bool wroteOk = true;
+  if (!diagPath.empty())
+    wroteOk = emitDestination(diagPath, diagnosticsToJson(diag.diags) + "\n");
+  for (const auto &d : diag.diags) {
+    std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
+              << ": error [" << d.code << "]: " << d.reason << "\n";
+  }
+  return wroteOk;
+}
+
+bool isSettingKeyFlag(std::string_view key) {
+  return key == "clock-edge" || key == "reset-polarity" ||
+         key == "reset-mode" || key == "clock-name" || key == "reset-name" ||
+         key == "target" || key == "compat" || key == "top";
+}
+
+bool handleAttachedPreprocessorFlag(const std::string &arg,
+                                    StandaloneAppConfig &app) {
+  if (arg.size() <= 2 || arg[0] != '-')
+    return false;
+  if (arg[1] == 'I') {
+    app.fe.ppOpts.includeDirs.push_back(arg.substr(2));
+    return true;
+  }
+  if (arg[1] == 'D') {
+    addPreprocessorDefineSpec(app.fe.ppOpts, arg.substr(2));
+    return true;
+  }
+  if (arg[1] == 'U') {
+    app.fe.ppOpts.undefs.push_back(arg.substr(2));
+    return true;
+  }
+  return false;
+}
+
+bool handleValuedFlag(const std::string &arg, const std::string &val,
+                      StandaloneAppConfig &app) {
+  if (arg == "-I") {
+    app.fe.ppOpts.includeDirs.push_back(val);
+    return true;
+  }
+  if (arg == "-D") {
+    addPreprocessorDefineSpec(app.fe.ppOpts, val);
+    return true;
+  }
+  if (arg == "-U") {
+    app.fe.ppOpts.undefs.push_back(val);
+    return true;
+  }
+  if (arg == "--output") {
+    app.outputPath = val;
+    return true;
+  }
+  if (arg == "--emit-core-ir") {
+    app.fe.usedEmitFlag = true;
+    app.coreIrOutPath = val;
+    return true;
+  }
+  if (arg == "--emit-program-core-ir") {
+    app.fe.usedEmitFlag = true;
+    app.programIrOutPath = val;
+    return true;
+  }
+  if (arg == "--diagnostics-json") {
+    app.fe.usedEmitFlag = true;
+    app.diagJsonOutPath = val;
+    return true;
+  }
+  if (arg.rfind("--", 0) == 0 && isSettingKeyFlag(arg.substr(2))) {
+    std::string err;
+    if (!applyFrontendSetting(arg.substr(2), val, app.fe, err)) {
+      std::cerr << "nsx-frontend-standalone: " << err << "\n";
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool requiresNextArg(const std::string &arg) {
+  if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
+      arg == "--emit-core-ir" || arg == "--emit-program-core-ir" ||
+      arg == "--diagnostics-json") {
+    return true;
+  }
+  return arg.rfind("--", 0) == 0 && isSettingKeyFlag(arg.substr(2));
+}
+
+bool handleFlagToggle(const std::string &arg, StandaloneAppConfig &app) {
+  if (arg == "--check") {
+    app.fe.checkOnly = true;
+    return true;
+  }
+  if (arg == "--format") {
+    app.formatMode = true;
+    return true;
+  }
+  if (arg == "-E") {
+    app.preprocessMode = true;
+    return true;
+  }
+  return false;
+}
+
+bool parseOneStandaloneArg(int argc, char **argv, int &index,
+                           StandaloneAppConfig &app) {
+  std::string arg = argv[index];
+  if (handleFlagToggle(arg, app) || handleAttachedPreprocessorFlag(arg, app))
+    return true;
+  if (arg.rfind("--compat=", 0) == 0) {
+    std::string err;
+    if (!applyFrontendSetting("compat", arg.substr(9), app.fe, err)) {
+      std::cerr << "nsx-frontend-standalone: " << err << "\n";
+      return false;
+    }
+    return true;
+  }
+  if (requiresNextArg(arg)) {
+    if (index + 1 >= argc) {
+      std::cerr << "nsx-frontend-standalone: missing value for '" << arg
+                << "'\n";
+      return false;
+    }
+    return handleValuedFlag(arg, argv[++index], app);
+  }
+  if (!arg.empty() && arg[0] == '-') {
+    std::cerr << "nsx-frontend-standalone: unknown flag '" << arg << "'\n";
+    return false;
+  }
+  app.files.push_back(std::move(arg));
+  return true;
+}
+
+bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
+  for (int i = 1; i < argc; ++i) {
+    std::string_view sv = argv[i];
+    if (sv == "--help" || sv == "-h") {
+      app.showHelp = true;
+      return true;
+    }
+    if (sv == "--version") {
+      app.showVersion = true;
+      return true;
+    }
+    if (!parseOneStandaloneArg(argc, argv, i, app))
+      return false;
+  }
+  if (app.files.empty()) {
+    std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
+    return false;
+  }
+  return true;
+}
+
+int executeFormatMode(const StandaloneAppConfig &app) {
+  if (app.files.size() != 1) {
+    std::cerr << "nsx-frontend-standalone: --format accepts a single file\n";
+    return 1;
+  }
+  std::string raw;
+  std::string err;
+  if (!readTextFile(app.files.front(), raw, err)) {
+    std::cerr << "nsx-frontend-standalone: " << err << "\n";
+    return 1;
+  }
+  std::string formatted = formatNsxSource(raw);
+  std::string dest = app.outputPath.empty() ? "-" : app.outputPath;
+  return emitDestination(dest, formatted) ? 0 : 1;
+}
+
+int executePreprocessMode(const StandaloneAppConfig &app) {
+  DiagnosticEngine diag;
+  std::vector<std::string> reqIds;
+  std::string bundle;
+  std::string ioErr;
+  if (!preprocessFilesToBundle(app.files, app.fe.ppOpts, diag, reqIds, bundle,
+                               ioErr)) {
+    std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
+    return 1;
+  }
+  if (diag.hasError) {
+    (void)reportDiagnostics(diag, app.diagJsonOutPath);
+    return 1;
+  }
+  std::string dest = app.outputPath.empty() ? "-" : app.outputPath;
+  return emitDestination(dest, bundle) ? 0 : 1;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  StandaloneAppConfig app;
+  app.fe.recordCliReqIds = true;
+  if (!parseStandaloneCli(argc, argv, app))
+    return 1;
+  if (app.showHelp) {
+    showStandaloneUsage();
+    return 0;
+  }
+  if (app.showVersion) {
+    std::cout << "nsx-frontend-standalone 0.1.0\n";
+    return 0;
+  }
+  if (app.formatMode)
+    return executeFormatMode(app);
+  if (app.preprocessMode)
+    return executePreprocessMode(app);
+
+  FrontendCompileResult res;
+  std::string ioErr;
+  if (!compileFilesToCoreIR(app.files, app.fe, res, ioErr)) {
+    std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
+    return 1;
+  }
+  if (res.diag.hasError) {
+    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+    return 1;
+  }
+  if (res.selectedModule != nullptr &&
+      !emitDestination(app.coreIrOutPath,
+                       coreModuleToJson(*res.selectedModule))) {
+    return 1;
+  }
+  if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
+    return 1;
+  if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
+    return 1;
+  return 0;
+}

@@ -297,7 +297,7 @@ void ModuleElaborator::bindVariableSlice(
   auto &sym = syms_.at(fq);
   auto oldV = sym.varBinding
                   ? sym.varBinding
-                  : makeConst(sym.width, llvm::APInt(256, 0), loc);
+                  : makeConst(sym.width, FeAPInt(256, 0), loc);
   if (!condStackHasRuntimeBranch(ctx.condStack, sym.varDeclCondDepth)) {
     sym.varBinding = makeVarSliceSplice(oldV, sym.width, hi, lo, partV, loc);
     ++elabEpoch_;
@@ -387,7 +387,7 @@ void ModuleElaborator::makeGuardedExprWrite(const std::string &targetFq,
 bool ModuleElaborator::evalGenerateIntExpr(const ExprAST *ex, unsigned scopeId,
                                            const SourceLoc &fallbackLoc,
                                            const char *errMsg,
-                                           llvm::APInt &valOut,
+                                           FeAPInt &valOut,
                                            const char *reqId) {
   if (!ex || exprHasParseError(ex))
     return false;
@@ -472,7 +472,7 @@ bool ModuleElaborator::applyGenerateAssignUpdate(const StmtAST *upd,
                 "'generate' update target must be declared 'integer'");
     return false;
   }
-  llvm::APInt uVal(256, 0);
+  FeAPInt uVal(256, 0);
   if (!evalGenerateIntExpr(
           upd->rhs.get(), scopeId, upd->loc,
           "'generate' update expression must be computable at elaboration time",
@@ -539,7 +539,7 @@ void ModuleElaborator::collectGenerateStmt(const StmtAST *st,
     return;
   }
   // @req NSX-5.3-011
-  llvm::APInt initVal(256, 0);
+  FeAPInt initVal(256, 0);
   if (!evalGenerateIntExpr(
           st->rhs.get(), ctx.scopeId, st->loc,
           "'generate' initializer must evaluate at elaboration time", initVal,
@@ -557,7 +557,7 @@ void ModuleElaborator::collectGenerateStmt(const StmtAST *st,
   const unsigned kMaxGenIters = 10000;
   unsigned iterCount = 0;
   while (true) {
-    llvm::APInt condVal(256, 0);
+    FeAPInt condVal(256, 0);
     if (!evalGenerateIntExpr(
             st->cond.get(), ctx.scopeId, st->loc,
             "'generate' condition must be computable at elaboration time",
@@ -1067,13 +1067,13 @@ void ModuleElaborator::collectIncDecStmt(
     if (!isDeadBranch) {
       auto oldV = it->second.varBinding;
       if (!oldV)
-        oldV = makeConst(it->second.width, llvm::APInt(256, 0), st->loc);
+        oldV = makeConst(it->second.width, FeAPInt(256, 0), st->loc);
       auto op = std::make_shared<CoreExpr>();
       op->kind = opKind;
       op->width = it->second.width;
       op->loc = st->loc;
       op->args = {std::move(oldV),
-                  makeConst(it->second.width, llvm::APInt(256, 1), st->loc)};
+                  makeConst(it->second.width, FeAPInt(256, 1), st->loc)};
       bindVariableValue(fq, op, condStack, pathKey, scopeId, st->loc);
     }
     return;
@@ -1912,7 +1912,7 @@ void ModuleElaborator::emitMemAssignWrite(const StmtAST *st,
              target.memAddrExpr->kind == ExprAST::Kind::BitsLit &&
              !target.memAddrExpr->hasZ) {
     mw.hasConstAddr = true;
-    mw.constAddr = llvm::APInt(target.memAddrExpr->bitWidth,
+    mw.constAddr = FeAPInt(target.memAddrExpr->bitWidth,
                                target.memAddrExpr->hexVal.empty()
                                    ? "0"
                                    : target.memAddrExpr->hexVal,
@@ -1922,7 +1922,7 @@ void ModuleElaborator::emitMemAssignWrite(const StmtAST *st,
     freezeCondStack(mw.conds, st->loc);
     unsigned minAddrW = std::max(
         1U,
-        llvm::Log2_32_Ceil(std::max(2U, syms_.at(target.memTargetFq).memDepth)));
+        log2Ceil32(std::max(2U, syms_.at(target.memTargetFq).memDepth)));
     if (ai.kind == ExprEvalInfo::Kind::UnsizedInt && !ai.intVal.isNegative()) {
       unsigned aw =
           std::max({minAddrW, 1U, ai.intVal.getActiveBits()});

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nsx/Frontend/Lexer.h"
 
+#include "FrontendSupport.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Token.h"
-
-#include "llvm/ADT/APInt.h"
-#include "llvm/ADT/SmallString.h"
 
 #include <algorithm>
 #include <array>
@@ -856,7 +854,7 @@ private:
 
   void populateDecimalBitsToken(Token &tok, unsigned rawWidth,
                                 const std::string &digits) {
-    llvm::APInt val(rawWidth > 64 ? rawWidth + 64 : 128, 0);
+    FeAPInt val(rawWidth > 64 ? rawWidth + 64 : 128, 0);
     for (char c : digits) {
       val = (val * 10) + static_cast<uint64_t>(c - '0');
     }
@@ -865,9 +863,7 @@ private:
       addReq("NSX-2.1-020");
     }
     val = val.zextOrTrunc(rawWidth);
-    llvm::SmallString<64> hexStr;
-    val.toString(hexStr, 16, /*Signed=*/false);
-    tok.hexVal = std::string(hexStr);
+    tok.hexVal = apIntToHex(val);
     tok.zMaskHex = "0";
     tok.hasZ = false;
   }
@@ -885,8 +881,8 @@ private:
                                    const std::string &digits) {
     unsigned parsedWidth = static_cast<unsigned>(digits.size()) * bitsPerDigit;
     unsigned workW = std::max(rawWidth, parsedWidth);
-    llvm::APInt valBits(workW, 0);
-    llvm::APInt zBits(workW, 0);
+    FeAPInt valBits(workW, 0);
+    FeAPInt zBits(workW, 0);
     bool topWasZ = !digits.empty() && (digits[0] == 'z' || digits[0] == 'Z');
 
     for (char ch : digits) {
@@ -920,12 +916,8 @@ private:
     valBits = valBits.zextOrTrunc(rawWidth);
     zBits = zBits.zextOrTrunc(rawWidth);
 
-    llvm::SmallString<64> hVal;
-    llvm::SmallString<64> hZ;
-    valBits.toString(hVal, 16, /*Signed=*/false);
-    zBits.toString(hZ, 16, /*Signed=*/false);
-    tok.hexVal = std::string(hVal);
-    tok.zMaskHex = std::string(hZ);
+    tok.hexVal = apIntToHex(valBits);
+    tok.zMaskHex = apIntToHex(zBits);
   }
 
   // @req EBNF-085

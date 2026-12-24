@@ -2,19 +2,23 @@
 #include "nsx/Driver/SourceDriver.h"
 
 #include "nsx/Frontend/AST.h"
+#include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Lexer.h"
 #include "nsx/Frontend/Parser.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/Token.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <ios> // IWYU pragma: keep
-#include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -36,14 +40,26 @@ constexpr bool isAsciiIdentContinue(unsigned char ch) {
 
 bool readTextFile(const std::filesystem::path &path, std::string &out,
                   std::string &errOut) {
+  std::error_code ec;
+  if (std::filesystem::is_directory(path, ec)) {
+    errOut = "cannot read directory as file: " + path.string();
+    return false;
+  }
   std::ifstream is(path, std::ios::binary);
   if (!is) {
     errOut = "cannot open file for reading: " + path.string();
     return false;
   }
-  std::ostringstream ss;
-  ss << is.rdbuf();
-  out = ss.str();
+  out.clear();
+  std::array<char, 4096> buf{};
+  while (is.read(buf.data(), static_cast<std::streamsize>(buf.size())) ||
+         is.gcount() > 0) {
+    out.append(buf.data(), static_cast<size_t>(is.gcount()));
+  }
+  if (is.bad() || (is.fail() && !is.eof())) {
+    errOut = "failed reading file: " + path.string();
+    return false;
+  }
   return true;
 }
 
@@ -55,6 +71,8 @@ bool writeTextFile(const std::filesystem::path &path, const std::string &content
     return false;
   }
   os.write(content.data(), static_cast<std::streamsize>(content.size()));
+  os.flush();
+  os.close();
   if (!os) {
     errOut = "failed writing file: " + path.string();
     return false;
@@ -226,6 +244,269 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
     auto pp = preprocessSource(inFile, text, options, diag, reqIds);
     bundleOut += pp.text;
   }
+  return true;
+}
+
+namespace {
+
+bool applyEnumOrIdentSetting(std::string_view key, std::string_view value,
+                             FrontendCompileOptions &opts) {
+  if (key == "clock-edge" || key == "clock_edge" || key == "clockEdge") {
+    if (value == "rising") {
+      opts.config.clockEdge = ClockEdge::Rising;
+      opts.usedClockResetFlag = true;
+      return true;
+    }
+    if (value == "falling") {
+      opts.config.clockEdge = ClockEdge::Falling;
+      opts.usedClockResetFlag = true;
+      return true;
+    }
+    return false;
+  }
+  if (key == "reset-polarity" || key == "reset_polarity" ||
+      key == "resetPolarity") {
+    if (value == "active-high") {
+      opts.config.resetPolarity = ResetPolarity::ActiveHigh;
+      opts.usedClockResetFlag = true;
+      opts.usedResetPolarityFlag = true;
+      return true;
+    }
+    if (value == "active-low") {
+      opts.config.resetPolarity = ResetPolarity::ActiveLow;
+      opts.usedClockResetFlag = true;
+      opts.usedResetPolarityFlag = true;
+      return true;
+    }
+    return false;
+  }
+  if (key == "reset-mode" || key == "reset_mode" || key == "resetMode") {
+    if (value == "async") {
+      opts.config.resetMode = ResetMode::Async;
+      opts.usedClockResetFlag = true;
+      return true;
+    }
+    if (value == "sync") {
+      opts.config.resetMode = ResetMode::Sync;
+      opts.usedClockResetFlag = true;
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+bool applyModeOrNameSetting(std::string_view key, std::string_view value,
+                            FrontendCompileOptions &opts) {
+  if (key == "target") {
+    if (value == "synth") {
+      opts.config.target = CompileTarget::Synth;
+      opts.usedTargetFlag = true;
+      return true;
+    }
+    if (value == "sim") {
+      opts.config.target = CompileTarget::Sim;
+      opts.usedTargetFlag = true;
+      return true;
+    }
+    return false;
+  }
+  if (key == "compat") {
+    if (value == "strict" || value == "nsl") {
+      CompatMode mode = (value == "nsl") ? CompatMode::Nsl : CompatMode::Strict;
+      opts.config.compatMode = mode;
+      opts.ppOpts.compatMode = mode;
+      opts.usedCompatFlag = true;
+      return true;
+    }
+    return false;
+  }
+  if (key == "clock-name" || key == "clock_name" || key == "clockName") {
+    std::string nm(value);
+    if (!isValidNsxIdentifier(nm))
+      return false;
+    opts.config.clockName = std::move(nm);
+    opts.usedClockResetFlag = true;
+    opts.usedCustomClkRstNames = true;
+    return true;
+  }
+  if (key == "reset-name" || key == "reset_name" || key == "resetName") {
+    std::string nm(value);
+    if (!isValidNsxIdentifier(nm))
+      return false;
+    opts.config.resetName = std::move(nm);
+    opts.usedClockResetFlag = true;
+    opts.usedCustomClkRstNames = true;
+    return true;
+  }
+  if (key == "top") {
+    opts.topName = std::string(value);
+    return true;
+  }
+  return false;
+}
+
+} // namespace
+
+bool applyFrontendSetting(std::string_view key, std::string_view value,
+                          FrontendCompileOptions &opts, std::string &errOut) {
+  if (applyEnumOrIdentSetting(key, value, opts) ||
+      applyModeOrNameSetting(key, value, opts)) {
+    return true;
+  }
+  errOut = "invalid frontend option '";
+  errOut += key;
+  errOut += "' value '";
+  errOut += value;
+  errOut += "'";
+  return false;
+}
+
+void recordFrontendCliReqIds(const FrontendCompileOptions &opts,
+                             size_t inputFileCount,
+                             std::vector<std::string> &reqIds) {
+  // @req CLI-2.0-001
+  // @req NSX-0.1-001
+  // @req NSX-1.2-024
+  reqIds.emplace_back("NSX-0.1-001");
+  reqIds.emplace_back("CLI-2.0-001");
+  if (!opts.ppOpts.includeDirs.empty() || !opts.ppOpts.defines.empty() ||
+      !opts.ppOpts.undefs.empty())
+    reqIds.emplace_back("CLI-2.0-005");
+  if (opts.usedTargetFlag || opts.config.target == CompileTarget::Synth)
+    reqIds.emplace_back("CLI-2.0-007");
+  // @req CLI-2.0-011
+  if (opts.usedCompatFlag || opts.config.compatMode == CompatMode::Strict)
+    reqIds.emplace_back("CLI-2.0-011");
+  if (opts.usedClockResetFlag) {
+    reqIds.emplace_back("CLI-2.0-008");
+    reqIds.emplace_back("NSX-6.1-013");
+  }
+  if (opts.usedResetPolarityFlag)
+    reqIds.emplace_back("NSX-6.1-006");
+  if (opts.usedCustomClkRstNames)
+    reqIds.emplace_back("NSX-6.1-003");
+  // @req NSX-6.4-004
+  if (opts.config.clockEdge == ClockEdge::Rising)
+    reqIds.emplace_back("NSX-6.4-004");
+  // @req NSX-6.4-005
+  if (opts.config.resetPolarity == ResetPolarity::ActiveHigh)
+    reqIds.emplace_back("NSX-6.4-005");
+  if (opts.usedEmitFlag)
+    reqIds.emplace_back("CLI-2.0-009");
+  if (inputFileCount > 1)
+    reqIds.emplace_back("NSX-1.2-024");
+}
+
+void addPreprocessorDefineSpec(PreprocessorOptions &ppOpts,
+                               const std::string &spec) {
+  size_t eq = spec.find('=');
+  if (eq == std::string::npos)
+    ppOpts.defines.emplace_back(spec, "1");
+  else
+    ppOpts.defines.emplace_back(spec.substr(0, eq), spec.substr(eq + 1));
+}
+
+bool hasPreprocOrLexError(const DiagnosticEngine &diag) {
+  return std::any_of(diag.diags.begin(), diag.diags.end(),
+                     [](const Diagnostic &d) {
+                       return d.severity == DiagnosticSeverity::Error &&
+                              (d.stage == "preprocess" || d.stage == "lex");
+                     });
+}
+
+const CoreModule *selectTargetCoreModule(const CoreProgram &prog,
+                                         const std::string &topName) {
+  if (prog.modules.empty())
+    return nullptr;
+  if (topName.empty())
+    return &prog.modules.back();
+  const CoreModule *selected = nullptr;
+  for (const auto &m : prog.modules) {
+    if (m.name == topName)
+      selected = &m;
+  }
+  return selected;
+}
+
+void finalizeFrontendProgram(const FrontendCompileOptions &opts,
+                             const std::string &primaryFile,
+                             size_t astModuleCount,
+                             FrontendCompileResult &res) {
+  if (!res.diag.hasError && !opts.checkOnly &&
+      opts.config.target == CompileTarget::Synth) {
+    // @req NSX-1.2-022
+    // @req NSX-6.3-001
+    // @req NSX-6.3-003
+    bool topWasSim = false;
+    bool filteredAnySim = false;
+    std::vector<CoreModule> kept;
+    kept.reserve(res.program.modules.size());
+    for (auto &m : res.program.modules) {
+      if (m.isSimulation) {
+        filteredAnySim = true;
+        if (!opts.topName.empty() && m.name == opts.topName)
+          topWasSim = true;
+        continue;
+      }
+      kept.push_back(std::move(m));
+    }
+    if (filteredAnySim) {
+      res.reqIds.emplace_back("NSX-1.2-022");
+      res.reqIds.emplace_back("NSX-6.3-001");
+      res.reqIds.emplace_back("NSX-6.3-003");
+    }
+    res.program.modules = std::move(kept);
+    if (!opts.topName.empty() && topWasSim) {
+      res.diag.error("E5001", "sema", {primaryFile, 1, 1},
+                     "top module '" + opts.topName +
+                         "' is declared 'simulation' and excluded under "
+                         "'--target synth' (use '--target sim')");
+    } else if (res.program.modules.empty() && astModuleCount > 0) {
+      res.diag.error(
+          "E5001", "sema", {primaryFile, 1, 1},
+          "no synthesizable modules to emit under '--target synth' (use "
+          "'--target sim')");
+    }
+  }
+  if (!res.diag.hasError && !opts.topName.empty() &&
+      selectTargetCoreModule(res.program, opts.topName) == nullptr) {
+    res.diag.error("E4021", "sema", {primaryFile, 1, 1},
+                   "top module '" + opts.topName + "' not found");
+  }
+  if (!res.diag.hasError)
+    res.selectedModule = selectTargetCoreModule(res.program, opts.topName);
+}
+
+FrontendCompileResult
+compileSourceToCoreIR(const std::string &filename, const std::string &source,
+                      const FrontendCompileOptions &opts) {
+  FrontendCompileResult res;
+  if (opts.recordCliReqIds)
+    recordFrontendCliReqIds(opts, 1, res.reqIds);
+  SourceUnitAST ast =
+      parseSingleSourceSyntax(filename, source, opts.ppOpts, res.diag,
+                              res.reqIds);
+  if (!hasPreprocOrLexError(res.diag))
+    res.program = elaborateAndCheck(ast, opts.config, res.diag, res.reqIds);
+  finalizeFrontendProgram(opts, filename, ast.modules.size(), res);
+  return res;
+}
+
+bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
+                          const FrontendCompileOptions &opts,
+                          FrontendCompileResult &out, std::string &ioErrOut) {
+  out = FrontendCompileResult{};
+  if (opts.recordCliReqIds)
+    recordFrontendCliReqIds(opts, inputFiles.size(), out.reqIds);
+  SourceUnitAST ast;
+  if (!parseSourceFiles(inputFiles, opts.ppOpts, out.diag, out.reqIds, ast,
+                        ioErrOut)) {
+    return false;
+  }
+  if (!hasPreprocOrLexError(out.diag))
+    out.program = elaborateAndCheck(ast, opts.config, out.diag, out.reqIds);
+  finalizeFrontendProgram(opts, inputFiles.front(), ast.modules.size(), out);
   return true;
 }
 

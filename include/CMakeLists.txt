@@ -1,2 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-add_subdirectory(nsx)
+if(NOT NSX_STANDALONE_FRONTEND_ONLY)
+  add_subdirectory(nsx)
+endif()

@@ -867,16 +867,12 @@ void ModuleElaborator::populateMemInitializers(const MemDeclAST &m,
   for (size_t k = 0; k < m.initVals.size(); ++k) {
     const ExprAST *iv = m.initVals[k].get();
     if (iv && iv->kind == ExprAST::Kind::BitsLit) {
-      llvm::APInt v(std::max(iv->bitWidth, wordW), iv->hexVal, 16);
-      llvm::APInt z(std::max(iv->bitWidth, wordW), iv->zMaskHex, 16);
+      FeAPInt v(std::max(iv->bitWidth, wordW), iv->hexVal, 16);
+      FeAPInt z(std::max(iv->bitWidth, wordW), iv->zMaskHex, 16);
       v = v.zextOrTrunc(wordW);
       z = z.zextOrTrunc(wordW);
-      llvm::SmallString<64> hv;
-      llvm::SmallString<64> hz;
-      v.toString(hv, 16, false);
-      z.toString(hz, 16, false);
-      entry.memInitHex[k] = std::string(hv);
-      entry.memInitZMaskHex[k] = std::string(hz);
+      entry.memInitHex[k] = apIntToHex(v);
+      entry.memInitZMaskHex[k] = apIntToHex(z);
       entry.memInitHasZ[k] = iv->hasZ && !z.isZero();
     } else {
       // @req NSX-2.2-006
@@ -887,10 +883,8 @@ void ModuleElaborator::populateMemInitializers(const MemDeclAST &m,
                     "memory initializer value must be constant");
         break;
       }
-      llvm::APInt v = cInfo.intVal.zextOrTrunc(wordW);
-      llvm::SmallString<64> hv;
-      v.toString(hv, 16, false);
-      entry.memInitHex[k] = std::string(hv);
+      FeAPInt v = cInfo.intVal.zextOrTrunc(wordW);
+      entry.memInitHex[k] = apIntToHex(v);
     }
   }
 }
@@ -1239,7 +1233,7 @@ void ModuleElaborator::registerVariableDecl(const DeclItemAST &d,
     entry.symbolId = recordSymbolDecl(
         scopeId,
         {SemanticSymbolKind::Variable, v.name, v.loc, entry.width, widthOk});
-    entry.varBinding = makeConst(entry.width, llvm::APInt(256, 0), v.loc);
+    entry.varBinding = makeConst(entry.width, FeAPInt(256, 0), v.loc);
     entry.varDeclCondDepth = currentCondDepth_;
     syms_[fq] = std::move(entry);
     ++elabEpoch_;
@@ -1350,8 +1344,8 @@ void ModuleElaborator::evalStructVarInit(const StructVarElabCtx &ctx,
   }
   for (size_t mi = 0; mi < ctx.layout.members.size(); ++mi) {
     const auto &ml = ctx.layout.members[mi];
-    llvm::APInt mv;
-    llvm::APInt mz;
+    FeAPInt mv;
+    FeAPInt mz;
     bool mhz = false;
     const SourceLoc &mloc =
         ctx.item.initVals[mi] ? ctx.item.initVals[mi]->loc : ctx.item.initLoc;
@@ -1393,14 +1387,10 @@ void ModuleElaborator::registerStructVarMembers(const StructVarElabCtx &ctx,
         me.hasReset = scopes_[ctx.scopeId].hasReset;
         me.regHasInit = ctx.item.hasInit;
         if (ctx.item.hasInit) {
-          llvm::APInt mv = init.val.extractBits(ml.width, ml.lsb);
-          llvm::APInt mz = init.zMask.extractBits(ml.width, ml.lsb);
-          llvm::SmallString<64> h;
-          llvm::SmallString<64> zh;
-          mv.toString(h, 16, false);
-          mz.toString(zh, 16, false);
-          me.initHex = std::string(h);
-          me.initZMaskHex = std::string(zh);
+          FeAPInt mv = init.val.extractBits(ml.width, ml.lsb);
+          FeAPInt mz = init.zMask.extractBits(ml.width, ml.lsb);
+          me.initHex = apIntToHex(mv);
+          me.initZMaskHex = apIntToHex(mz);
           me.initHasZ = init.hasZ && !mz.isZero();
         }
         syms_[memFq] = std::move(me);
@@ -1477,8 +1467,8 @@ void ModuleElaborator::registerSingleStructVarItem(
   }
 
   StructVarElabCtx varCtx{sv, item, layout, scopeId, fq, isArr, arrCount};
-  StructInitResult init{llvm::APInt(layout.totalWidth, 0),
-                        llvm::APInt(layout.totalWidth, 0), false};
+  StructInitResult init{FeAPInt(layout.totalWidth, 0),
+                        FeAPInt(layout.totalWidth, 0), false};
   if (item.hasInit && !arrPoisoned)
     evalStructVarInit(varCtx, init);
 
@@ -1691,19 +1681,15 @@ void ModuleElaborator::registerSingleReg(const RegDeclAST &r,
       widthOk) {
     addReq("EBNF-094");
     addReqOnce("NSX-2.2-006");
-    llvm::APInt v;
-    llvm::APInt z;
+    FeAPInt v;
+    FeAPInt z;
     bool hz = false;
     if (evalInitValue({r.initExpr.get(), entry.width, scopeId, r.initLoc,
                        "register initializer must be an integer "
                        "expression or bit-string literal"},
                       v, z, hz)) {
-      llvm::SmallString<64> hv;
-      llvm::SmallString<64> hzStr;
-      v.toString(hv, 16, /*Signed=*/false);
-      z.toString(hzStr, 16, /*Signed=*/false);
-      entry.initHex = std::string(hv);
-      entry.initZMaskHex = std::string(hzStr);
+      entry.initHex = apIntToHex(v);
+      entry.initZMaskHex = apIntToHex(z);
       entry.initHasZ = hz;
     }
   }

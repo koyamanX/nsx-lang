@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-add_mlir_library(NSXDriver
+add_library(NSXDriver STATIC
   Manifest.cpp
   SourceDriver.cpp
-
-  DISABLE_INSTALL
-
-  LINK_LIBS PUBLIC
-  NSXFrontend
-  LLVMSupport
 )
+if(COMMAND llvm_update_compile_flags)
+  llvm_update_compile_flags(NSXDriver)
+endif()
+target_link_libraries(NSXDriver PUBLIC NSXFrontend)

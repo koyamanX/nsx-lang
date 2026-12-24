@@ -1,0 +1,179 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const repoRoot = path.resolve(__dirname, "..", "..");
+
+const wasmJsArg =
+  process.argv[2] ?? path.join(repoRoot, "build-wasm", "nsx_frontend.js");
+const wasmJsPath = path.resolve(wasmJsArg);
+assert.ok(fs.existsSync(wasmJsPath), `Missing Wasm JS loader: ${wasmJsPath}`);
+
+const require = createRequire(import.meta.url);
+const loadedFactory = require(wasmJsPath);
+const createNsxFrontendModule = loadedFactory.default ?? loadedFactory;
+const nsx = await createNsxFrontendModule();
+
+assert.equal(nsx.version(), "0.1.0");
+
+// 1. In-memory parse, width inference (>64-bit literals, parameter overrides,
+//    FSM synthesis, IEEE-754 real constant folding), and CoreIR JSON output.
+const complexDesign = `
+struct Fp64 { sign[1]; exp[11]; frac[52]; };
+declare Child {
+    param_int W = 64;
+    input din[W];
+    output dout[W];
+}
+module Child {
+    dout = din ^ 128'hFEDCBA98765432100123456789ABCDEF;
+}
+declare Top {
+    input go;
+    input x[128];
+    output y[128];
+    output fpBits[64];
+}
+module Top {
+    Child u(W=128);
+    Fp64 reg rFp = (-1.5 * 2.0);
+    reg acc[128] = 128'd0;
+    state_name IDLE, RUN;
+    first_state IDLE;
+    u.din = x;
+    y = acc;
+    fpBits = rFp;
+    state IDLE {
+        if (go) {
+            acc := u.dout;
+            goto RUN;
+        }
+    }
+    state RUN {
+        acc := acc + 128'd1;
+        goto IDLE;
+    }
+}
+`;
+
+const okRes = nsx.compileSource(
+  "complex.nsx",
+  complexDesign,
+  JSON.stringify({ top: "Top", target: "synth" }),
+);
+assert.equal(okRes.ok, true, `Expected compile success: ${okRes.diagnosticsJson}`);
+assert.equal(okRes.selectedModule, "Top");
+assert.deepEqual(JSON.parse(okRes.diagnosticsJson), []);
+
+const coreIr = JSON.parse(okRes.coreIrJson);
+assert.equal(coreIr.schema_version, "1.0");
+assert.equal(coreIr.module, "Top");
+const portMap = new Map(coreIr.ports.map((p) => [p.name, p]));
+assert.deepEqual(
+  { dir: portMap.get("x").dir, width: portMap.get("x").width },
+  { dir: "input", width: 128 },
+);
+assert.deepEqual(
+  { dir: portMap.get("y").dir, width: portMap.get("y").width },
+  { dir: "output", width: 128 },
+);
+const regMap = new Map(coreIr.registers.map((r) => [r.name, r]));
+assert.equal(regMap.get("rFp__m__sign").init_hex, "1");
+assert.equal(regMap.get("rFp__m__exp").init_hex, "400");
+assert.equal(regMap.get("rFp__m__frac").init_hex, "8000000000000");
+
+const progIr = JSON.parse(okRes.programCoreIrJson);
+assert.equal(progIr.modules.length, 2);
+
+// 2. Multi-file virtual workspace with #include and _readmemh in MEMFS.
+const wsFiles = {
+  "defs.h": "#define DATA_W 16\n",
+  "rom.mem": "1234 ABCD 00FF 8001\n",
+  "leaf.nsx":
+    '#include "defs.h"\ndeclare Leaf { input a[DATA_W]; output b[DATA_W]; }\nmodule Leaf { b = a + 16\'h0001; }\n',
+  "top.nsx":
+    '#include "defs.h"\ndeclare WsTop simulation { input idx[2]; output out[DATA_W]; }\nmodule WsTop {\n  mem rom[4][DATA_W];\n  Leaf u;\n  _init { _readmemh("rom.mem", rom); }\n  u.a = rom[idx];\n  out = u.b;\n}\n',
+};
+// Inject explicit UTF-16 surrogate pair escape (\ud83d\ude00) in JSON text to
+// verify 4-byte UTF-8 surrogate decoding in the Wasm JSON cursor.
+const wsFilesJson = JSON.stringify(wsFiles).replace(
+  '#define DATA_W 16\\n',
+  '// \\ud83d\\ude00 emoji comment\\n#define DATA_W 16\\n',
+);
+const wsRes = nsx.compileWorkspace(
+  wsFilesJson,
+  JSON.stringify(["leaf.nsx", "top.nsx"]),
+  JSON.stringify({ top: "WsTop", target: "sim", defines: { EXTRA_TAG: "1" } }),
+);
+assert.equal(wsRes.ok, true, `Workspace compile failed: ${wsRes.errorMessage} ${wsRes.diagnosticsJson}`);
+const wsCore = JSON.parse(wsRes.coreIrJson);
+assert.equal(wsCore.module, "WsTop");
+assert.equal(wsCore.memories.length, 1);
+assert.deepEqual(wsCore.memories[0].init_hex, ["1234", "ABCD", "FF", "8001"]);
+
+// Trailing characters after top-level JSON documents must be rejected.
+assert.equal(nsx.compileSource("x.nsx", complexDesign, "{} trailing").ok, false);
+assert.equal(
+  nsx.compileWorkspace('{"a.nsx":""} trailing', '["a.nsx"]', "{}").ok,
+  false,
+);
+assert.equal(
+  nsx.compileWorkspace('{"a.nsx":""}', '["a.nsx"] trailing', "{}").ok,
+  false,
+);
+
+// 3. Diagnostics JSON verification (lex + sema errors with accurate locations).
+const badLoopSrc =
+  "declare Loop { output y[8]; }\n" +
+  "module Loop {\n" +
+  "  wire a[8], b[8];\n" +
+  "  a = b;\n" +
+  "  b = a;\n" +
+  "  y = a;\n" +
+  "}\n";
+const errRes = nsx.compileSource("loop.nsx", badLoopSrc, "{}");
+assert.equal(errRes.ok, false);
+assert.equal(errRes.coreIrJson, "");
+const diags = JSON.parse(errRes.diagnosticsJson);
+assert.ok(diags.length >= 1);
+assert.ok(diags.some((d) => d.code === "E4030" && d.stage === "sema" && d.file === "loop.nsx"));
+
+// 4. NSL compatibility mode (--compat=nsl allows non-NSL SystemVerilog keywords like 'do').
+const nslCompatSrc =
+  "declare Compat { input do[4]; output y[4]; }\nmodule Compat { y = do; }\n";
+const strictReject = nsx.compileSource("compat.nsl", nslCompatSrc, JSON.stringify({ compat: "strict" }));
+assert.equal(strictReject.ok, false);
+const nslAccept = nsx.compileSource("compat.nsl", nslCompatSrc, JSON.stringify({ compat: "nsl" }));
+assert.equal(nslAccept.ok, true);
+
+// 5. Formatter preservation and idempotence in Wasm.
+const messy =
+  '#include "defs.h"\n// header comment\ndeclare F{input a[8],b[4];output y[8];}\nmodule F{y=8\'{b,4\'hA}+a;}\n';
+const fmtOnce = nsx.formatSource(messy);
+const fmtTwice = nsx.formatSource(fmtOnce);
+assert.ok(fmtOnce.length > 0);
+assert.equal(fmtOnce, fmtTwice);
+assert.ok(fmtOnce.includes('#include "defs.h"'));
+assert.ok(fmtOnce.includes("// header comment"));
+assert.ok(fmtOnce.includes("8'{ b, 4'hA }"));
+
+// 6. Smoke check real compliance cases from specs/compliance/cases.
+const accCasePath = path.join(
+  repoRoot,
+  "specs/compliance/cases/syntax/statements/main-book-Acc.nsx",
+);
+if (fs.existsSync(accCasePath)) {
+  const accSrc = fs.readFileSync(accCasePath, "utf8");
+  const accRes = nsx.compileSource("main-book-Acc.nsx", accSrc, JSON.stringify({ checkOnly: true }));
+  assert.equal(accRes.ok, true);
+  const accCore = JSON.parse(accRes.coreIrJson);
+  assert.equal(accCore.module, "Acc");
+}
+
+console.log("nsx-wasm Node.js smoke tests: all checks passed");

@@ -19,8 +19,8 @@ ExprEvalInfo makeUniformSizedSigInfo(unsigned w) {
   return makeSizedSigInfo({w, w, w});
 }
 
-llvm::APInt makeSignedInt256(int64_t val) {
-  return llvm::APInt(256, static_cast<uint64_t>(val), /*isSigned=*/true);
+FeAPInt makeSignedInt256(int64_t val) {
+  return FeAPInt(256, static_cast<uint64_t>(val), /*isSigned=*/true);
 }
 
 bool isConstMathBuiltin(const std::string &bn) {
@@ -36,7 +36,7 @@ bool toConstMathDouble(DiagnosticEngine &diag, const std::string &bn,
     return true;
   }
   if (ai.kind == ExprEvalInfo::Kind::UnsizedInt) {
-    outD = ai.intVal.signedRoundToDouble();
+    outD = apIntSignedToDouble(ai.intVal);
     return true;
   }
   diag.error("E4010", "sema", aloc,
@@ -124,7 +124,7 @@ bool validateControlCallArgs(DiagnosticEngine &diag, const ExprAST *e,
 ExprEvalInfo evalUIntLitExpr(const ExprAST *e) {
   ExprEvalInfo res;
   res.kind = ExprEvalInfo::Kind::UnsizedInt;
-  res.intVal = llvm::APInt(256, 0);
+  res.intVal = FeAPInt(256, 0);
   for (char c : e->uintText)
     res.intVal = res.intVal * 10 + static_cast<uint64_t>(c - '0');
   return res;
@@ -149,7 +149,7 @@ ExprEvalInfo evalRealUnaryExpr(DiagnosticEngine &diag, const ExprAST *e,
 }
 
 ExprEvalInfo evalUnsizedIntUnaryExpr(DiagnosticEngine &diag, const ExprAST *e,
-                                     const llvm::APInt &val) {
+                                     const FeAPInt &val) {
   ExprEvalInfo res;
   if (e->unaryOp == UnaryOpKind::Negate) {
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
@@ -163,7 +163,7 @@ ExprEvalInfo evalUnsizedIntUnaryExpr(DiagnosticEngine &diag, const ExprAST *e,
   }
   if (e->unaryOp == UnaryOpKind::Not) {
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(val.isZero()));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(val.isZero()));
     return res;
   }
   diag.error("E4016", "sema", e->loc,
@@ -198,27 +198,27 @@ ExprEvalInfo evalRealBinaryArithOrCmp(DiagnosticEngine &diag, BinaryOpKind op,
     break;
   case BinaryOpKind::Eq:
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(ld == rd));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(ld == rd));
     break;
   case BinaryOpKind::Ne:
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(ld != rd));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(ld != rd));
     break;
   case BinaryOpKind::Lt:
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(ld < rd));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(ld < rd));
     break;
   case BinaryOpKind::Le:
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(ld <= rd));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(ld <= rd));
     break;
   case BinaryOpKind::Gt:
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(ld > rd));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(ld > rd));
     break;
   case BinaryOpKind::Ge:
     res.kind = ExprEvalInfo::Kind::UnsizedInt;
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(ld >= rd));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(ld >= rd));
     break;
   default:
     diag.error("E4016", "sema", loc,
@@ -243,20 +243,20 @@ ExprEvalInfo evalRealBinaryExpr(DiagnosticEngine &diag, const ExprAST *e,
   }
   double ld = (lhs.kind == ExprEvalInfo::Kind::ConstReal)
                   ? lhs.realVal
-                  : lhs.intVal.signedRoundToDouble();
+                  : apIntSignedToDouble(lhs.intVal);
   double rd = (rhs.kind == ExprEvalInfo::Kind::ConstReal)
                   ? rhs.realVal
-                  : rhs.intVal.signedRoundToDouble();
+                  : apIntSignedToDouble(rhs.intVal);
   return evalRealBinaryArithOrCmp(diag, e->binaryOp, ld, rd, e->loc);
 }
 
-unsigned clampConstShiftAmount(const llvm::APInt &rv) {
+unsigned clampConstShiftAmount(const FeAPInt &rv) {
   return rv.getActiveBits() > 16 ? 256U : static_cast<unsigned>(rv.getZExtValue());
 }
 
 ExprEvalInfo evalUnsizedIntBinaryOp(DiagnosticEngine &diag, BinaryOpKind op,
-                                    const llvm::APInt &lv,
-                                    const llvm::APInt &rv,
+                                    const FeAPInt &lv,
+                                    const FeAPInt &rv,
                                     const SourceLoc &loc) {
   ExprEvalInfo res;
   res.kind = ExprEvalInfo::Kind::UnsizedInt;
@@ -312,31 +312,31 @@ ExprEvalInfo evalUnsizedIntBinaryOp(DiagnosticEngine &diag, BinaryOpKind op,
     res.intVal = lv.lshr(clampConstShiftAmount(rv));
     break;
   case BinaryOpKind::Eq:
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(lv == rv));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(lv == rv));
     break;
   case BinaryOpKind::Ne:
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(lv != rv));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(lv != rv));
     break;
   case BinaryOpKind::Lt:
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(lv.slt(rv)));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(lv.slt(rv)));
     break;
   case BinaryOpKind::Le:
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(lv.sle(rv)));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(lv.sle(rv)));
     break;
   case BinaryOpKind::Gt:
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(lv.sgt(rv)));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(lv.sgt(rv)));
     break;
   case BinaryOpKind::Ge:
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(lv.sge(rv)));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(lv.sge(rv)));
     break;
   case BinaryOpKind::LogAnd: {
     bool truth = !lv.isZero() && !rv.isZero();
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(truth));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(truth));
     break;
   }
   case BinaryOpKind::LogOr: {
     bool truth = !lv.isZero() || !rv.isZero();
-    res.intVal = llvm::APInt(256, static_cast<uint64_t>(truth));
+    res.intVal = FeAPInt(256, static_cast<uint64_t>(truth));
     break;
   }
   }

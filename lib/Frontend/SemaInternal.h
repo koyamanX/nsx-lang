@@ -3,20 +3,17 @@
 #define NSX_FRONTEND_SEMAINTERNAL_H
 
 // IWYU pragma: begin_exports
+#include "FrontendSupport.h"
 #include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/SemanticIndex.h"
 
-#include "llvm/ADT/APInt.h"
-#include "llvm/ADT/SmallString.h"
-#include "llvm/ADT/StringRef.h"
-#include "llvm/Support/MathExtras.h"
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -41,7 +38,7 @@ struct ExprEvalInfo {
   enum class Kind { Invalid, UnsizedInt, SizedSig, ConstReal };
   Kind kind = Kind::Invalid;
   WidthTriple w;
-  llvm::APInt intVal = llvm::APInt(256, 0);
+  FeAPInt intVal = FeAPInt(256, 0);
   double realVal = 0.0;
 };
 
@@ -179,7 +176,7 @@ struct RawMemWrite {
   const ExprAST *addr = nullptr;
   unsigned addrScopeId = 0;
   bool hasConstAddr = false;
-  llvm::APInt constAddr = llvm::APInt(256, 0);
+  FeAPInt constAddr = FeAPInt(256, 0);
   const ExprAST *rhs = nullptr;
   unsigned rhsScopeId = 0;
   SourceLoc loc;
@@ -234,7 +231,7 @@ struct ResolvedChild {
 
 struct PureConstVal {
   bool isReal = false;
-  llvm::APInt intVal = llvm::APInt(256, 0);
+  FeAPInt intVal = FeAPInt(256, 0);
   double realVal = 0.0;
 };
 
@@ -259,7 +256,7 @@ bool exprContainsStringLit(const ExprAST *e);
 std::optional<PureConstVal> evalPureConstExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
-std::optional<llvm::APInt> evalPureIntExpr(
+std::optional<FeAPInt> evalPureIntExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
 void decodeNamedBitsDigits(unsigned rawWidth, int radix,
@@ -270,7 +267,7 @@ bool declareAstEquals(
     const std::unordered_map<std::string, std::optional<int32_t>> &params);
 
 // Shared CoreExpr construction helpers (Sema.cpp)
-std::shared_ptr<CoreExpr> makeConst(unsigned width, const llvm::APInt &val,
+std::shared_ptr<CoreExpr> makeConst(unsigned width, const FeAPInt &val,
                                     const SourceLoc &loc,
                                     std::vector<std::string> reqs = {});
 std::shared_ptr<CoreExpr> makeXConst(unsigned width, const SourceLoc &loc,
@@ -477,7 +474,8 @@ private:
   }
 
   std::string qualify(unsigned scopeId, const std::string &nm) const {
-    return scopes_[scopeId].prefix + nm;
+    return (scopeId < scopes_.size() ? scopes_[scopeId].prefix : std::string()) +
+           nm;
   }
 
   std::string resolveIdentReadFq(unsigned scopeId,
@@ -580,8 +578,8 @@ private:
     const SourceLoc &errLoc;
     const char *errMsg = "";
   };
-  bool evalInitValue(const InitEvalQuery &q, llvm::APInt &valOut,
-                     llvm::APInt &zOut, bool &hasZOut);
+  bool evalInitValue(const InitEvalQuery &q, FeAPInt &valOut,
+                     FeAPInt &zOut, bool &hasZOut);
   struct ReadMemRequest {
     const std::string &fname;
     const std::string &sourceFile;
@@ -682,8 +680,8 @@ private:
                                    const StructLayout &layout,
                                    unsigned scopeId);
   struct StructInitResult {
-    llvm::APInt val;
-    llvm::APInt zMask;
+    FeAPInt val;
+    FeAPInt zMask;
     bool hasZ = false;
   };
   struct StructVarElabCtx {
@@ -968,7 +966,7 @@ private:
   enum class LhsResolveStatus { Handled, Failed, Ready };
   bool evalGenerateIntExpr(const ExprAST *ex, unsigned scopeId,
                            const SourceLoc &fallbackLoc, const char *errMsg,
-                           llvm::APInt &valOut, const char *reqId = nullptr);
+                           FeAPInt &valOut, const char *reqId = nullptr);
   bool applyGenerateIncDecUpdate(const StmtAST *upd, unsigned scopeId,
                                  bool isDeadBranch);
   bool applyGenerateAssignUpdate(const StmtAST *upd, unsigned scopeId,

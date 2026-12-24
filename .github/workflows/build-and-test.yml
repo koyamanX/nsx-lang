@@ -141,10 +141,14 @@ jobs:
           source scripts/env.sh
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           ./scripts/run_clang_tidy.sh --warnings-as-errors
+          cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON
+          ./scripts/run_clang_tidy.sh -p build-standalone --warnings-as-errors
+          ./scripts/run_clang_tidy.sh -p build-standalone --complexity --warnings-as-errors
       - name: Run cppcheck static analysis
         run: |
           source scripts/env.sh
           ./scripts/run_cppcheck.sh --warnings-as-errors
+          ./scripts/run_cppcheck.sh -p build-standalone --warnings-as-errors
       - name: Run lizard complexity and parameter metrics check
         run: |
           source scripts/env.sh
@@ -157,10 +161,67 @@ jobs:
         run: |
           source scripts/env.sh
           ./scripts/run_include_cleaner.sh --warnings-as-errors
+          ./scripts/run_include_cleaner.sh -p build-standalone --warnings-as-errors
       - name: Run include-what-you-use (iwyu) check
         run: |
           source scripts/env.sh
           ./scripts/run_iwyu.sh --warnings-as-errors
+          ./scripts/run_iwyu.sh -p build-standalone --warnings-as-errors
+          rm -rf build-standalone
+
+  standalone-and-wasm:
+    name: Standalone frontend parity and Emscripten Wasm
+    needs: changes
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.6'
+          actions-cache-folder: 'emsdk-cache'
+      - name: Install build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld
+      - name: Build native LLVMSupport-free standalone frontend and run E2E tests (without CIRCT SDK)
+        run: |
+          cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
+          cmake --build build-standalone
+          ctest --test-dir build-standalone --output-on-failure -E nsx_standalone_compliance_check
+      - name: Build Emscripten Wasm module with zero warnings and run Node.js smoke tests
+        run: |
+          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
+          cmake --build build-wasm
+          node test/standalone/wasm_smoke_test.mjs build-wasm/nsx_frontend.js
+      - name: Cache CIRCT SDK
+        id: circt-cache
+        uses: actions/cache@v5
+        with:
+          path: .tools/circt/firtool-1.164.0
+          key: circt-sdk-linux-x64-1.164.0
+      - name: Install CIRCT SDK
+        if: steps.circt-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
+          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
+          mkdir -p .tools/circt
+          tar -xzf /tmp/circt.tar.gz -C .tools/circt
+          rm -f /tmp/circt.tar.gz
+      - name: Build reference nsxc and verify 100% CoreIR parity across all compliance cases
+        run: |
+          source scripts/env.sh
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target nsxc
+          python3 test/standalone/e2e_standalone_frontend.py --standalone build-standalone/nsx-frontend-standalone --nsxc build/nsxc
+          python3 test/standalone/verify_standalone_parity.py -j "$(nproc)" --nsxc build/nsxc --standalone build-standalone/nsx-frontend-standalone specs/compliance/cases
 
   compiler-and-compliance:
     name: Compiler, formal proofs, and compliance
@@ -320,7 +381,7 @@ jobs:
 
   build-and-tests:
     name: NSX build and tests
-    needs: [changes, clang-tidy, compiler-and-compliance, submodule-regression]
+    needs: [changes, clang-tidy, standalone-and-wasm, compiler-and-compliance, submodule-regression]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -329,13 +390,17 @@ jobs:
           set -euo pipefail
           changes_result="${{ needs.changes.result }}"
           tidy_result="${{ needs.clang-tidy.result }}"
+          standalone_result="${{ needs.standalone-and-wasm.result }}"
           core_result="${{ needs.compiler-and-compliance.result }}"
           sub_result="${{ needs.submodule-regression.result }}"
-          echo "changes=$changes_result clang-tidy=$tidy_result compiler-and-compliance=$core_result submodule-regression=$sub_result"
+          echo "changes=$changes_result clang-tidy=$tidy_result standalone-and-wasm=$standalone_result compiler-and-compliance=$core_result submodule-regression=$sub_result"
           if [[ "$changes_result" != "success" ]]; then
             exit 1
           fi
           if [[ "$tidy_result" != "success" && "$tidy_result" != "skipped" ]]; then
+            exit 1
+          fi
+          if [[ "$standalone_result" != "success" && "$standalone_result" != "skipped" ]]; then
             exit 1
           fi
           if [[ "$core_result" != "success" && "$core_result" != "skipped" ]]; then
