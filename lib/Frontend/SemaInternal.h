@@ -919,6 +919,9 @@ private:
   void collectSeqStmt(const StmtAST *st, unsigned scopeId,
                       const std::vector<CondTerm> &condStack,
                       bool isDeadBranch);
+  SymbolEntry *resolveProcNameTarget(const StmtAST *st, unsigned scopeId,
+                                     const char *missingSuffix,
+                                     std::string &pFqOut);
   void collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
                            std::vector<CondTerm> &condStack,
                            GuardPathKey &pathKey, bool isDeadBranch,

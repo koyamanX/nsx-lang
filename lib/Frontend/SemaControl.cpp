@@ -1820,6 +1820,29 @@ void ModuleElaborator::collectSeqStmt(const StmtAST *st, unsigned scopeId,
     activeSeqCtx_ = prevSeqCtx;
 }
 
+SymbolEntry *ModuleElaborator::resolveProcNameTarget(
+    const StmtAST *st, unsigned scopeId, const char *missingSuffix,
+    std::string &pFqOut) {
+  pFqOut = qualify(scopeId, st->lhsName);
+  auto it = syms_.find(pFqOut);
+  if (it == syms_.end()) {
+    diag_.error("E4021", "sema", st->lhsLoc,
+                "undeclared procedure '" + st->lhsName + "'" + missingSuffix);
+    return nullptr;
+  }
+  recordSymbolRef(scopeId,
+                  {it->second.symbolId, st->lhsLoc, st->lhsName,
+                   it->second.width, false});
+  if (it->second.isPoisoned)
+    return nullptr;
+  if (it->second.kind != SymbolEntry::Kind::ProcName) {
+    diag_.error("E4012", "sema", st->lhsLoc,
+                "'" + st->lhsName + "' is not a 'proc_name'");
+    return nullptr;
+  }
+  return &it->second;
+}
+
 void ModuleElaborator::collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
                                            std::vector<CondTerm> &condStack,
                                            GuardPathKey &pathKey, bool isDeadBranch,
@@ -1834,32 +1857,19 @@ void ModuleElaborator::collectProcBodyStmt(const StmtAST *st, unsigned scopeId,
     }
     if (st->lhsName == "<invalid>")
       return;
-    std::string pFq = qualify(scopeId, st->lhsName);
-    auto it = syms_.find(pFq);
-    if (it == syms_.end()) {
-      diag_.error("E4021", "sema", st->lhsLoc,
-                  "undeclared procedure '" + st->lhsName + "'");
+    std::string pFq;
+    SymbolEntry *pSym = resolveProcNameTarget(st, scopeId, "", pFq);
+    if (!pSym)
       return;
-    }
-    recordSymbolRef(scopeId,
-                    {it->second.symbolId, st->lhsLoc, st->lhsName,
-                     it->second.width, false});
-    if (it->second.isPoisoned)
-      return;
-    if (it->second.kind != SymbolEntry::Kind::ProcName) {
-      diag_.error("E4012", "sema", st->lhsLoc,
-                  "'" + st->lhsName + "' is not a 'proc_name'");
-      return;
-    }
-    if (it->second.procHasBody) {
+    if (pSym->procHasBody) {
       diag_.error("E4020", "sema", st->lhsLoc,
                   "duplicate body definition for procedure '" + st->lhsName + "'");
       return;
     }
-    it->second.procHasBody = true;
+    pSym->procHasBody = true;
 
     unsigned sid = nextStmtId_++;
-    auto actRead = makeRegRef(it->second.procActiveRegFq, st->loc, 1);
+    auto actRead = makeRegRef(pSym->procActiveRegFq, st->loc, 1);
     condStack.push_back(CondTerm{nullptr, scopeId, "", false, false, actRead});
     pathKey.emplace_back(sid, 0);
 
@@ -2040,23 +2050,9 @@ void ModuleElaborator::collectFinishStmt(const StmtAST *st, unsigned scopeId,
       if (st->lhsName == "<invalid>")
         return;
       addReq("NSX-4.2-028");
-      std::string pFq = qualify(scopeId, st->lhsName);
-      auto it = syms_.find(pFq);
-      if (it == syms_.end()) {
-        diag_.error("E4021", "sema", st->lhsLoc,
-                    "undeclared procedure '" + st->lhsName + "' in finish");
+      std::string pFq;
+      if (!resolveProcNameTarget(st, scopeId, " in finish", pFq))
         return;
-      }
-      recordSymbolRef(scopeId,
-                      {it->second.symbolId, st->lhsLoc, st->lhsName,
-                       it->second.width, false});
-      if (it->second.isPoisoned)
-        return;
-      if (it->second.kind != SymbolEntry::Kind::ProcName) {
-        diag_.error("E4012", "sema", st->lhsLoc,
-                    "'" + st->lhsName + "' is not a 'proc_name'");
-        return;
-      }
       RawFuncInvoke finv;
       finv.conds = condStack;
       finv.loc = st->loc;

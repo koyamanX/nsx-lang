@@ -1687,6 +1687,23 @@ void indexDeclareControlPorts(
   }
 }
 
+SemanticSymbol makeParamSemanticSymbol(const ParamDeclAST &pr,
+                                       const std::string &moduleName,
+                                       bool valueResolved) {
+  SemanticSymbol pSym;
+  pSym.moduleName = moduleName;
+  pSym.scopeName = moduleName;
+  pSym.name = pr.name;
+  pSym.kind = pr.isString ? SemanticSymbolKind::ParamStr
+                          : SemanticSymbolKind::ParamInt;
+  pSym.declSpan = makeIdentifierSpan(pr.loc, pr.name);
+  pSym.width =
+      pr.isString ? SemanticWidth{0, 0, 0} : SemanticWidth{32, 32, 32};
+  pSym.isSigned = !pr.isString;
+  pSym.widthResolved = !pr.isString && valueResolved;
+  return pSym;
+}
+
 void indexTopDeclareSymbols(const DeclareAST &d, UnitElabContext &ctx) {
   if (!ctx.index)
     return;
@@ -1713,19 +1730,10 @@ void indexTopDeclareSymbols(const DeclareAST &d, UnitElabContext &ctx) {
     } else if (!pr.isString) {
       localParams[pr.name] = std::nullopt;
     }
-    SemanticSymbol pSym;
-    pSym.moduleName = d.name;
-    pSym.scopeName = d.name;
-    pSym.name = pr.name;
-    pSym.kind = pr.isString ? SemanticSymbolKind::ParamStr
-                            : SemanticSymbolKind::ParamInt;
-    pSym.declSpan = makeIdentifierSpan(pr.loc, pr.name);
-    pSym.width = pr.isString ? SemanticWidth{0, 0, 0}
-                             : SemanticWidth{32, 32, 32};
-    pSym.isSigned = !pr.isString;
-    pSym.widthResolved =
-        !pr.isString && (!pr.hasDefault || !exprHasParseError(pr.defaultIntExpr.get()));
-    memberIds[pr.name] = ctx.index->addSymbol(std::move(pSym));
+    const bool resolved =
+        !pr.hasDefault || !exprHasParseError(pr.defaultIntExpr.get());
+    memberIds[pr.name] =
+        ctx.index->addSymbol(makeParamSemanticSymbol(pr, d.name, resolved));
   }
   indexDeclarePorts(d, ctx, localParams, memberIds);
   indexDeclareControlPorts(d, ctx, memberIds);
@@ -1940,17 +1948,9 @@ void processTopParam(const ParamDeclAST &pr, UnitElabContext &ctx,
       indexPureExprParamRefs(pr.defaultIntExpr.get(), "", *ctx.index, nullptr,
                              ctx.indexMaps.topParamIds);
     }
-    SemanticSymbol pSym;
-    pSym.name = pr.name;
-    pSym.kind =
-        pr.isString ? SemanticSymbolKind::ParamStr : SemanticSymbolKind::ParamInt;
-    pSym.declSpan = makeIdentifierSpan(pr.loc, pr.name);
-    pSym.width =
-        pr.isString ? SemanticWidth{0, 0, 0} : SemanticWidth{32, 32, 32};
-    pSym.isSigned = !pr.isString;
-    pSym.widthResolved = !pr.isString &&
-                         (!pr.hasDefault || candInt.has_value());
-    ctx.indexMaps.topParamIds[pr.name] = ctx.index->addSymbol(std::move(pSym));
+    const bool resolved = !pr.hasDefault || candInt.has_value();
+    ctx.indexMaps.topParamIds[pr.name] =
+        ctx.index->addSymbol(makeParamSemanticSymbol(pr, "", resolved));
   }
 }
 
