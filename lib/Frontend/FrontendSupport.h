@@ -3,7 +3,7 @@
 #define NSX_FRONTEND_FRONTENDSUPPORT_H
 
 // IWYU pragma: begin_exports
-#if defined(NSX_STANDALONE_FRONTEND)
+#ifdef NSX_STANDALONE_FRONTEND
 #include "APIntCompat.h"
 #else
 #include "llvm/ADT/APInt.h"
@@ -18,7 +18,7 @@
 
 namespace nsx::fe {
 
-#if defined(NSX_STANDALONE_FRONTEND)
+#ifdef NSX_STANDALONE_FRONTEND
 using FeAPInt = compat::APInt;
 
 inline std::string apIntToHex(const FeAPInt &val) {

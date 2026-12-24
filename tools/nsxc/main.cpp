@@ -32,7 +32,6 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <array>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <optional>

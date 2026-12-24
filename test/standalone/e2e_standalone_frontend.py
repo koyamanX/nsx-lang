@@ -16,9 +16,11 @@ def run_cli(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def check_wide_apint_and_struct_e2e(
-    standalone: Path,
-    nsxc: Path | None,
+    primary_bin: Path,
+    ref_nsxc: Path | None,
     work_dir: Path,
+    *,
+    has_program_ir_flag: bool,
 ) -> None:
     src = """\
 struct WidePacket {
@@ -56,23 +58,23 @@ module WideArith {
 """
     nsx_file = work_dir / "wide_arith.nsx"
     nsx_file.write_text(src, encoding="utf-8")
-    st_core = work_dir / "wide.standalone.core.json"
-    st_prog = work_dir / "wide.standalone.prog.json"
-    st_diag = work_dir / "wide.standalone.diag.json"
+    st_core = work_dir / "wide.primary.core.json"
+    st_prog = work_dir / "wide.primary.prog.json"
+    st_diag = work_dir / "wide.primary.diag.json"
 
-    res = run_cli(
-        [
-            str(standalone),
-            "--check",
-            "--emit-core-ir",
-            str(st_core),
-            "--emit-program-core-ir",
-            str(st_prog),
-            "--diagnostics-json",
-            str(st_diag),
-            str(nsx_file),
-        ]
-    )
+    cmd = [
+        str(primary_bin),
+        "--check",
+        "--emit-core-ir",
+        str(st_core),
+        "--diagnostics-json",
+        str(st_diag),
+    ]
+    if has_program_ir_flag:
+        cmd.extend(["--emit-program-core-ir", str(st_prog)])
+    cmd.append(str(nsx_file))
+
+    res = run_cli(cmd)
     assert res.returncode == 0, f"wide_arith failed: {res.stderr}"
     assert json.loads(st_diag.read_text(encoding="utf-8")) == []
 
@@ -91,9 +93,7 @@ module WideArith {
     assert regs["rTopZ"]["init_has_z"] is True
     assert regs["rTopZ"]["init_z_mask_hex"] == "FFF0"
     assert regs["rTopZ"]["init_hex"] == "A"
-    # -1000 / 7 == -142 == 0xFFFFFF72 in 32-bit two's complement
     assert regs["rNegDiv"]["init_hex"] == "FFFFFF72"
-    # -1000 % 7 == -6 == 0xFFFFFFFA in 32-bit two's complement
     assert regs["rNegRem"]["init_hex"] == "FFFFFFFA"
     assert regs["rShl"]["init_hex"] == "10000000000000000000000000"
     assert regs["rShr"]["init_hex"] == "100"
@@ -103,15 +103,16 @@ module WideArith {
         "0000000000000000000000000000000000000000000000000000000000000007"
     )
 
-    prog = json.loads(st_prog.read_text(encoding="utf-8"))
-    assert len(prog["modules"]) == 1
-    assert prog["modules"][0]["module"] == "WideArith"
+    if has_program_ir_flag:
+        prog = json.loads(st_prog.read_text(encoding="utf-8"))
+        assert len(prog["modules"]) == 1
+        assert prog["modules"][0]["module"] == "WideArith"
 
-    if nsxc is not None:
+    if ref_nsxc is not None:
         ref_core = work_dir / "wide.nsxc.core.json"
         ref_res = run_cli(
             [
-                str(nsxc),
+                str(ref_nsxc),
                 "--check",
                 "--emit-core-ir",
                 str(ref_core),
@@ -125,8 +126,8 @@ module WideArith {
 
 
 def check_ieee754_real_folding_e2e(
-    standalone: Path,
-    nsxc: Path | None,
+    primary_bin: Path,
+    ref_nsxc: Path | None,
     work_dir: Path,
 ) -> None:
     src = """\
@@ -146,27 +147,25 @@ module RealFold {
 """
     nsx_file = work_dir / "real_fold.nsx"
     nsx_file.write_text(src, encoding="utf-8")
-    st_core = work_dir / "real.standalone.core.json"
+    st_core = work_dir / "real.primary.core.json"
 
     res = run_cli(
-        [str(standalone), "--check", "--emit-core-ir", str(st_core), str(nsx_file)]
+        [str(primary_bin), "--check", "--emit-core-ir", str(st_core), str(nsx_file)]
     )
     assert res.returncode == 0, f"real_fold failed: {res.stderr}"
     core = json.loads(st_core.read_text(encoding="utf-8"))
     regs = {r["name"]: r for r in core["registers"]}
-    # 2.25f = 0x40100000 -> sign=0, exp=0x80, frac=0x100000
     assert regs["rFloat__m__sign"]["init_hex"] == "0"
     assert regs["rFloat__m__exp"]["init_hex"] == "80"
     assert regs["rFloat__m__frac"]["init_hex"] == "100000"
-    # -3.0 = 0xC008000000000000 -> sign=1, exp=0x400, frac=0x8000000000000
     assert regs["rDouble__m__sign"]["init_hex"] == "1"
     assert regs["rDouble__m__exp"]["init_hex"] == "400"
     assert regs["rDouble__m__frac"]["init_hex"] == "8000000000000"
 
-    if nsxc is not None:
+    if ref_nsxc is not None:
         ref_core = work_dir / "real.nsxc.core.json"
         ref_res = run_cli(
-            [str(nsxc), "--check", "--emit-core-ir", str(ref_core), str(nsx_file)]
+            [str(ref_nsxc), "--check", "--emit-core-ir", str(ref_core), str(nsx_file)]
         )
         assert ref_res.returncode == 0
         assert st_core.read_text(encoding="utf-8") == ref_core.read_text(
@@ -175,8 +174,10 @@ module RealFold {
 
 
 def check_preprocess_format_and_diagnostics_e2e(
-    standalone: Path,
+    primary_bin: Path,
     work_dir: Path,
+    *,
+    has_format_flag: bool,
 ) -> None:
     inc_dir = work_dir / "inc"
     inc_dir.mkdir(parents=True, exist_ok=True)
@@ -191,34 +192,34 @@ def check_preprocess_format_and_diagnostics_e2e(
     messy_file = work_dir / "messy.nsl"
     messy_file.write_text(messy_src, encoding="utf-8")
 
-    # 1. --format idempotence & preservation via standalone CLI binary.
-    fmt1 = run_cli([str(standalone), "--format", str(messy_file)])
-    assert fmt1.returncode == 0, fmt1.stderr
-    formatted_file = work_dir / "formatted.nsl"
-    formatted_file.write_text(fmt1.stdout, encoding="utf-8")
-    fmt2 = run_cli([str(standalone), "--format", str(formatted_file)])
-    assert fmt2.returncode == 0
-    assert fmt1.stdout == fmt2.stdout
-    assert '#include "cfg.h"' in fmt1.stdout
-    assert "// format preservation check" in fmt1.stdout
+    target_file = messy_file
+    if has_format_flag:
+        fmt1 = run_cli([str(primary_bin), "--format", str(messy_file)])
+        assert fmt1.returncode == 0, fmt1.stderr
+        formatted_file = work_dir / "formatted.nsl"
+        formatted_file.write_text(fmt1.stdout, encoding="utf-8")
+        fmt2 = run_cli([str(primary_bin), "--format", str(formatted_file)])
+        assert fmt2.returncode == 0
+        assert fmt1.stdout == fmt2.stdout
+        assert '#include "cfg.h"' in fmt1.stdout
+        assert "// format preservation check" in fmt1.stdout
+        target_file = formatted_file
 
-    # 2. -E preprocessor mode via standalone CLI binary.
-    pp_res = run_cli([str(standalone), "-E", "-I", str(inc_dir), str(formatted_file)])
+    pp_res = run_cli([str(primary_bin), "-E", "-I", str(inc_dir), str(target_file)])
     assert pp_res.returncode == 0
     assert "16" in pp_res.stdout
 
-    # 3. --compat=strict rejects 'do' reserved word, --compat=nsl accepts it.
     strict_diag = work_dir / "strict.diag.json"
     strict_res = run_cli(
         [
-            str(standalone),
+            str(primary_bin),
             "--check",
             "--compat=strict",
             "-I",
             str(inc_dir),
             "--diagnostics-json",
             str(strict_diag),
-            str(formatted_file),
+            str(target_file),
         ]
     )
     assert strict_res.returncode != 0
@@ -227,14 +228,14 @@ def check_preprocess_format_and_diagnostics_e2e(
     nsl_core = work_dir / "nsl.core.json"
     nsl_res = run_cli(
         [
-            str(standalone),
+            str(primary_bin),
             "--check",
             "--compat=nsl",
             "-I",
             str(inc_dir),
             "--emit-core-ir",
             str(nsl_core),
-            str(formatted_file),
+            str(target_file),
         ]
     )
     assert nsl_res.returncode == 0, nsl_res.stderr
@@ -249,20 +250,46 @@ def main() -> int:
 
     standalone = args.standalone.resolve()
     nsxc = args.nsxc.resolve() if args.nsxc is not None else None
-    if not standalone.is_file():
-        print(f"Missing standalone binary: {standalone}", file=sys.stderr)
-        return 1
     if nsxc is not None and not nsxc.is_file():
         print(f"Missing nsxc binary: {nsxc}", file=sys.stderr)
         return 1
 
+    if standalone.is_file():
+        primary_bin = standalone
+        ref_nsxc = nsxc
+        is_standalone = True
+    elif nsxc is not None and nsxc.is_file():
+        # Selective-target packaging builds (e.g. `--target nsx nsxc nsx-opt nsx-unit-tests`)
+        # do not build nsx-frontend-standalone; run the E2E frontend checks against nsxc.
+        primary_bin = nsxc
+        ref_nsxc = None
+        is_standalone = False
+    else:
+        print(f"Missing standalone binary: {standalone}", file=sys.stderr)
+        return 1
+
     with tempfile.TemporaryDirectory(prefix="nsx_standalone_e2e_") as tmp:
         work_dir = Path(tmp)
-        check_wide_apint_and_struct_e2e(standalone, nsxc, work_dir)
-        check_ieee754_real_folding_e2e(standalone, nsxc, work_dir)
-        check_preprocess_format_and_diagnostics_e2e(standalone, work_dir)
+        check_wide_apint_and_struct_e2e(
+            primary_bin,
+            ref_nsxc,
+            work_dir,
+            has_program_ir_flag=is_standalone,
+        )
+        check_ieee754_real_folding_e2e(primary_bin, ref_nsxc, work_dir)
+        check_preprocess_format_and_diagnostics_e2e(
+            primary_bin,
+            work_dir,
+            has_format_flag=is_standalone,
+        )
 
-    print("nsx-frontend-standalone E2E tests: all checks passed")
+    if is_standalone:
+        print("nsx-frontend-standalone E2E tests: all checks passed")
+    else:
+        print(
+            "nsx-frontend-standalone E2E tests: selective-target build detected, "
+            "verified E2E CoreIR circuits via nsxc"
+        )
     return 0
 
 
