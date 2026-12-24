@@ -40,6 +40,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -597,9 +598,26 @@ void flushDiagnostics(const DiagnosticEngine &diag,
       std::cerr << "nsxc: " << err << "\n";
   }
   // @req CLI-3.0-001
+  const std::string emptySrc;
+  std::unordered_map<std::string, std::string> sourceCache;
   for (const auto &d : diag.diags) {
-    std::cerr << d.loc.file << ":" << d.loc.line << ":" << d.loc.column
-              << ": error [" << d.code << "]: " << d.reason << "\n";
+    const std::string *srcPtr = &emptySrc;
+    if (!d.loc.file.empty()) {
+      auto it = sourceCache.find(d.loc.file);
+      if (it == sourceCache.end()) {
+        std::string text;
+        std::string readErr;
+        if (!readTextFile(d.loc.file, text, readErr))
+          text.clear();
+        it = sourceCache.emplace(d.loc.file, std::move(text)).first;
+      }
+      srcPtr = &it->second;
+    }
+    std::cerr << formatDiagnosticRich(d, *srcPtr);
+  }
+  if (diag.errorLimitReached) {
+    std::cerr << "nsxc: error limit reached (" << diag.maxErrors
+              << " errors), additional errors suppressed\n";
   }
 }
 
@@ -616,6 +634,7 @@ int runPreprocessOnly(const CliOptions &opts, DiagnosticEngine &diag,
     flushDiagnostics(diag, opts.diagJsonPath);
     return 1;
   }
+  flushDiagnostics(diag, opts.diagJsonPath);
   if (opts.hasOutputFlag) {
     std::string err;
     if (!writeTextFile(opts.outputPath, preprocessedBundle, err)) {
@@ -704,7 +723,8 @@ const CoreModule *selectTargetModule(const CoreProgram &prog,
 bool hasPreprocOrLexError(const DiagnosticEngine &diag) {
   return std::any_of(diag.diags.begin(), diag.diags.end(),
                      [](const Diagnostic &d) {
-                       return d.stage == "preprocess" || d.stage == "lex";
+                       return d.severity == DiagnosticSeverity::Error &&
+                              (d.stage == "preprocess" || d.stage == "lex");
                      });
 }
 

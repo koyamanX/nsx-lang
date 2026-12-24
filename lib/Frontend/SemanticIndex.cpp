@@ -27,8 +27,31 @@ void applyOriginTable(const std::vector<SourceLineOrigin> &origins,
   const auto zeroBased = static_cast<size_t>(targetLoc.line - 1);
   if (zeroBased >= origins.size())
     return;
-  targetLoc.file = origins[zeroBased].file;
-  targetLoc.line = origins[zeroBased].line;
+  const auto &mapped = origins[zeroBased];
+  if (targetLoc.endLine > 0) {
+    int mappedEnd = mapped.line;
+    const auto endIdx = static_cast<size_t>(targetLoc.endLine - 1);
+    if (targetLoc.endLine != targetLoc.line && endIdx < origins.size() &&
+        origins[endIdx].file == mapped.file &&
+        origins[endIdx].line >= mapped.line) {
+      mappedEnd = origins[endIdx].line;
+    }
+    targetLoc.endLine = mappedEnd;
+  }
+  targetLoc.file = mapped.file;
+  targetLoc.line = mapped.line;
+}
+
+void remapDiagnosticOrigins(const std::vector<SourceLineOrigin> &origins,
+                            Diagnostic &d) {
+  applyOriginTable(origins, d.loc);
+  for (FixItEdit &fx : d.fixits) {
+    SourceLoc fxLoc{fx.file, fx.line, fx.column, fx.endLine, fx.endColumn};
+    applyOriginTable(origins, fxLoc);
+    fx.file = std::move(fxLoc.file);
+    fx.line = fxLoc.line;
+    fx.endLine = fxLoc.endLine;
+  }
 }
 
 std::string buildRefDedupKey(const SemanticReference &ref) {
@@ -492,7 +515,7 @@ FrontendAnalysisResult analyzeSourceBuffers(
                  ppOpts.compatMode);
     if (pp.used && !pp.lineOrigins.empty()) {
       for (size_t k = diagMark; k < res.diag.diags.size(); ++k)
-        applyOriginTable(pp.lineOrigins, res.diag.diags[k].loc);
+        remapDiagnosticOrigins(pp.lineOrigins, res.diag.diags[k]);
       for (Token &tk : unitTokens)
         applyOriginTable(pp.lineOrigins, tk.loc);
     }

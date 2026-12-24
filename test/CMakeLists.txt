@@ -21,6 +21,13 @@ add_test(
 )
 
 add_test(
+  NAME nsx_diagnostic_1_0_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_diagnostic_1_0.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+)
+
+add_test(
   NAME nsx_format_range_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_format_range.py"
           --nsx $<TARGET_FILE:nsx>
