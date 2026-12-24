@@ -2,6 +2,7 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 add_llvm_executable(nsx-unit-tests
+  unit/FormatRangeTests.cpp
   unit/FrontendDriverFormatTests.cpp
 )
 

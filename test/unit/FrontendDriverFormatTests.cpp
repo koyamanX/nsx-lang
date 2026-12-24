@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "FormatRangeTests.h"
+
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
@@ -435,6 +437,8 @@ int main() {
   if (!testManifestParsing())
     return 1;
   if (!testFormatterIdempotenceAndPreservation())
+    return 1;
+  if (!nsx::test::runFormatRangeTests())
     return 1;
   if (!testCompatNslRangeFor())
     return 1;
