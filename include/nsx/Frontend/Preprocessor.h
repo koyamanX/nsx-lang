@@ -23,9 +23,11 @@ struct SourceLineOrigin {
 };
 
 struct PreprocessResult {
-  bool used = false;
   std::string text;
+  std::string ioErrorMessage;
   std::vector<SourceLineOrigin> lineOrigins;
+  bool used = false;
+  bool hadIoError = false;
 };
 
 PreprocessResult preprocessSource(const std::string &filename,

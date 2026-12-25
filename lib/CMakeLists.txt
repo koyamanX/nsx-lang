@@ -4,6 +4,7 @@
 set(BUILD_SHARED_LIBS OFF)
 add_subdirectory(Frontend)
 add_subdirectory(Format)
+add_subdirectory(Lint)
 add_subdirectory(Driver)
 add_subdirectory(Verify)
 if(NOT NSX_STANDALONE_FRONTEND_ONLY)

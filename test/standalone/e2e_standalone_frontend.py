@@ -271,6 +271,47 @@ def check_preprocess_format_and_diagnostics_e2e(
         )
         assert bad_diag_res.returncode != 0
 
+        # Standalone --lint and --deny-warnings check for W5001..W5005.
+        lint_src = work_dir / "standalone_lint.nsx"
+        lint_diag = work_dir / "standalone_lint.diag.json"
+        lint_src.write_text(
+            "declare CombCell interface { input a[4]; output y[4]; }\n"
+            "declare LintSample {\n"
+            "    input x[8], go;\n"
+            "    output y[4], open_out;\n"
+            "}\n"
+            "module LintSample {\n"
+            "    CombCell c1, c2;\n"
+            "    wire unused_w;\n"
+            "    state_name S0, S1, ORPHAN;\n"
+            "    c1.a = c2.y;\n"
+            "    c2.a = c1.y;\n"
+            "    y = x + { 4'd0, c1.y };\n"
+            "    state S0 { if (go) goto S1; }\n"
+            "    state S1 {}\n"
+            "    state ORPHAN { goto S0; }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        lint_ok = run_cli(
+            [
+                str(primary_bin),
+                "--lint",
+                "--diagnostics-json",
+                str(lint_diag),
+                str(lint_src),
+            ]
+        )
+        assert lint_ok.returncode == 0, lint_ok.stderr
+        lint_items = json.loads(lint_diag.read_text(encoding="utf-8"))
+        assert {"W5001", "W5002", "W5003", "W5004", "W5005"} <= {
+            d["code"] for d in lint_items
+        }, lint_items
+        lint_deny = run_cli(
+            [str(primary_bin), "--lint", "--deny-warnings", str(lint_src)]
+        )
+        assert lint_deny.returncode == 1 and "warning [W5001]" in lint_deny.stderr
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
