@@ -403,7 +403,7 @@ void addMultiDriverPropsForSignal(const std::string &dispName, unsigned width,
     return;
   auto &tm = enc.termManager();
   unsigned nCyc = enc.numCycles();
-  PairPropertySpec spec{SafetyPropertyKind::MultiDriverConflict, "NSX-3.2-019",
+  PairPropertySpec spec{SafetyPropertyKind::MultiDriverConflict, "NSX-5.3-017",
                         "V6005", dispName,
                         "conflicting simultaneous drivers on combinational "
                         "signal '" +

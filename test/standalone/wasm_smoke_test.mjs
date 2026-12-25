@@ -242,6 +242,9 @@ assert.equal(smtRes.selectedModule, "Top");
 assert.ok(smtRes.smt2.includes("(set-logic QF_ABV)"));
 assert.ok(smtRes.smt2.includes("(_ BitVec 128)"));
 assert.ok(smtRes.smt2.includes("c3_reg_acc"));
+const badWasmBound = nsx.emitSmt2Source("complex.nsx", complexDesign, 20000, "{}");
+assert.equal(badWasmBound.ok, false);
+assert.ok(badWasmBound.errorMessage.includes("exceeds maximum"));
 
 // 8. Implicit safety BMC + k-induction (--prove) verification in Wasm.
 const provedRes = nsx.verifySource(

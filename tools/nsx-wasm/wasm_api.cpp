@@ -398,17 +398,38 @@ WasmCompileResult wasmLintSource(const std::string &filename,
   return runWasmSourceImpl(filename, source, optionsJson, /*enableLint=*/true);
 }
 
+FrontendCompileResult compileWasmForVerify(const std::string &filename,
+                                           const std::string &source,
+                                           unsigned bound, bool checkOnly,
+                                           const std::string &optionsJson,
+                                           std::string &errOut) {
+  FrontendCompileResult feRes;
+  if (bound > nsx::verify::kMaxSmtUnrollBound) {
+    errOut = "bound " + std::to_string(bound) + " exceeds maximum " +
+             std::to_string(nsx::verify::kMaxSmtUnrollBound);
+    return feRes;
+  }
+  FrontendCompileOptions opts;
+  if (!parseWasmCompileOptions(optionsJson, opts, errOut))
+    return feRes;
+  opts.checkOnly = checkOnly;
+  const std::string name = filename.empty() ? "input.nsx" : filename;
+  feRes = compileSourceToCoreIR(name, source, opts);
+  if (!feRes.diag.hasError && feRes.selectedModule == nullptr)
+    errOut = "no top module selected";
+  return feRes;
+}
+
 WasmSmtResult wasmEmitSmt2Source(const std::string &filename,
                                  const std::string &source, unsigned bound,
                                  const std::string &optionsJson) {
   WasmSmtResult out;
-  FrontendCompileOptions opts;
-  if (!parseWasmCompileOptions(optionsJson, opts, out.errorMessage))
-    return out;
-  std::string name = filename.empty() ? "input.nsx" : filename;
-  FrontendCompileResult feRes = compileSourceToCoreIR(name, source, opts);
+  FrontendCompileResult feRes =
+      compileWasmForVerify(filename, source, bound, /*checkOnly=*/false,
+                           optionsJson, out.errorMessage);
   out.diagnosticsJson = diagnosticsToJson(feRes.diag.diags);
-  if (feRes.diag.hasError || feRes.selectedModule == nullptr)
+  if (!out.errorMessage.empty() || feRes.diag.hasError ||
+      feRes.selectedModule == nullptr)
     return out;
   out.selectedModule = feRes.selectedModule->name;
   nsx::verify::SMTUnrollOptions smtOpts;
@@ -423,13 +444,11 @@ WasmVerifyResult wasmVerifySource(const std::string &filename,
                                   bool prove,
                                   const std::string &optionsJson) {
   WasmVerifyResult out;
-  FrontendCompileOptions opts;
-  if (!parseWasmCompileOptions(optionsJson, opts, out.errorMessage))
-    return out;
-  opts.checkOnly = true;
-  std::string name = filename.empty() ? "input.nsx" : filename;
-  FrontendCompileResult feRes = compileSourceToCoreIR(name, source, opts);
-  if (feRes.diag.hasError || feRes.selectedModule == nullptr) {
+  FrontendCompileResult feRes =
+      compileWasmForVerify(filename, source, bound, /*checkOnly=*/true,
+                           optionsJson, out.errorMessage);
+  if (!out.errorMessage.empty() || feRes.diag.hasError ||
+      feRes.selectedModule == nullptr) {
     out.diagnosticsJson = diagnosticsToJson(feRes.diag.diags);
     return out;
   }

@@ -160,13 +160,15 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
   if (arg == "--verify-json") {
     app.fe.usedEmitFlag = true;
     app.verifyMode = true;
+    app.fe.checkOnly = true;
     app.verifyJsonOutPath = val;
     return true;
   }
   if (arg == "--bound") {
     char *endPtr = nullptr;
     long parsed = std::strtol(val.c_str(), &endPtr, 10);
-    if (!endPtr || *endPtr != '\0' || parsed < 0 || parsed > 10000) {
+    if (!endPtr || endPtr == val.c_str() || *endPtr != '\0' || parsed < 0 ||
+        parsed > static_cast<long>(nsx::verify::kMaxSmtUnrollBound)) {
       std::cerr << "nsx-frontend-standalone: invalid --bound '" << val << "'\n";
       return false;
     }
@@ -320,8 +322,21 @@ int executePreprocessMode(const StandaloneAppConfig &app) {
   return emitDestination(dest, bundle) ? 0 : 1;
 }
 
+bool hasWarningDiag(const DiagnosticEngine &diag) {
+  return std::any_of(diag.diags.begin(), diag.diags.end(),
+                     [](const Diagnostic &d) {
+                       return d.severity == DiagnosticSeverity::Warning;
+                     });
+}
+
 int executeStandaloneVerify(const StandaloneAppConfig &app,
                             FrontendCompileResult &res) {
+  if (res.selectedModule == nullptr) {
+    std::cerr << "nsx-frontend-standalone: no target module available for "
+                 "verification\n";
+    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+    return 1;
+  }
   nsx::verify::VerifyOptions vOpts;
   vOpts.bound = app.smtBound;
   vOpts.prove = app.proveMode;
@@ -329,21 +344,27 @@ int executeStandaloneVerify(const StandaloneAppConfig &app,
   auto vRes = nsx::verify::verifyCoreModule(*res.selectedModule, vOpts);
   for (const auto &vd : vRes.diagnostics)
     res.diag.diags.push_back(vd);
+  bool diagOk = reportDiagnostics(res.diag, app.diagJsonOutPath);
   if (!app.smt2OutPath.empty() && !emitDestination(app.smt2OutPath, vRes.smt2))
     return 1;
   if (!emitDestination(app.verifyJsonOutPath,
                        nsx::verify::verificationResultToJson(vRes))) {
     return 1;
   }
-  if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
+  if (!diagOk || !vRes.passed())
     return 1;
-  return vRes.passed() ? 0 : 1;
+  return (app.denyWarnings && hasWarningDiag(res.diag)) ? 1 : 0;
 }
 
 bool emitStandaloneSmt2(const StandaloneAppConfig &app,
                         const CoreModule *selectedMod) {
-  if (app.smt2OutPath.empty() || selectedMod == nullptr)
+  if (app.smt2OutPath.empty())
     return true;
+  if (selectedMod == nullptr) {
+    std::cerr << "nsx-frontend-standalone: no target module available for "
+                 "--emit-smt2\n";
+    return false;
+  }
   nsx::verify::SMTUnrollOptions smtOpts;
   smtOpts.bound = app.smtBound;
   std::string smt2Text;
@@ -354,13 +375,6 @@ bool emitStandaloneSmt2(const StandaloneAppConfig &app,
     return false;
   }
   return emitDestination(app.smt2OutPath, smt2Text);
-}
-
-bool hasWarningDiag(const DiagnosticEngine &diag) {
-  return std::any_of(diag.diags.begin(), diag.diags.end(),
-                     [](const Diagnostic &d) {
-                       return d.severity == DiagnosticSeverity::Warning;
-                     });
 }
 
 int executeCompileMode(const StandaloneAppConfig &app) {
@@ -383,7 +397,7 @@ int executeCompileMode(const StandaloneAppConfig &app) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
-  if (app.verifyMode && res.selectedModule != nullptr)
+  if (app.verifyMode)
     return executeStandaloneVerify(app, res);
   if (!emitStandaloneSmt2(app, res.selectedModule))
     return 1;
