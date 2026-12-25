@@ -192,40 +192,47 @@ sudo apt-get install -y --no-install-recommends \
 # clang-tools-18（clang-include-cleaner-18）を導入してください:
 #   sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg lsb-release
 #   (
-#     set -euo pipefail
-#     GNUPGHOME="$(mktemp -d)"
-#     trap 'rm -rf "$GNUPGHOME" /tmp/llvm-snapshot.gpg.key' EXIT
-#     curl -fsSL -o /tmp/llvm-snapshot.gpg.key https://apt.llvm.org/llvm-snapshot.gpg.key
-#     gpg --homedir "$GNUPGHOME" --batch --import /tmp/llvm-snapshot.gpg.key
+#     set -uo pipefail
+#     GNUPGHOME="$(mktemp -d)" && \
+#     trap 'rm -rf "$GNUPGHOME" /tmp/llvm-snapshot.gpg.key' EXIT && \
+#     curl -fsSL -o /tmp/llvm-snapshot.gpg.key https://apt.llvm.org/llvm-snapshot.gpg.key && \
+#     gpg --homedir "$GNUPGHOME" --batch --import /tmp/llvm-snapshot.gpg.key && \
 #     gpg --homedir "$GNUPGHOME" --batch --with-colons \
 #       --fingerprint 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421 | \
-#       grep -q '^fpr:::::::::6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:'
+#       grep -q '^fpr:::::::::6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:' && \
 #     gpg --homedir "$GNUPGHOME" --batch \
-#       --export 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421 > "$GNUPGHOME/llvm-archive-keyring.gpg"
+#       --export 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421 > "$GNUPGHOME/llvm-archive-keyring.gpg" && \
 #     gpg --homedir "$GNUPGHOME" --batch --no-default-keyring \
 #       --keyring "$GNUPGHOME/llvm-archive-keyring.gpg" --with-colons --list-keys | \
-#       awk -F: '$1=="pub"{c++} END{exit(c!=1)}'
-#     sudo install -m 0644 "$GNUPGHOME/llvm-archive-keyring.gpg" /usr/share/keyrings/llvm-archive-keyring.gpg
-#   ) && \
-#   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-18 main" | \
-#     sudo tee /etc/apt/sources.list.d/llvm-18.list >/dev/null && \
-#   sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-tools-18
+#       awk -F: '$1=="pub"{c++} END{exit(c!=1)}' && \
+#     sudo install -m 0644 "$GNUPGHOME/llvm-archive-keyring.gpg" /usr/share/keyrings/llvm-archive-keyring.gpg && \
+#     echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-18 main" | \
+#       sudo tee /etc/apt/sources.list.d/llvm-18.list >/dev/null && \
+#     sudo apt-get update && \
+#     sudo apt-get install -y --no-install-recommends clang-tools-18
+#   )
 
-# 2. Eclipse Temurin JRE 21（Quint 実行用）および Node.js v22.14.0 のユーザー領域導入（SHA-256 検証成功時のみ展開）
+# 2. Eclipse Temurin JRE 21（Quint 実行用）および Node.js v22.14.0 のユーザー領域導入（SHA-256 検証＆一時ディレクトリ展開後に原子的配置）
 if [ ! -x .tools/jre/bin/java ]; then
   curl -fsSL -o /tmp/temurin-jre21.tar.gz \
     https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz && \
   echo "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0  /tmp/temurin-jre21.tar.gz" | sha256sum -c - && \
-  mkdir -p .tools/jre && \
-  tar -xzf /tmp/temurin-jre21.tar.gz -C .tools/jre --strip-components=1 && \
+  rm -rf .tools/jre.tmp && \
+  mkdir -p .tools/jre.tmp && \
+  tar -xzf /tmp/temurin-jre21.tar.gz -C .tools/jre.tmp --strip-components=1 && \
+  rm -rf .tools/jre && \
+  mv .tools/jre.tmp .tools/jre && \
   rm -f /tmp/temurin-jre21.tar.gz
 fi
 if [ ! -x .tools/node/bin/node ]; then
   curl -fsSL -o /tmp/node.tar.xz \
     https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz && \
   echo "69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec  /tmp/node.tar.xz" | sha256sum -c - && \
-  mkdir -p .tools/node && \
-  tar -xJf /tmp/node.tar.xz -C .tools/node --strip-components=1 && \
+  rm -rf .tools/node.tmp && \
+  mkdir -p .tools/node.tmp && \
+  tar -xJf /tmp/node.tar.xz -C .tools/node.tmp --strip-components=1 && \
+  rm -rf .tools/node && \
+  mv .tools/node.tmp .tools/node && \
   rm -f /tmp/node.tar.xz
 fi
 source scripts/env.sh

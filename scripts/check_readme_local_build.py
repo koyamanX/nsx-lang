@@ -17,7 +17,7 @@ import sys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECKSUM_LINE_RE = re.compile(
-    r'^echo "[0-9a-f]{64}  /tmp/[A-Za-z0-9._-]+" \| (?:sha256sum|shasum -a 256) -c - && \\$'
+    r'^echo "[0-9a-f]{64}  (/tmp/[A-Za-z0-9._-]+)" \| (?:sha256sum|shasum -a 256) -c - && \\$'
 )
 
 
@@ -30,6 +30,10 @@ def _require_match(pattern: str, text: str, label: str, flags: int = 0) -> re.Ma
     if match is None:
         raise ValueError(f"Missing expected pattern for {label}: {pattern}")
     return match
+
+
+def _has_exact_token(text: str, token: str) -> bool:
+    return re.search(re.escape(token) + r"(?![0-9A-Za-z._-])", text) is not None
 
 
 def _extract_fenced_block_after(readme: str, heading: str, lang: str = "sh") -> str:
@@ -94,6 +98,7 @@ def _extract_first_apt_packages(block: str, label: str) -> list[str]:
 
 def extract_readme_build_specs(readme: str) -> dict[str, object]:
     sec1_ubuntu = _extract_fenced_block_after(readme, "#### Ubuntu 22.04 / 24.04・Debian")
+    sec1_windows = _extract_fenced_block_after(readme, "#### Windows", lang="powershell")
     sec2_standalone = _extract_fenced_block_after(
         readme, "### 2. 軽量スタンドアロンビルド ＆ WebAssembly"
     )
@@ -120,12 +125,53 @@ def extract_readme_build_specs(readme: str) -> dict[str, object]:
             sec3_analysis, "README §3 Ubuntu/Debian analysis setup"
         ),
         "sec1_block": sec1_ubuntu,
+        "sec1_windows_block": sec1_windows,
         "sec2_block": sec2_standalone,
         "sec3_block": sec3_analysis,
         "circt_linux_url": linux_url_match.group(1),
         "circt_tag": linux_url_match.group(2),
         "circt_linux_sha256": linux_sha_match.group(1),
     }
+
+
+def _validate_windows_powershell_gate(
+    ps_block: str, win_url: str, win_sha: str, errors: list[str]
+) -> None:
+    dl_match = re.search(
+        rf'Invoke-WebRequest\s+-Uri\s+"{re.escape(win_url)}"\s+-OutFile\s+(\$[A-Za-z_][A-Za-z0-9_]*)',
+        ps_block,
+    )
+    if dl_match is None:
+        errors.append("Windows PowerShell block missing expected Invoke-WebRequest CIRCT download")
+        return
+    zip_var = dl_match.group(1)
+
+    hash_match = re.search(
+        rf'(\$[A-Za-z_][A-Za-z0-9_]*)\s*=\s*\(Get-FileHash\s+-Path\s+{re.escape(zip_var)}'
+        r"\s+-Algorithm\s+SHA256\)\.Hash\.ToLowerInvariant\(\)",
+        ps_block,
+    )
+    if hash_match is None:
+        errors.append(f"Windows PowerShell block missing SHA256 Get-FileHash on {zip_var}")
+        return
+    actual_var = hash_match.group(1)
+
+    guard_match = re.search(
+        rf'if\s*\(\s*{re.escape(actual_var)}\s+-ne\s+"{re.escape(win_sha)}"\s*\)\s*'
+        r"\{\s*throw\b[^}]*\}",
+        ps_block,
+    )
+    extract_match = re.search(rf'7z\.exe"\s+x\s+{re.escape(zip_var)}\b', ps_block)
+    if guard_match is None:
+        errors.append("Windows PowerShell block missing SHA-256 mismatch 'if (... -ne ...) { throw ... }' guard")
+        return
+    if extract_match is None:
+        errors.append(f"Windows PowerShell block missing 7z.exe extraction of {zip_var}")
+        return
+    if not (dl_match.start() < hash_match.start() < guard_match.start() < extract_match.start()):
+        errors.append(
+            "Windows PowerShell block must run Invoke-WebRequest -> Get-FileHash -> mismatch throw -> 7z.exe x in order"
+        )
 
 
 def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list[str]) -> None:
@@ -146,9 +192,9 @@ def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list
             errors.append(f"{rel}: CIRCT tag {found_tags} != README {tag}")
 
     bat = _read_repo_text(".github/workflows/build-and-test.yml")
-    if linux_url not in bat:
+    if not _has_exact_token(bat, linux_url):
         errors.append(f"build-and-test.yml missing README Linux CIRCT URL {linux_url}")
-    if linux_sha not in bat:
+    if not _has_exact_token(bat, linux_sha):
         errors.append(f"build-and-test.yml missing README Linux CIRCT SHA-256 {linux_sha}")
 
     pkg = _read_repo_text(".github/workflows/package-and-release.yml")
@@ -177,8 +223,10 @@ def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list
         ("Windows static CIRCT URL", win_url),
         ("Windows static CIRCT SHA-256", win_sha),
     ):
-        if needle not in readme:
+        if not _has_exact_token(readme, needle):
             errors.append(f"README.md out of sync for {item_label}: expected {needle}")
+
+    _validate_windows_powershell_gate(str(specs["sec1_windows_block"]), win_url, win_sha, errors)
 
 
 def _check_toolchain_versions(readme: str, specs: dict[str, object], errors: list[str]) -> None:
@@ -233,8 +281,14 @@ def _check_toolchain_versions(readme: str, specs: dict[str, object], errors: lis
         ("CaDiCaL version", f"CaDiCaL {cadical_ver}"),
     ]
     for label, token in expected_tokens:
-        if token not in readme:
-            errors.append(f"README.md missing expected {label}: {token}")
+        if not _has_exact_token(readme, token):
+            errors.append(f"README.md missing expected exact token for {label}: {token}")
+
+    node_shas = re.findall(r'echo "([0-9a-f]{64})  /tmp/node\.tar\.xz"', readme)
+    if len(node_shas) != 2 or len(set(node_shas)) != 1:
+        errors.append(
+            f"Expected 2 identical Node.js SHA-256 digests in README.md (§2 and §3), got: {node_shas}"
+        )
 
     apt_analysis = list(specs["apt_analysis"])
     if "python3-venv" not in apt_analysis:
@@ -243,6 +297,48 @@ def _check_toolchain_versions(readme: str, specs: dict[str, object], errors: lis
         errors.append(
             "README §3 apt-get prerequisites must not include 'openjdk-21-jre-headless' "
             "(unavailable in Debian 12 bookworm default repos; use portable .tools/jre)"
+        )
+
+
+def _extract_flag_arg(seg: tuple[str, ...], flags: tuple[str, ...]) -> str | None:
+    for idx, tok in enumerate(seg):
+        if tok in flags and idx + 1 < len(seg):
+            return seg[idx + 1]
+    return None
+
+
+def _extract_tar_archive_arg(seg: tuple[str, ...]) -> str | None:
+    for idx, tok in enumerate(seg[1:], start=1):
+        if tok.startswith("-") and "f" in tok and idx + 1 < len(seg):
+            return seg[idx + 1]
+    return None
+
+
+def _validate_archive_path_binding(
+    segs: list[tuple[str, ...]], chk_idx: int, stmt: str, errors: list[str]
+) -> None:
+    curl_paths = [
+        _extract_flag_arg(seg, ("-o", "--output"))
+        for seg in segs[:chk_idx]
+        if seg and seg[0] == "curl"
+    ]
+    curl_path = next((p for p in curl_paths if p), None)
+    chk_path: str | None = None
+    if chk_idx >= 2 and segs[chk_idx - 1] == ("|",) and segs[chk_idx - 2][0] == "echo":
+        echo_arg = segs[chk_idx - 2][1] if len(segs[chk_idx - 2]) > 1 else ""
+        m = re.fullmatch(r"[0-9a-f]{64}  (/tmp/[A-Za-z0-9._-]+)", echo_arg)
+        if m:
+            chk_path = m.group(1)
+    tar_paths = [
+        _extract_tar_archive_arg(seg)
+        for seg in segs[chk_idx + 1 :]
+        if seg and seg[0] == "tar"
+    ]
+    tar_path = next((p for p in tar_paths if p), None)
+    if not curl_path or not chk_path or not tar_path or len({curl_path, chk_path, tar_path}) != 1:
+        errors.append(
+            f"Mismatched archive paths across curl ({curl_path}), checksum ({chk_path}), "
+            f"and tar ({tar_path}) in: {stmt}"
         )
 
 
@@ -266,6 +362,7 @@ def _validate_checksum_statement(stmt: str, errors: list[str]) -> None:
     for chk_idx in chk_indices:
         if chk_idx + 1 >= len(segs) or segs[chk_idx + 1] != ("&&",):
             errors.append(f"Checksum verification must connect directly to '&&': {stmt}")
+        _validate_archive_path_binding(segs, chk_idx, stmt, errors)
     if tar_indices and min(tar_indices) < max(chk_indices):
         errors.append(f"Archive extraction appears before checksum verification: {stmt}")
 
@@ -291,6 +388,8 @@ def _check_checksum_and_security_rules(readme: str, errors: list[str]) -> None:
             "README.md must export only the single pinned PGP fingerprint via 'gpg --export', "
             "not '--dearmor' an entire downloaded bundle"
         )
+    if re.search(r"#\s*\)\s*&&", readme):
+        errors.append("Subshell in README.md must not sit on LHS of '&&' (disables bash set -e)")
 
     for block in re.findall(r"```sh\n(.*?)\n```", readme, flags=re.DOTALL):
         collapsed = re.sub(r"\\\n", " ", block)
@@ -298,7 +397,7 @@ def _check_checksum_and_security_rules(readme: str, errors: list[str]) -> None:
             stmt = raw_stmt.strip()
             if not stmt or stmt.startswith("#"):
                 continue
-            if "sha256sum" in stmt or "shasum" in stmt or "/tmp/" in stmt and "tar " in stmt:
+            if "sha256sum" in stmt or "shasum" in stmt or ("/tmp/" in stmt and "tar " in stmt):
                 _validate_checksum_statement(stmt, errors)
 
 
