@@ -12,8 +12,9 @@
 #include <cstdint>
 #include <functional> // IWYU pragma: keep
 #include <memory>     // IWYU pragma: keep
-#include <optional> // IWYU pragma: keep
+#include <optional>   // IWYU pragma: keep
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -129,6 +130,20 @@ bool isSignedCmpPred(const std::string &pred) {
   return pred == "slt" || pred == "sle" || pred == "sgt" || pred == "sge";
 }
 
+std::string smtApp2(const char *op, const std::string &a,
+                    const std::string &b) {
+  std::string out;
+  out.reserve(std::char_traits<char>::length(op) + a.size() + b.size() + 5U);
+  out.push_back('(');
+  out.append(op);
+  out.push_back(' ');
+  out.append(a);
+  out.push_back(' ');
+  out.append(b);
+  out.push_back(')');
+  return out;
+}
+
 std::string smtApp3(const char *op, const std::string &a, const std::string &b,
                     const std::string &c) {
   std::string out;
@@ -153,6 +168,7 @@ SMTEncoder::SMTEncoder(bitwuzla::TermManager &tm) : tm_(tm) {}
 void SMTEncoder::resetState() {
   nextUid_ = 0;
   resetPortNames_.clear();
+  inoutPortNames_.clear();
   memMeta_.clear();
   signalEnv_.clear();
   memEnv_.clear();
@@ -167,6 +183,11 @@ void SMTEncoder::resetState() {
 }
 
 void SMTEncoder::prepareModuleMetadata() {
+  if (opts_.bound > kMaxSmtUnrollBound) {
+    throw std::invalid_argument(
+        "SMT unroll bound " + std::to_string(opts_.bound) +
+        " exceeds maximum " + std::to_string(kMaxSmtUnrollBound));
+  }
   const unsigned totalCycles = opts_.bound + 1U;
   signalEnv_.resize(totalCycles);
   memEnv_.resize(totalCycles);
@@ -187,11 +208,15 @@ void SMTEncoder::prepareModuleMetadata() {
     }
   }
   for (const auto &p : mod_->ports) {
+    if (p.dir == CorePort::Dir::Inout)
+      inoutPortNames_.insert(p.name);
     if (p.dir == CorePort::Dir::Input &&
         (p.role == "reset" || candidateResets.count(p.name) > 0U)) {
       resetPortNames_.insert(p.name);
     }
   }
+  for (const auto &io : mod_->inouts)
+    inoutPortNames_.insert(io.name);
   for (const auto &m : mod_->memories) {
     MemMeta meta;
     meta.mem = &m;
@@ -448,9 +473,20 @@ SMTEncoder::computeMemNextArray(const MemMeta &meta, unsigned cycle) {
     bitwuzla::Term storedTerm = tm_.mk_term(
         bitwuzla::Kind::ARRAY_STORE, {curTerm, idxTerm.term, dataVal.term});
     std::string storedSmt = smtApp3("store", curSmt, idxTerm.smt2, dataVal.smt2);
-    curTerm =
+    bitwuzla::Term nextTerm =
         tm_.mk_term(bitwuzla::Kind::ITE, {effEn.term, storedTerm, curTerm});
-    curSmt = smtApp3("ite", effEn.smt2, storedSmt, curSmt);
+    std::string nextSmt = smtApp3("ite", effEn.smt2, storedSmt, curSmt);
+    if (wi + 1U < m.writes.size()) {
+      std::string stepSym = "c" + std::to_string(cycle) + "_mem_" + m.name +
+                            "_w" + std::to_string(wi);
+      auto bound = bindDefArray(stepSym, meta.addrWidth, meta.dataWidth,
+                                nextTerm, nextSmt);
+      curTerm = bound.first;
+      curSmt = std::move(bound.second);
+    } else {
+      curTerm = nextTerm;
+      curSmt = std::move(nextSmt);
+    }
 
     SMTMemWriteEvent ev;
     ev.memName = m.name;
@@ -664,7 +700,20 @@ DualTerm SMTEncoder::encodeBitSelectExpr(const CoreExpr &expr, unsigned cycle) {
       sw,
   };
   DualTerm bit0 = (sw == 1U) ? shifted : extractBv(shifted, 0U, 0U);
-  return resizeBv(bit0, expr.width, false);
+
+  unsigned cmpW = std::max(idx.width, ceilLog2Min1(base.width + 1U));
+  DualTerm idxCmp = resizeBv(idx, cmpW, false);
+  std::string widthBin = uint64ToExactBinary(cmpW, base.width);
+  DualTerm widthTerm{tm_.mk_bv_value(tm_.mk_bv_sort(cmpW), widthBin, 2),
+                     formatSmtBvLiteralFromBin(widthBin), cmpW};
+  DualBool inRange{
+      tm_.mk_term(bitwuzla::Kind::BV_ULT, {idxCmp.term, widthTerm.term}),
+      "(bvult " + idxCmp.smt2 + " " + widthTerm.smt2 + ")",
+  };
+  DualTerm oobBit = allocSymbolicBv(
+      "c" + std::to_string(cycle) + "_bsel_oob_" + std::to_string(nextUid_++),
+      1U);
+  return resizeBv(makeIteBv(inRange, bit0, oobBit), expr.width, false);
 }
 
 DualTerm SMTEncoder::encodeConcatExpr(const CoreExpr &expr, unsigned cycle) {
@@ -895,7 +944,8 @@ SMTEncoder::encodeTriStateDriver(const CoreExpr &drv, unsigned cycle) {
                   resizeBv(fDrv.driven, w, false)),
     };
   }
-  if (drv.kind == CoreExpr::Kind::Input) {
+  if (drv.kind == CoreExpr::Kind::Input &&
+      inoutPortNames_.count(drv.name) > 0U) {
     DualTerm val = resizeBv(encodeExprDual(drv, cycle), w, false);
     DualTerm oe = allocSymbolicBv("c" + std::to_string(cycle) + "_io_oe_" +
                                       drv.name + "_" +
@@ -1116,14 +1166,14 @@ DualTerm SMTEncoder::concatBvs(const std::vector<DualTerm> &parts) {
     return parts[0];
   std::vector<bitwuzla::Term> terms;
   terms.reserve(parts.size());
-  unsigned totalW = 0;
-  std::string smt = "(concat";
-  for (const auto &p : parts) {
-    terms.push_back(p.term);
-    totalW += p.width;
-    smt += " " + p.smt2;
+  terms.push_back(parts[0].term);
+  unsigned totalW = parts[0].width;
+  std::string smt = parts[0].smt2;
+  for (size_t i = 1U; i < parts.size(); ++i) {
+    terms.push_back(parts[i].term);
+    totalW += parts[i].width;
+    smt = smtApp2("concat", smt, parts[i].smt2);
   }
-  smt += ")";
   return {tm_.mk_term(bitwuzla::Kind::BV_CONCAT, terms), std::move(smt),
           totalW};
 }
@@ -1275,6 +1325,9 @@ bool encodeModuleToSmtLib2(const CoreModule &mod, const SMTUnrollOptions &opts,
     }
     smt2Out = encoder.emitSmtLib2();
     return true;
+  } catch (const std::invalid_argument &ex) {
+    errOut = ex.what();
+    return false;
   } catch (const bitwuzla::Exception &ex) {
     errOut = std::string("Bitwuzla SMT encoding error: ") + ex.what();
     return false;

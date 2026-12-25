@@ -391,6 +391,12 @@ WasmSmtResult wasmEmitSmt2Source(const std::string &filename,
                                  const std::string &source, unsigned bound,
                                  const std::string &optionsJson) {
   WasmSmtResult out;
+  if (bound > nsx::verify::kMaxSmtUnrollBound) {
+    out.errorMessage =
+        "bound " + std::to_string(bound) + " exceeds maximum " +
+        std::to_string(nsx::verify::kMaxSmtUnrollBound);
+    return out;
+  }
   FrontendCompileOptions opts;
   if (!parseWasmCompileOptions(optionsJson, opts, out.errorMessage))
     return out;

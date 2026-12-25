@@ -153,7 +153,8 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
   if (arg == "--bound") {
     char *endPtr = nullptr;
     long parsed = std::strtol(val.c_str(), &endPtr, 10);
-    if (!endPtr || *endPtr != '\0' || parsed < 0 || parsed > 10000) {
+    if (!endPtr || endPtr == val.c_str() || *endPtr != '\0' || parsed < 0 ||
+        parsed > static_cast<long>(nsx::verify::kMaxSmtUnrollBound)) {
       std::cerr << "nsx-frontend-standalone: invalid --bound '" << val << "'\n";
       return false;
     }
@@ -298,8 +299,13 @@ int executePreprocessMode(const StandaloneAppConfig &app) {
 
 bool emitStandaloneSmt2(const StandaloneAppConfig &app,
                         const CoreModule *selectedMod) {
-  if (app.smt2OutPath.empty() || selectedMod == nullptr)
+  if (app.smt2OutPath.empty())
     return true;
+  if (selectedMod == nullptr) {
+    std::cerr << "nsx-frontend-standalone: no target module available for "
+                 "--emit-smt2\n";
+    return false;
+  }
   nsx::verify::SMTUnrollOptions smtOpts;
   smtOpts.bound = app.smtBound;
   std::string smt2Text;

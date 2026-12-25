@@ -18,6 +18,8 @@
 
 namespace nsx::verify {
 
+inline constexpr unsigned kMaxSmtUnrollBound = 10000U;
+
 enum class InitialStateMode {
   ResetInit,
   Unconstrained,
@@ -232,6 +234,7 @@ private:
   uint64_t nextUid_ = 0;
 
   std::unordered_set<std::string> resetPortNames_;
+  std::unordered_set<std::string> inoutPortNames_;
   std::unordered_map<std::string, MemMeta> memMeta_;
   std::vector<std::unordered_map<std::string, DualTerm>> signalEnv_;
   std::vector<std::unordered_map<std::string,

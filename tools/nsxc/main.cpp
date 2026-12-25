@@ -472,7 +472,8 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
       return ArgAction::ExitError;
     char *endB = nullptr;
     long bVal = std::strtol(v, &endB, 10);
-    if (!endB || *endB != '\0' || bVal < 0 || bVal > 10000) {
+    if (!endB || endB == v || *endB != '\0' || bVal < 0 ||
+        bVal > static_cast<long>(nsx::verify::kMaxSmtUnrollBound)) {
       std::cerr << "nsxc: invalid --bound '" << v << "'\n";
       return ArgAction::ExitError;
     }
@@ -677,8 +678,12 @@ bool emitCoreIRIfRequested(const CliOptions &opts,
 
 bool emitSmt2IfRequested(const CliOptions &opts,
                          const CoreModule *selectedMod) {
-  if (opts.emitSmt2Path.empty() || !selectedMod)
+  if (opts.emitSmt2Path.empty())
     return true;
+  if (!selectedMod) {
+    std::cerr << "nsxc: no target module available for --emit-smt2\n";
+    return false;
+  }
   nsx::verify::SMTUnrollOptions smtOpts;
   smtOpts.bound = opts.smtBound;
   std::string smt2Text;
