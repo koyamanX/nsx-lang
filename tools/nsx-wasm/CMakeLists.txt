@@ -13,6 +13,7 @@ target_link_libraries(nsx-wasm
   NSXDriver
   NSXFormat
   NSXFrontend
+  NSXVerify
 )
 
 target_link_options(nsx-wasm

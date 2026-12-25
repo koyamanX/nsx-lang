@@ -4,6 +4,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Verify/SMTEncoder.h"
 
 #include <emscripten/bind.h>
 
@@ -31,6 +32,14 @@ struct WasmCompileResult {
   std::string programCoreIrJson;
   std::string diagnosticsJson = "[]";
   std::string requirementsJson = "[]";
+  std::string errorMessage;
+};
+
+struct WasmSmtResult {
+  bool ok = false;
+  std::string selectedModule;
+  std::string smt2;
+  std::string diagnosticsJson = "[]";
   std::string errorMessage;
 };
 
@@ -358,6 +367,26 @@ WasmCompileResult wasmCompileSource(const std::string &filename,
   return buildWasmResult(feRes);
 }
 
+WasmSmtResult wasmEmitSmt2Source(const std::string &filename,
+                                 const std::string &source, unsigned bound,
+                                 const std::string &optionsJson) {
+  WasmSmtResult out;
+  FrontendCompileOptions opts;
+  if (!parseWasmCompileOptions(optionsJson, opts, out.errorMessage))
+    return out;
+  std::string name = filename.empty() ? "input.nsx" : filename;
+  FrontendCompileResult feRes = compileSourceToCoreIR(name, source, opts);
+  out.diagnosticsJson = diagnosticsToJson(feRes.diag.diags);
+  if (feRes.diag.hasError || feRes.selectedModule == nullptr)
+    return out;
+  out.selectedModule = feRes.selectedModule->name;
+  nsx::verify::SMTUnrollOptions smtOpts;
+  smtOpts.bound = bound;
+  out.ok = nsx::verify::encodeModuleToSmtLib2(*feRes.selectedModule, smtOpts,
+                                              out.smt2, out.errorMessage);
+  return out;
+}
+
 bool materializeVirtualFiles(
     const fs::path &root,
     const std::vector<std::pair<std::string, std::string>> &files,
@@ -429,8 +458,16 @@ EMSCRIPTEN_BINDINGS(nsx_frontend) {
       .field("requirementsJson", &WasmCompileResult::requirementsJson)
       .field("errorMessage", &WasmCompileResult::errorMessage);
 
+  emscripten::value_object<WasmSmtResult>("SmtResult")
+      .field("ok", &WasmSmtResult::ok)
+      .field("selectedModule", &WasmSmtResult::selectedModule)
+      .field("smt2", &WasmSmtResult::smt2)
+      .field("diagnosticsJson", &WasmSmtResult::diagnosticsJson)
+      .field("errorMessage", &WasmSmtResult::errorMessage);
+
   emscripten::function("version", &wasmVersion);
   emscripten::function("formatSource", &wasmFormatSource);
   emscripten::function("compileSource", &wasmCompileSource);
   emscripten::function("compileWorkspace", &wasmCompileWorkspace);
+  emscripten::function("emitSmt2Source", &wasmEmitSmt2Source);
 }

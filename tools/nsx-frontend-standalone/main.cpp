@@ -4,7 +4,9 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Verify/SMTEncoder.h"
 
+#include <cstdlib>
 #include <filesystem> // IWYU pragma: keep
 #include <iostream>
 #include <string>
@@ -27,6 +29,8 @@ struct StandaloneAppConfig {
   std::string outputPath;
   std::string coreIrOutPath;
   std::string programIrOutPath;
+  std::string smt2OutPath;
+  unsigned smtBound = 20;
   std::string diagJsonOutPath;
   std::vector<std::string> files;
 };
@@ -41,6 +45,8 @@ void showStandaloneUsage() {
       << "  -I DIR / -D NAME[=V] / -U N  Preprocessor search/macro flags\n"
       << "  --emit-core-ir FILE          Write selected module CoreIR JSON ('-' stdout)\n"
       << "  --emit-program-core-ir FILE  Write whole-program CoreIR JSON ('-' stdout)\n"
+      << "  --emit-smt2 FILE             Write selected module QF_ABV SMT-LIB2 ('-' stdout)\n"
+      << "  --bound K                    Unroll bound K for SMT transition encoding (default: 20)\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON ('-' stdout)\n"
       << "  --output FILE                Destination path for --format or -E\n"
       << "  --top / --target / --compat / --clock-edge / --reset-polarity /\n"
@@ -132,6 +138,21 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     app.programIrOutPath = val;
     return true;
   }
+  if (arg == "--emit-smt2") {
+    app.fe.usedEmitFlag = true;
+    app.smt2OutPath = val;
+    return true;
+  }
+  if (arg == "--bound") {
+    char *endPtr = nullptr;
+    long parsed = std::strtol(val.c_str(), &endPtr, 10);
+    if (!endPtr || *endPtr != '\0' || parsed < 0 || parsed > 10000) {
+      std::cerr << "nsx-frontend-standalone: invalid --bound '" << val << "'\n";
+      return false;
+    }
+    app.smtBound = static_cast<unsigned>(parsed);
+    return true;
+  }
   if (arg == "--diagnostics-json") {
     app.fe.usedEmitFlag = true;
     app.diagJsonOutPath = val;
@@ -151,6 +172,7 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
       arg == "--emit-core-ir" || arg == "--emit-program-core-ir" ||
+      arg == "--emit-smt2" || arg == "--bound" ||
       arg == "--diagnostics-json") {
     return true;
   }
@@ -294,6 +316,19 @@ int main(int argc, char **argv) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
+  if (!app.smt2OutPath.empty() && res.selectedModule != nullptr) {
+    nsx::verify::SMTUnrollOptions smtOpts;
+    smtOpts.bound = app.smtBound;
+    std::string smt2Text;
+    std::string smtErr;
+    if (!nsx::verify::encodeModuleToSmtLib2(*res.selectedModule, smtOpts,
+                                            smt2Text, smtErr)) {
+      std::cerr << "nsx-frontend-standalone: " << smtErr << "\n";
+      return 1;
+    }
+    if (!emitDestination(app.smt2OutPath, smt2Text))
+      return 1;
+  }
   if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
     return 1;
   return 0;

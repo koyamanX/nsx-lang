@@ -9,6 +9,7 @@
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/SemanticIndex.h"
+#include "nsx/Verify/SMTEncoder.h"
 
 #include "mlir/IR/AsmState.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -73,6 +74,8 @@ void printHelp() {
       << "  --emit-mlir FILE             Emit pre-lowering NSX MLIR\n"
       << "  --emit-hw-mlir FILE          Emit lowered CIRCT HW/Comb/Seq MLIR\n"
       << "  --emit-trace FILE            Emit requirement traceability JSON\n"
+      << "  --emit-smt2 FILE             Emit QF_ABV SMT-LIB2 transition system\n"
+      << "  --bound K                    Unroll bound K for --emit-smt2 (default: 20)\n"
       << "  --emit-semantic-index FILE   Emit SemanticIndex JSON\n"
       << "  --semantic-query LOC         Query SemanticIndex at FILE:LINE:COL\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON array\n"
@@ -137,6 +140,8 @@ struct CliOptions {
   std::string emitMLIRPath;
   std::string emitHWMLIRPath;
   std::string emitTracePath;
+  std::string emitSmt2Path;
+  unsigned smtBound = 20;
   std::string emitSemanticIndexPath;
   std::vector<SemanticCursorQuery> semanticQueries;
   std::string diagJsonPath;
@@ -457,6 +462,23 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
     return assignEmitPathOption(argc, argv, index, arg, opts,
                                 opts.emitTracePath);
   }
+  if (arg == "--emit-smt2") {
+    return assignEmitPathOption(argc, argv, index, arg, opts,
+                                opts.emitSmt2Path);
+  }
+  if (arg == "--bound") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    char *endB = nullptr;
+    long bVal = std::strtol(v, &endB, 10);
+    if (!endB || *endB != '\0' || bVal < 0 || bVal > 10000) {
+      std::cerr << "nsxc: invalid --bound '" << v << "'\n";
+      return ArgAction::ExitError;
+    }
+    opts.smtBound = static_cast<unsigned>(bVal);
+    return ArgAction::Handled;
+  }
   if (arg == "--emit-semantic-index") {
     // @req CLI-2.0-009
     return assignEmitPathOption(argc, argv, index, arg, opts,
@@ -647,6 +669,26 @@ bool emitCoreIRIfRequested(const CliOptions &opts,
   std::string err;
   if (!writeTextFile(opts.emitCoreIRPath, coreModuleToJson(*selectedMod),
                      err)) {
+    std::cerr << "nsxc: " << err << "\n";
+    return false;
+  }
+  return true;
+}
+
+bool emitSmt2IfRequested(const CliOptions &opts,
+                         const CoreModule *selectedMod) {
+  if (opts.emitSmt2Path.empty() || !selectedMod)
+    return true;
+  nsx::verify::SMTUnrollOptions smtOpts;
+  smtOpts.bound = opts.smtBound;
+  std::string smt2Text;
+  std::string err;
+  if (!nsx::verify::encodeModuleToSmtLib2(*selectedMod, smtOpts, smt2Text,
+                                          err)) {
+    std::cerr << "nsxc: " << err << "\n";
+    return false;
+  }
+  if (!writeTextFile(opts.emitSmt2Path, smt2Text, err)) {
     std::cerr << "nsxc: " << err << "\n";
     return false;
   }
@@ -896,6 +938,8 @@ int main(int argc, char **argv) {
     reqIds.emplace_back("CLI-2.0-006");
 
   if (!emitCoreIRIfRequested(opts, selectedMod))
+    return 1;
+  if (!emitSmt2IfRequested(opts, selectedMod))
     return 1;
 
   if (opts.checkOnly)

@@ -32,6 +32,10 @@
   # Allow quoted "..." includes for public LLVM / MLIR / CIRCT .h headers even when SDK paths are -isystem.
   { "include": [ "@<(llvm|mlir|circt)/([^>]+\\.h)>", "public", "\"$1/$2\"", "public" ] },
 
+  # Map Bitwuzla sub-headers to the canonical C++ umbrella header.
+  { "include": [ "@[<\"]bitwuzla/(enums|option)\\.h[>\"]", "private", "<bitwuzla/cpp/bitwuzla.h>", "public" ] },
+  { "include": [ "@\"bitwuzla/cpp/bitwuzla\\.h\"", "private", "<bitwuzla/cpp/bitwuzla.h>", "public" ] },
+
   # Fix LLVM forward-declaration attribution quirks.
   { "symbol": [ "llvm::SmallVectorImpl", "private", "\"llvm/ADT/SmallVector.h\"", "public" ] }
 ]
