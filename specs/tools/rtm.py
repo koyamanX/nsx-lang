@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""NSX・CLI全仕様項目（863件：`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 46件）の Requirement Traceability Matrix (RTM) を生成・検証する。"""
+"""NSX・CLI全仕様項目（869件：`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 52件）の Requirement Traceability Matrix (RTM) を生成・検証する。"""
 import argparse
 import json
 from pathlib import Path
@@ -131,7 +131,7 @@ def classify_id(item_id):
 
 
 def collect_spec_catalog():
-    """仕様書・互換性ガイド・CLI仕様の全863項目（NSX-* 731件・EBNF-* 86件・CLI-* 46件）を抽出する。"""
+    """仕様書・互換性ガイド・CLI仕様の全869項目（NSX-* 731件・EBNF-* 86件・`CLI-*` 52件）を抽出する。"""
     catalog = {}
     anchor_order = []
     for doc in DOCUMENTS:

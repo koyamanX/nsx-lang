@@ -33,7 +33,7 @@ CheckOptions:
   readability-function-cognitive-complexity.Threshold: 25
   readability-function-cognitive-complexity.DescribeBasicIncrements: false
 
-HeaderFilterRegex: '(^|/)(include/nsx/|lib/(CodeGen|Conversion|Dialect|Driver|Format|Frontend|Verify)/|tools/(nsx|nsxc|nsx-opt|nsx-frontend-standalone|nsx-wasm)/|test/unit/).*\.(h|hpp)$'
+HeaderFilterRegex: '(^|/)(include/nsx/|lib/(CodeGen|Conversion|Dialect|Driver|Format|Frontend|Lint|Verify)/|tools/(nsx|nsxc|nsx-opt|nsx-frontend-standalone|nsx-wasm)/|test/unit/).*\.(h|hpp)$'
 FormatStyle: llvm
 ExtraArgs:
   - '-Wno-unknown-warning-option'

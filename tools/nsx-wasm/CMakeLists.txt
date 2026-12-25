@@ -12,6 +12,7 @@ target_link_libraries(nsx-wasm
   PRIVATE
   NSXDriver
   NSXFormat
+  NSXLint
   NSXFrontend
   NSXVerify
 )

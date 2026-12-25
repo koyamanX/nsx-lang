@@ -38,6 +38,11 @@ def test_nsx_new_and_build(nsx: Path, nsxc: Path) -> None:
         fc = _run([str(nsx), "fmt", "--check"], cwd=proj)
         assert fc.returncode == 0, f"fresh project should pass fmt --check: {fc.stderr}\n{fc.stdout}"
 
+        lt = _run([str(nsx), "lint", "--deny-warnings"], cwd=proj)
+        assert lt.returncode == 0 and lt.stderr == "", (
+            f"fresh nsx new template must pass nsx lint --deny-warnings cleanly: {lt.stderr}"
+        )
+
         env = os.environ.copy()
         env["NSXC"] = str(nsxc)
         b = _run([str(nsx), "build"], cwd=proj, env=env)
@@ -55,10 +60,11 @@ def test_upward_manifest_and_relative_paths(nsx: Path, nsxc: Path) -> None:
         # Missing nsx.toml upward -> error on stderr, non-zero exit
         missing_dir = root / "empty"
         missing_dir.mkdir()
-        for sub in ("fmt", "check", "verify", "build"):
+        for sub in ("fmt", "lint", "check", "verify", "build"):
             res = _run([str(nsx), sub], cwd=missing_dir, env=env)
             assert res.returncode != 0, f"nsx {sub} unexpectedly succeeded without nsx.toml"
             assert res.stderr.strip(), f"nsx {sub} must report error on stderr"
+        assert _run([str(nsx), "lint"], cwd=missing_dir, env=env).returncode == 2
 
         assert _run([str(nsx), "new", "subproj"], cwd=root, env=env).returncode == 0
         proj = root / "subproj"
@@ -1034,6 +1040,149 @@ def test_fmt_test_sources_and_dep_isolation(nsx: Path, nsxc: Path) -> None:
         assert shared_p.read_text(encoding="utf-8") == shared_messy
 
 
+def test_nsx_lint_rules_and_options(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.3-001..006: nsx lint W5001..W5005, dep warning isolation, --deny-warnings, --diagnostics-json."""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_lint_") as tmp:
+        root = Path(tmp)
+
+        # External dependency intentionally contains W5001/W5002/W5003 warnings;
+        # own package must NOT fail --deny-warnings because of external dependency warnings.
+        noisy_dep = root / "noisy_dep"
+        (noisy_dep / "src").mkdir(parents=True)
+        (noisy_dep / "nsx.toml").write_text(
+            '[package]\nname = "noisy_dep"\n[build]\nsources = ["src/dep.nsx"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (noisy_dep / "src" / "dep.nsx").write_text(
+            "declare NoisyDep {\n"
+            "    input a[8];\n"
+            "    output y[4];\n"
+            "}\n\n"
+            "module NoisyDep {\n"
+            "    wire unused_dep_wire;\n"
+            "    y = a;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        app = root / "app"
+        (app / "src").mkdir(parents=True)
+        (app / "nsx.toml").write_text(
+            '[package]\nname = "app"\n[build]\nsources = ["src/main.nsx"]\n'
+            'top = "AppTop"\n'
+            '[dependencies]\nnoisy_dep = { path = "../noisy_dep" }\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        clean_main = (
+            "declare AppTop {\n"
+            "    input x[8];\n"
+            "    output y[4];\n"
+            "}\n\n"
+            "module AppTop {\n"
+            "    NoisyDep u;\n"
+            "    u.a = x;\n"
+            "    y = u.y;\n"
+            "}\n"
+        )
+        (app / "src" / "main.nsx").write_text(clean_main, encoding="utf-8", newline="\n")
+
+        clean_json = root / "clean_lint.json"
+        r_clean = _run(
+            [str(nsx), "lint", "--deny-warnings", "--diagnostics-json", str(clean_json)],
+            cwd=app / "src",
+        )
+        assert r_clean.returncode == 0 and r_clean.stderr == "", r_clean.stderr
+        assert json.loads(clean_json.read_text(encoding="utf-8")) == []
+
+        # Inject W5001..W5005 into own package and verify detection, JSON schema, and exit codes.
+        warn_main = (
+            "declare CombLut interface {\n"
+            "    input a[4];\n"
+            "    output y[4];\n"
+            "}\n\n"
+            "declare AppTop {\n"
+            "    input x[8], go;\n"
+            "    output y[4], undriven_out;\n"
+            "}\n\n"
+            "module AppTop {\n"
+            "    NoisyDep u;\n"
+            "    CombLut c1, c2;\n"
+            "    wire unused_w[4];\n"
+            "    reg const_r[4] = 4'd1;\n"
+            "    state_name IDLE, STUCK, ORPHAN;\n"
+            "    u.a = x;\n"
+            "    c1.a = c2.y ^ u.y;\n"
+            "    c2.a = c1.y;\n"
+            "    y = x + { 4'd0, const_r } + { 4'd0, c1.y };\n"
+            "    state IDLE {\n"
+            "        if (go) goto STUCK;\n"
+            "    }\n"
+            "    state STUCK {\n"
+            "    }\n"
+            "    state ORPHAN {\n"
+            "        goto IDLE;\n"
+            "    }\n"
+            "}\n"
+        )
+        (app / "src" / "main.nsx").write_text(warn_main, encoding="utf-8", newline="\n")
+
+        warn_json = app / "warn_lint.json"
+        r_allow = _run([str(nsx), "lint", f"--diagnostics-json={warn_json}"], cwd=app)
+        assert r_allow.returncode == 0, f"warnings without --deny-warnings must exit 0: {r_allow.stderr}"
+        diags = json.loads(warn_json.read_text(encoding="utf-8"))
+        codes = {d["code"] for d in diags}
+        assert {"W5001", "W5002", "W5003", "W5004", "W5005"} <= codes, f"missing codes in {diags}"
+        for d in diags:
+            assert d["schema_version"] == "1.0"
+            assert d["severity"] == "warning"
+            assert d["stage"] == "lint"
+            assert d["file"] == "src/main.nsx", f"external dep diagnostic leaked: {d}"
+            assert d["line"] >= 1 and d["column"] >= 1
+            assert d["end_line"] >= d["line"]
+
+        r_deny = _run([str(nsx), "lint", "--deny-warnings"], cwd=app)
+        assert r_deny.returncode == 1, f"--deny-warnings with warnings must exit 1, got {r_deny.returncode}"
+        assert "warning [W5001]" in r_deny.stderr and "warning [W5005]" in r_deny.stderr
+
+        # Compile error (E*) -> exit 1 even without --deny-warnings.
+        (app / "src" / "main.nsx").write_text(
+            "declare AppTop { output y; }\nmodule AppTop { y = missing_ident; }\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        err_json = app / "err_lint.json"
+        r_err = _run([str(nsx), "lint", "--diagnostics-json", str(err_json)], cwd=app)
+        assert r_err.returncode == 1
+        err_diags = json.loads(err_json.read_text(encoding="utf-8"))
+        assert any(d["code"] == "E4021" and d["severity"] == "error" for d in err_diags)
+
+        # CLI argument / I/O / manifest errors -> exit 2.
+        (app / "src" / "main.nsx").write_text(clean_main, encoding="utf-8", newline="\n")
+        assert _run([str(nsx), "lint", "--unknown-flag"], cwd=app).returncode == 2
+        assert _run([str(nsx), "lint", "--diagnostics-json"], cwd=app).returncode == 2
+        assert _run([str(nsx), "lint", "extra.nsx"], cwd=app).returncode == 2
+        assert _run(
+            [str(nsx), "lint", "--diagnostics-json", str(app / "no_such_dir" / "d.json")],
+            cwd=app,
+        ).returncode == 2
+        if os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() != 0:
+            locked_inc = app / "src" / "locked.nsxh"
+            locked_inc.write_text("// locked\n", encoding="utf-8", newline="\n")
+            (app / "src" / "main.nsx").write_text(
+                '#include "locked.nsxh"\n' + clean_main,
+                encoding="utf-8",
+                newline="\n",
+            )
+            locked_inc.chmod(0o000)
+            try:
+                assert _run([str(nsx), "lint"], cwd=app).returncode == 2
+            finally:
+                locked_inc.chmod(0o644)
+
+
 def test_nsx_verify_bmc_prove_and_waveforms(nsx: Path, nsxc: Path) -> None:
     """CLI-1.4-001..006: nsx verify zero-testbench BMC, --prove, --wave (.vcd/.json), --emit-smt2, --json."""
     with tempfile.TemporaryDirectory(prefix="nsx_cli_verify_") as tmp:
@@ -1200,6 +1349,15 @@ CLI_CASES = [
             "CLI-1.1-007", "CLI-1.2-003", "CLI-1.2-004", "CLI-1.2-007",
         ],
         test_fmt_test_sources_and_dep_isolation,
+    ),
+    (
+        "nsx_lint_rules_and_options",
+        [
+            "CLI-1.0-007", "CLI-1.3-001", "CLI-1.3-002", "CLI-1.3-003",
+            "CLI-1.3-004", "CLI-1.3-005", "CLI-1.3-006", "CLI-3.0-001",
+            "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_nsx_lint_rules_and_options,
     ),
     (
         "nsx_verify_bmc_prove_and_waveforms",

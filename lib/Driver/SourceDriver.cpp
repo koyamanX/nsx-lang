@@ -176,8 +176,11 @@ preprocessAndTokenizeSource(const std::string &filename,
                             const std::string &source,
                             const PreprocessorOptions &options,
                             DiagnosticEngine &diag,
-                            std::vector<std::string> &reqIds) {
+                            std::vector<std::string> &reqIds,
+                            std::string *ppIoErrOut) {
   auto pp = preprocessSource(filename, source, options, diag, reqIds);
+  if (pp.hadIoError && ppIoErrOut != nullptr && ppIoErrOut->empty())
+    *ppIoErrOut = pp.ioErrorMessage;
   size_t prevDiags = diag.diags.size();
   auto toks = tokenize(filename, pp.used ? pp.text : source, diag, reqIds,
                        options.compatMode);
@@ -203,12 +206,18 @@ parseSingleSourceSyntax(const std::string &filename, const std::string &source,
   return parseSourceUnit(toks, diag, reqIds, options.compatMode);
 }
 
-bool parseSourceFiles(const std::vector<std::string> &inputFiles,
-                      const PreprocessorOptions &options,
-                      DiagnosticEngine &diag,
-                      std::vector<std::string> &reqIds,
-                      SourceUnitAST &astOut,
-                      std::string &ioErrOut) {
+namespace {
+
+struct ParseFilesContext {
+  DiagnosticEngine &diag;
+  std::vector<std::string> &reqIds;
+  std::string *ppIoErrOut = nullptr;
+};
+
+bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
+                          const PreprocessorOptions &options,
+                          ParseFilesContext ctx, SourceUnitAST &astOut,
+                          std::string &ioErrOut) {
   if (inputFiles.empty()) {
     ioErrOut = "no input files";
     return false;
@@ -218,16 +227,29 @@ bool parseSourceFiles(const std::vector<std::string> &inputFiles,
     std::string text;
     if (!readTextFile(inFile, text, ioErrOut))
       return false;
-    auto fileToks =
-        preprocessAndTokenizeSource(inFile, text, options, diag, reqIds);
+    auto fileToks = preprocessAndTokenizeSource(
+        inFile, text, options, ctx.diag, ctx.reqIds, ctx.ppIoErrOut);
     if (!fileToks.empty() && fileToks.back().kind == TokKind::Eof)
       fileToks.pop_back();
     for (auto &tok : fileToks)
       combinedTokens.push_back(std::move(tok));
   }
   combinedTokens.push_back(Token{TokKind::Eof, "", {inputFiles.back(), 1, 1}});
-  astOut = parseSourceUnit(combinedTokens, diag, reqIds, options.compatMode);
+  astOut =
+      parseSourceUnit(combinedTokens, ctx.diag, ctx.reqIds, options.compatMode);
   return true;
+}
+
+} // namespace
+
+bool parseSourceFiles(const std::vector<std::string> &inputFiles,
+                      const PreprocessorOptions &options,
+                      DiagnosticEngine &diag,
+                      std::vector<std::string> &reqIds,
+                      SourceUnitAST &astOut,
+                      std::string &ioErrOut) {
+  return parseSourceFilesImpl(inputFiles, options, {diag, reqIds, nullptr},
+                              astOut, ioErrOut);
 }
 
 bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
@@ -487,9 +509,14 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   SourceUnitAST ast =
       parseSingleSourceSyntax(filename, source, opts.ppOpts, res.diag,
                               res.reqIds);
-  if (!hasPreprocOrLexError(res.diag))
-    res.program = elaborateAndCheck(ast, opts.config, res.diag, res.reqIds);
+  SemanticIndex *idxPtr = opts.buildSemanticIndex ? &res.index : nullptr;
+  if (!hasPreprocOrLexError(res.diag)) {
+    res.program =
+        elaborateAndCheck(ast, opts.config, res.diag, res.reqIds, idxPtr);
+  }
   finalizeFrontendProgram(opts, filename, ast.modules.size(), res);
+  if (opts.buildSemanticIndex)
+    res.ast = std::move(ast);
   return res;
 }
 
@@ -500,13 +527,23 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
   if (opts.recordCliReqIds)
     recordFrontendCliReqIds(opts, inputFiles.size(), out.reqIds);
   SourceUnitAST ast;
-  if (!parseSourceFiles(inputFiles, opts.ppOpts, out.diag, out.reqIds, ast,
-                        ioErrOut)) {
+  std::string ppIoErr;
+  if (!parseSourceFilesImpl(inputFiles, opts.ppOpts,
+                            {out.diag, out.reqIds, &ppIoErr}, ast, ioErrOut)) {
     return false;
   }
-  if (!hasPreprocOrLexError(out.diag))
-    out.program = elaborateAndCheck(ast, opts.config, out.diag, out.reqIds);
+  if (!ppIoErr.empty()) {
+    out.hadPreprocessIoError = true;
+    out.preprocessIoError = std::move(ppIoErr);
+  }
+  SemanticIndex *idxPtr = opts.buildSemanticIndex ? &out.index : nullptr;
+  if (!hasPreprocOrLexError(out.diag)) {
+    out.program =
+        elaborateAndCheck(ast, opts.config, out.diag, out.reqIds, idxPtr);
+  }
   finalizeFrontendProgram(opts, inputFiles.front(), ast.modules.size(), out);
+  if (opts.buildSemanticIndex)
+    out.ast = std::move(ast);
   return true;
 }
 

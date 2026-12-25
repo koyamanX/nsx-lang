@@ -6,6 +6,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Frontend/SemanticIndex.h"
 #include "nsx/Frontend/Token.h"
 
 #include <cstddef>
@@ -21,6 +22,7 @@ struct FrontendCompileOptions {
   nsx::fe::PreprocessorOptions ppOpts;
   std::string topName;
   bool checkOnly = false;
+  bool buildSemanticIndex = false;
   bool recordCliReqIds = false;
   bool usedClockResetFlag = false;
   bool usedResetPolarityFlag = false;
@@ -31,10 +33,14 @@ struct FrontendCompileOptions {
 };
 
 struct FrontendCompileResult {
+  nsx::fe::SourceUnitAST ast;
   nsx::fe::CoreProgram program;
+  nsx::fe::SemanticIndex index;
   const nsx::fe::CoreModule *selectedModule = nullptr;
   nsx::fe::DiagnosticEngine diag;
   std::vector<std::string> reqIds;
+  std::string preprocessIoError;
+  bool hadPreprocessIoError = false;
 };
 
 /// Reads an entire text file in binary mode into `out`.
@@ -61,7 +67,8 @@ preprocessAndTokenizeSource(const std::string &filename,
                             const std::string &source,
                             const nsx::fe::PreprocessorOptions &options,
                             nsx::fe::DiagnosticEngine &diag,
-                            std::vector<std::string> &reqIds);
+                            std::vector<std::string> &reqIds,
+                            std::string *ppIoErrOut = nullptr);
 
 /// Preprocesses, tokenizes, and syntax-parses a single in-memory source buffer.
 nsx::fe::SourceUnitAST

@@ -4,6 +4,7 @@
 #include "nsx/Format/Format.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Lint/Lint.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
 
@@ -17,11 +18,15 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <functional> // IWYU pragma: keep
 #include <iostream>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -38,6 +43,8 @@ void printHelp() {
             << "  new <NAME>      Create a new NSX project directory\n"
             << "  fmt [options]   Format project files in build.sources and test.sources\n"
             << "                  (--check, --lines START:END [FILE])\n"
+            << "  lint [options]  Run static quality checks (W5001..W5005) on project sources\n"
+            << "                  (--deny-warnings, --diagnostics-json FILE)\n"
             << "  check           Run syntax and semantic checks on project sources\n"
             << "  verify [opts]   Run implicit safety BMC / k-induction verification\n"
             << "                  (--top NAME, --bound K, --prove, --wave FILE,\n"
@@ -559,6 +566,289 @@ int cmdFmt(const std::vector<std::string> &args) {
   return 0;
 }
 
+struct LintCliOptions {
+  std::string diagJsonPath;
+  bool denyWarnings = false;
+};
+
+bool parseLintArgs(const std::vector<std::string> &args, LintCliOptions &opts) {
+  opts = LintCliOptions{};
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &a = args[i];
+    if (a == "--deny-warnings") {
+      opts.denyWarnings = true;
+      continue;
+    }
+    if (a == "--diagnostics-json") {
+      if (i + 1 >= args.size() || args[i + 1].empty()) {
+        // @req CLI-1.3-006
+        // @req CLI-3.0-002
+        std::cerr << "nsx lint: missing value for '--diagnostics-json'\n";
+        return false;
+      }
+      opts.diagJsonPath = args[++i];
+      continue;
+    }
+    if (a.rfind("--diagnostics-json=", 0) == 0) {
+      std::string val = a.substr(19);
+      if (val.empty()) {
+        // @req CLI-1.3-006
+        // @req CLI-3.0-002
+        std::cerr << "nsx lint: empty value for '--diagnostics-json'\n";
+        return false;
+      }
+      opts.diagJsonPath = std::move(val);
+      continue;
+    }
+    // @req CLI-1.3-006
+    // @req CLI-3.0-002
+    std::cerr << "nsx lint: unknown option or argument '" << a << "'\n";
+    return false;
+  }
+  return true;
+}
+
+bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
+                                 FrontendCompileOptions &feOpts,
+                                 std::string &errOut) {
+  for (size_t i = 0; i < manifestOpts.size(); ++i) {
+    const std::string &tok = manifestOpts[i];
+    if (tok.rfind("--compat=", 0) == 0) {
+      if (!applyFrontendSetting("compat", tok.substr(9), feOpts, errOut))
+        return false;
+      continue;
+    }
+    if (tok.rfind("--", 0) != 0 || i + 1U >= manifestOpts.size()) {
+      errOut = "invalid build.options entry '" + tok + "'";
+      return false;
+    }
+    if (!applyFrontendSetting(tok.substr(2), manifestOpts[++i], feOpts, errOut))
+      return false;
+  }
+  return true;
+}
+
+bool buildLintFrontendOptions(const Manifest &m, const ResolvedBuildPlan &plan,
+                              FrontendCompileOptions &feOpts,
+                              std::string &errOut) {
+  feOpts = FrontendCompileOptions{};
+  feOpts.checkOnly = true;
+  feOpts.buildSemanticIndex = true;
+  feOpts.ppOpts.includeDirs = plan.includeDirs;
+  if (!m.top.empty())
+    feOpts.topName = m.top;
+  return applyManifestCircuitOptions(m.options, feOpts, errOut);
+}
+
+bool isPathWithinDir(const fs::path &candidate, const fs::path &dir) {
+  if (candidate.empty() || dir.empty())
+    return false;
+  auto cIt = candidate.begin();
+  auto dIt = dir.begin();
+  for (; dIt != dir.end(); ++dIt, ++cIt) {
+    if (cIt == candidate.end() || *cIt != *dIt)
+      return false;
+  }
+  return true;
+}
+
+unsigned matchedDirDepth(const fs::path &candidate, const fs::path &dir) {
+  if (!isPathWithinDir(candidate, dir))
+    return 0U;
+  unsigned depth = 0U;
+  for (const auto &part : dir) {
+    (void)part;
+    ++depth;
+  }
+  return depth;
+}
+
+fs::path canonicalizeAgainstRoot(const fs::path &rootDir,
+                                 const std::string &rawPath) {
+  if (rawPath.empty())
+    return {};
+  fs::path p(rawPath);
+  if (!p.is_absolute())
+    p = rootDir / p;
+  std::error_code ec;
+  fs::path canon = fs::weakly_canonical(p, ec);
+  if (ec || canon.empty())
+    return p.lexically_normal();
+  return canon;
+}
+
+struct OwnPackageFilter {
+  fs::path ownRoot;
+  fs::path depsCacheDir;
+  std::unordered_set<std::string> ownExplicitFiles;
+  std::unordered_set<std::string> depExplicitFiles;
+  std::vector<fs::path> externalDepRoots;
+
+  bool isOwnFile(const Manifest &m, const std::string &diagFile) const {
+    if (diagFile.empty())
+      return true;
+    fs::path canon = canonicalizeAgainstRoot(m.rootDir, diagFile);
+    if (ownExplicitFiles.count(canon.string()) > 0)
+      return true;
+    if (depExplicitFiles.count(canon.string()) > 0)
+      return false;
+    if (isPathWithinDir(canon, depsCacheDir))
+      return false;
+    unsigned ownDepth = matchedDirDepth(canon, ownRoot);
+    if (ownDepth == 0U)
+      return false;
+    unsigned maxDepDepth = 0U;
+    for (const auto &depRoot : externalDepRoots)
+      maxDepDepth = std::max(maxDepDepth, matchedDirDepth(canon, depRoot));
+    return ownDepth > maxDepDepth;
+  }
+};
+
+OwnPackageFilter buildOwnPackageFilter(const Manifest &m,
+                                       const ResolvedBuildPlan &plan) {
+  OwnPackageFilter filter;
+  std::error_code ec;
+  filter.ownRoot = fs::weakly_canonical(m.rootDir, ec);
+  if (ec || filter.ownRoot.empty())
+    filter.ownRoot = m.rootDir.lexically_normal();
+  filter.depsCacheDir =
+      canonicalizeAgainstRoot(m.rootDir, (fs::path("target") / ".deps").string());
+
+  for (const auto &src : m.sources) {
+    filter.ownExplicitFiles.insert(
+        canonicalizeAgainstRoot(m.rootDir, src).string());
+  }
+  for (size_t i = 0; i + 1 < plan.packages.size(); ++i) {
+    const Manifest &depPkg = plan.packages[i];
+    for (const auto &depSrc : depPkg.sources) {
+      filter.depExplicitFiles.insert(
+          canonicalizeAgainstRoot(depPkg.rootDir, depSrc).string());
+    }
+    fs::path depRoot = fs::weakly_canonical(depPkg.rootDir, ec);
+    if (ec || depRoot.empty())
+      depRoot = depPkg.rootDir.lexically_normal();
+    if (depRoot != filter.ownRoot)
+      filter.externalDepRoots.push_back(std::move(depRoot));
+  }
+  return filter;
+}
+
+void printRichLintDiagnostics(const Manifest &m,
+                              const std::vector<Diagnostic> &diags) {
+  std::unordered_map<std::string, std::string> sourceCache;
+  for (const auto &d : diags) {
+    std::string_view srcView;
+    if (!d.loc.file.empty()) {
+      auto it = sourceCache.find(d.loc.file);
+      if (it == sourceCache.end()) {
+        std::string loaded;
+        std::string ioErr;
+        fs::path p = fs::path(d.loc.file).is_absolute()
+                         ? fs::path(d.loc.file)
+                         : (m.rootDir / d.loc.file);
+        (void)readTextFile(p, loaded, ioErr);
+        it = sourceCache.emplace(d.loc.file, std::move(loaded)).first;
+      }
+      srcView = it->second;
+    }
+    // @req CLI-3.0-001
+    std::cerr << formatDiagnosticRich(d, srcView);
+  }
+}
+
+// @req CLI-1.0-007
+// @req CLI-1.3-001
+// @req CLI-1.3-002
+// @req CLI-1.3-003
+// @req CLI-1.3-004
+// @req CLI-1.3-005
+// @req CLI-1.3-006
+int cmdLint(const std::vector<std::string> &args) {
+  LintCliOptions cliOpts;
+  if (!parseLintArgs(args, cliOpts))
+    return 2;
+
+  Manifest m;
+  std::string err;
+  if (!findAndLoadManifest(m, err)) {
+    std::cerr << "nsx lint: " << err << "\n";
+    return 2;
+  }
+
+  ResolvedBuildPlan plan;
+  if (!resolveBuildPlan(m, plan, err)) {
+    std::cerr << "nsx lint: " << err << "\n";
+    return 2;
+  }
+
+  FrontendCompileOptions feOpts;
+  if (!buildLintFrontendOptions(m, plan, feOpts, err)) {
+    std::cerr << "nsx lint: " << err << "\n";
+    return 2;
+  }
+
+  std::error_code ec;
+  fs::path origCwd = fs::current_path(ec);
+  if (ec) {
+    std::cerr << "nsx lint: " << ec.message() << "\n";
+    return 2;
+  }
+  fs::current_path(m.rootDir, ec);
+  if (ec) {
+    std::cerr << "nsx lint: cannot enter project root '" << m.rootDir.string()
+              << "': " << ec.message() << "\n";
+    return 2;
+  }
+
+  FrontendCompileResult feRes;
+  bool compiledIoOk =
+      compileFilesToCoreIR(plan.compileSources, feOpts, feRes, err);
+  fs::current_path(origCwd, ec);
+  if (!compiledIoOk) {
+    std::cerr << "nsx lint: " << err << "\n";
+    return 2;
+  }
+  if (feRes.hadPreprocessIoError) {
+    std::cerr << "nsx lint: " << feRes.preprocessIoError << "\n";
+    return 2;
+  }
+
+  if (!feRes.diag.hasError)
+    nsx::lint::runLintChecks(feRes.ast, feRes.index, feRes.program, feRes.diag);
+
+  OwnPackageFilter ownFilter = buildOwnPackageFilter(m, plan);
+  std::vector<Diagnostic> emittedDiags;
+  emittedDiags.reserve(feRes.diag.diags.size());
+  bool hasError = feRes.diag.hasError;
+  bool hasWarning = false;
+  for (const auto &d : feRes.diag.diags) {
+    if (d.severity != DiagnosticSeverity::Error &&
+        !ownFilter.isOwnFile(m, d.loc.file)) {
+      continue;
+    }
+    if (d.severity == DiagnosticSeverity::Error)
+      hasError = true;
+    else if (d.severity == DiagnosticSeverity::Warning)
+      hasWarning = true;
+    emittedDiags.push_back(d);
+  }
+
+  if (!cliOpts.diagJsonPath.empty()) {
+    fs::path outJson = fs::path(cliOpts.diagJsonPath).is_absolute()
+                           ? fs::path(cliOpts.diagJsonPath)
+                           : (origCwd / cliOpts.diagJsonPath);
+    if (!writeTextFile(outJson, diagnosticsToJson(emittedDiags) + "\n", err)) {
+      std::cerr << "nsx lint: " << err << "\n";
+      return 2;
+    }
+  }
+
+  printRichLintDiagnostics(m, emittedDiags);
+  if (hasError || (cliOpts.denyWarnings && hasWarning))
+    return 1;
+  return 0;
+}
+
 int cmdCheckOrBuild(const char *argv0, const std::vector<std::string> &args,
                     bool checkMode) {
   if (!args.empty()) {
@@ -754,26 +1044,6 @@ bool parseVerifyArgs(const std::vector<std::string> &args,
   return true;
 }
 
-bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
-                                 FrontendCompileOptions &feOpts,
-                                 std::string &errOut) {
-  for (size_t i = 0; i < manifestOpts.size(); ++i) {
-    const std::string &tok = manifestOpts[i];
-    if (tok.rfind("--compat=", 0) == 0) {
-      if (!applyFrontendSetting("compat", tok.substr(9), feOpts, errOut))
-        return false;
-      continue;
-    }
-    if (tok.rfind("--", 0) != 0 || i + 1U >= manifestOpts.size()) {
-      errOut = "invalid build.options entry '" + tok + "'";
-      return false;
-    }
-    if (!applyFrontendSetting(tok.substr(2), manifestOpts[++i], feOpts, errOut))
-      return false;
-  }
-  return true;
-}
-
 void emitRichVerifyDiagnostics(const std::vector<Diagnostic> &diags) {
   // @req CLI-1.4-003
   // @req CLI-3.0-001
@@ -887,6 +1157,10 @@ int cmdVerify(const std::vector<std::string> &args) {
     std::cerr << "nsx verify: " << ioErr << "\n";
     return 2;
   }
+  if (feRes.hadPreprocessIoError) {
+    std::cerr << "nsx verify: " << feRes.preprocessIoError << "\n";
+    return 2;
+  }
   if (feRes.diag.hasError || feRes.selectedModule == nullptr) {
     emitRichVerifyDiagnostics(feRes.diag.diags);
     if (cfg.jsonStdout) {
@@ -970,6 +1244,8 @@ int main(int argc, char **argv) {
     return cmdNew(subArgs);
   if (cmd == "fmt")
     return cmdFmt(subArgs);
+  if (cmd == "lint")
+    return cmdLint(subArgs);
   if (cmd == "check")
     return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/true);
   if (cmd == "verify")

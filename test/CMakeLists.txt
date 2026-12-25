@@ -114,6 +114,13 @@ add_test(
 )
 
 add_test(
+  NAME nsx_lint_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_lint.py"
+          --nsx $<TARGET_FILE:nsx>
+          --standalone "$<TARGET_FILE_DIR:nsx>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+)
+
+add_test(
   NAME nsx_error_recovery_semantic_index_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_error_recovery_index.py"
           --nsxc $<TARGET_FILE:nsxc>

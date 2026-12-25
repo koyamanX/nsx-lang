@@ -163,7 +163,61 @@ assert.ok(fmtOnce.includes('#include "defs.h"'));
 assert.ok(fmtOnce.includes("// header comment"));
 assert.ok(fmtOnce.includes("8'{ b, 4'hA }"));
 
-// 6. Smoke check real compliance cases from specs/compliance/cases.
+// 6. Static linter (NSXLint W5001..W5005) in Wasm via lintSource & lintWorkspace.
+const cleanLintDesign = `
+declare CleanFsm {
+  input go, din[8];
+  output dout[8];
+}
+module CleanFsm {
+  reg acc[8] = 8'd0;
+  state_name IDLE, RUN;
+  first_state IDLE;
+  dout = acc;
+  state IDLE {
+    if (go) {
+      acc := din;
+      goto RUN;
+    }
+  }
+  state RUN {
+    acc := acc + 8'd1;
+    goto IDLE;
+  }
+}
+`;
+const cleanLintRes = nsx.lintSource("clean_fsm.nsx", cleanLintDesign, "{}");
+assert.equal(cleanLintRes.ok, true);
+assert.deepEqual(JSON.parse(cleanLintRes.diagnosticsJson), []);
+
+const warnLintSrc = `
+declare CombCell interface { input a[4]; output y[4]; }
+declare LintWasm {
+  input x[8], go;
+  output y[4], open_y;
+}
+module LintWasm {
+  CombCell c1, c2;
+  wire unused_w;
+  state_name IDLE, DONE, ORPHAN;
+  c1.a = c2.y;
+  c2.a = c1.y;
+  y = x + { 4'd0, c1.y };
+  state IDLE { if (go) goto DONE; }
+  state DONE {}
+  state ORPHAN { goto IDLE; }
+}
+`;
+const warnLintRes = nsx.lintSource("lint_wasm.nsx", warnLintSrc, "{}");
+assert.equal(warnLintRes.ok, true);
+const lintDiags = JSON.parse(warnLintRes.diagnosticsJson);
+const lintCodes = new Set(lintDiags.map((d) => d.code));
+for (const code of ["W5001", "W5002", "W5003", "W5004", "W5005"]) {
+  assert.ok(lintCodes.has(code), `Expected ${code} in Wasm lintSource diagnostics: ${warnLintRes.diagnosticsJson}`);
+}
+assert.ok(lintDiags.every((d) => d.stage === "lint" && d.severity === "warning"));
+
+// 7. Smoke check real compliance cases from specs/compliance/cases.
 const accCasePath = path.join(
   repoRoot,
   "specs/compliance/cases/syntax/statements/main-book-Acc.nsx",
