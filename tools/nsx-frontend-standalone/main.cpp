@@ -5,8 +5,10 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Lint/Lint.h"
+#include "nsx/Verify/SMTEncoder.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem> // IWYU pragma: keep
 #include <iostream>
 #include <string>
@@ -31,6 +33,8 @@ struct StandaloneAppConfig {
   std::string outputPath;
   std::string coreIrOutPath;
   std::string programIrOutPath;
+  std::string smt2OutPath;
+  unsigned smtBound = 20;
   std::string diagJsonOutPath;
   std::vector<std::string> files;
 };
@@ -47,6 +51,8 @@ void showStandaloneUsage() {
       << "  -I DIR / -D NAME[=V] / -U N  Preprocessor search/macro flags\n"
       << "  --emit-core-ir FILE          Write selected module CoreIR JSON ('-' stdout)\n"
       << "  --emit-program-core-ir FILE  Write whole-program CoreIR JSON ('-' stdout)\n"
+      << "  --emit-smt2 FILE             Write selected module QF_ABV SMT-LIB2 ('-' stdout)\n"
+      << "  --bound K                    Unroll bound K for SMT transition encoding (default: 20)\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON ('-' stdout)\n"
       << "  --output FILE                Destination path for --format or -E\n"
       << "  --top / --target / --compat / --clock-edge / --reset-polarity /\n"
@@ -139,6 +145,22 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     app.programIrOutPath = val;
     return true;
   }
+  if (arg == "--emit-smt2") {
+    app.fe.usedEmitFlag = true;
+    app.smt2OutPath = val;
+    return true;
+  }
+  if (arg == "--bound") {
+    char *endPtr = nullptr;
+    long parsed = std::strtol(val.c_str(), &endPtr, 10);
+    if (!endPtr || endPtr == val.c_str() || *endPtr != '\0' || parsed < 0 ||
+        parsed > static_cast<long>(nsx::verify::kMaxSmtUnrollBound)) {
+      std::cerr << "nsx-frontend-standalone: invalid --bound '" << val << "'\n";
+      return false;
+    }
+    app.smtBound = static_cast<unsigned>(parsed);
+    return true;
+  }
   if (arg == "--diagnostics-json") {
     app.fe.usedEmitFlag = true;
     app.diagJsonOutPath = val;
@@ -158,6 +180,7 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
       arg == "--emit-core-ir" || arg == "--emit-program-core-ir" ||
+      arg == "--emit-smt2" || arg == "--bound" ||
       arg == "--diagnostics-json") {
     return true;
   }
@@ -274,26 +297,35 @@ int executePreprocessMode(const StandaloneAppConfig &app) {
   return emitDestination(dest, bundle) ? 0 : 1;
 }
 
-} // namespace
-
-int main(int argc, char **argv) {
-  StandaloneAppConfig app;
-  app.fe.recordCliReqIds = true;
-  if (!parseStandaloneCli(argc, argv, app))
-    return 1;
-  if (app.showHelp) {
-    showStandaloneUsage();
-    return 0;
+bool emitStandaloneSmt2(const StandaloneAppConfig &app,
+                        const CoreModule *selectedMod) {
+  if (app.smt2OutPath.empty())
+    return true;
+  if (selectedMod == nullptr) {
+    std::cerr << "nsx-frontend-standalone: no target module available for "
+                 "--emit-smt2\n";
+    return false;
   }
-  if (app.showVersion) {
-    std::cout << "nsx-frontend-standalone 0.1.0\n";
-    return 0;
+  nsx::verify::SMTUnrollOptions smtOpts;
+  smtOpts.bound = app.smtBound;
+  std::string smt2Text;
+  std::string smtErr;
+  if (!nsx::verify::encodeModuleToSmtLib2(*selectedMod, smtOpts, smt2Text,
+                                          smtErr)) {
+    std::cerr << "nsx-frontend-standalone: " << smtErr << "\n";
+    return false;
   }
-  if (app.formatMode)
-    return executeFormatMode(app);
-  if (app.preprocessMode)
-    return executePreprocessMode(app);
+  return emitDestination(app.smt2OutPath, smt2Text);
+}
 
+bool hasWarningDiag(const DiagnosticEngine &diag) {
+  return std::any_of(diag.diags.begin(), diag.diags.end(),
+                     [](const Diagnostic &d) {
+                       return d.severity == DiagnosticSeverity::Warning;
+                     });
+}
+
+int executeCompileMode(const StandaloneAppConfig &app) {
   FrontendCompileResult res;
   std::string ioErr;
   if (!compileFilesToCoreIR(app.files, app.fe, res, ioErr)) {
@@ -313,14 +345,31 @@ int main(int argc, char **argv) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
+  if (!emitStandaloneSmt2(app, res.selectedModule))
+    return 1;
   if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
     return 1;
-  if (app.denyWarnings &&
-      std::any_of(res.diag.diags.begin(), res.diag.diags.end(),
-                  [](const Diagnostic &d) {
-                    return d.severity == DiagnosticSeverity::Warning;
-                  })) {
+  return (app.denyWarnings && hasWarningDiag(res.diag)) ? 1 : 0;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  StandaloneAppConfig app;
+  app.fe.recordCliReqIds = true;
+  if (!parseStandaloneCli(argc, argv, app))
     return 1;
+  if (app.showHelp) {
+    showStandaloneUsage();
+    return 0;
   }
-  return 0;
+  if (app.showVersion) {
+    std::cout << "nsx-frontend-standalone 0.1.0\n";
+    return 0;
+  }
+  if (app.formatMode)
+    return executeFormatMode(app);
+  if (app.preprocessMode)
+    return executePreprocessMode(app);
+  return executeCompileMode(app);
 }

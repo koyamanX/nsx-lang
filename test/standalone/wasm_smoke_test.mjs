@@ -230,4 +230,20 @@ if (fs.existsSync(accCasePath)) {
   assert.equal(accCore.module, "Acc");
 }
 
+// 7. Bitwuzla C++ static link + CoreIR -> QF_ABV SMT-LIB2 encoder in Wasm.
+const smtRes = nsx.emitSmt2Source(
+  "complex.nsx",
+  complexDesign,
+  3,
+  JSON.stringify({ top: "Top", target: "synth" }),
+);
+assert.equal(smtRes.ok, true, `Wasm SMT encode failed: ${smtRes.errorMessage}`);
+assert.equal(smtRes.selectedModule, "Top");
+assert.ok(smtRes.smt2.includes("(set-logic QF_ABV)"));
+assert.ok(smtRes.smt2.includes("(_ BitVec 128)"));
+assert.ok(smtRes.smt2.includes("c3_reg_acc"));
+const badWasmBound = nsx.emitSmt2Source("complex.nsx", complexDesign, 20000, "{}");
+assert.equal(badWasmBound.ok, false);
+assert.ok(badWasmBound.errorMessage.includes("exceeds maximum"));
+
 console.log("nsx-wasm Node.js smoke tests: all checks passed");
