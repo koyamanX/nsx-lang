@@ -1195,6 +1195,31 @@ private:
     }
   }
 
+  static LintExprType makeUnsizedConstExprType(int64_t val) {
+    if (val < 0) {
+      unsigned b = requiredSignedBits(val);
+      return LintExprType{b, b, b, LintSignKind::Signed, true, true, false};
+    }
+    unsigned b = requiredUnsignedBits(static_cast<uint64_t>(val));
+    return LintExprType{b, b, b, LintSignKind::Neutral, true, true, false};
+  }
+
+  std::optional<LintExprType>
+  tryResolveUnsizedExprType(const ExprAST *e) const {
+    if (auto ev = tryEvalConstInt(e, constInts_))
+      return makeUnsizedConstExprType(*ev);
+    if (const auto *ei =
+            env_.index.findExprAt(e->loc.file, e->loc.line, e->loc.column)) {
+      if (ei->widthResolved) {
+        unsigned w = std::max(1U, ei->width.t);
+        LintSignKind sign =
+            ei->isSigned ? LintSignKind::Signed : LintSignKind::Neutral;
+        return LintExprType{w, w, w, sign, true, true, false};
+      }
+    }
+    return std::nullopt;
+  }
+
   LintExprType analyzeIdentExpr(const ExprAST *e, bool asValueUsed,
                                 std::set<std::string> *combDepsOut) {
     LintExprType res;
@@ -1207,27 +1232,9 @@ private:
 
     if (sym->kind == LintSymKind::ParamInt ||
         sym->kind == LintSymKind::Integer) {
-      res.isUnsized = true;
-      res.valid = true;
-      if (sym->hasConstInt) {
-        if (sym->constIntVal < 0) {
-          res.sign = LintSignKind::Signed;
-          unsigned b = requiredSignedBits(sym->constIntVal);
-          res.t = b;
-          res.v = b;
-          res.s = b;
-        } else {
-          res.sign = LintSignKind::Neutral;
-          unsigned b =
-              requiredUnsignedBits(static_cast<uint64_t>(sym->constIntVal));
-          res.t = b;
-          res.v = b;
-          res.s = b;
-        }
-      } else {
-        res.sign = LintSignKind::Neutral;
-      }
-      return res;
+      if (sym->hasConstInt)
+        return makeUnsizedConstExprType(sym->constIntVal);
+      return LintExprType{1, 1, 1, LintSignKind::Neutral, true, true, false};
     }
     if (sym->kind == LintSymKind::ParamStr ||
         sym->kind == LintSymKind::Submodule) {
@@ -1713,42 +1720,12 @@ private:
       return LintExprType{};
 
     if (sub.isUnsized) {
-      LintExprType res;
-      res.valid = true;
-      res.isUnsized = true;
-      if (auto ev = tryEvalConstInt(e, constInts_)) {
-        if (*ev < 0) {
-          res.sign = LintSignKind::Signed;
-          unsigned b = requiredSignedBits(*ev);
-          res.t = b;
-          res.v = b;
-          res.s = b;
-        } else {
-          res.sign = LintSignKind::Neutral;
-          unsigned b = requiredUnsignedBits(static_cast<uint64_t>(*ev));
-          res.t = b;
-          res.v = b;
-          res.s = b;
-        }
-        return res;
-      }
-      if (const auto *ei =
-              env_.index.findExprAt(e->loc.file, e->loc.line, e->loc.column)) {
-        if (ei->widthResolved) {
-          res.t = std::max(1U, ei->width.t);
-          res.v = res.t;
-          res.s = res.t;
-          res.sign =
-              ei->isSigned ? LintSignKind::Signed : LintSignKind::Neutral;
-          return res;
-        }
-      }
-      res.sign = (e->unaryOp == UnaryOpKind::Negate) ? LintSignKind::Signed
-                                                     : LintSignKind::Neutral;
-      res.t = sub.t;
-      res.v = sub.v;
-      res.s = sub.s;
-      return res;
+      if (auto resolved = tryResolveUnsizedExprType(e))
+        return *resolved;
+      LintSignKind sign = (e->unaryOp == UnaryOpKind::Negate)
+                              ? LintSignKind::Signed
+                              : LintSignKind::Neutral;
+      return LintExprType{sub.t, sub.v, sub.s, sign, true, true, false};
     }
 
     if (e->unaryOp == UnaryOpKind::Plus || e->unaryOp == UnaryOpKind::Negate) {
@@ -1799,35 +1776,9 @@ private:
   }
 
   LintExprType evalUnsizedBinaryType(const ExprAST *e) const {
-    LintExprType res;
-    res.valid = true;
-    res.isUnsized = true;
-    if (auto ev = tryEvalConstInt(e, constInts_)) {
-      if (*ev < 0) {
-        res.sign = LintSignKind::Signed;
-        unsigned b = requiredSignedBits(*ev);
-        res.t = b;
-        res.v = b;
-        res.s = b;
-      } else {
-        res.sign = LintSignKind::Neutral;
-        unsigned b = requiredUnsignedBits(static_cast<uint64_t>(*ev));
-        res.t = b;
-        res.v = b;
-        res.s = b;
-      }
-      return res;
-    }
-    if (const auto *ei =
-            env_.index.findExprAt(e->loc.file, e->loc.line, e->loc.column)) {
-      if (ei->widthResolved) {
-        res.t = std::max(1U, ei->width.t);
-        res.v = res.t;
-        res.s = res.t;
-        res.sign = ei->isSigned ? LintSignKind::Signed : LintSignKind::Neutral;
-      }
-    }
-    return res;
+    if (auto resolved = tryResolveUnsizedExprType(e))
+      return *resolved;
+    return LintExprType{1, 1, 1, LintSignKind::Unsigned, true, true, false};
   }
 
   LintExprType analyzeBinaryExpr(const ExprAST *e, bool asValueUsed,
