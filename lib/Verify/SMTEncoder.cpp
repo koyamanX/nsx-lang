@@ -495,6 +495,7 @@ SMTEncoder::computeMemNextArray(const MemMeta &meta, unsigned cycle) {
     ev.addrWidth = addrVal.width;
     ev.dataWidth = meta.dataWidth;
     ev.loc = wr.loc;
+    ev.activeEnable = std::move(gActive);
     ev.effectiveEnable = std::move(effEn);
     ev.rawGuard = std::move(rawG);
     ev.addr = std::move(addrVal);

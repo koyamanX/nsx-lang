@@ -8,10 +8,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -55,8 +57,10 @@ struct VcdChannel {
   std::string id;
   std::string vcdType; // "wire", "reg", "string"
   std::string name;
+  std::string rawName;
   std::string targetName;
   std::string sigKind;
+  std::string postEdgeValue;
   unsigned width = 1;
   bool isClock = false;
   bool isString = false;
@@ -102,18 +106,34 @@ bool sameSourceLoc(const SourceLoc &a, const SourceLoc &b) {
          a.column == b.column;
 }
 
+bool matchesTargetIdentity(const PropertyVerificationResult &prop,
+                           const std::string &rawName,
+                           const std::string &dispName) {
+  if (!prop.rawTargetName.empty())
+    return rawName == prop.rawTargetName;
+  return dispName == prop.targetName;
+}
+
 bool isViolatingMemWritePort(const PropertyVerificationResult &prop,
-                             const std::string &memTarget,
+                             const std::string &rawMemName,
+                             const std::string &memTarget, unsigned writeIndex,
                              const CounterexampleMemWrite *badCycleEv) {
-  if (badCycleEv == nullptr || memTarget != prop.targetName)
+  if (badCycleEv == nullptr ||
+      !matchesTargetIdentity(prop, rawMemName, memTarget)) {
     return false;
+  }
+  const int wi = static_cast<int>(writeIndex);
   if (prop.kind == SafetyPropertyKind::MemWriteHazard) {
+    if (prop.primaryWriteIndex >= 0 || prop.secondaryWriteIndex >= 0)
+      return wi == prop.primaryWriteIndex || wi == prop.secondaryWriteIndex;
     return prop.primaryLoc.line == 0 ||
            sameSourceLoc(badCycleEv->loc, prop.primaryLoc) ||
            (prop.hasSecondaryLoc &&
             sameSourceLoc(badCycleEv->loc, prop.secondaryLoc));
   }
   if (prop.kind == SafetyPropertyKind::MemOutOfBounds) {
+    if (prop.primaryWriteIndex >= 0)
+      return wi == prop.primaryWriteIndex;
     return prop.primaryLoc.line == 0 ||
            sameSourceLoc(badCycleEv->loc, prop.primaryLoc);
   }
@@ -145,8 +165,10 @@ void buildSignalVcdChannels(const CounterexampleTrace &cex,
     ch.id = makeVcdId(st.nextId++);
     ch.vcdType = (sig.kind == "reg" || sig.kind == "fsm") ? "reg" : "wire";
     ch.name = st.allocUniqueName(disp);
+    ch.rawName = sig.name;
     ch.targetName = disp;
     ch.sigKind = sig.kind;
+    ch.postEdgeValue = sig.postEdgeBinValue;
     ch.width = std::max(1U, sig.width);
     ch.isClock = (sig.kind == "clock");
     ch.cycleValues = sig.cycleBinValues;
@@ -157,8 +179,10 @@ void buildSignalVcdChannels(const CounterexampleTrace &cex,
       stCh.id = makeVcdId(st.nextId++);
       stCh.vcdType = "string";
       stCh.name = st.allocUniqueName(ch.name + "_state");
+      stCh.rawName = sig.name;
       stCh.targetName = disp;
       stCh.sigKind = "fsm_state";
+      stCh.postEdgeValue = sig.postEdgeFsmState;
       stCh.width = 1U;
       stCh.isString = true;
       stCh.cycleValues = sig.fsmStateNames;
@@ -167,28 +191,54 @@ void buildSignalVcdChannels(const CounterexampleTrace &cex,
   }
 }
 
+struct MemPortVcdMeta {
+  unsigned addrW = 1;
+  unsigned dataW = 1;
+  std::vector<const CounterexampleMemWrite *> perCycle;
+};
+
+void ingestMemWriteEvent(unsigned numCycles, const CounterexampleMemWrite &mw,
+                         std::map<MemWriteKey, MemPortVcdMeta> &grouped) {
+  MemWriteKey key{mw.memName, mw.writeIndex};
+  auto &pm = grouped[key];
+  pm.addrW = std::max(1U, mw.addrWidth);
+  pm.dataW = std::max(1U, mw.dataWidth);
+  if (pm.perCycle.empty())
+    pm.perCycle.assign(numCycles, nullptr);
+  if (mw.cycle < numCycles && pm.perCycle[mw.cycle] == nullptr)
+    pm.perCycle[mw.cycle] = &mw;
+}
+
+std::map<MemWriteKey, MemPortVcdMeta>
+collectGroupedMemWrites(const PropertyVerificationResult &prop) {
+  const auto &cex = prop.cex;
+  std::map<MemWriteKey, MemPortVcdMeta> grouped;
+  for (const auto &mw : cex.memWrites)
+    ingestMemWriteEvent(cex.numCycles, mw, grouped);
+  if (prop.kind != SafetyPropertyKind::MemOutOfBounds)
+    return grouped;
+  for (const auto &mw : cex.attemptedOobWrites) {
+    if (!matchesTargetIdentity(prop, mw.memName,
+                               formatVerifyDisplayName(mw.memName))) {
+      continue;
+    }
+    if (prop.primaryWriteIndex >= 0 &&
+        static_cast<int>(mw.writeIndex) != prop.primaryWriteIndex) {
+      continue;
+    }
+    ingestMemWriteEvent(cex.numCycles, mw, grouped);
+  }
+  return grouped;
+}
+
 void buildMemWriteVcdChannels(const PropertyVerificationResult &prop,
                               VcdChannelBuilderState &st) {
   const auto &cex = prop.cex;
-  if (cex.memWrites.empty() || cex.numCycles == 0U)
+  if (cex.numCycles == 0U)
     return;
-
-  struct PortMeta {
-    unsigned addrW = 1;
-    unsigned dataW = 1;
-    std::vector<const CounterexampleMemWrite *> perCycle;
-  };
-  std::map<MemWriteKey, PortMeta> grouped;
-  for (const auto &mw : cex.memWrites) {
-    MemWriteKey key{mw.memName, mw.writeIndex};
-    auto &pm = grouped[key];
-    pm.addrW = std::max(1U, mw.addrWidth);
-    pm.dataW = std::max(1U, mw.dataWidth);
-    if (pm.perCycle.empty())
-      pm.perCycle.assign(cex.numCycles, nullptr);
-    if (mw.cycle < cex.numCycles)
-      pm.perCycle[mw.cycle] = &mw;
-  }
+  auto grouped = collectGroupedMemWrites(prop);
+  if (grouped.empty())
+    return;
 
   for (const auto &kv : grouped) {
     std::string memDisp = formatVerifyDisplayName(kv.first.memName);
@@ -198,6 +248,7 @@ void buildMemWriteVcdChannels(const PropertyVerificationResult &prop,
     weCh.id = makeVcdId(st.nextId++);
     weCh.vcdType = "wire";
     weCh.name = st.allocUniqueName(prefix + "_we");
+    weCh.rawName = kv.first.memName;
     weCh.targetName = memDisp;
     weCh.sigKind = "mem_we";
 
@@ -205,6 +256,7 @@ void buildMemWriteVcdChannels(const PropertyVerificationResult &prop,
     addrCh.id = makeVcdId(st.nextId++);
     addrCh.vcdType = "wire";
     addrCh.name = st.allocUniqueName(prefix + "_addr");
+    addrCh.rawName = kv.first.memName;
     addrCh.targetName = memDisp;
     addrCh.sigKind = "mem_addr";
     addrCh.width = kv.second.addrW;
@@ -213,13 +265,15 @@ void buildMemWriteVcdChannels(const PropertyVerificationResult &prop,
     dataCh.id = makeVcdId(st.nextId++);
     dataCh.vcdType = "wire";
     dataCh.name = st.allocUniqueName(prefix + "_data");
+    dataCh.rawName = kv.first.memName;
     dataCh.targetName = memDisp;
     dataCh.sigKind = "mem_data";
     dataCh.width = kv.second.dataW;
     const auto *badEv = (prop.violationCycle < kv.second.perCycle.size())
                             ? kv.second.perCycle[prop.violationCycle]
                             : nullptr;
-    dataCh.badCycleMemWrite = isViolatingMemWritePort(prop, memDisp, badEv);
+    dataCh.badCycleMemWrite = isViolatingMemWritePort(
+        prop, kv.first.memName, memDisp, kv.first.writeIndex, badEv);
 
     weCh.cycleValues.reserve(cex.numCycles);
     addrCh.cycleValues.reserve(cex.numCycles);
@@ -249,12 +303,13 @@ bool isCombinationalViolation(const PropertyVerificationResult &prop) {
 std::string postEdgeChannelValue(const PropertyVerificationResult &prop,
                                  const VcdChannel &ch,
                                  const std::string &lastVal) {
+  const bool sameTarget =
+      matchesTargetIdentity(prop, ch.rawName, ch.targetName);
   if (prop.kind == SafetyPropertyKind::RegWriteConflict &&
-      ch.sigKind == "reg" && ch.targetName == prop.targetName) {
+      ch.sigKind == "reg" && sameTarget) {
     return std::string(ch.width, 'x');
   }
-  if (prop.kind == SafetyPropertyKind::FsmTransitionConflict &&
-      ch.targetName == prop.targetName) {
+  if (prop.kind == SafetyPropertyKind::FsmTransitionConflict && sameTarget) {
     if (ch.sigKind == "fsm")
       return std::string(ch.width, 'x');
     if (ch.sigKind == "fsm_state")
@@ -267,6 +322,8 @@ std::string postEdgeChannelValue(const PropertyVerificationResult &prop,
   }
   if (ch.sigKind == "mem_we")
     return "0";
+  if (!ch.postEdgeValue.empty())
+    return ch.postEdgeValue;
   return lastVal;
 }
 
@@ -280,7 +337,7 @@ unsigned applyConflictXToVcdChannels(const PropertyVerificationResult &prop,
   if (isCombinationalViolation(prop)) {
     if (prop.kind == SafetyPropertyKind::MultiDriverConflict) {
       for (auto &ch : st.channels) {
-        if (ch.targetName == prop.targetName &&
+        if (matchesTargetIdentity(prop, ch.rawName, ch.targetName) &&
             (ch.sigKind == "wire" || ch.sigKind == "output" ||
              ch.sigKind == "inout") &&
             badCyc < ch.cycleValues.size()) {
@@ -293,6 +350,7 @@ unsigned applyConflictXToVcdChannels(const PropertyVerificationResult &prop,
       oobCh.vcdType = "wire";
       oobCh.name =
           st.allocUniqueName(sanitizeVcdIdent(prop.targetName) + "_oob_read");
+      oobCh.rawName = prop.rawTargetName;
       oobCh.targetName = prop.targetName;
       oobCh.sigKind = "mem_oob";
       oobCh.width = 1U;
@@ -552,6 +610,37 @@ bool renderCounterexampleWaveform(const ModuleVerificationResult &res,
   outText = (fmt == WaveformFormat::Vcd) ? renderCounterexampleVcd(res)
                                          : renderCounterexampleJson(res);
   return true;
+}
+
+bool removeStaleWaveformFile(const std::string &path, std::string &errOut) {
+  if (path.empty() || path == "-")
+    return true;
+  std::error_code ec;
+  std::filesystem::path target(path);
+  if (!std::filesystem::exists(target, ec) && !ec)
+    return true;
+  if (std::filesystem::is_directory(target, ec)) {
+    errOut = "cannot overwrite directory '" + path + "' with --wave";
+    return false;
+  }
+  std::filesystem::remove(target, ec);
+  if (ec) {
+    errOut =
+        "failed removing stale --wave file '" + path + "': " + ec.message();
+    return false;
+  }
+  return true;
+}
+
+std::string formatVerificationSummaryLine(const char *toolPrefix,
+                                          const ModuleVerificationResult &res) {
+  std::ostringstream os;
+  os << toolPrefix << ": module '" << res.moduleName << "' "
+     << overallVerifyStatusToString(res.overallStatus)
+     << " (mode=" << (res.proveMode ? "k-induction" : "bmc")
+     << ", bound=" << res.bound
+     << ", properties=" << res.properties.size() << ")\n";
+  return os.str();
 }
 
 } // namespace nsx::verify

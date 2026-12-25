@@ -763,16 +763,21 @@ bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
                         nsx::verify::verificationResultToJson(vRes))) {
     return false;
   }
-  if (!opts.wavePath.empty() &&
-      vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
-    std::string waveText;
+  if (!opts.wavePath.empty()) {
     std::string waveErr;
-    if (!nsx::verify::renderCounterexampleWaveform(vRes, opts.waveFmt, waveText,
-                                                   waveErr) ||
-        !emitVerifyOutput(opts.wavePath, waveText)) {
+    if (vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
+      std::string waveText;
+      if (!nsx::verify::renderCounterexampleWaveform(vRes, opts.waveFmt,
+                                                     waveText, waveErr) ||
+          !emitVerifyOutput(opts.wavePath, waveText)) {
+        return false;
+      }
+    } else if (!nsx::verify::removeStaleWaveformFile(opts.wavePath, waveErr)) {
+      std::cerr << "nsxc: " << waveErr << "\n";
       return false;
     }
   }
+  std::cerr << nsx::verify::formatVerificationSummaryLine("nsxc", vRes);
   return vRes.passed();
 }
 

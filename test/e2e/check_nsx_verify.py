@@ -70,6 +70,7 @@ def verify_reg_fsm_waveforms(cmd_prefix: list[str], tmp: Path, is_nsx_subcmd: bo
     assert timestamps == [0, 5, 10, 15, 20], f"Unexpected VCD timestamps: {timestamps}"
     assert f"sS0 {vars_by_name['FSM_state']['id']}" in vcd_txt
     assert f"bxxxx {vars_by_name['r']['id']}" in vcd_txt
+    assert f"bxxxx {vars_by_name['r_out']['id']}" in vcd_txt
 
     json_cmd = list(cmd_prefix) + ["--bound", "5", "--wave", str(json_path), str(reg_fsm)]
     if is_nsx_subcmd:
@@ -284,6 +285,124 @@ module VcdCollide {
     md_vars, md_ts = parse_vcd_header_and_timestamps(md_txt)
     assert md_ts == [0, 5, 10]
     assert f"bxxxx {md_vars['bus']['id']}" in md_txt
+
+    # Stale --wave file removal & SAFE_BOUNDED / PROVED status output when no violation occurs
+    safe_src = tmp / "safe_no_cex.nsx"
+    safe_src.write_text(
+        "declare SafeMod { input en; output y[4]; }\n"
+        "module SafeMod { reg r[4] = 4'd0; if (en) r := r + 4'd1; y = r; }\n",
+        encoding="utf-8",
+    )
+    stale_vcd = tmp / "stale.vcd"
+    stale_vcd.write_text("STALE_PREVIOUS_VCD\n", encoding="utf-8")
+    p_safe = subprocess.run(
+        list(cmd_prefix) + ["--bound", "4", "--wave", str(stale_vcd), str(safe_src)],
+        capture_output=True,
+        text=True,
+    )
+    assert p_safe.returncode == 0, p_safe.stderr
+    assert not stale_vcd.exists(), "Stale --wave file must be removed when verification is safe"
+    combined_out = p_safe.stdout + p_safe.stderr
+    assert "module 'SafeMod' SAFE (mode=bmc, bound=4" in combined_out
+
+    stale_vcd.write_text("STALE_PREVIOUS_VCD_2\n", encoding="utf-8")
+    p_proved = subprocess.run(
+        list(cmd_prefix) + ["--prove", "--bound", "4", "--wave", str(stale_vcd), str(safe_src)],
+        capture_output=True,
+        text=True,
+    )
+    assert p_proved.returncode == 0, p_proved.stderr
+    assert not stale_vcd.exists(), "Stale --wave file must be removed when --prove succeeds"
+    assert "module 'SafeMod' PROVED (mode=k-induction, bound=4" in (p_proved.stdout + p_proved.stderr)
+
+    # Post-edge state updates for healthy register + dependent X output, OOB write X,
+    # multi-FSM identity isolation, and generate-unrolled memory write port isolation
+    post_edge_src = tmp / "post_edge_healthy.nsx"
+    post_edge_src.write_text(
+        "declare PostEdge { input c1, c2; output bad_out[4], ok_out[4]; }\n"
+        "module PostEdge {\n"
+        "    reg bad_r[4] = 4'd0;\n"
+        "    reg healthy[4] = 4'd0;\n"
+        "    healthy := 4'd3;\n"
+        "    if (c1) bad_r := 4'd1;\n"
+        "    if (c2) bad_r := 4'd2;\n"
+        "    bad_out = bad_r;\n"
+        "    ok_out = healthy;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    pe_vcd = tmp / "post_edge.vcd"
+    assert subprocess.run(list(cmd_prefix) + ["--wave", str(pe_vcd), str(post_edge_src)], capture_output=True, text=True).returncode != 0
+    pe_txt = pe_vcd.read_text(encoding="utf-8")
+    pe_vars, _ = parse_vcd_header_and_timestamps(pe_txt)
+    assert f"bxxxx {pe_vars['bad_r']['id']}" in pe_txt
+    assert f"bxxxx {pe_vars['bad_out']['id']}" in pe_txt
+    assert f"b0011 {pe_vars['healthy']['id']}" in pe_txt
+    assert f"b0011 {pe_vars['ok_out']['id']}" in pe_txt
+
+    oob_wr_src = tmp / "oob_write_only.nsx"
+    oob_wr_src.write_text(
+        "declare OobWr { input we, idx[3], d[4]; output y; }\n"
+        "module OobWr { mem m[4][4]; if (we) m[idx] := d; y = we; }\n",
+        encoding="utf-8",
+    )
+    oob_wr_vcd = tmp / "oob_wr.vcd"
+    assert subprocess.run(list(cmd_prefix) + ["--wave", str(oob_wr_vcd), str(oob_wr_src)], capture_output=True, text=True).returncode != 0
+    oob_wr_txt = oob_wr_vcd.read_text(encoding="utf-8")
+    oob_wr_vars, oob_wr_ts = parse_vcd_header_and_timestamps(oob_wr_txt)
+    assert oob_wr_ts == [0, 5, 10, 15, 20]
+    assert "m_wr0_data" in oob_wr_vars
+    assert f"bxxxx {oob_wr_vars['m_wr0_data']['id']}" in oob_wr_txt
+
+    two_fsm_src = tmp / "two_fsms.nsx"
+    two_fsm_src.write_text(
+        "declare ChildOk { output s[2]; }\n"
+        "module ChildOk {\n"
+        "    state_name A0, A1;\n"
+        "    state A0 { s = 2'd0; goto A1; }\n"
+        "    state A1 { s = 2'd1; }\n"
+        "}\n"
+        "declare TwoFsms { input g1, g2; output y[2]; }\n"
+        "module TwoFsms {\n"
+        "    ChildOk ok_u;\n"
+        "    state_name S0, S1, S2;\n"
+        "    state S0 y = ok_u.s;\n"
+        "    state S1 y = 2'd1;\n"
+        "    state S2 y = 2'd2;\n"
+        "    if (g1) goto S1;\n"
+        "    if (g2) goto S2;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    tf_vcd = tmp / "two_fsms.vcd"
+    assert subprocess.run(list(cmd_prefix) + ["--wave", str(tf_vcd), str(two_fsm_src)], capture_output=True, text=True).returncode != 0
+    tf_txt = tf_vcd.read_text(encoding="utf-8")
+    tf_vars, _ = parse_vcd_header_and_timestamps(tf_txt)
+    assert "FSM_state" in tf_vars and "FSM_1_state" in tf_vars
+    # Only the parent conflicting FSM becomes sX; ChildOk's FSM transitions cleanly to A1!
+    assert (f"sX {tf_vars['FSM_state']['id']}" in tf_txt) ^ (f"sX {tf_vars['FSM_1_state']['id']}" in tf_txt)
+    assert f"sA1 {tf_vars['FSM_state']['id']}" in tf_txt or f"sA1 {tf_vars['FSM_1_state']['id']}" in tf_txt
+
+    gen_mem_src = tmp / "gen_mem_3ports.nsx"
+    gen_mem_src.write_text(
+        "declare GenMem { input a[2], d[4]; output y; }\n"
+        "module GenMem {\n"
+        "    mem m[4][4];\n"
+        "    integer i;\n"
+        "    generate (i = 0; i < 3; i = i + 1) {\n"
+        "        m[a + (i >> 1)] := d;\n"
+        "    }\n"
+        "    y = a[0];\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    gm_vcd = tmp / "gen_mem.vcd"
+    assert subprocess.run(list(cmd_prefix) + ["--wave", str(gm_vcd), str(gen_mem_src)], capture_output=True, text=True).returncode != 0
+    gm_txt = gm_vcd.read_text(encoding="utf-8")
+    gm_vars, _ = parse_vcd_header_and_timestamps(gm_txt)
+    assert f"bxxxx {gm_vars['m_wr0_data']['id']}" in gm_txt
+    assert f"bxxxx {gm_vars['m_wr1_data']['id']}" in gm_txt
+    assert f"bxxxx {gm_vars['m_wr2_data']['id']}" not in gm_txt
 
 
 def verify_standalone_and_nsxc_edge_cases(
