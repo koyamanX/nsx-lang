@@ -50,6 +50,7 @@ struct CounterexampleSignalTrace {
 
 struct CounterexampleMemWrite {
   unsigned cycle = 0;
+  unsigned writeIndex = 0;
   std::string memName;
   unsigned addrWidth = 1;
   unsigned dataWidth = 1;

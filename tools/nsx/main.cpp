@@ -4,6 +4,8 @@
 #include "nsx/Format/Format.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Verify/Verifier.h"
+#include "nsx/Verify/Waveform.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
@@ -16,6 +18,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -36,6 +39,9 @@ void printHelp() {
             << "  fmt [options]   Format project files in build.sources and test.sources\n"
             << "                  (--check, --lines START:END [FILE])\n"
             << "  check           Run syntax and semantic checks on project sources\n"
+            << "  verify [opts]   Run implicit safety BMC / k-induction verification\n"
+            << "                  (--top NAME, --bound K, --prove, --wave FILE,\n"
+            << "                   --emit-smt2 FILE, --json [FILE...])\n"
             << "  build           Compile project sources to target/<package.name>.sv\n\n"
             << "Options:\n"
             << "  --help, -h      Show this help message\n"
@@ -581,6 +587,356 @@ int cmdCheckOrBuild(const char *argv0, const std::vector<std::string> &args,
   return runNsxcWithManifest(argv0, m, plan, checkMode);
 }
 
+struct VerifyCmdConfig {
+  std::string topOverride;
+  unsigned bound = 20;
+  bool prove = false;
+  bool jsonStdout = false;
+  std::string wavePath;
+  nsx::verify::WaveformFormat waveFmt = nsx::verify::WaveformFormat::Vcd;
+  std::string emitSmt2Path;
+  std::vector<std::string> directFiles;
+};
+
+struct ScopedWorkDir {
+  fs::path prev;
+  bool active = false;
+
+  bool enter(const fs::path &target, std::string &errOut) {
+    std::error_code ec;
+    prev = fs::current_path(ec);
+    if (ec) {
+      errOut = ec.message();
+      return false;
+    }
+    fs::current_path(target, ec);
+    if (ec) {
+      errOut = "cannot enter directory '" + target.string() +
+               "': " + ec.message();
+      return false;
+    }
+    active = true;
+    return true;
+  }
+
+  ~ScopedWorkDir() {
+    if (active) {
+      std::error_code ec;
+      fs::current_path(prev, ec);
+    }
+  }
+};
+
+bool applyBoundArg(const std::string &raw, unsigned &boundOut) {
+  int val = 0;
+  if (!parseSignedInt(raw, val) || val < 0 || val > 10000) {
+    // @req CLI-1.4-006
+    // @req CLI-3.0-002
+    std::cerr << "nsx verify: invalid --bound '" << raw
+              << "' (expected integer 0..10000)\n";
+    return false;
+  }
+  boundOut = static_cast<unsigned>(val);
+  return true;
+}
+
+bool applyWaveArg(const std::string &raw, VerifyCmdConfig &cfg) {
+  if (raw.empty() || !nsx::verify::detectWaveformFormat(raw, cfg.waveFmt)) {
+    // @req CLI-1.4-006
+    // @req CLI-3.0-002
+    std::cerr << "nsx verify: --wave path '" << raw
+              << "' must end with .vcd or .json\n";
+    return false;
+  }
+  cfg.wavePath = raw;
+  return true;
+}
+
+bool takeNextVerifyValue(const std::vector<std::string> &args, size_t &idx,
+                         const char *flagName, std::string &valOut) {
+  if (idx + 1U >= args.size() || args[idx + 1U].empty()) {
+    // @req CLI-1.4-006
+    // @req CLI-3.0-002
+    std::cerr << "nsx verify: missing value for '" << flagName << "'\n";
+    return false;
+  }
+  valOut = args[++idx];
+  return true;
+}
+
+bool parseAttachedVerifyFlag(const std::string &a, VerifyCmdConfig &cfg,
+                             bool &matched) {
+  matched = true;
+  if (a.rfind("--top=", 0) == 0) {
+    cfg.topOverride = a.substr(6);
+    if (cfg.topOverride.empty()) {
+      std::cerr << "nsx verify: empty --top module name\n";
+      return false;
+    }
+    return true;
+  }
+  if (a.rfind("--bound=", 0) == 0)
+    return applyBoundArg(a.substr(8), cfg.bound);
+  if (a.rfind("--wave=", 0) == 0)
+    return applyWaveArg(a.substr(7), cfg);
+  if (a.rfind("--emit-smt2=", 0) == 0) {
+    cfg.emitSmt2Path = a.substr(12);
+    if (cfg.emitSmt2Path.empty()) {
+      std::cerr << "nsx verify: empty --emit-smt2 path\n";
+      return false;
+    }
+    return true;
+  }
+  matched = false;
+  return true;
+}
+
+bool parseValuedVerifyFlag(const std::vector<std::string> &args, size_t &idx,
+                           VerifyCmdConfig &cfg, bool &matched) {
+  const std::string &a = args[idx];
+  matched = true;
+  if (a == "--top")
+    return takeNextVerifyValue(args, idx, "--top", cfg.topOverride);
+  std::string val;
+  if (a == "--bound") {
+    return takeNextVerifyValue(args, idx, "--bound", val) &&
+           applyBoundArg(val, cfg.bound);
+  }
+  if (a == "--wave") {
+    return takeNextVerifyValue(args, idx, "--wave", val) &&
+           applyWaveArg(val, cfg);
+  }
+  if (a == "--emit-smt2")
+    return takeNextVerifyValue(args, idx, "--emit-smt2", cfg.emitSmt2Path);
+  matched = false;
+  return true;
+}
+
+bool parseSingleVerifyArg(const std::vector<std::string> &args, size_t &idx,
+                          VerifyCmdConfig &cfg) {
+  const std::string &a = args[idx];
+  if (a == "--prove") {
+    cfg.prove = true;
+    return true;
+  }
+  if (a == "--json") {
+    cfg.jsonStdout = true;
+    return true;
+  }
+  bool matched = false;
+  if (!parseAttachedVerifyFlag(a, cfg, matched))
+    return false;
+  if (matched)
+    return true;
+  if (!parseValuedVerifyFlag(args, idx, cfg, matched))
+    return false;
+  if (matched)
+    return true;
+  if (!a.empty() && a[0] == '-') {
+    // @req CLI-3.0-002
+    std::cerr << "nsx verify: unknown option '" << a << "'\n";
+    return false;
+  }
+  cfg.directFiles.push_back(a);
+  return true;
+}
+
+// @req CLI-1.4-002
+// @req CLI-1.4-004
+// @req CLI-1.4-006
+bool parseVerifyArgs(const std::vector<std::string> &args,
+                     VerifyCmdConfig &cfg) {
+  cfg = VerifyCmdConfig{};
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (!parseSingleVerifyArg(args, i, cfg))
+      return false;
+  }
+  return true;
+}
+
+bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
+                                 FrontendCompileOptions &feOpts,
+                                 std::string &errOut) {
+  for (size_t i = 0; i < manifestOpts.size(); ++i) {
+    const std::string &tok = manifestOpts[i];
+    if (tok.rfind("--compat=", 0) == 0) {
+      if (!applyFrontendSetting("compat", tok.substr(9), feOpts, errOut))
+        return false;
+      continue;
+    }
+    if (tok.rfind("--", 0) != 0 || i + 1U >= manifestOpts.size()) {
+      errOut = "invalid build.options entry '" + tok + "'";
+      return false;
+    }
+    if (!applyFrontendSetting(tok.substr(2), manifestOpts[++i], feOpts, errOut))
+      return false;
+  }
+  return true;
+}
+
+void emitRichVerifyDiagnostics(const std::vector<Diagnostic> &diags) {
+  // @req CLI-1.4-003
+  // @req CLI-3.0-001
+  std::map<std::string, std::string> cachedFiles;
+  const std::string blank;
+  for (const auto &d : diags) {
+    const std::string *textPtr = &blank;
+    if (!d.loc.file.empty()) {
+      auto it = cachedFiles.find(d.loc.file);
+      if (it == cachedFiles.end()) {
+        std::string content;
+        std::string err;
+        if (!readTextFile(d.loc.file, content, err))
+          content.clear();
+        it = cachedFiles.emplace(d.loc.file, std::move(content)).first;
+      }
+      textPtr = &it->second;
+    }
+    std::cerr << formatDiagnosticRich(d, *textPtr);
+  }
+}
+
+fs::path resolveCallerPath(const fs::path &callerCwd, const std::string &raw) {
+  fs::path p(raw);
+  return p.is_absolute() ? p : (callerCwd / p).lexically_normal();
+}
+
+bool writeVerifyArtifact(const fs::path &callerCwd, const std::string &rawDest,
+                         const std::string &payload) {
+  if (rawDest.empty())
+    return true;
+  if (rawDest == "-") {
+    std::cout << payload;
+    std::cout.flush();
+    return static_cast<bool>(std::cout);
+  }
+  fs::path dst = resolveCallerPath(callerCwd, rawDest);
+  if (dst.has_parent_path()) {
+    std::error_code ec;
+    fs::create_directories(dst.parent_path(), ec);
+  }
+  std::string err;
+  if (!writeTextFile(dst, payload, err)) {
+    std::cerr << "nsx verify: " << err << "\n";
+    return false;
+  }
+  return true;
+}
+
+// @req CLI-1.4-001
+int loadVerifyInputs(const VerifyCmdConfig &cfg, ScopedWorkDir &cwdGuard,
+                     std::vector<std::string> &sourcesOut,
+                     FrontendCompileOptions &feOpts) {
+  feOpts.checkOnly = true;
+  if (!cfg.directFiles.empty()) {
+    feOpts.topName = cfg.topOverride;
+    sourcesOut = cfg.directFiles;
+    return 0;
+  }
+
+  Manifest m;
+  std::string err;
+  // @req CLI-1.0-007
+  if (!findAndLoadManifest(m, err)) {
+    std::cerr << "nsx verify: " << err << "\n";
+    return 2;
+  }
+  ResolvedBuildPlan plan;
+  // @req CLI-1.1-009
+  if (!resolveBuildPlan(m, plan, err) ||
+      !applyManifestCircuitOptions(m.options, feOpts, err)) {
+    std::cerr << "nsx verify: " << err << "\n";
+    return 2;
+  }
+  // @req CLI-1.1-006
+  feOpts.topName = !cfg.topOverride.empty() ? cfg.topOverride : m.top;
+  for (const auto &inc : plan.includeDirs)
+    feOpts.ppOpts.includeDirs.push_back(inc);
+  if (!cwdGuard.enter(m.rootDir, err)) {
+    std::cerr << "nsx verify: " << err << "\n";
+    return 2;
+  }
+  sourcesOut = std::move(plan.compileSources);
+  return 0;
+}
+
+// @req CLI-1.4-005
+int cmdVerify(const std::vector<std::string> &args) {
+  VerifyCmdConfig cfg;
+  if (!parseVerifyArgs(args, cfg))
+    return 2;
+
+  std::error_code ec;
+  fs::path callerCwd = fs::current_path(ec);
+  if (ec) {
+    std::cerr << "nsx verify: " << ec.message() << "\n";
+    return 2;
+  }
+
+  ScopedWorkDir cwdGuard;
+  std::vector<std::string> compileSources;
+  FrontendCompileOptions feOpts;
+  int loadRc = loadVerifyInputs(cfg, cwdGuard, compileSources, feOpts);
+  if (loadRc != 0)
+    return loadRc;
+
+  FrontendCompileResult feRes;
+  std::string ioErr;
+  if (!compileFilesToCoreIR(compileSources, feOpts, feRes, ioErr)) {
+    // @req CLI-1.4-006
+    std::cerr << "nsx verify: " << ioErr << "\n";
+    return 2;
+  }
+  if (feRes.diag.hasError || feRes.selectedModule == nullptr) {
+    emitRichVerifyDiagnostics(feRes.diag.diags);
+    if (cfg.jsonStdout) {
+      std::cout << "{\"schema_version\":\"1.0\",\"passed\":false,"
+                << "\"overall_status\":\"COMPILE_ERROR\",\"properties\":[],"
+                << "\"diagnostics\":" << diagnosticsToJson(feRes.diag.diags)
+                << "}\n";
+    }
+    return 1;
+  }
+
+  nsx::verify::VerifyOptions vOpts;
+  vOpts.bound = cfg.bound;
+  vOpts.prove = cfg.prove;
+  vOpts.emitSmt2 = !cfg.emitSmt2Path.empty();
+  auto vRes = nsx::verify::verifyCoreModule(*feRes.selectedModule, vOpts);
+  for (const auto &vd : vRes.diagnostics)
+    feRes.diag.diags.push_back(vd);
+  emitRichVerifyDiagnostics(feRes.diag.diags);
+
+  // @req CLI-1.4-004
+  if (!writeVerifyArtifact(callerCwd, cfg.emitSmt2Path, vRes.smt2))
+    return 2;
+
+  // @req CLI-1.4-003
+  if (!cfg.wavePath.empty() &&
+      vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
+    std::string wavePayload;
+    std::string waveErr;
+    if (!nsx::verify::renderCounterexampleWaveform(vRes, cfg.waveFmt,
+                                                   wavePayload, waveErr) ||
+        !writeVerifyArtifact(callerCwd, cfg.wavePath, wavePayload)) {
+      if (!waveErr.empty())
+        std::cerr << "nsx verify: " << waveErr << "\n";
+      return 2;
+    }
+  }
+
+  if (cfg.jsonStdout) {
+    std::cout << nsx::verify::verificationResultToJson(vRes);
+  } else {
+    std::cout << "nsx verify: module '" << vRes.moduleName << "' "
+              << nsx::verify::overallVerifyStatusToString(vRes.overallStatus)
+              << " (mode=" << (vRes.proveMode ? "k-induction" : "bmc")
+              << ", bound=" << vRes.bound
+              << ", properties=" << vRes.properties.size() << ")\n";
+  }
+  return vRes.passed() ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -616,6 +972,8 @@ int main(int argc, char **argv) {
     return cmdFmt(subArgs);
   if (cmd == "check")
     return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/true);
+  if (cmd == "verify")
+    return cmdVerify(subArgs);
   if (cmd == "build")
     return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/false);
 

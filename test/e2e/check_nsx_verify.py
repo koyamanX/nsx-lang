@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""E2E tests for VCD/JSON counterexample waveform generation and `nsx verify` (#162)."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+VCD_VAR_RE = re.compile(
+    r"^\$var\s+(wire|reg|string)\s+(\d+)\s+(\S+)\s+(\S+)(?:\s+\[\d+:0\])?\s+\$end$"
+)
+
+
+def parse_vcd_header_and_timestamps(vcd_text: str) -> tuple[dict[str, dict], list[int]]:
+    vars_by_name: dict[str, dict] = {}
+    timestamps: list[int] = []
+    in_defs = True
+    for raw in vcd_text.splitlines():
+        line = raw.strip()
+        if line == "$enddefinitions $end":
+            in_defs = False
+            continue
+        if in_defs:
+            m = VCD_VAR_RE.match(line)
+            if m:
+                vars_by_name[m.group(4)] = {
+                    "type": m.group(1),
+                    "width": int(m.group(2)),
+                    "id": m.group(3),
+                }
+        elif line.startswith("#") and line[1:].isdigit():
+            timestamps.append(int(line[1:]))
+    return vars_by_name, timestamps
+
+
+def verify_reg_fsm_waveforms(cmd_prefix: list[str], tmp: Path, is_nsx_subcmd: bool) -> None:
+    reg_fsm = REPO_ROOT / "test" / "sim_runtime" / "reg_fsm_conflict.nsx"
+    vcd_path = tmp / "reg_fsm.vcd"
+    json_path = tmp / "reg_fsm.json"
+
+    vcd_cmd = list(cmd_prefix) + ["--bound", "5", "--wave", str(vcd_path), str(reg_fsm)]
+    p_vcd = subprocess.run(vcd_cmd, capture_output=True, text=True)
+    assert p_vcd.returncode != 0
+    assert "V6001" in p_vcd.stderr and "V6002" in p_vcd.stderr
+    assert vcd_path.is_file()
+
+    vcd_txt = vcd_path.read_text(encoding="utf-8")
+    assert "$timescale 1ns $end" in vcd_txt
+    assert "$scope module RegFsmConflict $end" in vcd_txt
+    assert "$dumpvars" in vcd_txt
+    vars_by_name, timestamps = parse_vcd_header_and_timestamps(vcd_txt)
+    for expected_sig in (
+        "m_clock",
+        "p_reset",
+        "c1",
+        "c2",
+        "go_s1",
+        "go_s2",
+        "r",
+        "FSM",
+        "FSM_state",
+    ):
+        assert expected_sig in vars_by_name, f"Missing {expected_sig} in VCD: {vars_by_name}"
+    assert vars_by_name["FSM_state"]["type"] == "string"
+    # Cycle 0 shortest counterexample -> #0, #5 (half-cycle clock fall), #10 end
+    assert timestamps == [0, 5, 10], f"Unexpected VCD timestamps: {timestamps}"
+    assert f"sS0 {vars_by_name['FSM_state']['id']}" in vcd_txt
+
+    json_cmd = list(cmd_prefix) + ["--bound", "5", "--wave", str(json_path), str(reg_fsm)]
+    if is_nsx_subcmd:
+        json_cmd.insert(-1, "--json")
+    p_json = subprocess.run(json_cmd, capture_output=True, text=True)
+    assert p_json.returncode != 0
+    assert json_path.is_file()
+    wave = json.loads(json_path.read_text(encoding="utf-8"))
+    assert wave["schema_version"] == "1.0"
+    assert wave["module"] == "RegFsmConflict"
+    assert wave["overall_status"] == "VIOLATED"
+    assert wave["violation_cycle"] == 0
+    assert wave["num_cycles"] == 1
+    sig_map = {s["display_name"]: s for s in wave["signals"]}
+    assert sig_map["FSM"]["state_names"] == ["S0"]
+    assert sig_map["c1"]["values_bin"] == ["1"]
+    assert sig_map["c2"]["values_bin"] == ["1"]
+
+    if is_nsx_subcmd:
+        stdout_rep = json.loads(p_json.stdout)
+        assert stdout_rep["overall_status"] == "VIOLATED"
+
+
+def verify_mem_hazard_and_multicycle_waveforms(cmd_prefix: list[str], tmp: Path) -> None:
+    mem_haz = REPO_ROOT / "test" / "sim_runtime" / "mem_hazard.nsx"
+    vcd_path = tmp / "mem_haz.vcd"
+    json_path = tmp / "mem_haz.json"
+
+    p1 = subprocess.run(
+        list(cmd_prefix) + ["--wave", str(vcd_path), str(mem_haz)],
+        capture_output=True,
+        text=True,
+    )
+    assert p1.returncode != 0
+    assert vcd_path.is_file()
+    vars_by_name, _ = parse_vcd_header_and_timestamps(vcd_path.read_text(encoding="utf-8"))
+    # Both colliding write ports m_wr0_* and m_wr1_* must appear in VCD!
+    assert "m_wr0_we" in vars_by_name and "m_wr1_we" in vars_by_name
+    assert "m_wr0_addr" in vars_by_name and "m_wr1_addr" in vars_by_name
+
+    p2 = subprocess.run(
+        list(cmd_prefix) + ["--wave", str(json_path), str(mem_haz)],
+        capture_output=True,
+        text=True,
+    )
+    assert p2.returncode != 0 and json_path.is_file()
+    wave = json.loads(json_path.read_text(encoding="utf-8"))
+    assert wave["violated_property"]["req_id"] == "NSX-5.3-031"
+    assert len(wave["memory_writes"]) == 2
+    assert wave["memory_writes"][0]["addr_hex"] == wave["memory_writes"][1]["addr_hex"]
+
+    # Multi-cycleFSM counterexample: S0 -> S1 -> S2 where conflict only triggers in S2 (cycle 2)
+    multi_fsm = tmp / "multi_cycle_fsm.nsx"
+    multi_fsm.write_text(
+        """\
+declare MultiFsm {
+    input step, hit1, hit2;
+    output out_v[4];
+}
+module MultiFsm {
+    reg acc[4] = 4'd0;
+    state_name INIT, STEP1, DANGER;
+    first_state INIT;
+    out_v = acc;
+    state INIT {
+        if (step) {
+            acc := 4'd1;
+            goto STEP1;
+        }
+    }
+    state STEP1 {
+        if (step) {
+            acc := 4'd2;
+            goto DANGER;
+        }
+    }
+    state DANGER {
+        if (hit1) acc := 4'd9;
+        if (hit2) acc := 4'd11;
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    mc_vcd = tmp / "multi_fsm.vcd"
+    mc_json = tmp / "multi_fsm.json"
+    assert (
+        subprocess.run(
+            list(cmd_prefix) + ["--wave", str(mc_vcd), str(multi_fsm)],
+            capture_output=True,
+            text=True,
+        ).returncode
+        != 0
+    )
+    assert (
+        subprocess.run(
+            list(cmd_prefix) + ["--wave", str(mc_json), str(multi_fsm)],
+            capture_output=True,
+            text=True,
+        ).returncode
+        != 0
+    )
+    mc_vars, mc_ts = parse_vcd_header_and_timestamps(mc_vcd.read_text(encoding="utf-8"))
+    # Shortest violation at cycle 2 -> 3 cycles (0, 1, 2) -> #0, #5, #10, #15, #20, #25, #30
+    assert mc_ts == [0, 5, 10, 15, 20, 25, 30], f"Unexpected multi-cycle VCD timestamps: {mc_ts}"
+    mc_txt = mc_vcd.read_text(encoding="utf-8")
+    st_id = mc_vars["FSM_state"]["id"]
+    assert f"sINIT {st_id}" in mc_txt
+    assert f"sSTEP1 {st_id}" in mc_txt
+    assert f"sDANGER {st_id}" in mc_txt
+
+    mc_wave = json.loads(mc_json.read_text(encoding="utf-8"))
+    assert mc_wave["violation_cycle"] == 2
+    assert mc_wave["num_cycles"] == 3
+    mc_sigs = {s["display_name"]: s for s in mc_wave["signals"]}
+    assert mc_sigs["FSM"]["state_names"] == ["INIT", "STEP1", "DANGER"]
+    assert mc_sigs["acc"]["values_hex"] == ["0", "1", "2"]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--nsx", type=Path, default=None)
+    ap.add_argument("--standalone", type=Path, default=None)
+    ap.add_argument("--nsxc", type=Path, default=None)
+    args = ap.parse_args()
+
+    invocations: list[tuple[str, list[str], bool]] = []
+    if args.nsx is not None and args.nsx.is_file():
+        invocations.append(("nsx_verify", [str(args.nsx), "verify"], True))
+    if args.standalone is not None and args.standalone.is_file():
+        invocations.append(("standalone", [str(args.standalone), "--verify"], False))
+    elif args.nsxc is not None and args.nsxc.is_file():
+        invocations.append(("nsxc", [str(args.nsxc), "--verify"], False))
+
+    assert invocations, "No executable runner found for check_nsx_verify.py"
+
+    with tempfile.TemporaryDirectory(prefix="nsx_verify_wave_") as td:
+        tmp = Path(td)
+        for name, cmd_prefix, is_nsx_subcmd in invocations:
+            sub = tmp / name
+            sub.mkdir(parents=True, exist_ok=True)
+            verify_reg_fsm_waveforms(cmd_prefix, sub, is_nsx_subcmd)
+            verify_mem_hazard_and_multicycle_waveforms(cmd_prefix, sub)
+
+    print("check_nsx_verify: VCD/JSON counterexample waveforms & nsx verify passed")
+
+
+if __name__ == "__main__":
+    main()

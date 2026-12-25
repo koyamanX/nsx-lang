@@ -6,6 +6,7 @@
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
+#include "nsx/Verify/Waveform.h"
 
 #include <cstdlib>
 #include <filesystem> // IWYU pragma: keep
@@ -32,6 +33,8 @@ struct StandaloneAppConfig {
   std::string programIrOutPath;
   std::string smt2OutPath;
   std::string verifyJsonOutPath;
+  std::string waveOutPath;
+  nsx::verify::WaveformFormat waveFmt = nsx::verify::WaveformFormat::Vcd;
   unsigned smtBound = 20;
   bool verifyMode = false;
   bool proveMode = false;
@@ -53,6 +56,7 @@ void showStandaloneUsage() {
       << "  --verify                     Run implicit safety BMC verification\n"
       << "  --prove                      Run unbounded k-induction safety proof (implies --verify)\n"
       << "  --verify-json FILE           Write verification report JSON ('-' stdout)\n"
+      << "  --wave FILE                  Write counterexample waveform (.vcd or .json)\n"
       << "  --bound K                    Unroll bound K for SMT/BMC/k-induction (default: 20)\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON ('-' stdout)\n"
       << "  --output FILE                Destination path for --format or -E\n"
@@ -156,6 +160,17 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     app.verifyJsonOutPath = val;
     return true;
   }
+  if (arg == "--wave") {
+    if (!nsx::verify::detectWaveformFormat(val, app.waveFmt)) {
+      std::cerr << "nsx-frontend-standalone: --wave '" << val
+                << "' must end with .vcd or .json\n";
+      return false;
+    }
+    app.fe.usedEmitFlag = true;
+    app.verifyMode = true;
+    app.waveOutPath = val;
+    return true;
+  }
   if (arg == "--bound") {
     char *endPtr = nullptr;
     long parsed = std::strtol(val.c_str(), &endPtr, 10);
@@ -185,8 +200,8 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
       arg == "--emit-core-ir" || arg == "--emit-program-core-ir" ||
-      arg == "--emit-smt2" || arg == "--verify-json" || arg == "--bound" ||
-      arg == "--diagnostics-json") {
+      arg == "--emit-smt2" || arg == "--verify-json" || arg == "--wave" ||
+      arg == "--bound" || arg == "--diagnostics-json") {
     return true;
   }
   return arg.rfind("--", 0) == 0 && isSettingKeyFlag(arg.substr(2));
@@ -317,6 +332,16 @@ int executeStandaloneVerify(const StandaloneAppConfig &app,
   if (!emitDestination(app.verifyJsonOutPath,
                        nsx::verify::verificationResultToJson(vRes))) {
     return 1;
+  }
+  if (!app.waveOutPath.empty() &&
+      vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
+    std::string waveText;
+    std::string waveErr;
+    if (!nsx::verify::renderCounterexampleWaveform(vRes, app.waveFmt, waveText,
+                                                   waveErr) ||
+        !emitDestination(app.waveOutPath, waveText)) {
+      return 1;
+    }
   }
   if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
     return 1;

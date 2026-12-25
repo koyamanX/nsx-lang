@@ -10,6 +10,7 @@ target_link_libraries(nsx
   NSXDriver
   NSXFormat
   NSXFrontend
+  NSXVerify
   LLVMSupport
 )
 

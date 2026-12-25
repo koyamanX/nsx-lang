@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_VERIFY_WAVEFORM_H
+#define NSX_VERIFY_WAVEFORM_H
+
+#include "nsx/Verify/Verifier.h"
+
+#include <string>
+
+namespace nsx::verify {
+
+enum class WaveformFormat {
+  Vcd,
+  Json,
+};
+
+/// Determines `.vcd` or `.json` waveform format from `path` extension.
+bool detectWaveformFormat(const std::string &path, WaveformFormat &fmtOut);
+
+/// Selects the violated property with the shortest `violationCycle`, or nullptr.
+const PropertyVerificationResult *
+selectShortestViolatedProperty(const ModuleVerificationResult &res);
+
+/// Renders an IEEE-1364 `.vcd` waveform for the shortest counterexample in `res`.
+std::string renderCounterexampleVcd(const ModuleVerificationResult &res);
+
+/// Renders a schema-1.0 `.json` counterexample waveform report for `res`.
+std::string renderCounterexampleJson(const ModuleVerificationResult &res);
+
+/// Renders a counterexample waveform in `fmt` (`Vcd` or `Json`).
+bool renderCounterexampleWaveform(const ModuleVerificationResult &res,
+                                  WaveformFormat fmt, std::string &outText,
+                                  std::string &errOut);
+
+} // namespace nsx::verify
+
+#endif // NSX_VERIFY_WAVEFORM_H

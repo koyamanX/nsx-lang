@@ -539,6 +539,7 @@ CounterexampleTrace extractCounterexample(const CoreModule &mod,
       continue;
     CounterexampleMemWrite mw;
     mw.cycle = ev.cycle;
+    mw.writeIndex = ev.writeIndex;
     mw.memName = ev.memName;
     mw.addrWidth = ev.addrWidth;
     mw.dataWidth = ev.dataWidth;
