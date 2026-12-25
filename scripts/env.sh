@@ -1,18 +1,37 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Source this file to add local user-space verification and compiler tools to PATH:
+# Source this file (supports bash and zsh) to add local user-space verification
+# and compiler tools to PATH:
 #   source scripts/env.sh
 
-if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-  echo "Use 'source scripts/env.sh' instead of executing directly." >&2
-  exit 1
+if [[ -n "${BASH_VERSION:-}" ]]; then
+  if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    echo "Use 'source scripts/env.sh' instead of executing directly." >&2
+    exit 1
+  fi
+  _NSX_SCRIPT_PATH="${BASH_SOURCE[0]}"
+elif [[ -n "${ZSH_VERSION:-}" ]]; then
+  case "${ZSH_EVAL_CONTEXT:-}" in
+    *:file*) ;;
+    *)
+      echo "Use 'source scripts/env.sh' instead of executing directly." >&2
+      exit 1
+      ;;
+  esac
+  eval '_NSX_SCRIPT_PATH="${(%):-%x}"'
+else
+  _NSX_SCRIPT_PATH="$0"
 fi
 
-_NSX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_NSX_ROOT="$(cd "$(dirname "${_NSX_SCRIPT_PATH}")/.." && pwd)"
+unset _NSX_SCRIPT_PATH
 
 if [[ -d "${_NSX_ROOT}/.tools/circt/firtool-1.164.0" ]]; then
   export CIRCT_SDK_DIR="${_NSX_ROOT}/.tools/circt/firtool-1.164.0"
   export PATH="${CIRCT_SDK_DIR}/bin:${PATH}"
+fi
+if [[ -d "${_NSX_ROOT}/.tools/node/bin" ]]; then
+  export PATH="${_NSX_ROOT}/.tools/node/bin:${PATH}"
 fi
 if [[ -d "${HOME}/.elan/bin" ]]; then
   export PATH="${HOME}/.elan/bin:${PATH}"
