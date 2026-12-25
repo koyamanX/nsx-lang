@@ -55,9 +55,12 @@ struct VcdChannel {
   std::string id;
   std::string vcdType; // "wire", "reg", "string"
   std::string name;
+  std::string targetName;
+  std::string sigKind;
   unsigned width = 1;
   bool isClock = false;
   bool isString = false;
+  bool badCycleMemWrite = false;
   std::vector<std::string> cycleValues;
 };
 
@@ -72,16 +75,49 @@ struct MemWriteKey {
   }
 };
 
+char normalizeVcdScalarBit(char raw) {
+  if (raw == '1')
+    return '1';
+  if (raw == 'x' || raw == 'X')
+    return 'x';
+  if (raw == 'z' || raw == 'Z')
+    return 'z';
+  return '0';
+}
+
 void emitVcdChangeLine(std::ostringstream &os, const VcdChannel &ch,
                        const std::string &val) {
   if (ch.isString) {
     os << "s" << sanitizeVcdIdent(val) << " " << ch.id << "\n";
   } else if (ch.width == 1U) {
-    char bit = (!val.empty() && val.back() == '1') ? '1' : '0';
+    char bit = val.empty() ? '0' : normalizeVcdScalarBit(val.back());
     os << bit << ch.id << "\n";
   } else {
     os << "b" << (val.empty() ? "0" : val) << " " << ch.id << "\n";
   }
+}
+
+bool sameSourceLoc(const SourceLoc &a, const SourceLoc &b) {
+  return !a.file.empty() && a.file == b.file && a.line == b.line &&
+         a.column == b.column;
+}
+
+bool isViolatingMemWritePort(const PropertyVerificationResult &prop,
+                             const std::string &memTarget,
+                             const CounterexampleMemWrite *badCycleEv) {
+  if (badCycleEv == nullptr || memTarget != prop.targetName)
+    return false;
+  if (prop.kind == SafetyPropertyKind::MemWriteHazard) {
+    return prop.primaryLoc.line == 0 ||
+           sameSourceLoc(badCycleEv->loc, prop.primaryLoc) ||
+           (prop.hasSecondaryLoc &&
+            sameSourceLoc(badCycleEv->loc, prop.secondaryLoc));
+  }
+  if (prop.kind == SafetyPropertyKind::MemOutOfBounds) {
+    return prop.primaryLoc.line == 0 ||
+           sameSourceLoc(badCycleEv->loc, prop.primaryLoc);
+  }
+  return false;
 }
 
 struct VcdChannelBuilderState {
@@ -104,11 +140,13 @@ struct VcdChannelBuilderState {
 void buildSignalVcdChannels(const CounterexampleTrace &cex,
                             VcdChannelBuilderState &st) {
   for (const auto &sig : cex.signals) {
+    std::string disp = sig.displayName.empty() ? sig.name : sig.displayName;
     VcdChannel ch;
     ch.id = makeVcdId(st.nextId++);
     ch.vcdType = (sig.kind == "reg" || sig.kind == "fsm") ? "reg" : "wire";
-    ch.name =
-        st.allocUniqueName(sig.displayName.empty() ? sig.name : sig.displayName);
+    ch.name = st.allocUniqueName(disp);
+    ch.targetName = disp;
+    ch.sigKind = sig.kind;
     ch.width = std::max(1U, sig.width);
     ch.isClock = (sig.kind == "clock");
     ch.cycleValues = sig.cycleBinValues;
@@ -119,6 +157,8 @@ void buildSignalVcdChannels(const CounterexampleTrace &cex,
       stCh.id = makeVcdId(st.nextId++);
       stCh.vcdType = "string";
       stCh.name = st.allocUniqueName(ch.name + "_state");
+      stCh.targetName = disp;
+      stCh.sigKind = "fsm_state";
       stCh.width = 1U;
       stCh.isString = true;
       stCh.cycleValues = sig.fsmStateNames;
@@ -127,8 +167,9 @@ void buildSignalVcdChannels(const CounterexampleTrace &cex,
   }
 }
 
-void buildMemWriteVcdChannels(const CounterexampleTrace &cex,
+void buildMemWriteVcdChannels(const PropertyVerificationResult &prop,
                               VcdChannelBuilderState &st) {
+  const auto &cex = prop.cex;
   if (cex.memWrites.empty() || cex.numCycles == 0U)
     return;
 
@@ -150,29 +191,36 @@ void buildMemWriteVcdChannels(const CounterexampleTrace &cex,
   }
 
   for (const auto &kv : grouped) {
+    std::string memDisp = formatVerifyDisplayName(kv.first.memName);
     std::string prefix = sanitizeVcdIdent(kv.first.memName) + "_wr" +
                          std::to_string(kv.first.writeIndex);
-    VcdChannel weCh{makeVcdId(st.nextId++),
-                    "wire",
-                    st.allocUniqueName(prefix + "_we"),
-                    1U,
-                    false,
-                    false,
-                    {}};
-    VcdChannel addrCh{makeVcdId(st.nextId++),
-                      "wire",
-                      st.allocUniqueName(prefix + "_addr"),
-                      kv.second.addrW,
-                      false,
-                      false,
-                      {}};
-    VcdChannel dataCh{makeVcdId(st.nextId++),
-                      "wire",
-                      st.allocUniqueName(prefix + "_data"),
-                      kv.second.dataW,
-                      false,
-                      false,
-                      {}};
+    VcdChannel weCh;
+    weCh.id = makeVcdId(st.nextId++);
+    weCh.vcdType = "wire";
+    weCh.name = st.allocUniqueName(prefix + "_we");
+    weCh.targetName = memDisp;
+    weCh.sigKind = "mem_we";
+
+    VcdChannel addrCh;
+    addrCh.id = makeVcdId(st.nextId++);
+    addrCh.vcdType = "wire";
+    addrCh.name = st.allocUniqueName(prefix + "_addr");
+    addrCh.targetName = memDisp;
+    addrCh.sigKind = "mem_addr";
+    addrCh.width = kv.second.addrW;
+
+    VcdChannel dataCh;
+    dataCh.id = makeVcdId(st.nextId++);
+    dataCh.vcdType = "wire";
+    dataCh.name = st.allocUniqueName(prefix + "_data");
+    dataCh.targetName = memDisp;
+    dataCh.sigKind = "mem_data";
+    dataCh.width = kv.second.dataW;
+    const auto *badEv = (prop.violationCycle < kv.second.perCycle.size())
+                            ? kv.second.perCycle[prop.violationCycle]
+                            : nullptr;
+    dataCh.badCycleMemWrite = isViolatingMemWritePort(prop, memDisp, badEv);
+
     weCh.cycleValues.reserve(cex.numCycles);
     addrCh.cycleValues.reserve(cex.numCycles);
     dataCh.cycleValues.reserve(cex.numCycles);
@@ -188,6 +236,81 @@ void buildMemWriteVcdChannels(const CounterexampleTrace &cex,
     st.channels.push_back(std::move(addrCh));
     st.channels.push_back(std::move(dataCh));
   }
+}
+
+bool isCombinationalViolation(const PropertyVerificationResult &prop) {
+  if (prop.kind == SafetyPropertyKind::MultiDriverConflict)
+    return true;
+  if (prop.kind == SafetyPropertyKind::MemOutOfBounds)
+    return prop.description.find("memory write") == std::string::npos;
+  return false;
+}
+
+std::string postEdgeChannelValue(const PropertyVerificationResult &prop,
+                                 const VcdChannel &ch,
+                                 const std::string &lastVal) {
+  if (prop.kind == SafetyPropertyKind::RegWriteConflict &&
+      ch.sigKind == "reg" && ch.targetName == prop.targetName) {
+    return std::string(ch.width, 'x');
+  }
+  if (prop.kind == SafetyPropertyKind::FsmTransitionConflict &&
+      ch.targetName == prop.targetName) {
+    if (ch.sigKind == "fsm")
+      return std::string(ch.width, 'x');
+    if (ch.sigKind == "fsm_state")
+      return "X";
+  }
+  if ((prop.kind == SafetyPropertyKind::MemWriteHazard ||
+       prop.kind == SafetyPropertyKind::MemOutOfBounds) &&
+      ch.sigKind == "mem_data" && ch.badCycleMemWrite) {
+    return std::string(ch.width, 'x');
+  }
+  if (ch.sigKind == "mem_we")
+    return "0";
+  return lastVal;
+}
+
+unsigned applyConflictXToVcdChannels(const PropertyVerificationResult &prop,
+                                     VcdChannelBuilderState &st) {
+  const unsigned baseCycles = prop.cex.numCycles;
+  const unsigned badCyc = prop.violationCycle;
+  if (baseCycles == 0U || badCyc >= baseCycles)
+    return baseCycles;
+
+  if (isCombinationalViolation(prop)) {
+    if (prop.kind == SafetyPropertyKind::MultiDriverConflict) {
+      for (auto &ch : st.channels) {
+        if (ch.targetName == prop.targetName &&
+            (ch.sigKind == "wire" || ch.sigKind == "output" ||
+             ch.sigKind == "inout") &&
+            badCyc < ch.cycleValues.size()) {
+          ch.cycleValues[badCyc] = std::string(ch.width, 'x');
+        }
+      }
+    } else {
+      VcdChannel oobCh;
+      oobCh.id = makeVcdId(st.nextId++);
+      oobCh.vcdType = "wire";
+      oobCh.name =
+          st.allocUniqueName(sanitizeVcdIdent(prop.targetName) + "_oob_read");
+      oobCh.targetName = prop.targetName;
+      oobCh.sigKind = "mem_oob";
+      oobCh.width = 1U;
+      oobCh.cycleValues.assign(baseCycles, "0");
+      oobCh.cycleValues[badCyc] = "x";
+      st.channels.push_back(std::move(oobCh));
+    }
+    return baseCycles;
+  }
+
+  for (auto &ch : st.channels) {
+    if (ch.isClock)
+      continue;
+    std::string last = ch.cycleValues.empty() ? std::string(ch.width, '0')
+                                              : ch.cycleValues.back();
+    ch.cycleValues.push_back(postEdgeChannelValue(prop, ch, last));
+  }
+  return baseCycles + 1U;
 }
 
 void writeVcdDefinitions(std::ostringstream &os,
@@ -234,12 +357,13 @@ void emitVcdHalfCycleFall(std::ostringstream &os, unsigned cycle,
 }
 
 void writeVcdTimeline(std::ostringstream &os, const CounterexampleTrace &cex,
+                      unsigned totalCycles,
                       const std::vector<VcdChannel> &channels) {
   const std::string clkActive = cex.clockRisingEdge ? "1" : "0";
   const std::string clkIdle = cex.clockRisingEdge ? "0" : "1";
   std::vector<std::string> prevVals(channels.size());
 
-  for (unsigned c = 0; c < cex.numCycles; ++c) {
+  for (unsigned c = 0; c < totalCycles; ++c) {
     os << "#" << (c * 10U) << "\n";
     if (c == 0U)
       os << "$dumpvars\n";
@@ -254,7 +378,7 @@ void writeVcdTimeline(std::ostringstream &os, const CounterexampleTrace &cex,
       os << "$end\n";
     emitVcdHalfCycleFall(os, c, clkIdle, channels, prevVals);
   }
-  os << "#" << (cex.numCycles * 10U) << "\n";
+  os << "#" << (totalCycles * 10U) << "\n";
 }
 
 void writeSignalTraceJson(std::ostringstream &os,
@@ -373,11 +497,12 @@ std::string renderCounterexampleVcd(const ModuleVerificationResult &res) {
 
   VcdChannelBuilderState st;
   buildSignalVcdChannels(prop->cex, st);
-  buildMemWriteVcdChannels(prop->cex, st);
+  buildMemWriteVcdChannels(*prop, st);
+  const unsigned totalCycles = applyConflictXToVcdChannels(*prop, st);
 
   std::ostringstream os;
   writeVcdDefinitions(os, res, *prop, st.channels);
-  writeVcdTimeline(os, prop->cex, st.channels);
+  writeVcdTimeline(os, prop->cex, totalCycles, st.channels);
   return os.str();
 }
 

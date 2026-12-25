@@ -79,30 +79,6 @@ uint64_t binToUint64(const std::string &binStr) {
   return v;
 }
 
-std::string cleanDisplayName(const std::string &raw,
-                             const std::string &explicitDisplay = "") {
-  if (raw.rfind("__fsm_", 0) == 0 || explicitDisplay.rfind("__fsm_", 0) == 0)
-    return "FSM";
-  if (!explicitDisplay.empty())
-    return explicitDisplay;
-  if (raw.rfind("__out_", 0) == 0 && raw.size() > 6U)
-    return raw.substr(6U);
-  std::string out = raw;
-  size_t pos = 0;
-  while ((pos = out.find("__m__", pos)) != std::string::npos) {
-    out.replace(pos, 5U, ".");
-    ++pos;
-  }
-  pos = 0;
-  while ((pos = out.find("__", pos)) != std::string::npos) {
-    if (pos == 0U)
-      break;
-    out.replace(pos, 2U, ".");
-    ++pos;
-  }
-  return out;
-}
-
 bool areSameStaticConst(const CoreExpr &a, const CoreExpr &b) {
   return a.kind == CoreExpr::Kind::Const && b.kind == CoreExpr::Kind::Const &&
          !a.hasZ && !a.hasX && !b.hasZ && !b.hasX && a.width == b.width &&
@@ -184,8 +160,11 @@ void buildRegConflictProps(const CoreModule &mod, SMTEncoder &enc,
     if (r.isFsmState || r.writes.size() < 2U)
       continue;
     PairPropertySpec spec{SafetyPropertyKind::RegWriteConflict, "NSX-3.2-018",
-                          "V6001", cleanDisplayName(r.name, r.displayName), ""};
-    spec.description = "simultaneous writes to register '" + spec.targetName + "'";
+                          "V6001",
+                          formatVerifyDisplayName(r.name, r.displayName), ""};
+    spec.description =
+        "simultaneous writes to register '" +
+        formatVerifyDisplayName(r.name, r.displayName) + "'";
     for (size_t i = 0; i < r.writes.size(); ++i) {
       for (size_t j = i + 1U; j < r.writes.size(); ++j) {
         EncodedProperty p =
@@ -218,7 +197,7 @@ void buildFsmConflictProps(const CoreModule &mod, SMTEncoder &enc,
       continue;
     PairPropertySpec spec{SafetyPropertyKind::FsmTransitionConflict,
                           "NSX-4.3-015", "V6002",
-                          cleanDisplayName(r.name, r.displayName), ""};
+                          formatVerifyDisplayName(r.name, r.displayName), ""};
     spec.description =
         "simultaneous transitions to distinct states in '" + spec.targetName + "'";
     for (size_t i = 0; i < trans.size(); ++i) {
@@ -258,7 +237,7 @@ void buildMemHazardProps(const CoreModule &mod, SMTEncoder &enc,
     if (m.writes.size() < 2U)
       continue;
     PairPropertySpec spec{SafetyPropertyKind::MemWriteHazard, "NSX-5.3-031",
-                          "V6003", cleanDisplayName(m.name), ""};
+                          "V6003", formatVerifyDisplayName(m.name), ""};
     spec.description = "simultaneous writes to identical valid address in "
                        "memory '" +
                        spec.targetName + "'";
@@ -366,7 +345,7 @@ void buildMemOobProps(const CoreModule &mod, SMTEncoder &enc,
     bySite[chk.siteKey].push_back(&chk);
 
   for (const auto &site : sites) {
-    std::string disp = cleanDisplayName(site.memName);
+    std::string disp = formatVerifyDisplayName(site.memName);
     EncodedProperty p;
     p.kind = SafetyPropertyKind::MemOutOfBounds;
     p.reqId = "NSX-1.4-021";
@@ -434,12 +413,12 @@ void addMultiDriverPropsForSignal(const std::string &dispName, unsigned width,
 void buildMultiDriverProps(const CoreModule &mod, SMTEncoder &enc,
                            std::vector<EncodedProperty> &out) {
   for (const auto &w : mod.wires) {
-    addMultiDriverPropsForSignal(cleanDisplayName(w.name), w.width, w.drives,
-                                 enc, out);
+    addMultiDriverPropsForSignal(formatVerifyDisplayName(w.name), w.width,
+                                 w.drives, enc, out);
   }
   for (const auto &o : mod.outputs) {
-    addMultiDriverPropsForSignal(cleanDisplayName(o.name), o.width, o.drives,
-                                 enc, out);
+    addMultiDriverPropsForSignal(formatVerifyDisplayName(o.name), o.width,
+                                 o.drives, enc, out);
   }
 }
 
@@ -492,7 +471,7 @@ CounterexampleTrace extractCounterexample(const CoreModule &mod,
   for (const auto &p : mod.ports) {
     CounterexampleSignalTrace st;
     st.name = p.name;
-    st.displayName = cleanDisplayName(p.name);
+    st.displayName = formatVerifyDisplayName(p.name);
     st.width = p.width;
     if (p.role == "clock" || p.name == mod.config.clockName)
       st.kind = "clock";
@@ -513,7 +492,7 @@ CounterexampleTrace extractCounterexample(const CoreModule &mod,
       continue;
     CounterexampleSignalTrace st;
     st.name = w.name;
-    st.displayName = cleanDisplayName(w.name);
+    st.displayName = formatVerifyDisplayName(w.name);
     st.kind = "wire";
     st.width = w.width;
     extractSignalValues(enc, solver, badCycle, w.name, st);
@@ -523,7 +502,7 @@ CounterexampleTrace extractCounterexample(const CoreModule &mod,
   for (const auto &r : mod.registers) {
     CounterexampleSignalTrace st;
     st.name = r.name;
-    st.displayName = cleanDisplayName(r.name, r.displayName);
+    st.displayName = formatVerifyDisplayName(r.name, r.displayName);
     st.kind = r.isFsmState ? "fsm" : "reg";
     st.width = r.width;
     extractSignalValues(enc, solver, badCycle, r.name, st,
@@ -805,6 +784,30 @@ void writePropertyJson(std::ostringstream &os,
 }
 
 } // namespace
+
+std::string formatVerifyDisplayName(const std::string &raw,
+                                    const std::string &explicitDisplay) {
+  if (raw.rfind("__fsm_", 0) == 0 || explicitDisplay.rfind("__fsm_", 0) == 0)
+    return "FSM";
+  if (!explicitDisplay.empty())
+    return explicitDisplay;
+  if (raw.rfind("__out_", 0) == 0 && raw.size() > 6U)
+    return raw.substr(6U);
+  std::string out = raw;
+  size_t pos = 0;
+  while ((pos = out.find("__m__", pos)) != std::string::npos) {
+    out.replace(pos, 5U, ".");
+    ++pos;
+  }
+  pos = 0;
+  while ((pos = out.find("__", pos)) != std::string::npos) {
+    if (pos == 0U)
+      break;
+    out.replace(pos, 2U, ".");
+    ++pos;
+  }
+  return out;
+}
 
 const char *safetyPropertyKindToString(SafetyPropertyKind kind) {
   switch (kind) {

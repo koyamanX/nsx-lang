@@ -282,6 +282,7 @@ assert.ok(
 );
 assert.ok(badVerifyRes.vcd.includes("$timescale 1ns $end"));
 assert.ok(badVerifyRes.vcd.includes("$dumpvars"));
+assert.ok(badVerifyRes.vcd.includes("bxxxx "));
 const badWave = JSON.parse(badVerifyRes.waveformJson);
 assert.equal(badWave.schema_version, "1.0");
 assert.equal(badWave.violation_cycle, 0);

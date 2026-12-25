@@ -106,6 +106,8 @@ struct ModuleVerificationResult {
 const char *safetyPropertyKindToString(SafetyPropertyKind kind);
 const char *propertyStatusToString(PropertyStatus status);
 const char *overallVerifyStatusToString(OverallVerifyStatus status);
+std::string formatVerifyDisplayName(const std::string &raw,
+                                    const std::string &explicitDisplay = "");
 
 ModuleVerificationResult verifyCoreModule(const nsx::fe::CoreModule &mod,
                                           const VerifyOptions &opts = {});

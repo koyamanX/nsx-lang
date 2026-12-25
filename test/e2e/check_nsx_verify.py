@@ -66,9 +66,10 @@ def verify_reg_fsm_waveforms(cmd_prefix: list[str], tmp: Path, is_nsx_subcmd: bo
     ):
         assert expected_sig in vars_by_name, f"Missing {expected_sig} in VCD: {vars_by_name}"
     assert vars_by_name["FSM_state"]["type"] == "string"
-    # Cycle 0 shortest counterexample -> #0, #5 (half-cycle clock fall), #10 end
-    assert timestamps == [0, 5, 10], f"Unexpected VCD timestamps: {timestamps}"
+    # Cycle 0 synchronous register conflict -> post-edge X observation cycle at #10..#20
+    assert timestamps == [0, 5, 10, 15, 20], f"Unexpected VCD timestamps: {timestamps}"
     assert f"sS0 {vars_by_name['FSM_state']['id']}" in vcd_txt
+    assert f"bxxxx {vars_by_name['r']['id']}" in vcd_txt
 
     json_cmd = list(cmd_prefix) + ["--bound", "5", "--wave", str(json_path), str(reg_fsm)]
     if is_nsx_subcmd:
@@ -104,10 +105,14 @@ def verify_mem_hazard_and_multicycle_waveforms(cmd_prefix: list[str], tmp: Path)
     )
     assert p1.returncode != 0
     assert vcd_path.is_file()
-    vars_by_name, _ = parse_vcd_header_and_timestamps(vcd_path.read_text(encoding="utf-8"))
-    # Both colliding write ports m_wr0_* and m_wr1_* must appear in VCD!
+    mem_vcd_txt = vcd_path.read_text(encoding="utf-8")
+    vars_by_name, mem_ts = parse_vcd_header_and_timestamps(mem_vcd_txt)
+    # Both colliding write ports m_wr0_* and m_wr1_* must appear and transition to X at #10!
     assert "m_wr0_we" in vars_by_name and "m_wr1_we" in vars_by_name
     assert "m_wr0_addr" in vars_by_name and "m_wr1_addr" in vars_by_name
+    assert mem_ts == [0, 5, 10, 15, 20], f"Unexpected mem_hazard VCD timestamps: {mem_ts}"
+    assert f"bxxxxxxxx {vars_by_name['m_wr0_data']['id']}" in mem_vcd_txt
+    assert f"bxxxxxxxx {vars_by_name['m_wr1_data']['id']}" in mem_vcd_txt
 
     p2 = subprocess.run(
         list(cmd_prefix) + ["--wave", str(json_path), str(mem_haz)],
@@ -172,13 +177,14 @@ module MultiFsm {
         != 0
     )
     mc_vars, mc_ts = parse_vcd_header_and_timestamps(mc_vcd.read_text(encoding="utf-8"))
-    # Shortest violation at cycle 2 -> 3 cycles (0, 1, 2) -> #0, #5, #10, #15, #20, #25, #30
-    assert mc_ts == [0, 5, 10, 15, 20, 25, 30], f"Unexpected multi-cycle VCD timestamps: {mc_ts}"
+    # Shortest violation at cycle 2 -> post-edge X observation cycle at #30..#40
+    assert mc_ts == [0, 5, 10, 15, 20, 25, 30, 35, 40], f"Unexpected multi-cycle VCD timestamps: {mc_ts}"
     mc_txt = mc_vcd.read_text(encoding="utf-8")
     st_id = mc_vars["FSM_state"]["id"]
     assert f"sINIT {st_id}" in mc_txt
     assert f"sSTEP1 {st_id}" in mc_txt
     assert f"sDANGER {st_id}" in mc_txt
+    assert f"bxxxx {mc_vars['acc']['id']}" in mc_txt
 
     mc_wave = json.loads(mc_json.read_text(encoding="utf-8"))
     assert mc_wave["violation_cycle"] == 2
@@ -216,6 +222,68 @@ module VcdCollide {
     col_vars, _ = parse_vcd_header_and_timestamps(col_vcd.read_text(encoding="utf-8"))
     assert "m_wr0_we" in col_vars and "m_wr0_we_1" in col_vars
     assert col_vars["m_wr0_we"]["id"] != col_vars["m_wr0_we_1"]["id"]
+
+    # 4-state 'x' VCD checks for 1-bit reg (V6001), FSM (V6002), OOB read (V6004), and multi-driver (V6005)
+    reg1_src = tmp / "reg1_conflict.nsx"
+    reg1_src.write_text(
+        "declare R1 { input a, b; output y; }\n"
+        "module R1 { reg f = 1'b0; if (a) f := 1'b1; if (b) f := 1'b0; y = f; }\n",
+        encoding="utf-8",
+    )
+    reg1_vcd = tmp / "reg1.vcd"
+    assert subprocess.run(list(cmd_prefix) + ["--wave", str(reg1_vcd), str(reg1_src)], capture_output=True, text=True).returncode != 0
+    reg1_txt = reg1_vcd.read_text(encoding="utf-8")
+    reg1_vars, reg1_ts = parse_vcd_header_and_timestamps(reg1_txt)
+    assert reg1_ts == [0, 5, 10, 15, 20]
+    assert f"x{reg1_vars['f']['id']}" in reg1_txt
+
+    fsm_src = tmp / "fsm_only_conflict.nsx"
+    fsm_src.write_text(
+        "declare FsmX { input g1, g2; output y[2]; }\n"
+        "module FsmX {\n"
+        "    state_name S0, S1, S2;\n"
+        "    state S0 y = 2'd0;\n"
+        "    state S1 y = 2'd1;\n"
+        "    state S2 y = 2'd2;\n"
+        "    if (g1) goto S1;\n"
+        "    if (g2) goto S2;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    fsm_vcd = tmp / "fsm_only.vcd"
+    assert subprocess.run(list(cmd_prefix) + ["--wave", str(fsm_vcd), str(fsm_src)], capture_output=True, text=True).returncode != 0
+    fsm_txt = fsm_vcd.read_text(encoding="utf-8")
+    fsm_vars, fsm_ts = parse_vcd_header_and_timestamps(fsm_txt)
+    assert fsm_ts == [0, 5, 10, 15, 20]
+    assert f"bxx {fsm_vars['FSM']['id']}" in fsm_txt
+    assert f"sX {fsm_vars['FSM_state']['id']}" in fsm_txt
+
+    oob_src = tmp / "oob_read.nsx"
+    oob_src.write_text(
+        "declare OobRead { input idx[3]; output y[4]; }\n"
+        "module OobRead { mem rom[4][4]; y = rom[idx]; }\n",
+        encoding="utf-8",
+    )
+    oob_vcd = tmp / "oob_read.vcd"
+    assert subprocess.run(list(cmd_prefix) + ["--wave", str(oob_vcd), str(oob_src)], capture_output=True, text=True).returncode != 0
+    oob_txt = oob_vcd.read_text(encoding="utf-8")
+    oob_vars, oob_ts = parse_vcd_header_and_timestamps(oob_txt)
+    assert oob_ts == [0, 5, 10]
+    assert "rom_oob_read" in oob_vars
+    assert f"x{oob_vars['rom_oob_read']['id']}" in oob_txt
+
+    md_src = tmp / "multi_drv.nsx"
+    md_src.write_text(
+        "declare MultiDrv { input c1, c2; output bus[4]; }\n"
+        "module MultiDrv { if (c1) bus = 4'hA; if (c2) bus = 4'h5; }\n",
+        encoding="utf-8",
+    )
+    md_vcd = tmp / "multi_drv.vcd"
+    assert subprocess.run(list(cmd_prefix) + ["--wave", str(md_vcd), str(md_src)], capture_output=True, text=True).returncode != 0
+    md_txt = md_vcd.read_text(encoding="utf-8")
+    md_vars, md_ts = parse_vcd_header_and_timestamps(md_txt)
+    assert md_ts == [0, 5, 10]
+    assert f"bxxxx {md_vars['bus']['id']}" in md_txt
 
 
 def verify_standalone_and_nsxc_edge_cases(
