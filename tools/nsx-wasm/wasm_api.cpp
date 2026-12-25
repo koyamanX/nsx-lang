@@ -4,6 +4,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Lint/Lint.h"
 #include "nsx/Verify/SMTEncoder.h"
 
 #include <emscripten/bind.h>
@@ -355,16 +356,35 @@ std::string wasmFormatSource(const std::string &source) {
   return formatNsxSource(source);
 }
 
-WasmCompileResult wasmCompileSource(const std::string &filename,
+WasmCompileResult runWasmSourceImpl(const std::string &filename,
                                     const std::string &source,
-                                    const std::string &optionsJson) {
+                                    const std::string &optionsJson,
+                                    bool enableLint) {
   FrontendCompileOptions opts;
   std::string optErr;
   if (!parseWasmCompileOptions(optionsJson, opts, optErr))
     return makeErrorResult(std::move(optErr));
+  if (enableLint) {
+    opts.checkOnly = true;
+    opts.buildSemanticIndex = true;
+  }
   std::string name = filename.empty() ? "input.nsx" : filename;
   FrontendCompileResult feRes = compileSourceToCoreIR(name, source, opts);
+  if (enableLint && !feRes.diag.hasError)
+    nsx::lint::runLintChecks(feRes.ast, feRes.index, feRes.program, feRes.diag);
   return buildWasmResult(feRes);
+}
+
+WasmCompileResult wasmCompileSource(const std::string &filename,
+                                    const std::string &source,
+                                    const std::string &optionsJson) {
+  return runWasmSourceImpl(filename, source, optionsJson, /*enableLint=*/false);
+}
+
+WasmCompileResult wasmLintSource(const std::string &filename,
+                                 const std::string &source,
+                                 const std::string &optionsJson) {
+  return runWasmSourceImpl(filename, source, optionsJson, /*enableLint=*/true);
 }
 
 WasmSmtResult wasmEmitSmt2Source(const std::string &filename,
@@ -408,13 +428,18 @@ bool materializeVirtualFiles(
   return true;
 }
 
-WasmCompileResult wasmCompileWorkspace(const std::string &filesJson,
+WasmCompileResult runWasmWorkspaceImpl(const std::string &filesJson,
                                        const std::string &entryFilesJson,
-                                       const std::string &optionsJson) {
+                                       const std::string &optionsJson,
+                                       bool enableLint) {
   FrontendCompileOptions opts;
   std::string err;
   if (!parseWasmCompileOptions(optionsJson, opts, err))
     return makeErrorResult(std::move(err));
+  if (enableLint) {
+    opts.checkOnly = true;
+    opts.buildSemanticIndex = true;
+  }
 
   std::vector<std::pair<std::string, std::string>> vfiles;
   MiniJsonCursor filesCur{filesJson, 0};
@@ -443,7 +468,23 @@ WasmCompileResult wasmCompileWorkspace(const std::string &filesJson,
   FrontendCompileResult feRes;
   if (!compileFilesToCoreIR(entryAbs, opts, feRes, err))
     return makeErrorResult(std::move(err));
+  if (enableLint && !feRes.diag.hasError)
+    nsx::lint::runLintChecks(feRes.ast, feRes.index, feRes.program, feRes.diag);
   return buildWasmResult(feRes);
+}
+
+WasmCompileResult wasmCompileWorkspace(const std::string &filesJson,
+                                       const std::string &entryFilesJson,
+                                       const std::string &optionsJson) {
+  return runWasmWorkspaceImpl(filesJson, entryFilesJson, optionsJson,
+                              /*enableLint=*/false);
+}
+
+WasmCompileResult wasmLintWorkspace(const std::string &filesJson,
+                                    const std::string &entryFilesJson,
+                                    const std::string &optionsJson) {
+  return runWasmWorkspaceImpl(filesJson, entryFilesJson, optionsJson,
+                              /*enableLint=*/true);
 }
 
 } // namespace
@@ -469,5 +510,7 @@ EMSCRIPTEN_BINDINGS(nsx_frontend) {
   emscripten::function("formatSource", &wasmFormatSource);
   emscripten::function("compileSource", &wasmCompileSource);
   emscripten::function("compileWorkspace", &wasmCompileWorkspace);
+  emscripten::function("lintSource", &wasmLintSource);
+  emscripten::function("lintWorkspace", &wasmLintWorkspace);
   emscripten::function("emitSmt2Source", &wasmEmitSmt2Source);
 }

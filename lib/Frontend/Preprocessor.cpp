@@ -1468,8 +1468,12 @@ private:
       return;
     std::ifstream ifs(resolved, std::ios::binary);
     if (!ifs) {
-      diag_.error("E1011", "preprocess", curLoc,
-                  "cannot open included file '" + resolved + "'");
+      std::string msg = "cannot open included file '" + resolved + "'";
+      if (!state.out.hadIoError) {
+        state.out.hadIoError = true;
+        state.out.ioErrorMessage = msg;
+      }
+      diag_.error("E1011", "preprocess", curLoc, msg);
       return;
     }
     std::ostringstream ss;

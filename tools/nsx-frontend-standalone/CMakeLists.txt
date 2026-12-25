@@ -11,6 +11,7 @@ target_link_libraries(nsx-frontend-standalone
   PRIVATE
   NSXDriver
   NSXFormat
+  NSXLint
   NSXFrontend
   NSXVerify
 )
