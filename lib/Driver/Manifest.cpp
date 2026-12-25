@@ -864,6 +864,7 @@ int waitChildOnLifetimePipe(pid_t pid, int lifeReadFd, std::string &execErr) {
     int remainMs = static_cast<int>((deadline - now) * 1000);
     struct pollfd pfd {};
     pfd.fd = lifeReadFd;
+    pfd.events = POLLIN;
     int prc = ::poll(&pfd, 1, remainMs);
     if (prc > 0)
       break;

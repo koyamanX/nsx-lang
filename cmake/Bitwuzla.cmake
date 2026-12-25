@@ -283,8 +283,22 @@ if(MSVC)
     PRIVATE
     "${CMAKE_SOURCE_DIR}/cmake/bitwuzla_compat/win_unistd"
   )
-  target_compile_definitions(cadical_static PRIVATE __WIN32=1)
-  target_compile_definitions(bitwuzla_static PRIVATE __WIN32=1)
+  target_include_directories(bitwuzla_static
+    PRIVATE
+    "${CMAKE_SOURCE_DIR}/cmake/bitwuzla_compat/win_unistd"
+  )
+  target_compile_definitions(cadical_static
+    PRIVATE
+    __WIN32=1
+    NOMINMAX=1
+    "__PRETTY_FUNCTION__=__FUNCSIG__"
+  )
+  target_compile_definitions(bitwuzla_static
+    PRIVATE
+    __WIN32=1
+    NOMINMAX=1
+    "__PRETTY_FUNCTION__=__FUNCSIG__"
+  )
   target_compile_options(cadical_static
     PRIVATE
     /EHsc /GR /w "/FI${CMAKE_SOURCE_DIR}/cmake/bitwuzla_compat/msvc_compat.h"

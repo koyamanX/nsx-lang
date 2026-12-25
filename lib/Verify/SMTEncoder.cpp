@@ -80,7 +80,7 @@ std::string formatSmtBvLiteralFromBin(const std::string &binStr) {
     return "#b" + binStr;
   static constexpr const char *kHex = "0123456789abcdef";
   std::string hexOut = "#x";
-  hexOut.reserve(2U + binStr.size() / 4U);
+  hexOut.reserve(2U + (binStr.size() / 4U));
   for (size_t i = 0; i < binStr.size(); i += 4U) {
     unsigned nib = 0;
     for (size_t k = 0; k < 4U; ++k) {

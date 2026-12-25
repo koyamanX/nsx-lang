@@ -9,6 +9,14 @@
 #define __WIN32 1
 #endif
 
+#ifndef NOMINMAX
+#define NOMINMAX 1
+#endif
+
+#ifndef __PRETTY_FUNCTION__
+#define __PRETTY_FUNCTION__ __FUNCSIG__
+#endif
+
 #ifndef _CRT_NONSTDC_NO_WARNINGS
 #define _CRT_NONSTDC_NO_WARNINGS 1
 #endif
