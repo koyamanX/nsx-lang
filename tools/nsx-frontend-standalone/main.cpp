@@ -367,16 +367,23 @@ int executeStandaloneVerify(const StandaloneAppConfig &app,
                        nsx::verify::verificationResultToJson(vRes))) {
     return 1;
   }
-  if (!app.waveOutPath.empty() &&
-      vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
-    std::string waveText;
+  if (!app.waveOutPath.empty()) {
     std::string waveErr;
-    if (!nsx::verify::renderCounterexampleWaveform(vRes, app.waveFmt, waveText,
-                                                   waveErr) ||
-        !emitDestination(app.waveOutPath, waveText)) {
+    if (vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
+      std::string waveText;
+      if (!nsx::verify::renderCounterexampleWaveform(vRes, app.waveFmt,
+                                                     waveText, waveErr) ||
+          !emitDestination(app.waveOutPath, waveText)) {
+        return 1;
+      }
+    } else if (!nsx::verify::removeStaleWaveformFile(app.waveOutPath,
+                                                     waveErr)) {
+      std::cerr << "nsx-frontend-standalone: " << waveErr << "\n";
       return 1;
     }
   }
+  std::cerr << nsx::verify::formatVerificationSummaryLine(
+      "nsx-frontend-standalone", vRes);
   if (!diagOk || !vRes.passed())
     return 1;
   return (app.denyWarnings && hasWarningDiag(res.diag)) ? 1 : 0;

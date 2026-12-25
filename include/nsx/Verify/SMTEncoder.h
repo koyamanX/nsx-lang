@@ -49,6 +49,7 @@ struct SMTMemWriteEvent {
   unsigned addrWidth = 1;
   unsigned dataWidth = 1;
   nsx::fe::SourceLoc loc;
+  DualBool activeEnable;
   DualBool effectiveEnable;
   DualTerm rawGuard;
   DualTerm addr;

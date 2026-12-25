@@ -30,11 +30,14 @@ struct EncodedProperty {
   SafetyPropertyKind kind = SafetyPropertyKind::RegWriteConflict;
   std::string reqId;
   std::string diagCode;
+  std::string rawTargetName;
   std::string targetName;
   std::string description;
   SourceLoc primaryLoc;
   SourceLoc secondaryLoc;
   bool hasSecondaryLoc = false;
+  int primaryWriteIndex = -1;
+  int secondaryWriteIndex = -1;
   std::vector<bitwuzla::Term> cycleBadTerms;
   std::vector<std::string> cycleBadSmt2;
 };
@@ -43,6 +46,7 @@ struct CanonicalMemSite {
   std::string memName;
   unsigned depth = 1;
   bool isWrite = false;
+  int writeIndex = -1;
   const void *siteKey = nullptr;
   SourceLoc loc;
 };
@@ -77,30 +81,6 @@ uint64_t binToUint64(const std::string &binStr) {
     v = (v << 1U) | (c == '1' ? uint64_t{1} : uint64_t{0});
   }
   return v;
-}
-
-std::string cleanDisplayName(const std::string &raw,
-                             const std::string &explicitDisplay = "") {
-  if (raw.rfind("__fsm_", 0) == 0 || explicitDisplay.rfind("__fsm_", 0) == 0)
-    return "FSM";
-  if (!explicitDisplay.empty())
-    return explicitDisplay;
-  if (raw.rfind("__out_", 0) == 0 && raw.size() > 6U)
-    return raw.substr(6U);
-  std::string out = raw;
-  size_t pos = 0;
-  while ((pos = out.find("__m__", pos)) != std::string::npos) {
-    out.replace(pos, 5U, ".");
-    ++pos;
-  }
-  pos = 0;
-  while ((pos = out.find("__", pos)) != std::string::npos) {
-    if (pos == 0U)
-      break;
-    out.replace(pos, 2U, ".");
-    ++pos;
-  }
-  return out;
 }
 
 bool areSameStaticConst(const CoreExpr &a, const CoreExpr &b) {
@@ -155,6 +135,7 @@ struct PairPropertySpec {
   SafetyPropertyKind kind;
   const char *reqId;
   const char *diagCode;
+  std::string rawTargetName;
   std::string targetName;
   std::string description;
 };
@@ -166,6 +147,7 @@ EncodedProperty makePairProperty(const PairPropertySpec &spec,
   p.kind = spec.kind;
   p.reqId = spec.reqId;
   p.diagCode = spec.diagCode;
+  p.rawTargetName = spec.rawTargetName;
   p.targetName = spec.targetName;
   p.description = spec.description;
   p.primaryLoc = locA;
@@ -183,8 +165,12 @@ void buildRegConflictProps(const CoreModule &mod, SMTEncoder &enc,
   for (const auto &r : mod.registers) {
     if (r.isFsmState || r.writes.size() < 2U)
       continue;
-    PairPropertySpec spec{SafetyPropertyKind::RegWriteConflict, "NSX-3.2-018",
-                          "V6001", cleanDisplayName(r.name, r.displayName), ""};
+    PairPropertySpec spec{SafetyPropertyKind::RegWriteConflict,
+                          "NSX-3.2-018",
+                          "V6001",
+                          r.name,
+                          formatVerifyDisplayName(r.name, r.displayName),
+                          ""};
     spec.description = "simultaneous writes to register '" + spec.targetName + "'";
     for (size_t i = 0; i < r.writes.size(); ++i) {
       for (size_t j = i + 1U; j < r.writes.size(); ++j) {
@@ -217,8 +203,11 @@ void buildFsmConflictProps(const CoreModule &mod, SMTEncoder &enc,
     if (trans.size() < 2U)
       continue;
     PairPropertySpec spec{SafetyPropertyKind::FsmTransitionConflict,
-                          "NSX-4.3-015", "V6002",
-                          cleanDisplayName(r.name, r.displayName), ""};
+                          "NSX-4.3-015",
+                          "V6002",
+                          r.name,
+                          formatVerifyDisplayName(r.name, r.displayName),
+                          ""};
     spec.description =
         "simultaneous transitions to distinct states in '" + spec.targetName + "'";
     for (size_t i = 0; i < trans.size(); ++i) {
@@ -257,8 +246,12 @@ void buildMemHazardProps(const CoreModule &mod, SMTEncoder &enc,
   for (const auto &m : mod.memories) {
     if (m.writes.size() < 2U)
       continue;
-    PairPropertySpec spec{SafetyPropertyKind::MemWriteHazard, "NSX-5.3-031",
-                          "V6003", cleanDisplayName(m.name), ""};
+    PairPropertySpec spec{SafetyPropertyKind::MemWriteHazard,
+                          "NSX-5.3-031",
+                          "V6003",
+                          m.name,
+                          formatVerifyDisplayName(m.name),
+                          ""};
     spec.description = "simultaneous writes to identical valid address in "
                        "memory '" +
                        spec.targetName + "'";
@@ -267,6 +260,8 @@ void buildMemHazardProps(const CoreModule &mod, SMTEncoder &enc,
       for (size_t j = i + 1U; j < m.writes.size(); ++j) {
         EncodedProperty p =
             makePairProperty(spec, m.writes[i].loc, m.writes[j].loc, nCyc);
+        p.primaryWriteIndex = static_cast<int>(i);
+        p.secondaryWriteIndex = static_cast<int>(j);
         for (unsigned c = 0; c < nCyc; ++c) {
           DualBool nr = m.hasReset ? enc.getResetInactive(c, m.resetSignal)
                                    : DualBool{tm.mk_true(), "true"};
@@ -309,7 +304,7 @@ void walkExprForMemReads(
   if (expr.kind == CoreExpr::Kind::MemRead && seen.insert(&expr).second) {
     auto it = memDepths.find(expr.name);
     if (it != memDepths.end()) {
-      sites.push_back({expr.name, it->second, false, &expr, expr.loc});
+      sites.push_back({expr.name, it->second, false, -1, &expr, expr.loc});
     }
   }
 }
@@ -341,12 +336,15 @@ collectCanonicalMemSites(const CoreModule &mod) {
     }
   }
   for (const auto &m : mod.memories) {
-    for (const auto &wr : m.writes) {
+    for (size_t wi = 0; wi < m.writes.size(); ++wi) {
+      const auto &wr = m.writes[wi];
       walkExprForMemReads(*wr.guard, memDepths, seen, sites);
       walkExprForMemReads(*wr.addr, memDepths, seen, sites);
       walkExprForMemReads(*wr.data, memDepths, seen, sites);
-      if (seen.insert(&wr).second)
-        sites.push_back({m.name, m.depth, true, &wr, wr.loc});
+      if (seen.insert(&wr).second) {
+        sites.push_back(
+            {m.name, m.depth, true, static_cast<int>(wi), &wr, wr.loc});
+      }
     }
   }
   return sites;
@@ -366,16 +364,18 @@ void buildMemOobProps(const CoreModule &mod, SMTEncoder &enc,
     bySite[chk.siteKey].push_back(&chk);
 
   for (const auto &site : sites) {
-    std::string disp = cleanDisplayName(site.memName);
+    std::string disp = formatVerifyDisplayName(site.memName);
     EncodedProperty p;
     p.kind = SafetyPropertyKind::MemOutOfBounds;
     p.reqId = "NSX-1.4-021";
     p.diagCode = "V6004";
+    p.rawTargetName = site.memName;
     p.targetName = disp;
     p.description = std::string("out-of-bounds memory ") +
                     (site.isWrite ? "write" : "read") + " on '" + disp +
                     "' (depth " + std::to_string(site.depth) + ")";
     p.primaryLoc = site.loc;
+    p.primaryWriteIndex = site.writeIndex;
     p.cycleBadTerms.assign(nCyc, tm.mk_false());
     p.cycleBadSmt2.assign(nCyc, "false");
 
@@ -395,7 +395,8 @@ void buildMemOobProps(const CoreModule &mod, SMTEncoder &enc,
   }
 }
 
-void addMultiDriverPropsForSignal(const std::string &dispName, unsigned width,
+void addMultiDriverPropsForSignal(const std::string &rawName,
+                                  const std::string &dispName, unsigned width,
                                   const std::vector<CoreGuardedValue> &drives,
                                   SMTEncoder &enc,
                                   std::vector<EncodedProperty> &out) {
@@ -404,7 +405,7 @@ void addMultiDriverPropsForSignal(const std::string &dispName, unsigned width,
   auto &tm = enc.termManager();
   unsigned nCyc = enc.numCycles();
   PairPropertySpec spec{SafetyPropertyKind::MultiDriverConflict, "NSX-5.3-017",
-                        "V6005", dispName,
+                        "V6005", rawName, dispName,
                         "conflicting simultaneous drivers on combinational "
                         "signal '" +
                             dispName + "'"};
@@ -434,12 +435,12 @@ void addMultiDriverPropsForSignal(const std::string &dispName, unsigned width,
 void buildMultiDriverProps(const CoreModule &mod, SMTEncoder &enc,
                            std::vector<EncodedProperty> &out) {
   for (const auto &w : mod.wires) {
-    addMultiDriverPropsForSignal(cleanDisplayName(w.name), w.width, w.drives,
-                                 enc, out);
+    addMultiDriverPropsForSignal(w.name, formatVerifyDisplayName(w.name),
+                                 w.width, w.drives, enc, out);
   }
   for (const auto &o : mod.outputs) {
-    addMultiDriverPropsForSignal(cleanDisplayName(o.name), o.width, o.drives,
-                                 enc, out);
+    addMultiDriverPropsForSignal(o.name, formatVerifyDisplayName(o.name),
+                                 o.width, o.drives, enc, out);
   }
 }
 
@@ -478,63 +479,419 @@ void extractSignalValues(const SMTEncoder &enc, bitwuzla::Bitwuzla &solver,
   }
 }
 
-CounterexampleTrace extractCounterexample(const CoreModule &mod,
-                                          const SMTEncoder &enc,
-                                          bitwuzla::Bitwuzla &solver,
-                                          unsigned badCycle) {
-  CounterexampleTrace trace;
-  trace.numCycles = badCycle + 1U;
-  trace.clockName = mod.config.clockName;
-  trace.resetName = mod.config.resetName;
-  trace.clockRisingEdge = (mod.config.clockEdge == ClockEdge::Rising);
-  trace.resetActiveHigh = (mod.config.resetPolarity == ResetPolarity::ActiveHigh);
-
-  for (const auto &p : mod.ports) {
-    CounterexampleSignalTrace st;
-    st.name = p.name;
-    st.displayName = cleanDisplayName(p.name);
-    st.width = p.width;
-    if (p.role == "clock" || p.name == mod.config.clockName)
-      st.kind = "clock";
-    else if (p.role == "reset" || p.name == mod.config.resetName)
-      st.kind = "reset";
-    else if (p.dir == CorePort::Dir::Input)
-      st.kind = "input";
-    else if (p.dir == CorePort::Dir::Output)
-      st.kind = "output";
-    else
-      st.kind = "inout";
-    extractSignalValues(enc, solver, badCycle, p.name, st);
-    trace.signals.push_back(std::move(st));
+std::string uint64ToExactBin(unsigned width, uint64_t val) {
+  std::string out(width, '0');
+  for (unsigned b = 0; b < width && b < 64U; ++b) {
+    if (((val >> b) & uint64_t{1}) != 0U)
+      out[width - 1U - b] = '1';
   }
+  return out;
+}
 
-  for (const auto &w : mod.wires) {
-    if (w.name.rfind("__", 0) == 0)
+bool isSynchronousViolationKind(const EncodedProperty &ep) {
+  if (ep.kind == SafetyPropertyKind::RegWriteConflict ||
+      ep.kind == SafetyPropertyKind::FsmTransitionConflict ||
+      ep.kind == SafetyPropertyKind::MemWriteHazard) {
+    return true;
+  }
+  return ep.kind == SafetyPropertyKind::MemOutOfBounds &&
+         ep.primaryWriteIndex >= 0;
+}
+
+struct ObsSolverBundle {
+  bitwuzla::TermManager tm;
+  SMTEncoder enc;
+  bitwuzla::Bitwuzla solver;
+
+  ObsSolverBundle(const CoreModule &mod, unsigned obsCycle,
+                  const bitwuzla::Options &opts)
+      : enc(tm), solver(tm, [&]() {
+          SMTUnrollOptions uOpts;
+          uOpts.bound = obsCycle;
+          uOpts.initialMode = InitialStateMode::ResetInit;
+          uOpts.constrainResetInactive = true;
+          enc.unrollModule(mod, uOpts);
+          return opts;
+        }()) {
+    for (const auto &c : enc.constraints())
+      solver.assert_formula(c);
+  }
+};
+
+void pinObsSignalCycle(const SMTEncoder &srcEnc, bitwuzla::Bitwuzla &srcSolver,
+                       unsigned srcCyc, ObsSolverBundle &obs, unsigned dstCyc,
+                       const std::string &name) {
+  if (!srcEnc.hasSignal(srcCyc, name) || !obs.enc.hasSignal(dstCyc, name))
+    return;
+  bitwuzla::Term dstTerm = obs.enc.getSignalTerm(dstCyc, name);
+  std::string bits =
+      srcSolver.get_value(srcEnc.getSignalTerm(srcCyc, name)).value<std::string>(2);
+  bitwuzla::Term lit = obs.tm.mk_bv_value(dstTerm.sort(), bits, 2);
+  obs.solver.assert_formula(
+      obs.tm.mk_term(bitwuzla::Kind::EQUAL, {dstTerm, lit}));
+}
+
+void pinObsInitialMemories(const CoreModule &mod, SMTEncoder &srcEnc,
+                           bitwuzla::Bitwuzla &srcSolver, unsigned badCycle,
+                           ObsSolverBundle &obs) {
+  auto &srcTm = srcEnc.termManager();
+  for (const auto &m : mod.memories) {
+    if (!srcEnc.hasMemory(0U, m.name) || !obs.enc.hasMemory(0U, m.name))
       continue;
-    CounterexampleSignalTrace st;
-    st.name = w.name;
-    st.displayName = cleanDisplayName(w.name);
-    st.kind = "wire";
-    st.width = w.width;
-    extractSignalValues(enc, solver, badCycle, w.name, st);
-    trace.signals.push_back(std::move(st));
+    unsigned addrW = srcEnc.getMemoryAddrWidth(m.name);
+    std::unordered_set<uint64_t> addrs;
+    unsigned cap = std::min<unsigned>(m.depth, 64U);
+    for (unsigned idx = 0; idx < cap; ++idx)
+      addrs.insert(idx);
+    for (const auto &chk : srcEnc.memAccessChecks()) {
+      if (chk.cycle <= badCycle && chk.memName == m.name) {
+        addrs.insert(binToUint64(
+            srcSolver.get_value(chk.addr.term).value<std::string>(2)));
+      }
+    }
+    bitwuzla::Term srcArr = srcEnc.getMemoryTerm(0U, m.name);
+    bitwuzla::Term dstArr = obs.enc.getMemoryTerm(0U, m.name);
+    for (uint64_t idx : addrs) {
+      std::string idxBits = uint64ToExactBin(addrW, idx);
+      bitwuzla::Term sIdx =
+          srcTm.mk_bv_value(srcTm.mk_bv_sort(addrW), idxBits, 2);
+      bitwuzla::Term sSel =
+          srcTm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {srcArr, sIdx});
+      std::string wordBits = srcSolver.get_value(sSel).value<std::string>(2);
+      bitwuzla::Term dIdx =
+          obs.tm.mk_bv_value(obs.tm.mk_bv_sort(addrW), idxBits, 2);
+      bitwuzla::Term dSel =
+          obs.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {dstArr, dIdx});
+      bitwuzla::Term dWord = obs.tm.mk_bv_value(dSel.sort(), wordBits, 2);
+      obs.solver.assert_formula(
+          obs.tm.mk_term(bitwuzla::Kind::EQUAL, {dSel, dWord}));
+    }
+  }
+}
+
+void pinObservationModel(const CoreModule &mod, SMTEncoder &srcEnc,
+                         bitwuzla::Bitwuzla &srcSolver, unsigned badCycle,
+                         ObsSolverBundle &obs) {
+  const unsigned obsCycle = badCycle + 1U;
+  for (const auto &p : mod.ports) {
+    if (p.dir == CorePort::Dir::Output)
+      continue;
+    for (unsigned c = 0; c <= obsCycle; ++c)
+      pinObsSignalCycle(srcEnc, srcSolver, std::min(c, badCycle), obs, c, p.name);
+  }
+  for (const auto &ext : mod.externalInstances) {
+    for (const auto &kv : ext.outputWires) {
+      for (unsigned c = 0; c <= obsCycle; ++c) {
+        pinObsSignalCycle(srcEnc, srcSolver, std::min(c, badCycle), obs, c,
+                          kv.second);
+      }
+    }
+  }
+  for (const auto &r : mod.registers)
+    pinObsSignalCycle(srcEnc, srcSolver, 0U, obs, 0U, r.name);
+  pinObsInitialMemories(mod, srcEnc, srcSolver, badCycle, obs);
+}
+
+struct PostEdge3ValEvaluator {
+  ObsSolverBundle &obs;
+  unsigned obsCycle = 0;
+  std::unordered_map<std::string, const CoreWire *> wireMap;
+  std::unordered_map<std::string, std::string> env;
+  std::unordered_set<std::string> visiting;
+  bool hasCorruptedMem = false;
+  std::string corruptedMem;
+  uint64_t corruptedAddr = 0;
+
+  static bool hasUnknown(const std::string &bits) {
+    return bits.find('x') != std::string::npos;
   }
 
+  static std::string resize3(const std::string &in, unsigned w, bool isSigned) {
+    if (in.empty())
+      return std::string(w, '0');
+    if (in.size() == w)
+      return in;
+    if (in.size() > w)
+      return in.substr(in.size() - w);
+    char pad = isSigned ? in.front() : '0';
+    return std::string(w - in.size(), pad) + in;
+  }
+
+  static std::string mergeUnknown(const std::string &a, const std::string &b) {
+    std::string out(a.size(), 'x');
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+      if (a[i] != 'x' && a[i] == b[i])
+        out[i] = a[i];
+    }
+    return out;
+  }
+
+  static char evalBitOp(CoreExpr::Kind kind, char a, char b) {
+    if (kind == CoreExpr::Kind::And) {
+      if (a == '0' || b == '0')
+        return '0';
+      return (a == '1' && b == '1') ? '1' : 'x';
+    }
+    if (kind == CoreExpr::Kind::Or) {
+      if (a == '1' || b == '1')
+        return '1';
+      return (a == '0' && b == '0') ? '0' : 'x';
+    }
+    if (a == 'x' || b == 'x')
+      return 'x';
+    return (a == b) ? '0' : '1';
+  }
+
+  std::string evalSignal(const std::string &name, unsigned w) {
+    auto it = env.find(name);
+    if (it != env.end())
+      return resize3(it->second, w, false);
+    auto wit = wireMap.find(name);
+    if (wit != wireMap.end() && visiting.insert(name).second) {
+      std::string v = evalGuardedList(wit->second->drives, wit->second->width);
+      visiting.erase(name);
+      env[name] = v;
+      return resize3(v, w, false);
+    }
+    if (obs.enc.hasSignal(obsCycle, name)) {
+      std::string v = obs.solver
+                          .get_value(obs.enc.getSignalTerm(obsCycle, name))
+                          .value<std::string>(2);
+      env[name] = v;
+      return resize3(v, w, false);
+    }
+    return std::string(w, '0');
+  }
+
+  static char invertBit3(char c) {
+    if (c == '0')
+      return '1';
+    if (c == '1')
+      return '0';
+    return 'x';
+  }
+
+  static std::string evalTaintedBitwise(CoreExpr::Kind kind, unsigned width,
+                                        const std::string &a,
+                                        const std::string &b) {
+    std::string lhs = resize3(a, width, false);
+    std::string rhs = resize3(b, width, false);
+    std::string out(width, 'x');
+    for (size_t i = 0; i < width; ++i)
+      out[i] = evalBitOp(kind, lhs[i], rhs[i]);
+    return out;
+  }
+
+  static std::string evalTaintedSlice(const CoreExpr &e,
+                                      const std::string &in) {
+    std::string out;
+    for (unsigned b = e.msbIdx;; --b) {
+      out.push_back(b < in.size() ? in[in.size() - 1U - b] : '0');
+      if (b == e.lsbIdx)
+        break;
+    }
+    return resize3(out, e.width, false);
+  }
+
+  static std::string evalTaintedMux(unsigned width,
+                                    const std::vector<std::string> &args) {
+    std::string c = resize3(args[0], 1U, false);
+    std::string t = resize3(args[1], width, false);
+    std::string f = resize3(args[2], width, false);
+    if (c == "1")
+      return t;
+    if (c == "0")
+      return f;
+    return mergeUnknown(t, f);
+  }
+
+  static std::string evalTaintedExpr(const CoreExpr &e,
+                                     const std::vector<std::string> &args) {
+    if (e.kind == CoreExpr::Kind::Not && !args.empty()) {
+      std::string out = resize3(args[0], e.width, false);
+      for (char &c : out)
+        c = invertBit3(c);
+      return out;
+    }
+    if ((e.kind == CoreExpr::Kind::And || e.kind == CoreExpr::Kind::Or ||
+         e.kind == CoreExpr::Kind::Xor) &&
+        args.size() >= 2U) {
+      return evalTaintedBitwise(e.kind, e.width, args[0], args[1]);
+    }
+    if (e.kind == CoreExpr::Kind::Resize && !args.empty())
+      return resize3(args[0], e.width, e.isSigned);
+    if (e.kind == CoreExpr::Kind::Concat) {
+      std::string cat;
+      for (const auto &s : args)
+        cat += s;
+      return resize3(cat, e.width, false);
+    }
+    if (e.kind == CoreExpr::Kind::Slice && !args.empty())
+      return evalTaintedSlice(e, args[0]);
+    if (e.kind == CoreExpr::Kind::Mux && args.size() >= 3U)
+      return evalTaintedMux(e.width, args);
+    return std::string(e.width, 'x');
+  }
+
+  std::string evalExpr(const CoreExpr &e) {
+    if (e.kind == CoreExpr::Kind::Input || e.kind == CoreExpr::Kind::Wire ||
+        e.kind == CoreExpr::Kind::Reg) {
+      return evalSignal(e.name, e.width);
+    }
+    if (e.kind == CoreExpr::Kind::Const && (e.hasX || e.hasZ))
+      return std::string(e.width, 'x');
+
+    std::vector<std::string> args;
+    args.reserve(e.args.size());
+    bool anyX = false;
+    for (const auto &ch : e.args) {
+      std::string val = ch ? evalExpr(*ch) : "";
+      anyX = anyX || hasUnknown(val);
+      args.push_back(std::move(val));
+    }
+    if (e.kind == CoreExpr::Kind::MemRead && !anyX && !args.empty() &&
+        hasCorruptedMem && e.name == corruptedMem &&
+        binToUint64(args[0]) == corruptedAddr) {
+      return std::string(e.width, 'x');
+    }
+    if (!anyX) {
+      bitwuzla::Term t = obs.enc.encodeExpr(e, obsCycle);
+      return resize3(obs.solver.get_value(t).value<std::string>(2), e.width,
+                     false);
+    }
+    return evalTaintedExpr(e, args);
+  }
+
+  std::string evalGuardedList(const std::vector<CoreGuardedValue> &list,
+                              unsigned width) {
+    std::string acc(width, '0');
+    for (size_t i = list.size(); i-- > 0;) {
+      std::string g = resize3(evalExpr(*list[i].guard), 1U, false);
+      if (g == "0")
+        continue;
+      std::string v = resize3(evalExpr(*list[i].value), width, false);
+      acc = (g == "1") ? std::move(v) : mergeUnknown(v, acc);
+    }
+    return acc;
+  }
+};
+
+void seedPostEdgeState(const CoreModule &mod, const EncodedProperty &ep,
+                       unsigned badCycle, const CounterexampleTrace &trace,
+                       PostEdge3ValEvaluator &ev) {
+  for (const auto &w : mod.wires)
+    ev.wireMap[w.name] = &w;
+  for (const auto &p : mod.ports) {
+    if (p.dir != CorePort::Dir::Output)
+      ev.evalSignal(p.name, p.width);
+  }
   for (const auto &r : mod.registers) {
-    CounterexampleSignalTrace st;
-    st.name = r.name;
-    st.displayName = cleanDisplayName(r.name, r.displayName);
-    st.kind = r.isFsmState ? "fsm" : "reg";
-    st.width = r.width;
-    extractSignalValues(enc, solver, badCycle, r.name, st,
-                        r.isFsmState ? &r.fsmStateNames : nullptr);
-    trace.signals.push_back(std::move(st));
+    bool isConflictedReg =
+        (ep.kind == SafetyPropertyKind::RegWriteConflict && !r.isFsmState &&
+         r.name == ep.rawTargetName) ||
+        (ep.kind == SafetyPropertyKind::FsmTransitionConflict && r.isFsmState &&
+         r.name == ep.rawTargetName);
+    if (isConflictedReg)
+      ev.env[r.name] = std::string(r.width, 'x');
+    else
+      ev.evalSignal(r.name, r.width);
   }
+  if (ep.kind != SafetyPropertyKind::MemWriteHazard)
+    return;
+  for (const auto &mw : trace.memWrites) {
+    if (mw.cycle == badCycle && mw.memName == ep.rawTargetName &&
+        static_cast<int>(mw.writeIndex) == ep.primaryWriteIndex) {
+      ev.hasCorruptedMem = true;
+      ev.corruptedMem = ep.rawTargetName;
+      ev.corruptedAddr = binToUint64(mw.addrBin);
+      break;
+    }
+  }
+}
 
+std::string resolvePostEdgeFsmState(
+    const std::unordered_map<std::string, const CoreReg *> &regMap,
+    const std::string &sigName, const std::string &postBin) {
+  if (PostEdge3ValEvaluator::hasUnknown(postBin))
+    return "X";
+  auto rit = regMap.find(sigName);
+  uint64_t idx = binToUint64(postBin);
+  if (rit != regMap.end() && idx < rit->second->fsmStateNames.size())
+    return rit->second->fsmStateNames[idx];
+  return "#" + std::to_string(idx);
+}
+
+void assignPostEdgeTraceSignals(const CoreModule &mod,
+                                const PostEdge3ValEvaluator &ev,
+                                CounterexampleTrace &trace) {
+  std::unordered_map<std::string, const CoreReg *> regMap;
+  for (const auto &r : mod.registers)
+    regMap[r.name] = &r;
+
+  for (auto &sig : trace.signals) {
+    if (sig.kind == "clock")
+      continue;
+    auto it = ev.env.find(sig.name);
+    if (it != ev.env.end()) {
+      sig.postEdgeBinValue =
+          PostEdge3ValEvaluator::resize3(it->second, sig.width, false);
+    } else if (sig.cycleBinValues.empty()) {
+      sig.postEdgeBinValue = std::string(sig.width, '0');
+    } else {
+      sig.postEdgeBinValue = sig.cycleBinValues.back();
+    }
+    if (sig.kind == "fsm") {
+      sig.postEdgeFsmState =
+          resolvePostEdgeFsmState(regMap, sig.name, sig.postEdgeBinValue);
+    }
+  }
+}
+
+void populatePostEdgeObservation(const CoreModule &mod, SMTEncoder &enc,
+                                 bitwuzla::Bitwuzla &solver,
+                                 const EncodedProperty &ep, unsigned badCycle,
+                                 CounterexampleTrace &trace) {
+  if (!isSynchronousViolationKind(ep))
+    return;
+  const unsigned obsCycle = badCycle + 1U;
+  bitwuzla::Options bOpts;
+  bOpts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
+  ObsSolverBundle obs(mod, obsCycle, bOpts);
+  pinObservationModel(mod, enc, solver, badCycle, obs);
+  if (obs.solver.check_sat() != bitwuzla::Result::SAT)
+    return;
+
+  PostEdge3ValEvaluator ev{obs, obsCycle, {}, {}, {}, false, "", 0};
+  seedPostEdgeState(mod, ep, badCycle, trace, ev);
+  for (const auto &o : mod.outputs)
+    ev.env[o.name] = ev.evalGuardedList(o.drives, o.width);
+  for (const auto &w : mod.wires)
+    ev.evalSignal(w.name, w.width);
+  assignPostEdgeTraceSignals(mod, ev, trace);
+}
+
+std::string classifyPortTraceKind(const CoreModule &mod, const CorePort &p) {
+  if (p.role == "clock" || p.name == mod.config.clockName)
+    return "clock";
+  if (p.role == "reset" || p.name == mod.config.resetName)
+    return "reset";
+  if (p.dir == CorePort::Dir::Input)
+    return "input";
+  if (p.dir == CorePort::Dir::Output)
+    return "output";
+  return "inout";
+}
+
+void extractCounterexampleMemWrites(const SMTEncoder &enc,
+                                    bitwuzla::Bitwuzla &solver,
+                                    unsigned badCycle,
+                                    CounterexampleTrace &trace) {
   for (const auto &ev : enc.memWriteEvents()) {
     if (ev.cycle > badCycle)
       continue;
-    if (!solver.get_value(ev.effectiveEnable.term).is_true())
+    const bool committed = solver.get_value(ev.effectiveEnable.term).is_true();
+    const bool attempted = solver.get_value(ev.activeEnable.term).is_true();
+    if (!committed && !attempted)
       continue;
     CounterexampleMemWrite mw;
     mw.cycle = ev.cycle;
@@ -547,8 +904,60 @@ CounterexampleTrace extractCounterexample(const CoreModule &mod,
     mw.dataBin = solver.get_value(ev.data.term).value<std::string>(2);
     mw.dataHex = binToLowerHex(mw.dataBin);
     mw.loc = ev.loc;
-    trace.memWrites.push_back(std::move(mw));
+    if (committed)
+      trace.memWrites.push_back(std::move(mw));
+    else
+      trace.attemptedOobWrites.push_back(std::move(mw));
   }
+}
+
+CounterexampleTrace extractCounterexample(const CoreModule &mod,
+                                          SMTEncoder &enc,
+                                          bitwuzla::Bitwuzla &solver,
+                                          const EncodedProperty &ep,
+                                          unsigned badCycle) {
+  CounterexampleTrace trace;
+  trace.numCycles = badCycle + 1U;
+  trace.clockName = mod.config.clockName;
+  trace.resetName = mod.config.resetName;
+  trace.clockRisingEdge = (mod.config.clockEdge == ClockEdge::Rising);
+  trace.resetActiveHigh = (mod.config.resetPolarity == ResetPolarity::ActiveHigh);
+
+  for (const auto &p : mod.ports) {
+    CounterexampleSignalTrace st;
+    st.name = p.name;
+    st.displayName = formatVerifyDisplayName(p.name);
+    st.width = p.width;
+    st.kind = classifyPortTraceKind(mod, p);
+    extractSignalValues(enc, solver, badCycle, p.name, st);
+    trace.signals.push_back(std::move(st));
+  }
+
+  for (const auto &w : mod.wires) {
+    if (w.name.rfind("__", 0) == 0)
+      continue;
+    CounterexampleSignalTrace st;
+    st.name = w.name;
+    st.displayName = formatVerifyDisplayName(w.name);
+    st.kind = "wire";
+    st.width = w.width;
+    extractSignalValues(enc, solver, badCycle, w.name, st);
+    trace.signals.push_back(std::move(st));
+  }
+
+  for (const auto &r : mod.registers) {
+    CounterexampleSignalTrace st;
+    st.name = r.name;
+    st.displayName = formatVerifyDisplayName(r.name, r.displayName);
+    st.kind = r.isFsmState ? "fsm" : "reg";
+    st.width = r.width;
+    extractSignalValues(enc, solver, badCycle, r.name, st,
+                        r.isFsmState ? &r.fsmStateNames : nullptr);
+    trace.signals.push_back(std::move(st));
+  }
+
+  extractCounterexampleMemWrites(enc, solver, badCycle, trace);
+  populatePostEdgeObservation(mod, enc, solver, ep, badCycle, trace);
   return trace;
 }
 
@@ -582,11 +991,14 @@ PropertyVerificationResult evaluatePropertyInBmc(
   pr.kind = ep.kind;
   pr.reqId = ep.reqId;
   pr.diagCode = ep.diagCode;
+  pr.rawTargetName = ep.rawTargetName;
   pr.targetName = ep.targetName;
   pr.description = ep.description;
   pr.primaryLoc = ep.primaryLoc;
   pr.secondaryLoc = ep.secondaryLoc;
   pr.hasSecondaryLoc = ep.hasSecondaryLoc;
+  pr.primaryWriteIndex = ep.primaryWriteIndex;
+  pr.secondaryWriteIndex = ep.secondaryWriteIndex;
   pr.boundChecked = bound;
 
   bitwuzla::Term anyBad = (ep.cycleBadTerms.size() == 1U)
@@ -601,7 +1013,7 @@ PropertyVerificationResult evaluatePropertyInBmc(
   for (unsigned c = 0; c <= bound; ++c) {
     if (solver.check_sat({ep.cycleBadTerms[c]}) == bitwuzla::Result::SAT) {
       pr.violationCycle = c;
-      pr.cex = extractCounterexample(mod, enc, solver, c);
+      pr.cex = extractCounterexample(mod, enc, solver, ep, c);
       break;
     }
   }
@@ -805,6 +1217,30 @@ void writePropertyJson(std::ostringstream &os,
 }
 
 } // namespace
+
+std::string formatVerifyDisplayName(const std::string &raw,
+                                    const std::string &explicitDisplay) {
+  if (raw.rfind("__fsm_", 0) == 0 || explicitDisplay.rfind("__fsm_", 0) == 0)
+    return "FSM";
+  if (!explicitDisplay.empty())
+    return explicitDisplay;
+  if (raw.rfind("__out_", 0) == 0 && raw.size() > 6U)
+    return raw.substr(6U);
+  std::string out = raw;
+  size_t pos = 0;
+  while ((pos = out.find("__m__", pos)) != std::string::npos) {
+    out.replace(pos, 5U, ".");
+    ++pos;
+  }
+  pos = 0;
+  while ((pos = out.find("__", pos)) != std::string::npos) {
+    if (pos == 0U)
+      break;
+    out.replace(pos, 2U, ".");
+    ++pos;
+  }
+  return out;
+}
 
 const char *safetyPropertyKindToString(SafetyPropertyKind kind) {
   switch (kind) {

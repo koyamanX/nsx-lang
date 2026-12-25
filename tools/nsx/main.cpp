@@ -1152,15 +1152,21 @@ bool emitVerifyArtifacts(const fs::path &callerCwd, const VerifyCmdConfig &cfg,
     return false;
 
   // @req CLI-1.4-003
-  if (!cfg.wavePath.empty() &&
-      vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
-    std::string wavePayload;
+  if (!cfg.wavePath.empty()) {
     std::string waveErr;
-    if (!nsx::verify::renderCounterexampleWaveform(vRes, cfg.waveFmt,
-                                                   wavePayload, waveErr) ||
-        !writeVerifyArtifact(callerCwd, cfg.wavePath, wavePayload)) {
-      if (!waveErr.empty())
-        std::cerr << "nsx verify: " << waveErr << "\n";
+    if (vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
+      std::string wavePayload;
+      if (!nsx::verify::renderCounterexampleWaveform(vRes, cfg.waveFmt,
+                                                     wavePayload, waveErr) ||
+          !writeVerifyArtifact(callerCwd, cfg.wavePath, wavePayload)) {
+        if (!waveErr.empty())
+          std::cerr << "nsx verify: " << waveErr << "\n";
+        return false;
+      }
+    } else if (!nsx::verify::removeStaleWaveformFile(
+                   resolveCallerPath(callerCwd, cfg.wavePath).string(),
+                   waveErr)) {
+      std::cerr << "nsx verify: " << waveErr << "\n";
       return false;
     }
   }
@@ -1174,11 +1180,7 @@ void emitVerifyFinalReport(const VerifyCmdConfig &cfg,
     return;
   }
   std::ostream &summaryOs = (cfg.emitSmt2Path == "-") ? std::cerr : std::cout;
-  summaryOs << "nsx verify: module '" << vRes.moduleName << "' "
-            << nsx::verify::overallVerifyStatusToString(vRes.overallStatus)
-            << " (mode=" << (vRes.proveMode ? "k-induction" : "bmc")
-            << ", bound=" << vRes.bound
-            << ", properties=" << vRes.properties.size() << ")\n";
+  summaryOs << nsx::verify::formatVerificationSummaryLine("nsx verify", vRes);
 }
 
 // @req CLI-1.4-005

@@ -31,6 +31,13 @@ bool renderCounterexampleWaveform(const ModuleVerificationResult &res,
                                   WaveformFormat fmt, std::string &outText,
                                   std::string &errOut);
 
+/// Removes a pre-existing stale `--wave` file when verification has no violation.
+bool removeStaleWaveformFile(const std::string &path, std::string &errOut);
+
+/// Formats a one-line verification status summary (`SAFE_BOUNDED`/`PROVED`/etc.).
+std::string formatVerificationSummaryLine(const char *toolPrefix,
+                                          const ModuleVerificationResult &res);
+
 } // namespace nsx::verify
 
 #endif // NSX_VERIFY_WAVEFORM_H

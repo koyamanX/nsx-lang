@@ -46,6 +46,8 @@ struct CounterexampleSignalTrace {
   std::vector<std::string> cycleBinValues;
   std::vector<std::string> cycleHexValues;
   std::vector<std::string> fsmStateNames; // per-cycle state symbol when kind == "fsm"
+  std::string postEdgeBinValue;
+  std::string postEdgeFsmState;
 };
 
 struct CounterexampleMemWrite {
@@ -69,17 +71,21 @@ struct CounterexampleTrace {
   bool resetActiveHigh = true;
   std::vector<CounterexampleSignalTrace> signals;
   std::vector<CounterexampleMemWrite> memWrites;
+  std::vector<CounterexampleMemWrite> attemptedOobWrites;
 };
 
 struct PropertyVerificationResult {
   SafetyPropertyKind kind = SafetyPropertyKind::RegWriteConflict;
   std::string reqId;
   std::string diagCode;
+  std::string rawTargetName;
   std::string targetName;
   std::string description;
   nsx::fe::SourceLoc primaryLoc;
   nsx::fe::SourceLoc secondaryLoc;
   bool hasSecondaryLoc = false;
+  int primaryWriteIndex = -1;
+  int secondaryWriteIndex = -1;
 
   PropertyStatus status = PropertyStatus::SafeBounded;
   unsigned boundChecked = 0;
@@ -106,6 +112,8 @@ struct ModuleVerificationResult {
 const char *safetyPropertyKindToString(SafetyPropertyKind kind);
 const char *propertyStatusToString(PropertyStatus status);
 const char *overallVerifyStatusToString(OverallVerifyStatus status);
+std::string formatVerifyDisplayName(const std::string &raw,
+                                    const std::string &explicitDisplay = "");
 
 ModuleVerificationResult verifyCoreModule(const nsx::fe::CoreModule &mod,
                                           const VerifyOptions &opts = {});
