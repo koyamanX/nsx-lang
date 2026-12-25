@@ -24,6 +24,6 @@
 
 | ファイル | 役割 |
 | --- | --- |
-| [rtm.py](rtm.py) | 全 849 仕様項目・Quint・Lean・コンパイラ（`include/`・`lib/`・`tools/`）・適合試験・`.trace.json` の要件トレーサビリティマトリクス（[rtm.json](../traceability/rtm.json)）を生成（`--write`）および検証（`--check`） |
+| [rtm.py](rtm.py) | 全 863 仕様項目・Quint・Lean・コンパイラ（`include/`・`lib/`・`tools/`）・適合試験・`.trace.json` の要件トレーサビリティマトリクス（[rtm.json](../traceability/rtm.json)）を生成（`--write`）および検証（`--check`） |
 | [sync_spec_headers.py](sync_spec_headers.py) | Lean 4（`specs/lean/Items/`）と Quint（`specs/quint/items/`）の仕様原文ヘッダーコメントを仕様正本と同期・検査（`--check`） |
 | [sync_lean_headers.py](sync_lean_headers.py) | Lean ヘッダー同期のみを呼び出す互換ラッパー CLI |

@@ -487,9 +487,14 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   SourceUnitAST ast =
       parseSingleSourceSyntax(filename, source, opts.ppOpts, res.diag,
                               res.reqIds);
-  if (!hasPreprocOrLexError(res.diag))
-    res.program = elaborateAndCheck(ast, opts.config, res.diag, res.reqIds);
+  SemanticIndex *idxPtr = opts.buildSemanticIndex ? &res.index : nullptr;
+  if (!hasPreprocOrLexError(res.diag)) {
+    res.program =
+        elaborateAndCheck(ast, opts.config, res.diag, res.reqIds, idxPtr);
+  }
   finalizeFrontendProgram(opts, filename, ast.modules.size(), res);
+  if (opts.buildSemanticIndex)
+    res.ast = std::move(ast);
   return res;
 }
 
@@ -504,9 +509,14 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
                         ioErrOut)) {
     return false;
   }
-  if (!hasPreprocOrLexError(out.diag))
-    out.program = elaborateAndCheck(ast, opts.config, out.diag, out.reqIds);
+  SemanticIndex *idxPtr = opts.buildSemanticIndex ? &out.index : nullptr;
+  if (!hasPreprocOrLexError(out.diag)) {
+    out.program =
+        elaborateAndCheck(ast, opts.config, out.diag, out.reqIds, idxPtr);
+  }
   finalizeFrontendProgram(opts, inputFiles.front(), ast.modules.size(), out);
+  if (opts.buildSemanticIndex)
+    out.ast = std::move(ast);
   return true;
 }
 
