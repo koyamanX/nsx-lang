@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional> // IWYU pragma: keep
 #include <string>
 #include <unordered_map>
 #include <unordered_set>

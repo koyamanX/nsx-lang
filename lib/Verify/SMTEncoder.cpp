@@ -10,7 +10,8 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
-#include <memory>   // IWYU pragma: keep
+#include <functional> // IWYU pragma: keep
+#include <memory>     // IWYU pragma: keep
 #include <optional> // IWYU pragma: keep
 #include <sstream>
 #include <string>
