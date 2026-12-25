@@ -151,6 +151,31 @@ std::string uint64ToHex(uint64_t val) {
   return os.str();
 }
 
+struct PairPropertySpec {
+  SafetyPropertyKind kind;
+  const char *reqId;
+  const char *diagCode;
+  std::string targetName;
+  std::string description;
+};
+
+EncodedProperty makePairProperty(const PairPropertySpec &spec,
+                                 const SourceLoc &locA, const SourceLoc &locB,
+                                 unsigned numCycles) {
+  EncodedProperty p;
+  p.kind = spec.kind;
+  p.reqId = spec.reqId;
+  p.diagCode = spec.diagCode;
+  p.targetName = spec.targetName;
+  p.description = spec.description;
+  p.primaryLoc = locA;
+  p.secondaryLoc = locB;
+  p.hasSecondaryLoc = true;
+  p.cycleBadTerms.reserve(numCycles);
+  p.cycleBadSmt2.reserve(numCycles);
+  return p;
+}
+
 void buildRegConflictProps(const CoreModule &mod, SMTEncoder &enc,
                            std::vector<EncodedProperty> &out) {
   auto &tm = enc.termManager();
@@ -158,20 +183,13 @@ void buildRegConflictProps(const CoreModule &mod, SMTEncoder &enc,
   for (const auto &r : mod.registers) {
     if (r.isFsmState || r.writes.size() < 2U)
       continue;
-    std::string disp = cleanDisplayName(r.name, r.displayName);
+    PairPropertySpec spec{SafetyPropertyKind::RegWriteConflict, "NSX-3.2-018",
+                          "V6001", cleanDisplayName(r.name, r.displayName), ""};
+    spec.description = "simultaneous writes to register '" + spec.targetName + "'";
     for (size_t i = 0; i < r.writes.size(); ++i) {
       for (size_t j = i + 1U; j < r.writes.size(); ++j) {
-        EncodedProperty p;
-        p.kind = SafetyPropertyKind::RegWriteConflict;
-        p.reqId = "NSX-3.2-018";
-        p.diagCode = "V6001";
-        p.targetName = disp;
-        p.description = "simultaneous writes to register '" + disp + "'";
-        p.primaryLoc = r.writes[i].loc;
-        p.secondaryLoc = r.writes[j].loc;
-        p.hasSecondaryLoc = true;
-        p.cycleBadTerms.reserve(nCyc);
-        p.cycleBadSmt2.reserve(nCyc);
+        EncodedProperty p =
+            makePairProperty(spec, r.writes[i].loc, r.writes[j].loc, nCyc);
         for (unsigned c = 0; c < nCyc; ++c) {
           DualBool nr = r.hasReset ? enc.getResetInactive(c, r.resetSignal)
                                    : DualBool{tm.mk_true(), "true"};
@@ -198,23 +216,17 @@ void buildFsmConflictProps(const CoreModule &mod, SMTEncoder &enc,
         !r.rawFsmTransitions.empty() ? r.rawFsmTransitions : r.writes;
     if (trans.size() < 2U)
       continue;
-    std::string disp = cleanDisplayName(r.name, r.displayName);
+    PairPropertySpec spec{SafetyPropertyKind::FsmTransitionConflict,
+                          "NSX-4.3-015", "V6002",
+                          cleanDisplayName(r.name, r.displayName), ""};
+    spec.description =
+        "simultaneous transitions to distinct states in '" + spec.targetName + "'";
     for (size_t i = 0; i < trans.size(); ++i) {
       for (size_t j = i + 1U; j < trans.size(); ++j) {
         if (areSameStaticConst(*trans[i].value, *trans[j].value))
           continue;
-        EncodedProperty p;
-        p.kind = SafetyPropertyKind::FsmTransitionConflict;
-        p.reqId = "NSX-4.3-015";
-        p.diagCode = "V6002";
-        p.targetName = disp;
-        p.description =
-            "simultaneous transitions to distinct states in '" + disp + "'";
-        p.primaryLoc = trans[i].loc;
-        p.secondaryLoc = trans[j].loc;
-        p.hasSecondaryLoc = true;
-        p.cycleBadTerms.reserve(nCyc);
-        p.cycleBadSmt2.reserve(nCyc);
+        EncodedProperty p =
+            makePairProperty(spec, trans[i].loc, trans[j].loc, nCyc);
         for (unsigned c = 0; c < nCyc; ++c) {
           DualBool nr = r.hasReset ? enc.getResetInactive(c, r.resetSignal)
                                    : DualBool{tm.mk_true(), "true"};
@@ -245,23 +257,16 @@ void buildMemHazardProps(const CoreModule &mod, SMTEncoder &enc,
   for (const auto &m : mod.memories) {
     if (m.writes.size() < 2U)
       continue;
-    std::string disp = cleanDisplayName(m.name);
+    PairPropertySpec spec{SafetyPropertyKind::MemWriteHazard, "NSX-5.3-031",
+                          "V6003", cleanDisplayName(m.name), ""};
+    spec.description = "simultaneous writes to identical valid address in "
+                       "memory '" +
+                       spec.targetName + "'";
     unsigned idxW = enc.getMemoryAddrWidth(m.name);
     for (size_t i = 0; i < m.writes.size(); ++i) {
       for (size_t j = i + 1U; j < m.writes.size(); ++j) {
-        EncodedProperty p;
-        p.kind = SafetyPropertyKind::MemWriteHazard;
-        p.reqId = "NSX-5.3-031";
-        p.diagCode = "V6003";
-        p.targetName = disp;
-        p.description = "simultaneous writes to identical valid address in "
-                        "memory '" +
-                        disp + "'";
-        p.primaryLoc = m.writes[i].loc;
-        p.secondaryLoc = m.writes[j].loc;
-        p.hasSecondaryLoc = true;
-        p.cycleBadTerms.reserve(nCyc);
-        p.cycleBadSmt2.reserve(nCyc);
+        EncodedProperty p =
+            makePairProperty(spec, m.writes[i].loc, m.writes[j].loc, nCyc);
         for (unsigned c = 0; c < nCyc; ++c) {
           DualBool nr = m.hasReset ? enc.getResetInactive(c, m.resetSignal)
                                    : DualBool{tm.mk_true(), "true"};
@@ -398,23 +403,17 @@ void addMultiDriverPropsForSignal(const std::string &dispName, unsigned width,
     return;
   auto &tm = enc.termManager();
   unsigned nCyc = enc.numCycles();
+  PairPropertySpec spec{SafetyPropertyKind::MultiDriverConflict, "NSX-3.2-019",
+                        "V6005", dispName,
+                        "conflicting simultaneous drivers on combinational "
+                        "signal '" +
+                            dispName + "'"};
   for (size_t i = 0; i < drives.size(); ++i) {
     for (size_t j = i + 1U; j < drives.size(); ++j) {
       if (areSameStaticConst(*drives[i].value, *drives[j].value))
         continue;
-      EncodedProperty p;
-      p.kind = SafetyPropertyKind::MultiDriverConflict;
-      p.reqId = "NSX-3.2-019";
-      p.diagCode = "V6005";
-      p.targetName = dispName;
-      p.description =
-          "conflicting simultaneous drivers on combinational signal '" +
-          dispName + "'";
-      p.primaryLoc = drives[i].loc;
-      p.secondaryLoc = drives[j].loc;
-      p.hasSecondaryLoc = true;
-      p.cycleBadTerms.reserve(nCyc);
-      p.cycleBadSmt2.reserve(nCyc);
+      EncodedProperty p =
+          makePairProperty(spec, drives[i].loc, drives[j].loc, nCyc);
       for (unsigned c = 0; c < nCyc; ++c) {
         DualBool gi = enc.bv1ToBool(enc.encodeExprDual(*drives[i].guard, c));
         DualBool gj = enc.bv1ToBool(enc.encodeExprDual(*drives[j].guard, c));
@@ -455,7 +454,7 @@ std::vector<EncodedProperty> buildAllSafetyProperties(const CoreModule &mod,
   return props;
 }
 
-void extractSignalValues(SMTEncoder &enc, bitwuzla::Bitwuzla &solver,
+void extractSignalValues(const SMTEncoder &enc, bitwuzla::Bitwuzla &solver,
                          unsigned maxCycle, const std::string &rawName,
                          CounterexampleSignalTrace &sig,
                          const std::vector<std::string> *fsmNames = nullptr) {
@@ -480,7 +479,7 @@ void extractSignalValues(SMTEncoder &enc, bitwuzla::Bitwuzla &solver,
 }
 
 CounterexampleTrace extractCounterexample(const CoreModule &mod,
-                                          SMTEncoder &enc,
+                                          const SMTEncoder &enc,
                                           bitwuzla::Bitwuzla &solver,
                                           unsigned badCycle) {
   CounterexampleTrace trace;
