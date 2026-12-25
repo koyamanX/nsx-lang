@@ -216,6 +216,14 @@ def main() -> None:
         assert smt_text.rstrip().endswith("(check-sat)")
 
         # Cross-validate semantics with Z3 when available:
+        # 0) Unmodified exported transition system must itself be satisfiable.
+        _check_with_z3_if_available(
+            smt_text,
+            "",
+            "sat",
+            work,
+            "base_transition_sat",
+        )
         # 1) Cycle-0 reset init of acc must equal 0xA5 (so acc != 0xA5 is unsat).
         _check_with_z3_if_available(
             smt_text,
@@ -235,27 +243,45 @@ def main() -> None:
         # 3) Write-then-read on non-power-of-two memory (depth=5):
         #    if we=1, waddr=4 (<5), wdata=0x5C at cycle 0, and raddr=4 at cycle 1,
         #    then y_mem at cycle 1 must equal 0x5C!
-        _check_with_z3_if_available(
-            smt_text,
+        mem_inbounds_stim = (
             "(assert (= c0_in_we #b1))\n"
             "(assert (= c0_in_waddr #b100))\n"
             "(assert (= c0_in_wdata #x5c))\n"
-            "(assert (= c1_in_raddr #b100))\n"
-            "(assert (not (= c1_out_y_mem #x5c)))",
+            "(assert (= c1_in_raddr #b100))"
+        )
+        _check_with_z3_if_available(
+            smt_text,
+            mem_inbounds_stim,
+            "sat",
+            work,
+            "mem_write_read_inbounds_stim_sat",
+        )
+        _check_with_z3_if_available(
+            smt_text,
+            mem_inbounds_stim + "\n(assert (not (= c1_out_y_mem #x5c)))",
             "unsat",
             work,
             "mem_write_read_inbounds",
         )
         # 4) Out-of-bounds memory write (waddr=5 >= depth=5) at cycle 0 must NOT
         #    overwrite in-bounds slot 1 (5 mod 4 == 1 if truncated without bounds guard!).
-        _check_with_z3_if_available(
-            smt_text,
+        mem_oob_stim = (
             "(assert (= (select c0_mem_tbl #b001) #x33))\n"
             "(assert (= c0_in_we #b1))\n"
             "(assert (= c0_in_waddr #b101))\n"
             "(assert (= c0_in_wdata #x99))\n"
-            "(assert (= c1_in_raddr #b001))\n"
-            "(assert (not (= c1_out_y_mem #x33)))",
+            "(assert (= c1_in_raddr #b001))"
+        )
+        _check_with_z3_if_available(
+            smt_text,
+            mem_oob_stim,
+            "sat",
+            work,
+            "mem_oob_write_noop_stim_sat",
+        )
+        _check_with_z3_if_available(
+            smt_text,
+            mem_oob_stim + "\n(assert (not (= c1_out_y_mem #x33)))",
             "unsat",
             work,
             "mem_oob_write_noop",
@@ -278,6 +304,86 @@ def main() -> None:
             check=False,
         )
         assert bad_bound.returncode != 0
+
+        empty_bound = subprocess.run(
+            [str(primary_bin), "--check", "--bound", "", "--emit-smt2", str(work / "bad_empty.smt2"), str(src_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert empty_bound.returncode != 0
+
+        empty_nsx = work / "empty.nsx"
+        empty_nsx.write_text("", encoding="utf-8")
+        no_mod_smt = work / "no_mod.smt2"
+        no_mod_res = subprocess.run(
+            [str(primary_bin), "--check", "--emit-smt2", str(no_mod_smt), str(empty_nsx)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert no_mod_res.returncode != 0 and not no_mod_smt.exists()
+
+        # Verify >2-part nested binary SMT-LIB2 concat, out-of-range BitSelect X,
+        # ordinary input driver inside inout mux, and linear multi-write memory defs.
+        edge_src = work / "edge_ops.nsx"
+        edge_smt = work / "edge_ops.smt2"
+        edge_src.write_text(
+            """\
+declare EdgeOps {
+    input a[4], pos[3], en, d_in[4];
+    input e0, e1, e2, d0[8], d1[8], d2[8];
+    inout pad[4];
+    output q_bsel, q_cat[9], q_pad[4], q_mem[8];
+}
+module EdgeOps {
+    mem m[4][8];
+    if (e0) m[2'd0] := d0;
+    if (e1) m[2'd1] := d1;
+    if (e2) m[2'd2] := d2;
+    if (en) pad = d_in;
+    q_bsel = a[pos];
+    q_cat = {3{a[2:0]}};
+    q_pad = pad;
+    q_mem = m[2'd1];
+}
+""",
+            encoding="utf-8",
+        )
+        edge_res = subprocess.run(
+            [str(primary_bin), "--check", "--bound", "1", "--emit-smt2", str(edge_smt), str(edge_src)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert edge_res.returncode == 0, edge_res.stderr
+        edge_txt = edge_smt.read_text(encoding="utf-8")
+        assert "c0_mem_m_w0" in edge_txt and "c0_mem_m_w1" in edge_txt
+        assert "(concat (concat " in edge_txt
+        _check_with_z3_if_available(edge_txt, "", "sat", work, "edge_base_sat")
+        # Out-of-range pos=4 must allow q_bsel == 1 even when a == 0!
+        _check_with_z3_if_available(
+            edge_txt,
+            "(assert (= c0_in_a #x0))\n(assert (= c0_in_pos #b100))\n(assert (= c0_out_q_bsel #b1))",
+            "sat",
+            work,
+            "edge_bsel_oob_unconstrained",
+        )
+        # Ordinary input d_in=0 with en=1 and external pad undriven (c0_io_oe_pad_... == 0)
+        # must resolve q_pad == 0 (cannot float)!
+        oe_lines = [
+            ln.split()[1]
+            for ln in edge_txt.splitlines()
+            if ln.startswith("(declare-const c0_io_oe_pad_")
+        ]
+        assert len(oe_lines) == 1
+        _check_with_z3_if_available(
+            edge_txt,
+            f"(assert (= {oe_lines[0]} #x0))\n(assert (= c0_in_en #b1))\n(assert (= c0_in_d_in #x0))\n(assert (not (= c0_out_q_pad #x0)))",
+            "unsat",
+            work,
+            "edge_input_in_inout_driven",
+        )
 
         # Parity check against nsxc --check --emit-smt2 when full compiler is built.
         if ref_nsxc is not None:

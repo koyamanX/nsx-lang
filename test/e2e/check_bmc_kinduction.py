@@ -188,7 +188,7 @@ module BadDrv {
     assert rep["overall_status"] == "VIOLATED"
     p = rep["properties"][0]
     assert p["kind"] == "multi_driver_conflict"
-    assert p["req_id"] == "NSX-3.2-019"
+    assert p["req_id"] == "NSX-5.3-017"
     assert p["status"] == "SAT"
     assert {p["primary_loc"]["line"], p["secondary_loc"]["line"]} == {6, 7}
     assert any(d["code"] == "V6005" for d in diags)
@@ -315,11 +315,107 @@ module SafeAll {
     ), f"Expected 3-step k-induction proof on pipelined memory read: {rep_k4['properties']}"
 
 
+def check_cli_edge_cases(
+    standalone: Path | None, nsxc: Path | None, tmp: Path
+) -> None:
+    empty_nsx = tmp / "empty.nsx"
+    empty_nsx.write_text("", encoding="utf-8")
+
+    if standalone is not None:
+        # 1. Empty file with --verify --verify-json must fail without leaving a report.
+        empty_rep = tmp / "empty_standalone.verify.json"
+        r_empty = subprocess.run(
+            [
+                str(standalone),
+                "--verify",
+                "--verify-json",
+                str(empty_rep),
+                str(empty_nsx),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert r_empty.returncode != 0 and not empty_rep.exists()
+
+        # 2. --verify-json alone on a `simulation` module must bypass synth pruning.
+        sim_src = tmp / "sim_safe.nsx"
+        sim_src.write_text(
+            "declare SimSafe simulation { input a; output y; }\n"
+            "module SimSafe { y = a; }\n",
+            encoding="utf-8",
+        )
+        sim_rep = tmp / "sim_safe.verify.json"
+        r_sim = subprocess.run(
+            [str(standalone), "--verify-json", str(sim_rep), str(sim_src)],
+            capture_output=True,
+            text=True,
+        )
+        assert r_sim.returncode == 0, r_sim.stderr
+        assert json.loads(sim_rep.read_text(encoding="utf-8"))["passed"] is True
+
+        # 3. --verify --lint --deny-warnings must honor --deny-warnings on W5001.
+        warn_safe = tmp / "warn_safe.nsx"
+        warn_safe.write_text(
+            "declare WarnSafe { input a; output y; }\n"
+            "module WarnSafe { wire unused_w; y = a; }\n",
+            encoding="utf-8",
+        )
+        r_deny = subprocess.run(
+            [
+                str(standalone),
+                "--verify",
+                "--lint",
+                "--deny-warnings",
+                str(warn_safe),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert r_deny.returncode != 0 and "W5001" in r_deny.stderr
+
+    if nsxc is not None:
+        # 4. Empty file with nsxc --verify must fail, and nsxc --verify --emit-mlir
+        #    on a safe module must emit the requested MLIR file!
+        r_empty_c = subprocess.run(
+            [str(nsxc), "--verify", str(empty_nsx)],
+            capture_output=True,
+            text=True,
+        )
+        assert r_empty_c.returncode != 0
+
+        safe_mlir_src = tmp / "safe_mlir.nsx"
+        safe_mlir_src.write_text(
+            "declare SafeMlir { input a[4]; output y[4]; }\n"
+            "module SafeMlir { y = a; }\n",
+            encoding="utf-8",
+        )
+        out_mlir = tmp / "safe_out.mlir"
+        r_mlir = subprocess.run(
+            [
+                str(nsxc),
+                "--verify",
+                "--emit-mlir",
+                str(out_mlir),
+                str(safe_mlir_src),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert r_mlir.returncode == 0, r_mlir.stderr
+        assert out_mlir.is_file() and "SafeMlir" in out_mlir.read_text(encoding="utf-8")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--standalone", type=Path, required=True)
     ap.add_argument("--nsxc", type=Path, default=None)
+    ap.add_argument("--allow-missing-standalone", action="store_true")
     args = ap.parse_args()
+
+    if not args.allow_missing_standalone:
+        assert args.standalone.is_file(), f"Missing standalone binary: {args.standalone}"
+    if args.nsxc is not None:
+        assert args.nsxc.is_file(), f"Missing nsxc binary: {args.nsxc}"
 
     runners: list[Path] = []
     if args.standalone.is_file():
@@ -336,6 +432,11 @@ def main() -> None:
             check_sim_runtime_hazards(exe, sub)
             check_reg_equal_val_and_delayed_cycle(exe, sub)
             check_multi_driver_and_safe_proofs(exe, sub)
+        check_cli_edge_cases(
+            args.standalone if args.standalone.is_file() else None,
+            args.nsxc,
+            tmp,
+        )
 
     print("check_bmc_kinduction: all 5 safety categories (BMC & k-induction) passed")
 
