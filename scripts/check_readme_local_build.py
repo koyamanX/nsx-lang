@@ -1,0 +1,301 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Verify README.md local build guide stays synchronized with CI and repository configs.
+
+Also extracts documented Ubuntu apt-get package lists and CIRCT SDK metadata from
+README.md so `.github/workflows/local-build.yml` exercises the exact packages and
+download hashes documented for zero-dependency developer setups.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _read_repo_text(rel_path: str) -> str:
+    return (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+
+
+def _require_match(pattern: str, text: str, label: str, flags: int = 0) -> re.Match[str]:
+    match = re.search(pattern, text, flags)
+    if match is None:
+        raise ValueError(f"Missing expected pattern for {label}: {pattern}")
+    return match
+
+
+def _extract_fenced_block_after(readme: str, heading: str, lang: str = "sh") -> str:
+    idx = readme.find(heading)
+    if idx < 0:
+        raise ValueError(f"Heading not found in README.md: {heading}")
+    tail = readme[idx:]
+    fence = _require_match(rf"```{re.escape(lang)}\n(.*?)\n```", tail, heading, re.DOTALL)
+    return fence.group(1)
+
+
+def _extract_first_apt_packages(block: str, label: str) -> list[str]:
+    collapsed = re.sub(r"\\\n", " ", block)
+    for raw_line in collapsed.splitlines():
+        line = raw_line.strip()
+        if line.startswith("#") or "apt-get install" not in line:
+            continue
+        tokens = line.split()
+        inst_idx = tokens.index("install")
+        pkgs = [tok for tok in tokens[inst_idx + 1 :] if not tok.startswith("-")]
+        if not pkgs:
+            raise ValueError(f"No apt-get packages parsed for {label}")
+        for pkg in pkgs:
+            if not re.fullmatch(r"[a-z0-9][a-z0-9.+_-]*", pkg):
+                raise ValueError(f"Unexpected package token {pkg!r} in {label}")
+        return pkgs
+    raise ValueError(f"No apt-get install command found in {label}")
+
+
+def extract_readme_build_specs(readme: str) -> dict[str, object]:
+    sec1_ubuntu = _extract_fenced_block_after(readme, "#### Ubuntu 22.04 / 24.04・Debian")
+    sec2_standalone = _extract_fenced_block_after(
+        readme, "### 2. 軽量スタンドアロンビルド ＆ WebAssembly"
+    )
+    linux_url_match = _require_match(
+        r"(https://github\.com/llvm/circt/releases/download/"
+        r"(firtool-[0-9]+\.[0-9]+\.[0-9]+)/circt-full-shared-linux-x64\.tar\.gz)",
+        sec1_ubuntu,
+        "README Linux shared CIRCT URL",
+    )
+    linux_sha_match = _require_match(
+        r'echo "([0-9a-f]{64})\s+/tmp/circt\.tar\.gz"\s*\|\s*sha256sum -c -',
+        sec1_ubuntu,
+        "README Linux shared CIRCT SHA-256",
+    )
+    return {
+        "apt_full": _extract_first_apt_packages(sec1_ubuntu, "README §1 Ubuntu full build"),
+        "apt_standalone": _extract_first_apt_packages(
+            sec2_standalone, "README §2 Ubuntu standalone build"
+        ),
+        "sec1_block": sec1_ubuntu,
+        "sec2_block": sec2_standalone,
+        "circt_linux_url": linux_url_match.group(1),
+        "circt_tag": linux_url_match.group(2),
+        "circt_linux_sha256": linux_sha_match.group(1),
+    }
+
+
+def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list[str]) -> None:
+    tag = str(specs["circt_tag"])
+    linux_url = str(specs["circt_linux_url"])
+    linux_sha = str(specs["circt_linux_sha256"])
+
+    for rel in (
+        "scripts/env.sh",
+        "CMakeLists.txt",
+        "Dockerfile",
+        ".github/workflows/build-and-test.yml",
+        ".github/workflows/package-and-release.yml",
+        ".github/workflows/local-build.yml",
+    ):
+        found_tags = sorted(set(re.findall(r"firtool-[0-9]+\.[0-9]+\.[0-9]+", _read_repo_text(rel))))
+        if found_tags and found_tags != [tag]:
+            errors.append(f"{rel}: CIRCT tag {found_tags} != README {tag}")
+
+    bat = _read_repo_text(".github/workflows/build-and-test.yml")
+    if linux_url not in bat:
+        errors.append(f"build-and-test.yml missing README Linux CIRCT URL {linux_url}")
+    if linux_sha not in bat:
+        errors.append(f"build-and-test.yml missing README Linux CIRCT SHA-256 {linux_sha}")
+
+    pkg = _read_repo_text(".github/workflows/package-and-release.yml")
+    macos_sha = _require_match(
+        r"CIRCT_STATIC_MACOS_ARM64_SHA256:\s*([0-9a-f]{64})",
+        pkg,
+        "package-and-release.yml macOS CIRCT SHA-256",
+    ).group(1)
+    win_sha = _require_match(
+        r"CIRCT_STATIC_WINDOWS_X64_SHA256:\s*([0-9a-f]{64})",
+        pkg,
+        "package-and-release.yml Windows CIRCT SHA-256",
+    ).group(1)
+
+    macos_url = (
+        f"https://github.com/llvm/circt/releases/download/{tag}/"
+        "circt-full-static-macos-arm64.tar.gz"
+    )
+    win_url = (
+        f"https://github.com/llvm/circt/releases/download/{tag}/"
+        "circt-full-static-windows-x64.zip"
+    )
+    for item_label, needle in (
+        ("macOS static CIRCT URL", macos_url),
+        ("macOS static CIRCT SHA-256", macos_sha),
+        ("Windows static CIRCT URL", win_url),
+        ("Windows static CIRCT SHA-256", win_sha),
+    ):
+        if needle not in readme:
+            errors.append(f"README.md out of sync for {item_label}: expected {needle}")
+
+
+def _check_toolchain_versions(readme: str, errors: list[str]) -> None:
+    bat = _read_repo_text(".github/workflows/build-and-test.yml")
+    spec_wf = _read_repo_text(".github/workflows/specification.yml")
+    bitwuzla_cmake = _read_repo_text("cmake/Bitwuzla.cmake")
+    lean_tc = _read_repo_text("specs/lean/lean-toolchain").strip()
+
+    quint_pkg = _require_match(r"@informalsystems/quint@[0-9.]+", bat, "Quint npm version").group(0)
+    quint_eval_url = _require_match(
+        r"https://github\.com/quint-co/quint/releases/download/evaluator/v[0-9.]+/"
+        r"quint_evaluator-x86_64-unknown-linux-gnu\.tar\.gz",
+        bat,
+        "Quint evaluator URL",
+    ).group(0)
+    quint_eval_sha = _require_match(
+        r'echo "([0-9a-f]{64})\s+/tmp/quint_evaluator\.tar\.gz"',
+        bat,
+        "Quint evaluator SHA-256",
+    ).group(1)
+    lizard_pkg = _require_match(r"lizard==[0-9.]+", bat, "lizard version").group(0)
+    jscpd_pkg = _require_match(r"jscpd@[0-9.]+", bat, "jscpd version").group(0)
+    emsdk_ver = _require_match(
+        r"setup-emsdk@v\d+\s+with:\s+version:\s*'([0-9.]+)'",
+        bat,
+        "emsdk version",
+        re.DOTALL,
+    ).group(1)
+    lark_pkg = _require_match(r"lark==[0-9.]+", spec_wf, "lark version").group(0)
+    bzla_ver = _require_match(
+        r"bitwuzla/archive/refs/tags/([0-9.]+)\.tar\.gz",
+        bitwuzla_cmake,
+        "Bitwuzla version",
+    ).group(1)
+    cadical_ver = _require_match(
+        r"cadical/archive/rel-([0-9.]+)\.tar\.gz",
+        bitwuzla_cmake,
+        "CaDiCaL version",
+    ).group(1)
+
+    expected_tokens = [
+        ("Quint npm package", quint_pkg),
+        ("Quint evaluator URL", quint_eval_url),
+        ("Quint evaluator SHA-256", quint_eval_sha),
+        ("lizard package", lizard_pkg),
+        ("jscpd package", jscpd_pkg),
+        ("emsdk install version", f"emsdk install {emsdk_ver}"),
+        ("emsdk activate version", f"emsdk activate {emsdk_ver}"),
+        ("lark package", lark_pkg),
+        ("Lean 4 toolchain", lean_tc),
+        ("Bitwuzla version", f"Bitwuzla {bzla_ver}"),
+        ("CaDiCaL version", f"CaDiCaL {cadical_ver}"),
+    ]
+    for label, token in expected_tokens:
+        if token not in readme:
+            errors.append(f"README.md missing expected {label}: {token}")
+
+
+def _check_rtm_and_commands(readme: str, specs: dict[str, object], errors: list[str]) -> None:
+    rtm = json.loads(_read_repo_text("specs/traceability/rtm.json"))
+    summary = rtm["summary"]
+    expected_rtm = (
+        f"全{summary['total_ids']}項目"
+        f"（`NSX-*` {summary['nsx_ids']}件・`EBNF-*` {summary['ebnf_ids']}件・`CLI-*` {summary['cli_ids']}件）"
+    )
+    if expected_rtm not in readme:
+        errors.append(f"README.md RTM summary mismatch: expected {expected_rtm}")
+
+    sec1 = str(specs["sec1_block"])
+    sec2 = str(specs["sec2_block"])
+    for cmd in (
+        "source scripts/env.sh",
+        "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release",
+        "cmake --build build",
+        "ctest --test-dir build --output-on-failure",
+    ):
+        if cmd not in sec1:
+            errors.append(f"README §1 Ubuntu block missing command: {cmd}")
+
+    for cmd in (
+        "cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON",
+        "cmake --build build-standalone",
+        "ctest --test-dir build-standalone --output-on-failure -E nsx_standalone_compliance_check",
+    ):
+        if cmd not in sec2:
+            errors.append(f"README §2 standalone block missing command: {cmd}")
+
+    for raw_line in readme.splitlines():
+        stripped = raw_line.strip()
+        if ("sha256sum -c -" in stripped or "shasum -a 256 -c -" in stripped) and not re.search(
+            r"&&\s*\\?$", stripped
+        ):
+            errors.append(f"Checksum verification line must gate extraction with '&&': {stripped}")
+        if re.search(r"curl\b.*\|\s*sudo\b", stripped) or re.search(r"wget\b.*\|\s*sudo\b", stripped):
+            errors.append(f"Disallowed privileged pipe-to-shell in README.md: {stripped}")
+
+
+def run_all_checks() -> int:
+    readme = _read_repo_text("README.md")
+    specs = extract_readme_build_specs(readme)
+    errors: list[str] = []
+    _check_circt_consistency(readme, specs, errors)
+    _check_toolchain_versions(readme, errors)
+    _check_rtm_and_commands(readme, specs, errors)
+    if errors:
+        for err in errors:
+            print(f"[FAIL] {err}", file=sys.stderr)
+        return 1
+    print(
+        "[OK] README.md local build instructions, checksums, tool versions, and RTM counts match CI."
+    )
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Run all README vs CI drift and safety checks (default action).",
+    )
+    parser.add_argument(
+        "--print-apt-packages",
+        choices=("standalone", "full"),
+        help="Print space-separated Ubuntu apt-get packages documented in README.md.",
+    )
+    parser.add_argument(
+        "--print-circt-tag",
+        action="store_true",
+        help="Print the CIRCT release tag documented in README.md.",
+    )
+    parser.add_argument(
+        "--print-circt-url-linux",
+        action="store_true",
+        help="Print the Linux shared CIRCT download URL documented in README.md.",
+    )
+    parser.add_argument(
+        "--print-circt-sha256-linux",
+        action="store_true",
+        help="Print the Linux shared CIRCT SHA-256 documented in README.md.",
+    )
+    args = parser.parse_args()
+
+    specs = extract_readme_build_specs(_read_repo_text("README.md"))
+    if args.print_apt_packages == "standalone":
+        print(" ".join(specs["apt_standalone"]))
+        return 0
+    if args.print_apt_packages == "full":
+        print(" ".join(specs["apt_full"]))
+        return 0
+    if args.print_circt_tag:
+        print(specs["circt_tag"])
+        return 0
+    if args.print_circt_url_linux:
+        print(specs["circt_linux_url"])
+        return 0
+    if args.print_circt_sha256_linux:
+        print(specs["circt_linux_sha256"])
+        return 0
+    return run_all_checks()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

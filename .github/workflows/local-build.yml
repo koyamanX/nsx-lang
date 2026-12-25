@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: Apache-2.0
+name: NSX local developer build
+
+on:
+  push:
+    branches: [master, develop]
+    paths:
+      - 'README.md'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'scripts/env.sh'
+      - 'scripts/check_readme_local_build.py'
+      - 'include/**'
+      - 'lib/**'
+      - 'tools/**'
+      - 'test/**'
+      - 'Dockerfile'
+      - 'specs/lean/lean-toolchain'
+      - 'specs/traceability/rtm.json'
+      - '.github/workflows/local-build.yml'
+      - '.github/workflows/build-and-test.yml'
+      - '.github/workflows/package-and-release.yml'
+      - '.github/workflows/specification.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: nsx-local-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect local-build and README changes
+    runs-on: ubuntu-latest
+    outputs:
+      docs: ${{ steps.filter.outputs.docs }}
+      build: ${{ steps.filter.outputs.build }}
+    steps:
+      - name: Detect relevant file changes
+        id: filter
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          BUILD_EXACT = {
+              "README.md",
+              "CMakeLists.txt",
+              "scripts/env.sh",
+              "scripts/check_readme_local_build.py",
+              ".github/workflows/local-build.yml",
+          }
+          BUILD_PREFIXES = ("cmake/", "include/", "lib/", "tools/", "test/")
+
+          DOC_ONLY_EXACT = {
+              "Dockerfile",
+              "specs/lean/lean-toolchain",
+              "specs/traceability/rtm.json",
+              ".github/workflows/build-and-test.yml",
+              ".github/workflows/package-and-release.yml",
+              ".github/workflows/specification.yml",
+          }
+
+          def is_build(path):
+              return path in BUILD_EXACT or path.startswith(BUILD_PREFIXES)
+
+          def is_docs(path):
+              return is_build(path) or path in DOC_ONLY_EXACT
+
+          run_docs = True
+          run_build = True
+          if os.environ.get("EVENT_NAME") == "pull_request":
+              repo = os.environ["GITHUB_REPOSITORY"]
+              pr = os.environ["PR_NUMBER"]
+              try:
+                  raw = subprocess.check_output(
+                      ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files?per_page=100"],
+                      text=True,
+                  )
+                  pages = json.loads(raw)
+                  files = [item for page in pages for item in page]
+                  if len(files) < 3000:
+                      changed = [
+                          p
+                          for item in files
+                          for p in (item.get("filename", ""), item.get("previous_filename", ""))
+                          if p
+                      ]
+                      run_docs = any(is_docs(p) for p in changed)
+                      run_build = any(is_build(p) for p in changed)
+              except Exception as exc:
+                  print(f"::warning::Failed to detect PR changed files ({exc}); running full local-build checks.")
+                  run_docs = True
+                  run_build = True
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"docs={'true' if run_docs else 'false'}\n")
+              fh.write(f"build={'true' if run_build else 'false'}\n")
+
+  readme-sync:
+    name: README toolchain & SHA-256 sync check
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify README.md URLs, SHA-256 checksums, tool versions, and RTM counts
+        run: python3 scripts/check_readme_local_build.py --check
+      - name: Verify scripts/env.sh works in both bash and zsh
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsh
+          mkdir -p .tools/circt/firtool-1.164.0/bin .tools/node/bin
+          bash -ec '
+            source scripts/env.sh
+            test "${CIRCT_SDK_DIR}" = "$PWD/.tools/circt/firtool-1.164.0"
+            case ":$PATH:" in *":$PWD/.tools/circt/firtool-1.164.0/bin:"*) ;; *) exit 1 ;; esac
+            case ":$PATH:" in *":$PWD/.tools/node/bin:"*) ;; *) exit 1 ;; esac
+          '
+          zsh -ec '
+            source scripts/env.sh
+            test "${CIRCT_SDK_DIR}" = "$PWD/.tools/circt/firtool-1.164.0"
+            case ":$PATH:" in *":$PWD/.tools/circt/firtool-1.164.0/bin:"*) ;; *) exit 1 ;; esac
+            case ":$PATH:" in *":$PWD/.tools/node/bin:"*) ;; *) exit 1 ;; esac
+          '
+
+  bare-ubuntu-standalone:
+    name: Bare Ubuntu 24.04 standalone build (README §2)
+    needs: [changes, readme-sync]
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and test standalone frontend in zero-dependency ubuntu:24.04 container
+        run: |
+          APT_PKGS="$(python3 scripts/check_readme_local_build.py --print-apt-packages standalone)"
+          echo "Testing README §2 standalone build with packages: ${APT_PKGS}"
+          docker run --rm -e APT_PKGS="${APT_PKGS}" -v "$PWD:/src:ro" ubuntu:24.04 bash -euxc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            # shellcheck disable=SC2086
+            apt-get install -y --no-install-recommends ${APT_PKGS}
+            mkdir -p /tmp/nsx-work
+            cp -a /src/. /tmp/nsx-work/
+            cd /tmp/nsx-work
+            rm -rf build build-standalone .tools
+            cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON
+            cmake --build build-standalone
+            ctest --test-dir build-standalone --output-on-failure -E nsx_standalone_compliance_check
+          '
+
+  bare-ubuntu-full:
+    name: Bare Ubuntu 24.04 full toolchain build (README §1)
+    needs: [changes, readme-sync]
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - name: Extract CIRCT SDK metadata from README.md
+        id: meta
+        run: |
+          echo "circt_tag=$(python3 scripts/check_readme_local_build.py --print-circt-tag)" >> "$GITHUB_OUTPUT"
+          echo "circt_url=$(python3 scripts/check_readme_local_build.py --print-circt-url-linux)" >> "$GITHUB_OUTPUT"
+          echo "circt_sha=$(python3 scripts/check_readme_local_build.py --print-circt-sha256-linux)" >> "$GITHUB_OUTPUT"
+          echo "apt_pkgs=$(python3 scripts/check_readme_local_build.py --print-apt-packages full)" >> "$GITHUB_OUTPUT"
+      - name: Cache CIRCT SDK (firtool-1.164.0)
+        id: circt-cache
+        uses: actions/cache@v5
+        with:
+          path: .tools/circt/${{ steps.meta.outputs.circt_tag }}
+          key: circt-sdk-linux-x64-1.164.0
+      - name: Download and verify CIRCT SDK using README.md URL and SHA-256
+        if: steps.circt-cache.outputs.cache-hit != 'true'
+        env:
+          CIRCT_URL: ${{ steps.meta.outputs.circt_url }}
+          CIRCT_SHA: ${{ steps.meta.outputs.circt_sha }}
+        run: |
+          curl -fsSL -o /tmp/circt.tar.gz "${CIRCT_URL}" && \
+          echo "${CIRCT_SHA}  /tmp/circt.tar.gz" | sha256sum -c - && \
+          mkdir -p .tools/circt && \
+          tar -xzf /tmp/circt.tar.gz -C .tools/circt && \
+          rm -f /tmp/circt.tar.gz
+      - name: Build full toolchain and run CTest in zero-dependency ubuntu:24.04 container
+        env:
+          APT_PKGS: ${{ steps.meta.outputs.apt_pkgs }}
+          CIRCT_TAG: ${{ steps.meta.outputs.circt_tag }}
+        run: |
+          echo "Testing README §1 full build with packages: ${APT_PKGS}"
+          docker run --rm \
+            -e APT_PKGS="${APT_PKGS}" \
+            -e CIRCT_TAG="${CIRCT_TAG}" \
+            -v "$PWD:/src:ro" \
+            ubuntu:24.04 bash -euxc '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              # shellcheck disable=SC2086
+              apt-get install -y --no-install-recommends ${APT_PKGS}
+              mkdir -p /tmp/nsx-work
+              tar -C /src --exclude=.tools --exclude=build --exclude="build-*" -cf - . | tar -C /tmp/nsx-work -xf -
+              cd /tmp/nsx-work
+              mkdir -p .tools/circt
+              ln -s "/src/.tools/circt/${CIRCT_TAG}" ".tools/circt/${CIRCT_TAG}"
+              source scripts/env.sh
+              cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+              cmake --build build
+              ctest --test-dir build --output-on-failure
+              build/nsxc --emit-core-ir build/Acc.core.json --emit-trace build/Acc.trace.json \
+                --output build/Acc.sv specs/compliance/cases/syntax/statements/main-book-Acc.nsx
+              circt-verilog --parse-only build/Acc.sv
+            '
+
+  local-build:
+    name: NSX local developer build
+    needs: [changes, readme-sync, bare-ubuntu-standalone, bare-ubuntu-full]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify local developer build gates
+        run: |
+          set -euo pipefail
+          changes_res="${{ needs.changes.result }}"
+          sync_res="${{ needs.readme-sync.result }}"
+          standalone_res="${{ needs.bare-ubuntu-standalone.result }}"
+          full_res="${{ needs.bare-ubuntu-full.result }}"
+          echo "changes=${changes_res} readme-sync=${sync_res} bare-ubuntu-standalone=${standalone_res} bare-ubuntu-full=${full_res}"
+          if [[ "${changes_res}" != "success" ]]; then
+            exit 1
+          fi
+          for res in "${sync_res}" "${standalone_res}" "${full_res}"; do
+            if [[ "${res}" != "success" && "${res}" != "skipped" ]]; then
+              exit 1
+            fi
+          done

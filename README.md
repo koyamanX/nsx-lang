@@ -16,11 +16,11 @@ nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）
 | [specs/compliance/](specs/compliance/README.md) | 適合試験の手引き、[試験回路 1,376件](specs/compliance/cases/)、[CLI適合試験](specs/tools/check_cli.py)、[仕様番号と試験の対応表](specs/compliance/coverage.csv) |
 | [specs/tools/](specs/tools/README.md) | 仕様・適合試験・RTMの検査（`check.py`・`rtm.py`）、デュアルアダプタ（`nsx_sv_adapter.py`・`nsx_quint_adapter.py`）、仕様ヘッダー同期（`sync_spec_headers.py`） |
 | [test/](test/) | CMake/CTest統合テスト（[test/CMakeLists.txt](test/CMakeLists.txt)）、C++単体テスト（`nsx-unit-tests`）、複数ファイル・Verilator実行時検証（`test/multifile/`・`test/sim_runtime/`） |
-| [scripts/env.sh](scripts/env.sh) | ローカル導入済みの CIRCT SDK（`firtool` / `circt-verilog`）・Lean 4・Quint・Python 仮想環境のパス設定 |
+| [scripts/env.sh](scripts/env.sh)・[scripts/check_readme_local_build.py](scripts/check_readme_local_build.py) | ローカル導入済みの CIRCT SDK（`firtool` / `circt-verilog`）・Node.js・Lean 4・Quint・Python 仮想環境のパス設定（`bash` / `zsh` 両対応）、および `README.md` ローカルビルド手順・チェックサム同期検査 |
 | [scripts/test_submodules.sh](scripts/test_submodules.sh) | `nsxc` ビルドからサブモジュール（`turboV`・`rv32x_dev`）の回帰試験までを一括実行するスクリプト |
 | [.clang-tidy](.clang-tidy)・[.jscpd.json](.jscpd.json)・[cmake/nsx.imp](cmake/nsx.imp)・[scripts/run_clang_tidy.sh](scripts/run_clang_tidy.sh)・[scripts/run_cppcheck.sh](scripts/run_cppcheck.sh)・[scripts/run_lizard.sh](scripts/run_lizard.sh)・[scripts/run_jscpd.sh](scripts/run_jscpd.sh)・[scripts/run_include_cleaner.sh](scripts/run_include_cleaner.sh)・[scripts/run_iwyu.sh](scripts/run_iwyu.sh) | C++・Python 静的解析・複雑度・重複コード・`#include` 適正化検査（`clang-tidy`・`cppcheck`・`lizard`・`jscpd`・`clang-include-cleaner`・`include-what-you-use`）設定および並列検査スクリプト |
 | [.skills/](.skills/) | 仕様書のレビュー・編集に使うスキル |
-| [.github/workflows/](.github/workflows/) | 仕様の自動検査、ビルド・形式検証・適合試験・サブモジュール回帰試験、貢献ルールの確認、緊急修正の開発ブランチへの反映 |
+| [.github/workflows/](.github/workflows/) | 仕様の自動検査、ビルド・形式検証・適合試験・サブモジュール回帰試験、クリーン環境ローカルビルド検証（[local-build.yml](.github/workflows/local-build.yml)）、配布パッケージ＆NSLSamplesリリースゲート、貢献ルールの確認、緊急修正の開発ブランチへの反映 |
 | [third_party/circt](third_party/circt) | CIRCTのGitサブモジュール |
 | [third_party/turboV](third_party/turboV)・[third_party/rv32x_dev](third_party/rv32x_dev) | 回帰検証対象の NSL RISC-V 実装サブモジュール |
 
@@ -50,12 +50,12 @@ sudo apt-get install -y --no-install-recommends \
 git clone https://github.com/koyamanX/nsx-lang.git
 cd nsx-lang
 
-# 3. CIRCT SDK（firtool-1.164.0）の導入（SHA-256 検証付き）
+# 3. CIRCT SDK（firtool-1.164.0）の導入（SHA-256 検証成功時のみ展開）
 curl -fsSL -o /tmp/circt.tar.gz \
-  https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-mkdir -p .tools/circt
-tar -xzf /tmp/circt.tar.gz -C .tools/circt
+  https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz && \
+echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c - && \
+mkdir -p .tools/circt && \
+tar -xzf /tmp/circt.tar.gz -C .tools/circt && \
 rm -f /tmp/circt.tar.gz
 
 # 4. 環境有効化・ビルド・統合テスト実行
@@ -70,23 +70,23 @@ ctest --test-dir build --output-on-failure
 ```sh
 # 1. Xcode Command Line Tools と Homebrew（未導入の場合）の導入
 xcode-select --install
-# Homebrew 未導入の場合:
-# /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+# Homebrew 未導入の場合（https://brew.sh の公式手順を確認のうえ導入）:
+# https://github.com/Homebrew/brew/releases から最新の .pkg インストーラを取得して導入
 
 # 2. ビルド・シミュレーション依存ツールの導入
 brew install git curl cmake ninja python verilator z3
 
-# 3. リポジトリの取得と CIRCT SDK（firtool-1.164.0）の導入
+# 3. リポジトリの取得と CIRCT SDK（firtool-1.164.0）の導入（SHA-256 検証成功時のみ展開）
 git clone https://github.com/koyamanX/nsx-lang.git
 cd nsx-lang
 curl -fsSL -o /tmp/circt-static.tar.gz \
-  https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-macos-arm64.tar.gz
-echo "c241f859e374db2d398a138f57f9a14b9ed764d0a83cf8b57505c9e9911fd94b  /tmp/circt-static.tar.gz" | shasum -a 256 -c -
-mkdir -p .tools/circt
-tar -xzf /tmp/circt-static.tar.gz -C .tools/circt
+  https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-macos-arm64.tar.gz && \
+echo "c241f859e374db2d398a138f57f9a14b9ed764d0a83cf8b57505c9e9911fd94b  /tmp/circt-static.tar.gz" | shasum -a 256 -c - && \
+mkdir -p .tools/circt && \
+tar -xzf /tmp/circt-static.tar.gz -C .tools/circt && \
 rm -f /tmp/circt-static.tar.gz
 
-# 4. 環境有効化・ビルド・統合テスト実行
+# 4. 環境有効化（macOS 標準の zsh および bash 両対応）・ビルド・統合テスト実行
 source scripts/env.sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
@@ -105,7 +105,7 @@ winget install --id 7zip.7zip -e
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e `
   --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 
-# 2. リポジトリの取得と静的 CIRCT SDK（firtool-1.164.0）の導入
+# 2. リポジトリの取得と静的 CIRCT SDK（firtool-1.164.0）の導入（SHA-256 検証付き）
 git clone https://github.com/koyamanX/nsx-lang.git
 Set-Location nsx-lang
 $zipPath = Join-Path $env:TEMP "circt-static-windows-x64.zip"
@@ -114,9 +114,17 @@ $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant(
 if ($actual -ne "cd7815326dba8c20e435315cea629941801c75fb74a8be67f90216287dc69243") { throw "SHA256 mismatch: $actual" }
 New-Item -ItemType Directory -Path ".tools/circt" -Force | Out-Null
 & "C:\Program Files\7-Zip\7z.exe" x $zipPath "-o.tools/circt" -y
+if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed ($LASTEXITCODE)" }
 Remove-Item $zipPath -Force
 
-# 3. "x64 Native Tools Command Prompt for VS 2022"（または VsDevCmd -arch=x64 適用済みシェル）でビルド＆テスト
+# 3. 同一 PowerShell セッションに Visual Studio 2022 x64 C++ ビルド環境を読み込んでビルド＆テスト
+#    （または "x64 Native Tools Command Prompt for VS 2022" を開いた場合は、その中で `powershell` を起動し、
+#     リポジトリ直下へ `Set-Location <path-to>\nsx-lang` してから以下のコマンドを実行してください）
+$vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+  -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vsPath) { throw "Visual Studio 2022 C++ Build Tools (VCTools) not found" }
+& "$vsPath\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
 $env:PATH = "$PWD\.tools\circt\firtool-1.164.0\bin;$env:PATH"
 cmake -S . -B build -G Ninja `
   -DCMAKE_BUILD_TYPE=Release `
@@ -140,9 +148,18 @@ cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDAL
 cmake --build build-standalone
 ctest --test-dir build-standalone --output-on-failure -E nsx_standalone_compliance_check
 
-# Emscripten WebAssembly（nsx_frontend.js / nsx_frontend.wasm）をビルドする場合（Node.js 22+ & emsdk 4.0.6）
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt-get install -y --no-install-recommends nodejs
+# Emscripten WebAssembly（nsx_frontend.js / nsx_frontend.wasm）をビルドする場合
+# （追加パッケージ curl・xz-utils、公式 Node.js v22.14.0 バイナリの SHA-256 検証導入、および emsdk 4.0.6）
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends curl xz-utils
+curl -fsSL -o /tmp/node.tar.xz \
+  https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz && \
+echo "69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec  /tmp/node.tar.xz" | sha256sum -c - && \
+mkdir -p .tools/node && \
+tar -xJf /tmp/node.tar.xz -C .tools/node --strip-components=1 && \
+rm -f /tmp/node.tar.xz
+source scripts/env.sh
+
 git clone https://github.com/emscripten-core/emsdk.git .tools/emsdk
 .tools/emsdk/emsdk install 4.0.6
 .tools/emsdk/emsdk activate 4.0.6
@@ -155,34 +172,62 @@ node test/standalone/wasm_smoke_test.mjs build-wasm/nsx_frontend.js
 
 ### 3. 静的解析・形式検証（Lean 4 / Quint）・仕様検査ツールの導入（開発・CI 同等環境）
 
-CI と同一の静的解析 6 種・EBNF 文法検査・Lean 4 普遍証明・Quint ゴールデンモデル検査をローカルで実行するための追加依存導入手順（Ubuntu / Debian `x86_64`）です。[scripts/env.sh](scripts/env.sh) が `.tools/` および `~/.elan` 配下のパスを自動認識します。
+CI と同一の静的解析 6 種・EBNF 文法検査・Lean 4 普遍証明・Quint ゴールデンモデル検査をローカルで実行するための追加依存導入手順（Ubuntu 24.04 `x86_64` 推奨、Ubuntu 22.04 / Debian 12 対応注記付き）です。[scripts/env.sh](scripts/env.sh) が `.tools/` および `~/.elan` 配下のパスを自動認識します。
 
 ```sh
-# 1. C++ 静的解析ツール・Node.js 22・Java 21（Quint 実行用）
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+# 1. C++ 静的解析ツール・Java 21（Quint 実行用）の導入
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  clang-tidy clang-tools cppcheck iwyu nodejs openjdk-21-jre-headless
+  curl tar xz-utils clang-tidy clang-tools cppcheck iwyu openjdk-21-jre-headless
 
-# 2. Python 仮想環境（EBNF 文法検査用 lark / 複雑度検査用 lizard）および重複検査用 jscpd
+# 【Ubuntu 22.04 (jammy) / Debian 12 (bookworm) の場合の補足】
+# 標準の clang-tools が LLVM 14 のため clang-include-cleaner が含まれません。
+# 公式 LLVM APT 署名鍵のフィンガープリントを検証した上で clang-tools-18（clang-include-cleaner-18）を導入してください:
+#   sudo apt-get install -y --no-install-recommends ca-certificates curl gpg lsb-release
+#   curl -fsSL -o /tmp/llvm-snapshot.gpg.key https://apt.llvm.org/llvm-snapshot.gpg.key && \
+#   gpg --with-colons --show-keys /tmp/llvm-snapshot.gpg.key | grep -q '^fpr:::::::::6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:' && \
+#   sudo mkdir -p /etc/apt/keyrings && \
+#   sudo gpg --yes --dearmor -o /etc/apt/keyrings/llvm.gpg /tmp/llvm-snapshot.gpg.key && \
+#   rm -f /tmp/llvm-snapshot.gpg.key && \
+#   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-18 main" | \
+#     sudo tee /etc/apt/sources.list.d/llvm-18.list >/dev/null && \
+#   sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-tools-18
+
+# 2. Node.js v22.14.0 のユーザー領域導入（未導入の場合・SHA-256 検証成功時のみ展開）
+if [ ! -x .tools/node/bin/node ]; then
+  curl -fsSL -o /tmp/node.tar.xz \
+    https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz && \
+  echo "69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec  /tmp/node.tar.xz" | sha256sum -c - && \
+  mkdir -p .tools/node && \
+  tar -xJf /tmp/node.tar.xz -C .tools/node --strip-components=1 && \
+  rm -f /tmp/node.tar.xz
+fi
+source scripts/env.sh
+
+# 3. Python 仮想環境（EBNF 文法検査用 lark / 複雑度検査用 lizard）および重複検査用 jscpd
 python3 -m venv .tools/venv
 .tools/venv/bin/pip install --no-cache-dir lark==1.3.1
 python3 -m venv .tools/lizard-venv
 .tools/lizard-venv/bin/pip install --no-cache-dir lizard==1.26.2
 npm install --prefix .tools/jscpd --no-audit --no-fund jscpd@5.4.4
 
-# 3. Lean 4 ツールチェーン（elan -> leanprover/lean4:v4.19.0）
-curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | \
-  sh -s -- -y --default-toolchain none
+# 4. Lean 4 ツールチェーン管理 elan v4.5.0（SHA-256 検証付き -> leanprover/lean4:v4.19.0）
+curl -fsSL -o /tmp/elan.tar.gz \
+  https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz && \
+echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  /tmp/elan.tar.gz" | sha256sum -c - && \
+mkdir -p /tmp/elan-unpack && \
+tar -xzf /tmp/elan.tar.gz -C /tmp/elan-unpack && \
+/tmp/elan-unpack/elan-init -y --default-toolchain none && \
+rm -rf /tmp/elan.tar.gz /tmp/elan-unpack
 
-# 4. Quint 0.35.0 および Rust evaluator v0.8.0
+# 5. Quint 0.35.0 および Rust evaluator v0.8.0（SHA-256 検証成功時のみ展開）
 npm install --prefix .tools/quint --no-audit --no-fund @informalsystems/quint@0.35.0
 curl -fsSL -o /tmp/quint_evaluator.tar.gz \
-  https://github.com/quint-co/quint/releases/download/evaluator/v0.8.0/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz
-echo "774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51  /tmp/quint_evaluator.tar.gz" | sha256sum -c -
-mkdir -p "$HOME/.quint/rust-evaluator-v0.8.0"
-tar -xzf /tmp/quint_evaluator.tar.gz -C "$HOME/.quint/rust-evaluator-v0.8.0"
-chmod +x "$HOME/.quint/rust-evaluator-v0.8.0/quint_evaluator"
+  https://github.com/quint-co/quint/releases/download/evaluator/v0.8.0/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz && \
+echo "774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51  /tmp/quint_evaluator.tar.gz" | sha256sum -c - && \
+mkdir -p "$HOME/.quint/rust-evaluator-v0.8.0" && \
+tar -xzf /tmp/quint_evaluator.tar.gz -C "$HOME/.quint/rust-evaluator-v0.8.0" && \
+chmod +x "$HOME/.quint/rust-evaluator-v0.8.0/quint_evaluator" && \
 rm -f /tmp/quint_evaluator.tar.gz
 ```
 
