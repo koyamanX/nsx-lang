@@ -39,6 +39,8 @@ struct FrontendCompileResult {
   const nsx::fe::CoreModule *selectedModule = nullptr;
   nsx::fe::DiagnosticEngine diag;
   std::vector<std::string> reqIds;
+  std::string preprocessIoError;
+  bool hadPreprocessIoError = false;
 };
 
 /// Reads an entire text file in binary mode into `out`.
@@ -65,7 +67,8 @@ preprocessAndTokenizeSource(const std::string &filename,
                             const std::string &source,
                             const nsx::fe::PreprocessorOptions &options,
                             nsx::fe::DiagnosticEngine &diag,
-                            std::vector<std::string> &reqIds);
+                            std::vector<std::string> &reqIds,
+                            std::string *ppIoErrOut = nullptr);
 
 /// Preprocesses, tokenizes, and syntax-parses a single in-memory source buffer.
 nsx::fe::SourceUnitAST

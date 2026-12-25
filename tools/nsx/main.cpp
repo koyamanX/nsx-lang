@@ -607,9 +607,7 @@ bool buildLintFrontendOptions(const Manifest &m, const ResolvedBuildPlan &plan,
   feOpts = FrontendCompileOptions{};
   feOpts.checkOnly = true;
   feOpts.buildSemanticIndex = true;
-  feOpts.ppOpts.includeDirs.push_back(m.rootDir.string());
-  for (const auto &inc : plan.includeDirs)
-    feOpts.ppOpts.includeDirs.push_back(inc);
+  feOpts.ppOpts.includeDirs = plan.includeDirs;
 
   if (!m.top.empty())
     feOpts.topName = m.top;
@@ -644,6 +642,17 @@ bool isPathWithinDir(const fs::path &candidate, const fs::path &dir) {
   return true;
 }
 
+unsigned matchedDirDepth(const fs::path &candidate, const fs::path &dir) {
+  if (!isPathWithinDir(candidate, dir))
+    return 0U;
+  unsigned depth = 0U;
+  for (const auto &part : dir) {
+    (void)part;
+    ++depth;
+  }
+  return depth;
+}
+
 fs::path canonicalizeAgainstRoot(const fs::path &rootDir,
                                  const std::string &rawPath) {
   if (rawPath.empty())
@@ -662,6 +671,7 @@ struct OwnPackageFilter {
   fs::path ownRoot;
   fs::path depsCacheDir;
   std::unordered_set<std::string> ownExplicitFiles;
+  std::unordered_set<std::string> depExplicitFiles;
   std::vector<fs::path> externalDepRoots;
 
   bool isOwnFile(const Manifest &m, const std::string &diagFile) const {
@@ -670,13 +680,17 @@ struct OwnPackageFilter {
     fs::path canon = canonicalizeAgainstRoot(m.rootDir, diagFile);
     if (ownExplicitFiles.count(canon.string()) > 0)
       return true;
+    if (depExplicitFiles.count(canon.string()) > 0)
+      return false;
     if (isPathWithinDir(canon, depsCacheDir))
       return false;
-    for (const auto &depRoot : externalDepRoots) {
-      if (isPathWithinDir(canon, depRoot))
-        return false;
-    }
-    return isPathWithinDir(canon, ownRoot);
+    unsigned ownDepth = matchedDirDepth(canon, ownRoot);
+    if (ownDepth == 0U)
+      return false;
+    unsigned maxDepDepth = 0U;
+    for (const auto &depRoot : externalDepRoots)
+      maxDepDepth = std::max(maxDepDepth, matchedDirDepth(canon, depRoot));
+    return ownDepth > maxDepDepth;
   }
 };
 
@@ -695,9 +709,14 @@ OwnPackageFilter buildOwnPackageFilter(const Manifest &m,
         canonicalizeAgainstRoot(m.rootDir, src).string());
   }
   for (size_t i = 0; i + 1 < plan.packages.size(); ++i) {
-    fs::path depRoot = fs::weakly_canonical(plan.packages[i].rootDir, ec);
+    const Manifest &depPkg = plan.packages[i];
+    for (const auto &depSrc : depPkg.sources) {
+      filter.depExplicitFiles.insert(
+          canonicalizeAgainstRoot(depPkg.rootDir, depSrc).string());
+    }
+    fs::path depRoot = fs::weakly_canonical(depPkg.rootDir, ec);
     if (ec || depRoot.empty())
-      depRoot = plan.packages[i].rootDir.lexically_normal();
+      depRoot = depPkg.rootDir.lexically_normal();
     if (depRoot != filter.ownRoot)
       filter.externalDepRoots.push_back(std::move(depRoot));
   }
@@ -777,6 +796,10 @@ int cmdLint(const std::vector<std::string> &args) {
   fs::current_path(origCwd, ec);
   if (!compiledIoOk) {
     std::cerr << "nsx lint: " << err << "\n";
+    return 2;
+  }
+  if (feRes.hadPreprocessIoError) {
+    std::cerr << "nsx lint: " << feRes.preprocessIoError << "\n";
     return 2;
   }
 

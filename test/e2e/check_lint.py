@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -258,6 +259,49 @@ def verify_w5003_truncation_and_sign_mixing(nsx: Path, workdir: Path) -> None:
     ok_proc, ok_diags = run_project_lint(nsx, workdir, "w5003_neg", neg_src, deny_warnings=True)
     assert ok_proc.returncode == 0 and ok_diags == [], ok_diags
 
+    # Regression checks for:
+    # - Parameterized child instance bindings `Child u(W=8)` (ports & func_in args/returns)
+    # - 32-bit `integer` truncation (`k = 4294967296` -> `0`)
+    # - Zero-iteration `generate(i = 0; i < 0; i++)` not executing `k = 16`
+    # - Wide constant sum overflow guard (`2305843009213693951 + ...`) without signed UB
+    reg_src = (
+        "declare ParamChild {\n"
+        "    param_int W = 4;\n"
+        "    input a[W], x[W];\n"
+        "    output y[W], r[W];\n"
+        "    func_in xfer(x) : r;\n"
+        "}\n"
+        "module ParamChild {\n"
+        "    y = a;\n"
+        "    func xfer {\n"
+        "        return x;\n"
+        "    }\n"
+        "}\n"
+        "declare RegressionsClean {\n"
+        "    input wide8[8];\n"
+        "    output out8[8], q_trunc32[4], q_gen0[4], q_big; \n"
+        "}\n"
+        "module RegressionsClean {\n"
+        "    ParamChild u_wide(W=8);\n"
+        "    integer i, k, z;\n"
+        "    u_wide.a = wide8;\n"
+        "    out8 = u_wide.y ^ u_wide.xfer(wide8);\n"
+        "    z = 4294967296;\n"
+        "    q_trunc32 = z;\n"
+        "    k = 0;\n"
+        "    generate (i = 0; i < 0; i++) {\n"
+        "        k = 16;\n"
+        "    }\n"
+        "    q_gen0 = k;\n"
+        "    q_big = ((2305843009213693951 + 2305843009213693951 + "
+        "2305843009213693951 + 2305843009213693951 + 2305843009213693951) != 0);\n"
+        "}\n"
+    )
+    reg_proc, reg_diags = run_project_lint(
+        nsx, workdir, "w5003_regressions", reg_src, deny_warnings=True
+    )
+    assert reg_proc.returncode == 0 and reg_diags == [], reg_diags
+
 
 def verify_w5004_fsm_unreachable_and_deadlock(nsx: Path, workdir: Path) -> None:
     # Positive: ORPHAN_A <-> ORPHAN_B disconnected island (unreachable), and TRAP self-loop (deadlock)
@@ -325,6 +369,35 @@ def verify_w5004_fsm_unreachable_and_deadlock(nsx: Path, workdir: Path) -> None:
         options=["--target", "sim"],
     )
     assert ok_proc.returncode == 0 and ok_diags == [], ok_diags
+
+    # Regression: uncalled `func_self jump { goto S1; }` must NOT make S0 escapable or S1 reachable.
+    uncalled_fn_src = (
+        "declare UncalledFuncFsm {\n"
+        "    output done;\n"
+        "}\n"
+        "module UncalledFuncFsm {\n"
+        "    func_self jump();\n"
+        "    state_name S0, S1;\n"
+        "    func jump {\n"
+        "        goto S1;\n"
+        "    }\n"
+        "    state S0 {\n"
+        "        done = 1'b0;\n"
+        "    }\n"
+        "    state S1 {\n"
+        "        done = 1'b1;\n"
+        "        goto S0;\n"
+        "    }\n"
+        "}\n"
+    )
+    uf_proc, uf_diags = run_project_lint(
+        nsx, workdir, "w5004_uncalled_func", uncalled_fn_src, deny_warnings=True
+    )
+    assert uf_proc.returncode == 1
+    uf_reasons = " | ".join(f"{d['code']}:{d['reason']}" for d in uf_diags)
+    assert "W5001:unused func_self 'jump'" in uf_reasons, uf_reasons
+    assert "W5004:inescapable deadlock FSM state 'S0'" in uf_reasons, uf_reasons
+    assert "W5004:unreachable FSM state 'S1'" in uf_reasons, uf_reasons
 
 
 def verify_w5005_intra_module_comb_cycles(
@@ -423,7 +496,6 @@ def verify_nsx_new_and_vendored_dep_isolation(nsx: Path, workdir: Path) -> None:
     #    must be excluded, while own `#include "inc/local.nsxh"` warning IS reported!
     app = workdir / "vendored_app"
     (app / "src").mkdir(parents=True)
-    (app / "inc").mkdir(parents=True)
     vdep = app / "vendor" / "subdep"
     (vdep / "src").mkdir(parents=True)
     (vdep / "nsx.toml").write_text(
@@ -444,14 +516,14 @@ def verify_nsx_new_and_vendored_dep_isolation(nsx: Path, workdir: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    (app / "inc" / "local.nsxh").write_text(
+    (app / "src" / "local.nsxh").write_text(
         "declare LocalHelper {\n    input x[8];\n    output y[8];\n}\n"
         "module LocalHelper {\n    y = x;\n}\n",
         encoding="utf-8",
         newline="\n",
     )
     (app / "src" / "main.nsx").write_text(
-        '#include "inc/local.nsxh"\n'
+        '#include "local.nsxh"\n'
         "declare MainApp {\n    input x[8];\n    output y[4];\n}\n"
         "module MainApp {\n    LocalHelper h;\n    SubDep s;\n"
         "    h.x = x;\n    s.a = h.y;\n    y = s.y;\n}\n",
@@ -463,8 +535,8 @@ def verify_nsx_new_and_vendored_dep_isolation(nsx: Path, workdir: Path) -> None:
         f"vendored dependency warnings must be filtered out: {r_clean.stderr}"
     )
 
-    # Add an unused wire inside own header `inc/local.nsxh` -> must be reported!
-    (app / "inc" / "local.nsxh").write_text(
+    # Add an unused wire inside own header `src/local.nsxh` -> must be reported!
+    (app / "src" / "local.nsxh").write_text(
         "declare LocalHelper {\n    input x[8];\n    output y[8];\n}\n"
         "module LocalHelper {\n    wire hdr_unused;\n    y = x;\n}\n",
         encoding="utf-8",
@@ -480,6 +552,125 @@ def verify_nsx_new_and_vendored_dep_isolation(nsx: Path, workdir: Path) -> None:
     assert len(hdr_diags) == 1 and hdr_diags[0]["code"] == "W5001", hdr_diags
     assert "hdr_unused" in hdr_diags[0]["reason"]
 
+    # 3. Ancestor path dependency (`path = "../.."`) containing the current package directory
+    #    must still preserve W5001 warnings from own-package `#include`d headers.
+    anc_root = workdir / "ancestor_ws"
+    (anc_root / "src").mkdir(parents=True)
+    (anc_root / "nsx.toml").write_text(
+        '[package]\nname = "root_pkg"\n[build]\nsources = ["src/root.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (anc_root / "src" / "root.nsx").write_text(
+        "declare RootIp { input a[4]; output y[4]; }\n"
+        "module RootIp { wire root_unused; y = a; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    sub_app = anc_root / "examples" / "app"
+    (sub_app / "src").mkdir(parents=True)
+    (sub_app / "nsx.toml").write_text(
+        '[package]\nname = "sub_app"\n[build]\nsources = ["src/main.nsx"]\n'
+        '[dependencies]\nroot_pkg = { path = "../.." }\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (sub_app / "src" / "locals.h").write_text(
+        "declare SubLocal { input a[4]; output y[4]; }\n"
+        "module SubLocal { wire sub_hdr_unused; y = a; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (sub_app / "src" / "main.nsx").write_text(
+        '#include "locals.h"\n'
+        "declare SubMain { input a[4]; output y[4]; }\n"
+        "module SubMain { RootIp r; SubLocal l; r.a = a; l.a = r.y; y = l.y; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    anc_json = sub_app / "anc.json"
+    r_anc = run_cmd(
+        [str(nsx), "lint", "--deny-warnings", "--diagnostics-json", str(anc_json)],
+        sub_app,
+    )
+    assert r_anc.returncode == 1, f"expected own header W5001 in nested app: {r_anc.stderr}"
+    anc_diags = json.loads(anc_json.read_text(encoding="utf-8"))
+    assert len(anc_diags) == 1 and anc_diags[0]["code"] == "W5001", anc_diags
+    assert "sub_hdr_unused" in anc_diags[0]["reason"]
+
+    # 4. Include directory search order parity between `nsx check` and `nsx lint`:
+    #    dependency `include/config.h` must take precedence over an unconfigured root `config.h`.
+    inc_dep = workdir / "inc_dep"
+    (inc_dep / "include").mkdir(parents=True)
+    (inc_dep / "src").mkdir(parents=True)
+    (inc_dep / "nsx.toml").write_text(
+        '[package]\nname = "inc_dep"\n[build]\nsources = ["src/dep.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (inc_dep / "include" / "config.h").write_text(
+        "#define CFG_WIDTH 8\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (inc_dep / "src" / "dep.nsx").write_text(
+        "declare IncDepDummy { input a; output y; }\nmodule IncDepDummy { y = a; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    inc_app = workdir / "inc_app"
+    (inc_app / "src").mkdir(parents=True)
+    (inc_app / "nsx.toml").write_text(
+        '[package]\nname = "inc_app"\n[build]\nsources = ["src/main.nsx"]\n'
+        '[dependencies]\ninc_dep = { path = "../inc_dep" }\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    # Stray `config.h` in package root (outside `src/` and `include/`) would break width if searched first.
+    (inc_app / "config.h").write_text(
+        "#define CFG_WIDTH 2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (inc_app / "src" / "main.nsx").write_text(
+        '#include "config.h"\n'
+        "declare IncApp { input x[8]; output y[CFG_WIDTH]; }\n"
+        "module IncApp { y = x; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    r_inc_lint = run_cmd([str(nsx), "lint", "--deny-warnings"], inc_app)
+    assert r_inc_lint.returncode == 0 and r_inc_lint.stderr == "", r_inc_lint.stderr
+
+    # 5. Unreadable existing `#include` header must return exit code 2 (I/O error),
+    #    while a missing `#include` continues returning exit code 1 (compile error).
+    miss_app = workdir / "missing_inc_app"
+    (miss_app / "src").mkdir(parents=True)
+    (miss_app / "nsx.toml").write_text(
+        '[package]\nname = "missing_inc_app"\n[build]\nsources = ["src/main.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (miss_app / "src" / "main.nsx").write_text(
+        '#include "does_not_exist.h"\n'
+        "declare MissInc { input a; output y; }\nmodule MissInc { y = a; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert run_cmd([str(nsx), "lint"], miss_app).returncode == 1
+
+    if os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() != 0:
+        unread_hdr = miss_app / "src" / "does_not_exist.h"
+        unread_hdr.write_text("// unreadable\n", encoding="utf-8", newline="\n")
+        unread_hdr.chmod(0o000)
+        try:
+            r_unread = run_cmd([str(nsx), "lint"], miss_app)
+            assert r_unread.returncode == 2, (
+                f"expected exit 2 on unreadable include, got {r_unread.returncode}: {r_unread.stderr}"
+            )
+        finally:
+            unread_hdr.chmod(0o644)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -487,15 +678,17 @@ def main() -> int:
     ap.add_argument("--nsx", type=Path, default=repo_root / "build" / "nsx")
     ap.add_argument("--standalone", type=Path, default=None)
     args = ap.parse_args()
+    nsx_bin = args.nsx.resolve()
+    standalone_bin = args.standalone.resolve() if args.standalone is not None else None
 
     with tempfile.TemporaryDirectory(prefix="nsx_lint_e2e_") as td:
         workdir = Path(td)
-        verify_w5001_unused_symbols(args.nsx, workdir)
-        verify_w5002_undriven_and_never_written(args.nsx, workdir)
-        verify_w5003_truncation_and_sign_mixing(args.nsx, workdir)
-        verify_w5004_fsm_unreachable_and_deadlock(args.nsx, workdir)
-        verify_w5005_intra_module_comb_cycles(args.nsx, args.standalone, workdir)
-        verify_nsx_new_and_vendored_dep_isolation(args.nsx, workdir)
+        verify_w5001_unused_symbols(nsx_bin, workdir)
+        verify_w5002_undriven_and_never_written(nsx_bin, workdir)
+        verify_w5003_truncation_and_sign_mixing(nsx_bin, workdir)
+        verify_w5004_fsm_unreachable_and_deadlock(nsx_bin, workdir)
+        verify_w5005_intra_module_comb_cycles(nsx_bin, standalone_bin, workdir)
+        verify_nsx_new_and_vendored_dep_isolation(nsx_bin, workdir)
 
     print("nsx_lint_e2e: all W5001..W5005 and CLI checks passed")
     return 0

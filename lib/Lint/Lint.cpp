@@ -10,8 +10,8 @@
 #include <cctype>
 #include <cstddef> // IWYU pragma: keep
 #include <cstdint>
-#include <cstdlib>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -71,6 +71,7 @@ struct SymRecord {
   std::string typeName;
   std::string returnName;
   std::vector<std::string> paramNames;
+  std::unordered_map<std::string, int64_t> instanceParams;
   SourceLoc declLoc;
   int64_t constIntVal = 0;
   unsigned width = 1;
@@ -82,6 +83,13 @@ struct SymRecord {
   bool isRead = false;
   bool isDriven = false;
   bool isSyncWritten = false;
+};
+
+enum class LintFsmOwner {
+  Module,
+  Func,
+  Proc,
+  Block,
 };
 
 struct FsmStateEntry {
@@ -101,6 +109,7 @@ struct FsmRegionRecord {
   std::set<size_t> commonTransitions;
   std::set<std::string> commonCalledFuncs;
   std::set<size_t> allIncomingTargets;
+  LintFsmOwner owner = LintFsmOwner::Module;
   bool hasFirstState = false;
   bool isProcOwned = false;
   bool commonHasExit = false;
@@ -123,6 +132,7 @@ struct UnitLintEnv {
   std::unordered_map<std::string, int64_t> topParamInts;
   std::unordered_set<std::string> definedModules;
   std::unordered_set<std::string> filesWithE4030;
+  std::unordered_set<std::string> emittedWarningKeys;
 };
 
 SourceLoc makeIdentSpanLoc(const SourceLoc &raw, const std::string &ident) {
@@ -144,7 +154,14 @@ void emitLintWarning(UnitLintEnv &env, const std::string &code,
                      const SourceLoc &loc, const std::string &reason) {
   if (!isAllowedDiagLoc(loc, env.options))
     return;
-  env.diag.warning(code, "lint", loc.normalized(), reason);
+  SourceLoc norm = loc.normalized();
+  std::string key = code + "|" + norm.file + ":" + std::to_string(norm.line) +
+                    ":" + std::to_string(norm.column) + ":" +
+                    std::to_string(norm.endLine) + ":" +
+                    std::to_string(norm.endColumn) + "|" + reason;
+  if (!env.emittedWarningKeys.insert(std::move(key)).second)
+    return;
+  env.diag.warning(code, "lint", norm, reason);
 }
 
 unsigned requiredUnsignedBits(uint64_t v) {
@@ -187,22 +204,77 @@ unsigned decimalTextActiveBits(std::string_view text) {
          requiredUnsignedBits(top);
 }
 
+int64_t storedInt32Value(int64_t v) {
+  auto low32 = static_cast<uint32_t>(static_cast<uint64_t>(v));
+  if ((low32 & 0x80000000U) == 0U)
+    return static_cast<int64_t>(low32);
+  return -static_cast<int64_t>((~low32) + 1U);
+}
+
+std::optional<int64_t> checkedAdd64(int64_t a, int64_t b) {
+  if ((b > 0 && a > std::numeric_limits<int64_t>::max() - b) ||
+      (b < 0 && a < std::numeric_limits<int64_t>::min() - b)) {
+    return std::nullopt;
+  }
+  return a + b;
+}
+
+std::optional<int64_t> checkedSub64(int64_t a, int64_t b) {
+  if ((b < 0 && a > std::numeric_limits<int64_t>::max() + b) ||
+      (b > 0 && a < std::numeric_limits<int64_t>::min() + b)) {
+    return std::nullopt;
+  }
+  return a - b;
+}
+
+std::optional<int64_t> checkedMul64(int64_t a, int64_t b) {
+  if (a == 0 || b == 0)
+    return 0;
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
+  if ((a == -1 && b == kMin) || (b == -1 && a == kMin))
+    return std::nullopt;
+  if (a > 0) {
+    if (b > 0 && a > (kMax / b))
+      return std::nullopt;
+    if (b < 0 && b < (kMin / a))
+      return std::nullopt;
+  } else {
+    if (b > 0 && a < (kMin / b))
+      return std::nullopt;
+    if (b < 0 && a < (kMax / b))
+      return std::nullopt;
+  }
+  return a * b;
+}
+
+std::optional<unsigned> computeConstSliceWidth(int64_t hi, int64_t lo) {
+  int64_t high = std::max(hi, lo);
+  int64_t low = std::min(hi, lo);
+  auto diff = checkedSub64(high, low);
+  if (!diff.has_value() || *diff < 0 || *diff >= 65535)
+    return std::nullopt;
+  return static_cast<unsigned>(*diff + 1);
+}
+
 std::optional<int64_t>
 evalPureBinaryConst(BinaryOpKind op, int64_t lv, int64_t rv) {
-  constexpr int64_t kSafeBound = (1LL << 30);
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
   switch (op) {
   case BinaryOpKind::Add:
-    return lv + rv;
+    return checkedAdd64(lv, rv);
   case BinaryOpKind::Sub:
-    return lv - rv;
+    return checkedSub64(lv, rv);
   case BinaryOpKind::Mul:
-    if (std::llabs(lv) > kSafeBound || std::llabs(rv) > kSafeBound)
-      return std::nullopt;
-    return lv * rv;
+    return checkedMul64(lv, rv);
   case BinaryOpKind::Div:
-    return (rv == 0) ? std::nullopt : std::optional<int64_t>(lv / rv);
+    if (rv == 0 || (lv == kMin && rv == -1))
+      return std::nullopt;
+    return lv / rv;
   case BinaryOpKind::Mod:
-    return (rv == 0) ? std::nullopt : std::optional<int64_t>(lv % rv);
+    if (rv == 0 || (lv == kMin && rv == -1))
+      return std::nullopt;
+    return lv % rv;
   case BinaryOpKind::BitAnd:
     return static_cast<int64_t>(static_cast<uint64_t>(lv) &
                                 static_cast<uint64_t>(rv));
@@ -212,11 +284,15 @@ evalPureBinaryConst(BinaryOpKind op, int64_t lv, int64_t rv) {
   case BinaryOpKind::BitXor:
     return static_cast<int64_t>(static_cast<uint64_t>(lv) ^
                                 static_cast<uint64_t>(rv));
-  case BinaryOpKind::Shl:
-    if (rv < 0 || rv >= 61 || std::llabs(lv) >= (1LL << (61 - rv)))
+  case BinaryOpKind::Shl: {
+    if (rv < 0 || rv >= 61)
+      return std::nullopt;
+    int64_t bound = (1LL << (61 - rv));
+    if (lv <= -bound || lv >= bound)
       return std::nullopt;
     return static_cast<int64_t>(static_cast<uint64_t>(lv)
                                 << static_cast<unsigned>(rv));
+  }
   case BinaryOpKind::Shr:
     if (rv < 0 || rv >= 62)
       return 0;
@@ -274,6 +350,21 @@ std::optional<int64_t> parseSmallHexBits(const ExprAST *e) {
   return static_cast<int64_t>(acc);
 }
 
+std::optional<int64_t> evalPureUnaryConst(UnaryOpKind op, int64_t val) {
+  if (op == UnaryOpKind::Plus)
+    return val;
+  if (op == UnaryOpKind::Negate) {
+    if (val == std::numeric_limits<int64_t>::min())
+      return std::nullopt;
+    return -val;
+  }
+  if (op == UnaryOpKind::Not)
+    return static_cast<int64_t>(val == 0);
+  if (op == UnaryOpKind::BitNot)
+    return static_cast<int64_t>(~static_cast<uint64_t>(val));
+  return std::nullopt;
+}
+
 std::optional<int64_t>
 tryEvalConstInt(const ExprAST *e,
                 const std::unordered_map<std::string, int64_t> &env) {
@@ -293,15 +384,8 @@ tryEvalConstInt(const ExprAST *e,
     if (e->children.empty())
       return std::nullopt;
     auto sub = tryEvalConstInt(e->children[0].get(), env);
-    if (!sub.has_value())
-      return std::nullopt;
-    if (e->unaryOp == UnaryOpKind::Plus)
-      return sub;
-    if (e->unaryOp == UnaryOpKind::Negate)
-      return -(*sub);
-    if (e->unaryOp == UnaryOpKind::Not)
-      return static_cast<int64_t>(*sub == 0);
-    return std::nullopt;
+    return sub.has_value() ? evalPureUnaryConst(e->unaryOp, *sub)
+                           : std::nullopt;
   }
   case ExprAST::Kind::Binary: {
     if (e->children.size() != 2)
@@ -543,6 +627,7 @@ private:
   std::string currentProcName_;
   int currentFsmId_ = -1;
   int currentStateIdx_ = -1;
+  LintFsmOwner currentRegionOwner_ = LintFsmOwner::Module;
 
   void pushLexScope() { scopeStack_.emplace_back(); }
   void popLexScope() {
@@ -644,9 +729,10 @@ private:
       rec.kind = pr.isString ? LintSymKind::ParamStr : LintSymKind::ParamInt;
       if (!pr.isString && pr.defaultIntExpr) {
         if (auto ev = tryEvalConstInt(pr.defaultIntExpr.get(), constInts_)) {
-          rec.constIntVal = *ev;
+          int64_t sv = storedInt32Value(*ev);
+          rec.constIntVal = sv;
           rec.hasConstInt = true;
-          constInts_[pr.name] = *ev;
+          constInts_[pr.name] = sv;
         }
       }
       addSym(std::move(rec));
@@ -675,13 +761,24 @@ private:
   }
 
   unsigned ensureActiveFsm(bool procOwned) {
-    if (currentFsmId_ >= 0)
+    if (currentFsmId_ >= 0 &&
+        fsms_[static_cast<size_t>(currentFsmId_)].owner ==
+            currentRegionOwner_) {
       return static_cast<unsigned>(currentFsmId_);
+    }
     FsmRegionRecord fsm;
+    fsm.owner = currentRegionOwner_;
     fsm.isProcOwned = procOwned;
     fsms_.push_back(std::move(fsm));
     currentFsmId_ = static_cast<int>(fsms_.size() - 1);
     return static_cast<unsigned>(currentFsmId_);
+  }
+
+  bool isInsideFuncSelfBody() const {
+    if (currentFuncName_.empty())
+      return false;
+    const SymRecord *fnSym = findSymConst(currentFuncName_);
+    return fnSym != nullptr && fnSym->kind == LintSymKind::FuncSelf;
   }
 
   void processWireAndRegDecls(const DeclItemAST &di) {
@@ -789,6 +886,7 @@ private:
       SymRecord rec;
       rec.name = inst.name;
       rec.typeName = sm.moduleName;
+      rec.instanceParams = buildChildInstanceParams(sm.moduleName, inst);
       rec.declLoc = makeIdentSpanLoc(inst.loc, inst.name);
       rec.width = 0U;
       rec.kind = LintSymKind::Submodule;
@@ -951,12 +1049,37 @@ private:
   }
 
   std::unordered_map<std::string, int64_t>
-  buildChildDefaultParams(const DeclareAST &childDecl) const {
+  buildChildInstanceParams(const std::string &childModName,
+                           const SubmodInstItemAST &inst) const {
     std::unordered_map<std::string, int64_t> childParams = env_.topParamInts;
+    auto dit = env_.declares.find(childModName);
+    if (dit == env_.declares.end())
+      return childParams;
+    const DeclareAST &childDecl = *dit->second;
+
+    std::unordered_map<std::string, int64_t> overrides;
+    for (size_t i = 0; i < inst.params.size(); ++i) {
+      const auto &pa = inst.params[i];
+      if (pa.isString || !pa.intExpr)
+        continue;
+      std::string targetName = pa.paramName;
+      if (targetName.empty() && i < childDecl.params.size())
+        targetName = childDecl.params[i].name;
+      if (targetName.empty() || targetName == "<invalid>")
+        continue;
+      if (auto ev = tryEvalConstInt(pa.intExpr.get(), constInts_))
+        overrides[targetName] = storedInt32Value(*ev);
+    }
+
     for (const auto &pr : childDecl.params) {
-      if (!pr.isString && pr.defaultIntExpr) {
+      if (pr.isString || pr.name == "<invalid>")
+        continue;
+      auto oit = overrides.find(pr.name);
+      if (oit != overrides.end()) {
+        childParams[pr.name] = oit->second;
+      } else if (pr.defaultIntExpr) {
         if (auto ev = tryEvalConstInt(pr.defaultIntExpr.get(), childParams))
-          childParams[pr.name] = *ev;
+          childParams[pr.name] = storedInt32Value(*ev);
       }
     }
     return childParams;
@@ -975,16 +1098,15 @@ private:
     return (s.width >= 1) ? static_cast<unsigned>(s.width) : 1U;
   }
 
-  unsigned lookupChildPortWidth(const std::string &childModName,
+  unsigned lookupChildPortWidth(const SymRecord &subSym,
                                 const std::string &portName) const {
-    auto dit = env_.declares.find(childModName);
+    auto dit = env_.declares.find(subSym.typeName);
     if (dit == env_.declares.end())
       return 0U;
-    auto childParams = buildChildDefaultParams(*dit->second);
     for (const auto &pg : dit->second->ports) {
       for (const auto &s : pg.signals) {
         if (s.name == portName)
-          return evalChildPortSigWidth(s, childParams);
+          return evalChildPortSigWidth(s, subSym.instanceParams);
       }
     }
     return 0U;
@@ -1167,7 +1289,7 @@ private:
         combDepsOut->insert(node);
         astCombGraph_.ensureNode(node, e->loc);
       }
-      unsigned pw = lookupChildPortWidth(bSym.typeName, e->name);
+      unsigned pw = lookupChildPortWidth(bSym, e->name);
       if (pw >= 1) {
         res.t = pw;
         res.v = pw;
@@ -1238,11 +1360,12 @@ private:
       auto hi = tryEvalConstInt(e->children[1].get(), constInts_);
       auto lo = tryEvalConstInt(e->children[2].get(), constInts_);
       if (hi.has_value() && lo.has_value()) {
-        auto w = static_cast<unsigned>(std::llabs(*hi - *lo) + 1);
-        res.t = w;
-        res.v = w;
-        res.s = w;
-        res.valid = true;
+        if (auto w = computeConstSliceWidth(*hi, *lo)) {
+          res.t = *w;
+          res.v = *w;
+          res.s = *w;
+          res.valid = true;
+        }
       }
     }
     return res;
@@ -1363,33 +1486,37 @@ private:
   }
 
   void recordFsmTransitionTarget(const std::string &targetState) {
-    if (currentFsmId_ >= 0) {
-      auto &fsm = fsms_[static_cast<size_t>(currentFsmId_)];
-      auto it = fsm.stateIdxByName.find(targetState);
-      if (it != fsm.stateIdxByName.end()) {
-        fsm.allIncomingTargets.insert(it->second);
-        if (currentStateIdx_ >= 0)
-          fsm.stateTransitions[static_cast<size_t>(currentStateIdx_)].insert(
-              it->second);
-        else
-          fsm.commonTransitions.insert(it->second);
-        if (!currentFuncName_.empty())
-          funcTransitiveGotos_[currentFuncName_].insert(it->second);
-      }
-    }
+    if (currentFsmId_ < 0)
+      return;
+    auto &fsm = fsms_[static_cast<size_t>(currentFsmId_)];
+    auto it = fsm.stateIdxByName.find(targetState);
+    if (it == fsm.stateIdxByName.end())
+      return;
+    fsm.allIncomingTargets.insert(it->second);
+    if (!currentFuncName_.empty() && fsm.owner != LintFsmOwner::Func)
+      funcTransitiveGotos_[currentFuncName_].insert(it->second);
+    if (isInsideFuncSelfBody() && fsm.owner != LintFsmOwner::Func)
+      return;
+    if (currentStateIdx_ >= 0)
+      fsm.stateTransitions[static_cast<size_t>(currentStateIdx_)].insert(
+          it->second);
+    else
+      fsm.commonTransitions.insert(it->second);
   }
 
   void recordProcExitEffect() {
+    if (!currentFuncName_.empty())
+      funcHasExitTask_.insert(currentFuncName_);
     if (currentFsmId_ >= 0 &&
         fsms_[static_cast<size_t>(currentFsmId_)].isProcOwned) {
       auto &fsm = fsms_[static_cast<size_t>(currentFsmId_)];
+      if (isInsideFuncSelfBody() && fsm.owner != LintFsmOwner::Func)
+        return;
       if (currentStateIdx_ >= 0)
         fsm.states[static_cast<size_t>(currentStateIdx_)].hasDirectExit = true;
       else
         fsm.commonHasExit = true;
     }
-    if (!currentFuncName_.empty())
-      funcHasExitTask_.insert(currentFuncName_);
   }
 
   LintExprType analyzeSubmodMemberCall(const ExprAST *e, const ExprAST *ma,
@@ -1414,13 +1541,13 @@ private:
       else if (i < cp->paramNames.size())
         pname = cp->paramNames[i];
       if (!pname.empty()) {
-        unsigned pw = lookupChildPortWidth(bSym.typeName, pname);
+        unsigned pw = lookupChildPortWidth(bSym, pname);
         if (pw >= 1)
           checkValueTransfer(ca.expr.get(), aTy, pw);
       }
     }
     if (cp && !cp->returnName.empty()) {
-      unsigned rw = lookupChildPortWidth(bSym.typeName, cp->returnName);
+      unsigned rw = lookupChildPortWidth(bSym, cp->returnName);
       if (rw >= 1) {
         res.t = rw;
         res.v = rw;
@@ -1468,7 +1595,7 @@ private:
            fnName == "_log10";
   }
 
-  LintExprType evalBuiltinCallType(std::string_view fnName) const {
+  static LintExprType evalBuiltinCallType(std::string_view fnName) {
     if (fnName == "_time")
       return LintExprType{64, 64, 64, LintSignKind::Unsigned, true, false,
                           false};
@@ -1490,11 +1617,14 @@ private:
           funcCalleeEdges_[currentFuncName_].insert(callee.name);
         if (currentFsmId_ >= 0) {
           auto &fsm = fsms_[static_cast<size_t>(currentFsmId_)];
-          if (currentStateIdx_ >= 0)
-            fsm.stateCalledFuncs[static_cast<size_t>(currentStateIdx_)].insert(
-                callee.name);
-          else
-            fsm.commonCalledFuncs.insert(callee.name);
+          if (!isInsideFuncSelfBody() || fsm.owner == LintFsmOwner::Func) {
+            if (currentStateIdx_ >= 0) {
+              fsm.stateCalledFuncs[static_cast<size_t>(currentStateIdx_)]
+                  .insert(callee.name);
+            } else {
+              fsm.commonCalledFuncs.insert(callee.name);
+            }
+          }
         }
         addAstCombEdges(callee.name, e->loc, {});
       }
@@ -1833,8 +1963,11 @@ private:
     case ExprAST::Kind::IncDec: {
       if (SymRecord *sym = findSym(e->name)) {
         if (asValueUsed) {
-          sym->isSyncWritten = true;
           sym->isRead = true;
+          if (sym->kind == LintSymKind::Integer)
+            applyIntegerIncDec(*sym, e->incDecOp);
+          else
+            sym->isSyncWritten = true;
         }
         unsigned w = std::max(1U, sym->width);
         return LintExprType{w, w, w, LintSignKind::Unsigned, true, false,
@@ -1886,7 +2019,7 @@ private:
         mutSym->isRead = true;
       if (!isSync)
         combNodeOut = bSym->name + "." + lhs->name;
-      return lookupChildPortWidth(bSym->typeName, lhs->name);
+      return lookupChildPortWidth(*bSym, lhs->name);
     }
     return 0U;
   }
@@ -1929,8 +2062,10 @@ private:
       combNodeOut = sym->name;
       auto hi = tryEvalConstInt(lhs->children[1].get(), constInts_);
       auto lo = tryEvalConstInt(lhs->children[2].get(), constInts_);
-      if (hi.has_value() && lo.has_value())
-        return static_cast<unsigned>(std::llabs(*hi - *lo) + 1);
+      if (hi.has_value() && lo.has_value()) {
+        if (auto w = computeConstSliceWidth(*hi, *lo))
+          return *w;
+      }
     }
     return 0U;
   }
@@ -1991,9 +2126,10 @@ private:
       return false;
     sym->isDriven = true;
     if (auto ev = tryEvalConstInt(st->rhs.get(), constInts_)) {
-      sym->constIntVal = *ev;
+      int64_t sv = storedInt32Value(*ev);
+      sym->constIntVal = sv;
       sym->hasConstInt = true;
-      constInts_[nm] = *ev;
+      constInts_[nm] = sv;
     } else {
       sym->hasConstInt = false;
       constInts_.erase(nm);
@@ -2052,10 +2188,12 @@ private:
     pushLexScope();
     int prevFsm = currentFsmId_;
     int prevState = currentStateIdx_;
+    LintFsmOwner prevOwner = currentRegionOwner_;
     if (st->kind == StmtAST::Kind::Block &&
         blockStartsWithLocalFsm(st->stmts)) {
       currentFsmId_ = -1;
       currentStateIdx_ = -1;
+      currentRegionOwner_ = LintFsmOwner::Block;
     }
     if (st->kind == StmtAST::Kind::Seq)
       seqLabelStack_.emplace_back();
@@ -2067,10 +2205,86 @@ private:
       seqLabelStack_.pop_back();
     currentFsmId_ = prevFsm;
     currentStateIdx_ = prevState;
+    currentRegionOwner_ = prevOwner;
     popLexScope();
   }
 
-  void walkForOrGenerateStmt(const StmtAST *st) {
+  void applyIntegerIncDec(SymRecord &sym, IncDecKind op) {
+    sym.isDriven = true;
+    if (!sym.hasConstInt)
+      return;
+    int64_t delta =
+        (op == IncDecKind::PreDec || op == IncDecKind::PostDec) ? -1 : 1;
+    auto next = checkedAdd64(sym.constIntVal, delta);
+    int64_t sv = storedInt32Value(next.value_or(0));
+    sym.constIntVal = sv;
+    constInts_[sym.name] = sv;
+  }
+
+  bool applyGenerateUpdateStmt(const StmtAST *upd) {
+    if (!upd)
+      return false;
+    if (upd->kind == StmtAST::Kind::IncDec && upd->incDecExpr) {
+      SymRecord *sym = findSym(upd->incDecExpr->name);
+      if (!sym || sym->kind != LintSymKind::Integer || !sym->hasConstInt)
+        return false;
+      sym->isRead = true;
+      applyIntegerIncDec(*sym, upd->incDecExpr->incDecOp);
+      return true;
+    }
+    if (upd->kind == StmtAST::Kind::Assign) {
+      std::string nm = upd->lhsExpr ? upd->lhsExpr->name : upd->lhsName;
+      SymRecord *sym = findSym(nm);
+      if (!sym || sym->kind != LintSymKind::Integer)
+        return false;
+      (void)analyzeExpr(upd->rhs.get(), /*asValueUsed=*/true, nullptr);
+      auto ev = tryEvalConstInt(upd->rhs.get(), constInts_);
+      if (!ev.has_value())
+        return false;
+      int64_t sv = storedInt32Value(*ev);
+      sym->isDriven = true;
+      sym->constIntVal = sv;
+      sym->hasConstInt = true;
+      constInts_[nm] = sv;
+      return true;
+    }
+    return false;
+  }
+
+  void walkGenerateStmt(const StmtAST *st) {
+    (void)analyzeExpr(st->rhs.get(), /*asValueUsed=*/true, nullptr);
+    SymRecord *idxSym = findSym(st->lhsName);
+    if (!idxSym || idxSym->kind != LintSymKind::Integer)
+      return;
+    idxSym->isDriven = true;
+    auto initEv = tryEvalConstInt(st->rhs.get(), constInts_);
+    if (!initEv.has_value()) {
+      idxSym->hasConstInt = false;
+      constInts_.erase(st->lhsName);
+      if (st->cond)
+        (void)analyzeExpr(st->cond.get(), /*asValueUsed=*/true, nullptr);
+      return;
+    }
+    int64_t initVal = storedInt32Value(*initEv);
+    idxSym->constIntVal = initVal;
+    idxSym->hasConstInt = true;
+    constInts_[st->lhsName] = initVal;
+
+    constexpr unsigned kMaxGenIters = 10000;
+    for (unsigned iter = 0; iter < kMaxGenIters; ++iter) {
+      (void)analyzeExpr(st->cond.get(), /*asValueUsed=*/true, nullptr);
+      auto condEv = tryEvalConstInt(st->cond.get(), constInts_);
+      if (!condEv.has_value() || *condEv == 0)
+        break;
+      pushLexScope();
+      walkStmt(st->thenBranch.get());
+      popLexScope();
+      if (!applyGenerateUpdateStmt(st->forUpdateStmt.get()))
+        break;
+    }
+  }
+
+  void walkForStmt(const StmtAST *st) {
     pushLexScope();
     for (const auto &fi : st->forInits) {
       LintExprType initTy =
@@ -2085,9 +2299,10 @@ private:
           } else if (sym->kind == LintSymKind::Integer) {
             sym->isDriven = true;
             if (auto ev = tryEvalConstInt(fi.expr.get(), constInts_)) {
-              sym->constIntVal = *ev;
+              int64_t sv = storedInt32Value(*ev);
+              sym->constIntVal = sv;
               sym->hasConstInt = true;
-              constInts_[fi.name] = *ev;
+              constInts_[fi.name] = sv;
             }
           }
         }
@@ -2115,10 +2330,14 @@ private:
 
     std::string prevFunc = currentFuncName_;
     std::string prevProc = currentProcName_;
+    int prevFsm = currentFsmId_;
     int prevState = currentStateIdx_;
+    LintFsmOwner prevOwner = currentRegionOwner_;
     currentFuncName_ = st->funcName;
     currentProcName_.clear();
+    currentFsmId_ = (prevOwner == LintFsmOwner::Module) ? prevFsm : -1;
     currentStateIdx_ = -1;
+    currentRegionOwner_ = LintFsmOwner::Func;
 
     size_t prevGuardLen = activeGuardDeps_.size();
     if (const SymRecord *fnSym = findSymConst(st->funcName)) {
@@ -2133,7 +2352,9 @@ private:
     activeGuardDeps_.resize(prevGuardLen);
     currentFuncName_ = prevFunc;
     currentProcName_ = prevProc;
+    currentFsmId_ = prevFsm;
     currentStateIdx_ = prevState;
+    currentRegionOwner_ = prevOwner;
   }
 
   void walkProcOrStateStmt(const StmtAST *st) {
@@ -2141,15 +2362,18 @@ private:
       std::string prevProc = currentProcName_;
       int prevFsm = currentFsmId_;
       int prevState = currentStateIdx_;
+      LintFsmOwner prevOwner = currentRegionOwner_;
       currentProcName_ = st->lhsName;
       currentFsmId_ = -1;
       currentStateIdx_ = -1;
+      currentRegionOwner_ = LintFsmOwner::Proc;
       pushLexScope();
       walkStmt(st->thenBranch.get());
       popLexScope();
       currentProcName_ = prevProc;
       currentFsmId_ = prevFsm;
       currentStateIdx_ = prevState;
+      currentRegionOwner_ = prevOwner;
       return;
     }
 
@@ -2201,15 +2425,17 @@ private:
         (st->lhsName != "finish" && st->lhsName != "stop")) {
       return;
     }
+    if (!currentFuncName_.empty())
+      funcHasExitTask_.insert(currentFuncName_);
     if (currentFsmId_ >= 0) {
       auto &fsm = fsms_[static_cast<size_t>(currentFsmId_)];
+      if (isInsideFuncSelfBody() && fsm.owner != LintFsmOwner::Func)
+        return;
       if (currentStateIdx_ >= 0)
         fsm.states[static_cast<size_t>(currentStateIdx_)].hasDirectExit = true;
       else
         fsm.commonHasExit = true;
     }
-    if (!currentFuncName_.empty())
-      funcHasExitTask_.insert(currentFuncName_);
   }
 
   void walkSimStmt(const StmtAST *st) {
@@ -2230,6 +2456,35 @@ private:
       return;
     }
     walkSimTaskStmt(st);
+  }
+
+  void walkIncDecStmt(const StmtAST *st) {
+    if (!st->incDecExpr)
+      return;
+    SymRecord *sym = findSym(st->incDecExpr->name);
+    if (!sym)
+      return;
+    if (sym->kind == LintSymKind::Integer)
+      applyIntegerIncDec(*sym, st->incDecExpr->incDecOp);
+    else
+      sym->isSyncWritten = true;
+  }
+
+  void walkReturnStmt(const StmtAST *st) {
+    std::set<std::string> rDeps;
+    LintExprType rTy =
+        analyzeExpr(st->rhs.get(), /*asValueUsed=*/true, &rDeps);
+    if (currentFuncName_.empty())
+      return;
+    const SymRecord *fnSym = findSymConst(currentFuncName_);
+    if (!fnSym || fnSym->returnName.empty())
+      return;
+    SymRecord *retSym = findSym(fnSym->returnName);
+    if (!retSym)
+      return;
+    retSym->isDriven = true;
+    addAstCombEdges(retSym->name, st->loc, rDeps);
+    checkValueTransfer(st->rhs.get(), rTy, retSym->width);
   }
 
   void walkStmt(const StmtAST *st) {
@@ -2255,31 +2510,14 @@ private:
     case StmtAST::Kind::LabelDef:
       return;
     case StmtAST::Kind::IncDec:
-      if (st->incDecExpr) {
-        if (SymRecord *sym = findSym(st->incDecExpr->name))
-          sym->isSyncWritten = true;
-      }
+      walkIncDecStmt(st);
       return;
     case StmtAST::Kind::FuncBody:
       walkFuncBodyStmt(st);
       return;
-    case StmtAST::Kind::Return: {
-      std::set<std::string> rDeps;
-      LintExprType rTy =
-          analyzeExpr(st->rhs.get(), /*asValueUsed=*/true, &rDeps);
-      if (!currentFuncName_.empty()) {
-        if (const SymRecord *fnSym = findSymConst(currentFuncName_)) {
-          if (!fnSym->returnName.empty()) {
-            if (SymRecord *retSym = findSym(fnSym->returnName)) {
-              retSym->isDriven = true;
-              addAstCombEdges(retSym->name, st->loc, rDeps);
-              checkValueTransfer(st->rhs.get(), rTy, retSym->width);
-            }
-          }
-        }
-      }
+    case StmtAST::Kind::Return:
+      walkReturnStmt(st);
       return;
-    }
     case StmtAST::Kind::Call:
       if (st->callExpr) {
         (void)analyzeCallExpr(st->callExpr.get(), /*asValueUsed=*/false,
@@ -2290,8 +2528,10 @@ private:
       walkGuardedBody(st->cond.get(), st->thenBranch.get());
       return;
     case StmtAST::Kind::For:
+      walkForStmt(st);
+      return;
     case StmtAST::Kind::Generate:
-      walkForOrGenerateStmt(st);
+      walkGenerateStmt(st);
       return;
     case StmtAST::Kind::ProcBody:
     case StmtAST::Kind::StateBody:
@@ -2668,7 +2908,7 @@ void populateUnitLintEnv(UnitLintEnv &env) {
   for (const auto &pr : env.ast.topParams) {
     if (!pr.isString && pr.hasDefault && pr.defaultIntExpr) {
       if (auto ev = tryEvalConstInt(pr.defaultIntExpr.get(), env.topParamInts))
-        env.topParamInts[pr.name] = *ev;
+        env.topParamInts[pr.name] = storedInt32Value(*ev);
     }
   }
 
@@ -2692,7 +2932,7 @@ void populateUnitLintEnv(UnitLintEnv &env) {
 void runLintChecks(const SourceUnitAST &ast, const SemanticIndex &index,
                    const CoreProgram &core, DiagnosticEngine &diag,
                    const LintOptions &options) {
-  UnitLintEnv env{ast, index, core, options, diag, {}, {}, {}, {}, {}, {}};
+  UnitLintEnv env{ast, index, core, options, diag, {}, {}, {}, {}, {}, {}, {}};
   populateUnitLintEnv(env);
 
   std::unordered_set<std::string> seenModules;

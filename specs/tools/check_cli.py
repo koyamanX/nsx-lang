@@ -1168,6 +1168,19 @@ def test_nsx_lint_rules_and_options(nsx: Path, nsxc: Path) -> None:
             [str(nsx), "lint", "--diagnostics-json", str(app / "no_such_dir" / "d.json")],
             cwd=app,
         ).returncode == 2
+        if os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() != 0:
+            locked_inc = app / "src" / "locked.nsxh"
+            locked_inc.write_text("// locked\n", encoding="utf-8", newline="\n")
+            (app / "src" / "main.nsx").write_text(
+                '#include "locked.nsxh"\n' + clean_main,
+                encoding="utf-8",
+                newline="\n",
+            )
+            locked_inc.chmod(0o000)
+            try:
+                assert _run([str(nsx), "lint"], cwd=app).returncode == 2
+            finally:
+                locked_inc.chmod(0o644)
 
 
 CLI_CASES = [

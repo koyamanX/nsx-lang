@@ -34,7 +34,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 369,
+          "line": 391,
           "via": "req-tag"
         }
       ],
@@ -2043,7 +2043,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 438,
+          "line": 460,
           "via": "req-tag"
         },
         {
@@ -2099,7 +2099,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 370,
+          "line": 392,
           "via": "req-tag"
         }
       ],
@@ -20970,7 +20970,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 439,
+          "line": 461,
           "via": "req-tag"
         }
       ],
@@ -21022,7 +21022,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 440,
+          "line": 462,
           "via": "req-tag"
         },
         {
@@ -22086,7 +22086,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 389,
+          "line": 411,
           "via": "req-tag"
         }
       ],
@@ -22121,7 +22121,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 392,
+          "line": 414,
           "via": "req-tag"
         }
       ],
@@ -30797,7 +30797,7 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1407,
+          "line": 1408,
           "via": "req-tag"
         },
         {
@@ -30881,7 +30881,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 841,
+          "line": 864,
           "via": "req-tag"
         }
       ],
@@ -30909,7 +30909,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 842,
+          "line": 865,
           "via": "req-tag"
         }
       ],
@@ -30935,12 +30935,12 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1384,
+          "line": 1385,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 730,
+          "line": 749,
           "via": "req-tag"
         }
       ],
@@ -30966,12 +30966,12 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1385,
+          "line": 1386,
           "via": "req-tag"
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1429,
+          "line": 1430,
           "via": "req-tag"
         },
         {
@@ -31001,7 +31001,7 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1408,
+          "line": 1409,
           "via": "req-tag"
         },
         {
@@ -31036,7 +31036,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1349,
+          "line": 1350,
           "via": "req-tag"
         }
       ],
@@ -31066,7 +31066,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1350,
+          "line": 1351,
           "via": "req-tag"
         }
       ],
@@ -31098,12 +31098,12 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1322,
+          "line": 1323,
           "via": "req-tag"
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1351,
+          "line": 1352,
           "via": "req-tag"
         }
       ],
@@ -31133,7 +31133,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1352,
+          "line": 1353,
           "via": "req-tag"
         }
       ],
@@ -31163,7 +31163,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1353,
+          "line": 1354,
           "via": "req-tag"
         }
       ],
@@ -31193,7 +31193,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1354,
+          "line": 1355,
           "via": "req-tag"
         },
         {
@@ -31229,12 +31229,12 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1355,
+          "line": 1356,
           "via": "req-tag"
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1409,
+          "line": 1410,
           "via": "req-tag"
         }
       ],
@@ -31264,7 +31264,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1356,
+          "line": 1357,
           "via": "req-tag"
         }
       ],
@@ -31289,7 +31289,7 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1430,
+          "line": 1431,
           "via": "req-tag"
         },
         {
@@ -31299,7 +31299,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 836,
+          "line": 859,
           "via": "req-tag"
         }
       ],
@@ -31514,12 +31514,12 @@
       "compiler": [
         {
           "file": "lib/Lint/Lint.cpp",
-          "line": 141,
+          "line": 151,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 731,
+          "line": 750,
           "via": "req-tag"
         }
       ],
@@ -31544,12 +31544,12 @@
       "compiler": [
         {
           "file": "lib/Lint/Lint.cpp",
-          "line": 142,
+          "line": 152,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 732,
+          "line": 751,
           "via": "req-tag"
         }
       ],
@@ -31574,7 +31574,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 733,
+          "line": 752,
           "via": "req-tag"
         }
       ],
@@ -31599,7 +31599,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 734,
+          "line": 753,
           "via": "req-tag"
         }
       ],
@@ -31624,7 +31624,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 735,
+          "line": 754,
           "via": "req-tag"
         }
       ],
@@ -31664,7 +31664,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 736,
+          "line": 755,
           "via": "req-tag"
         }
       ],
@@ -31689,7 +31689,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 368,
+          "line": 390,
           "via": "req-tag"
         }
       ],
@@ -32004,7 +32004,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 378,
+          "line": 400,
           "via": "req-tag"
         },
         {
@@ -32048,17 +32048,17 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 725,
+          "line": 744,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 830,
+          "line": 853,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 837,
+          "line": 860,
           "via": "req-tag"
         },
         {
@@ -32092,7 +32092,7 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1323,
+          "line": 1324,
           "via": "req-tag"
         },
         {
@@ -32142,7 +32142,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 822,
+          "line": 845,
           "via": "req-tag"
         },
         {
@@ -32216,7 +32216,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 843,
+          "line": 866,
           "via": "req-tag"
         },
         {
