@@ -103,6 +103,7 @@ class CaseResult:
     passed: bool
     duration_sec: float
     detail: str = ""
+    formal_verified: bool = False
 
 
 @dataclass
@@ -297,7 +298,7 @@ def formal_verify_nsl(
     cwd: Path | None = None,
     bound: int = 2,
     timeout_sec: int = 15,
-) -> str:
+) -> tuple[bool, str]:
     report_file = work_dir / f"{tag_name}.verify.json"
     diag_file = work_dir / f"{tag_name}.diag.json"
     cmd = [
@@ -321,7 +322,7 @@ def formal_verify_nsl(
     try:
         res = run_proc(cmd, cwd=cwd, timeout=timeout_sec)
     except subprocess.TimeoutExpired:
-        return f"{tag_name}:TIMEOUT"
+        return False, f"{tag_name}:TIMEOUT"
 
     if res.returncode < 0 or res.returncode == 2:
         raise RuntimeError(
@@ -351,7 +352,25 @@ def formal_verify_nsl(
         or not isinstance(props, list)
     ):
         raise RuntimeError(f"malformed --verify-json for {tag_name}: {status!r}")
-    return f"{tag_name}:{status}({len(props)})"
+    return True, f"{tag_name}:{status}({len(props)})"
+
+
+def make_verify_case_result(
+    suite: str,
+    case: str,
+    t0: float,
+    checks: list[tuple[bool, str]],
+) -> CaseResult:
+    return CaseResult(
+        suite=suite,
+        case=case,
+        compiled=False,
+        simulated=False,
+        passed=True,
+        duration_sec=time.monotonic() - t0,
+        detail=", ".join(note for _, note in checks),
+        formal_verified=bool(checks) and all(done for done, _ in checks),
+    )
 
 
 def simulate_sv(
@@ -464,12 +483,10 @@ def run_nsl1_or_nslf_case(cfg: HarnessConfig, suite: str, target: str) -> CaseRe
     with tempfile.TemporaryDirectory(prefix=f"nsx-{suite}-{target}-") as tmp:
         wdir = Path(tmp)
         if cfg.mode == "verify":
-            info = formal_verify_nsl(
+            chk = formal_verify_nsl(
                 cfg.nsxc, [nsl_file], wdir, target, top=target, cwd=src_dir
             )
-            return CaseResult(
-                suite, target, True, False, True, time.monotonic() - t0, info
-            )
+            return make_verify_case_result(suite, target, t0, [chk])
         out_sv = wdir / f"{target}.sv"
         compile_nsl(cfg.nsxc, [nsl_file], out_sv, top=target, cwd=src_dir)
         if cfg.mode == "compile-only":
@@ -515,12 +532,10 @@ def run_tutorial_case(cfg: HarnessConfig, name: str) -> CaseResult:
     with tempfile.TemporaryDirectory(prefix=f"nsx-tut-{name}-") as tmp:
         wdir = Path(tmp)
         if cfg.mode == "verify":
-            info = formal_verify_nsl(
+            chk = formal_verify_nsl(
                 cfg.nsxc, [nsl_file], wdir, name, top=name, cwd=src_dir
             )
-            return CaseResult(
-                "NSL_Tutorials", name, True, False, True, time.monotonic() - t0, info
-            )
+            return make_verify_case_result("NSL_Tutorials", name, t0, [chk])
         out_sv = wdir / f"{name}.sv"
         compile_nsl(cfg.nsxc, [nsl_file], out_sv, top=name, cwd=src_dir)
         if cfg.mode == "compile-only" or name == "tut12":
@@ -554,30 +569,28 @@ def run_comet2_case(cfg: HarnessConfig, cas_name: str) -> CaseResult:
         shutil.copy2(wdir / f"{cas_name}.hex", wdir / "comet.mem")
 
         if cfg.mode == "verify":
-            notes = [
+            checks = [
                 formal_verify_nsl(
-                    cfg.nsxc, [wdir / "system.nsl"], wdir, "system", top="system", cwd=wdir
+                    cfg.nsxc,
+                    [wdir / "system.nsl"],
+                    wdir,
+                    "system",
+                    top="system",
+                    cwd=wdir,
                 )
             ]
             if cas_name == "test01":
-                notes.append(
+                checks.append(
                     formal_verify_nsl(
                         cfg.nsxc,
                         [src_dir / "fpga" / "almem.nsl"],
                         wdir,
                         "almem",
+                        top="sys",
                         cwd=src_dir / "fpga",
                     )
                 )
-            return CaseResult(
-                "Comet2",
-                cas_name,
-                True,
-                False,
-                True,
-                time.monotonic() - t0,
-                ", ".join(notes),
-            )
+            return make_verify_case_result("Comet2", cas_name, t0, checks)
 
         out_sv = wdir / "system.sv"
         if cas_name == "test01" and cfg.nsx is not None:
@@ -633,21 +646,24 @@ def run_m65nsl_suite(cfg: HarnessConfig) -> CaseResult:
     with tempfile.TemporaryDirectory(prefix="nsx-m65nsl-") as tmp:
         wdir = Path(tmp)
         if cfg.mode == "verify":
-            notes = [
+            m65_targets = (
+                ("m65.nsl", "m65"),
+                ("cpa.nsl", "cpa8"),
+                ("ap1.nsl", "ap1"),
+            )
+            checks = [
                 formal_verify_nsl(
                     cfg.nsxc,
                     [src_dir / name],
                     wdir,
                     Path(name).stem,
-                    top="ap1" if name == "ap1.nsl" else None,
+                    top=top_mod,
                     extra_args=["-I", str(src_dir)],
                     cwd=src_dir,
                 )
-                for name in ("m65.nsl", "cpa.nsl", "ap1.nsl")
+                for name, top_mod in m65_targets
             ]
-            return CaseResult(
-                "m65nsl", "ap1", True, False, True, time.monotonic() - t0, ", ".join(notes)
-            )
+            return make_verify_case_result("m65nsl", "ap1", t0, checks)
         for name in ("m65.nsl", "cpa.nsl"):
             compile_nsl(
                 cfg.nsxc,
@@ -690,7 +706,7 @@ def run_snx2013_suite(cfg: HarnessConfig) -> CaseResult:
             "-DRAMEND=0x2000",
         ]
         if cfg.mode == "verify":
-            info = formal_verify_nsl(
+            chk = formal_verify_nsl(
                 cfg.nsxc,
                 [wdir / "snx.nsl", wdir / "system.nsl"],
                 wdir,
@@ -699,9 +715,7 @@ def run_snx2013_suite(cfg: HarnessConfig) -> CaseResult:
                 extra_args=snx2013_flags,
                 cwd=wdir,
             )
-            return CaseResult(
-                "snx2013", "system", True, False, True, time.monotonic() - t0, info
-            )
+            return make_verify_case_result("snx2013", "system", t0, [chk])
         out_sv = wdir / "system.sv"
         compile_nsl(
             cfg.nsxc,
@@ -733,26 +747,19 @@ def run_snx_suite(cfg: HarnessConfig) -> CaseResult:
         wdir = Path(tmp)
         extra = ["--reset-polarity", "active-low", "-I", str(src_dir)]
         if cfg.mode == "verify":
-            notes = [
+            checks = [
                 formal_verify_nsl(
                     cfg.nsxc,
                     [src_dir / variant],
                     wdir,
                     Path(variant).stem,
+                    top="inc16" if variant == "inc16.nsl" else "snx",
                     extra_args=extra,
                     cwd=src_dir,
                 )
                 for variant in SNX_VARIANTS
             ]
-            return CaseResult(
-                "SNX",
-                "snx+variants",
-                True,
-                False,
-                True,
-                time.monotonic() - t0,
-                ", ".join(notes),
-            )
+            return make_verify_case_result("SNX", "snx+variants", t0, checks)
         for variant in SNX_VARIANTS:
             vstem = Path(variant).stem
             compile_nsl(
@@ -830,7 +837,7 @@ def run_m8_suite(cfg: HarnessConfig) -> CaseResult:
     with tempfile.TemporaryDirectory(prefix="nsx-m8-") as tmp:
         wdir = Path(tmp)
         if cfg.mode == "verify":
-            n_m8 = formal_verify_nsl(
+            c_m8 = formal_verify_nsl(
                 cfg.nsxc,
                 [m8_dir / "NSL" / "m8.nsl"],
                 wdir,
@@ -839,7 +846,7 @@ def run_m8_suite(cfg: HarnessConfig) -> CaseResult:
                 extra_args=["-I", str(m8_dir / "NSL")],
                 cwd=m8_dir / "NSL",
             )
-            n_brd = formal_verify_nsl(
+            c_brd = formal_verify_nsl(
                 cfg.nsxc,
                 [m8_dir / "SIM" / "board.nsl"],
                 wdir,
@@ -847,15 +854,7 @@ def run_m8_suite(cfg: HarnessConfig) -> CaseResult:
                 top="board",
                 cwd=m8_dir / "SIM",
             )
-            return CaseResult(
-                "m8",
-                "m8+board",
-                True,
-                False,
-                True,
-                time.monotonic() - t0,
-                f"{n_m8}, {n_brd}",
-            )
+            return make_verify_case_result("m8", "m8+board", t0, [c_m8, c_brd])
         m8_sv = wdir / "m8.sv"
         compile_nsl(
             cfg.nsxc,
@@ -914,7 +913,7 @@ def run_midway_suite(cfg: HarnessConfig) -> CaseResult:
     with tempfile.TemporaryDirectory(prefix="nsx-midway-") as tmp:
         wdir = Path(tmp)
         if cfg.mode == "verify":
-            info = formal_verify_nsl(
+            chk = formal_verify_nsl(
                 cfg.nsxc,
                 [src_dir / "midway.nsl"],
                 wdir,
@@ -923,9 +922,7 @@ def run_midway_suite(cfg: HarnessConfig) -> CaseResult:
                 extra_args=["-I", str(src_dir)],
                 cwd=src_dir,
             )
-            return CaseResult(
-                "midway", "midway", True, False, True, time.monotonic() - t0, info
-            )
+            return make_verify_case_result("midway", "midway", t0, [chk])
         out_sv = wdir / "midway.sv"
         compile_nsl(
             cfg.nsxc,
@@ -976,24 +973,24 @@ def run_pop11_suite(cfg: HarnessConfig) -> CaseResult:
     with tempfile.TemporaryDirectory(prefix="nsx-pop11-") as tmp:
         wdir = Path(tmp)
         if cfg.mode == "verify":
-            n_src = formal_verify_nsl(
-                cfg.nsxc, [src_dir / "top.nsl"], wdir, "src_top", cwd=src_dir
+            c_src = formal_verify_nsl(
+                cfg.nsxc,
+                [src_dir / "top.nsl"],
+                wdir,
+                "src_top",
+                top="top",
+                cwd=src_dir,
             )
-            n_sim = formal_verify_nsl(
+            c_sim = formal_verify_nsl(
                 cfg.nsxc,
                 [sim_dir / "top.nsl", src_dir / "pop11.nsl", sim_dir / "rk.nsl"],
                 wdir,
                 "pop11_linked",
+                top="top",
                 cwd=sim_dir,
             )
-            return CaseResult(
-                "pop11-1.1.2",
-                "top+pop11+rk",
-                True,
-                False,
-                True,
-                time.monotonic() - t0,
-                f"{n_src}, {n_sim}",
+            return make_verify_case_result(
+                "pop11-1.1.2", "top+pop11+rk", t0, [c_src, c_sim]
             )
         compile_nsl(cfg.nsxc, [src_dir / "top.nsl"], wdir / "src_top.sv", cwd=src_dir)
 
@@ -1055,7 +1052,7 @@ def run_uart_suite(cfg: HarnessConfig) -> CaseResult:
     with tempfile.TemporaryDirectory(prefix="nsx-uart-") as tmp:
         wdir = Path(tmp)
         if cfg.mode == "verify":
-            info = formal_verify_nsl(
+            chk = formal_verify_nsl(
                 cfg.nsxc,
                 [src_dir / "uart.nsl"],
                 wdir,
@@ -1064,9 +1061,7 @@ def run_uart_suite(cfg: HarnessConfig) -> CaseResult:
                 extra_args=["-I", str(src_dir)],
                 cwd=src_dir,
             )
-            return CaseResult(
-                "uart", "loopback", True, False, True, time.monotonic() - t0, info
-            )
+            return make_verify_case_result("uart", "loopback", t0, [chk])
         out_sv = wdir / "uart.sv"
         compile_nsl(
             cfg.nsxc,
@@ -1305,6 +1300,7 @@ def main() -> int:
     failed = [r for r in results if not r.passed]
     sim_count = sum(1 for r in results if r.simulated and r.passed)
     comp_count = sum(1 for r in results if r.compiled and r.passed)
+    ver_count = sum(1 for r in results if r.formal_verified and r.passed)
 
     summary = {
         "repository": NSLSAMPLES_REPO,
@@ -1317,6 +1313,7 @@ def main() -> int:
         "total_cases": len(results),
         "compiled_passed": comp_count,
         "simulated_passed": sim_count,
+        "formal_verified_passed": ver_count,
         "failed_cases": len(failed),
         "elapsed_sec": round(elapsed, 2),
         "results": [asdict(r) for r in results],
@@ -1332,10 +1329,16 @@ def main() -> int:
         )
         return 1
 
-    print(
-        f"[PASS] All {len(results)} NSLSamples cases passed "
-        f"(compiled={comp_count}, simulated={sim_count}, elapsed={elapsed:.1f}s)"
-    )
+    if cfg.mode == "verify":
+        print(
+            f"[PASS] All {len(results)} NSLSamples cases passed "
+            f"(formal_verified={ver_count}/{len(results)}, elapsed={elapsed:.1f}s)"
+        )
+    else:
+        print(
+            f"[PASS] All {len(results)} NSLSamples cases passed "
+            f"(compiled={comp_count}, simulated={sim_count}, elapsed={elapsed:.1f}s)"
+        )
     return 0
 
 

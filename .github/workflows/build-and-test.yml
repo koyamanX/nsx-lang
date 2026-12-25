@@ -386,6 +386,9 @@ jobs:
             --only "${{ matrix.submodule }}" \
             --summary-json "build/verify-${{ matrix.submodule }}.json" \
             --summary-md "build/verify-${{ matrix.submodule }}.md"
+      - name: Publish formal verification summary for ${{ matrix.submodule }}
+        if: always()
+        run: |
           if [[ -n "${GITHUB_STEP_SUMMARY:-}" && -f "build/verify-${{ matrix.submodule }}.md" ]]; then
             cat "build/verify-${{ matrix.submodule }}.md" >> "$GITHUB_STEP_SUMMARY"
           fi
