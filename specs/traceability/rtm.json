@@ -30946,7 +30946,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1109,
+          "line": 1124,
           "via": "req-tag"
         }
       ],
@@ -31210,7 +31210,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1121,
+          "line": 1136,
           "via": "req-tag"
         }
       ],
@@ -31317,7 +31317,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1115,
+          "line": 1130,
           "via": "req-tag"
         }
       ],
@@ -31707,7 +31707,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1096,
+          "line": 1111,
           "via": "req-tag"
         }
       ],
@@ -31732,7 +31732,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1034,
+          "line": 1042,
           "via": "req-tag"
         }
       ],
@@ -31757,22 +31757,22 @@
       "compiler": [
         {
           "file": "lib/Verify/Waveform.cpp",
-          "line": 343,
+          "line": 368,
           "via": "req-tag"
         },
         {
           "file": "lib/Verify/Waveform.cpp",
-          "line": 360,
+          "line": 384,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1048,
+          "line": 1063,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1188,
+          "line": 1154,
           "via": "req-tag"
         }
       ],
@@ -31797,12 +31797,12 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1035,
+          "line": 1043,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1184,
+          "line": 1150,
           "via": "req-tag"
         }
       ],
@@ -31827,7 +31827,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1133,
+          "line": 1184,
           "via": "req-tag"
         }
       ],
@@ -31867,12 +31867,22 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1036,
+          "line": 959,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1156,
+          "line": 1044,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1053,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1207,
           "via": "req-tag"
         }
       ],
@@ -32272,7 +32282,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1049,
+          "line": 1064,
           "via": "req-tag"
         },
         {
@@ -32377,7 +32387,17 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1026,
+          "line": 960,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1034,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1054,
           "via": "req-tag"
         },
         {

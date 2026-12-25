@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cstddef>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -83,40 +84,51 @@ void emitVcdChangeLine(std::ostringstream &os, const VcdChannel &ch,
   }
 }
 
-void buildSignalVcdChannels(const CounterexampleTrace &cex, size_t &nextId,
-                            std::vector<VcdChannel> &channels) {
-  std::map<std::string, unsigned> seenNames;
-  auto uniqueName = [&](const std::string &base) {
-    std::string clean = sanitizeVcdIdent(base);
-    unsigned cnt = seenNames[clean]++;
-    return (cnt == 0U) ? clean : (clean + "_" + std::to_string(cnt));
-  };
+struct VcdChannelBuilderState {
+  size_t nextId = 0;
+  std::set<std::string> usedNames;
+  std::vector<VcdChannel> channels;
 
+  std::string allocUniqueName(const std::string &base) {
+    std::string clean = sanitizeVcdIdent(base);
+    if (usedNames.insert(clean).second)
+      return clean;
+    for (unsigned suffix = 1U;; ++suffix) {
+      std::string cand = clean + "_" + std::to_string(suffix);
+      if (usedNames.insert(cand).second)
+        return cand;
+    }
+  }
+};
+
+void buildSignalVcdChannels(const CounterexampleTrace &cex,
+                            VcdChannelBuilderState &st) {
   for (const auto &sig : cex.signals) {
     VcdChannel ch;
-    ch.id = makeVcdId(nextId++);
+    ch.id = makeVcdId(st.nextId++);
     ch.vcdType = (sig.kind == "reg" || sig.kind == "fsm") ? "reg" : "wire";
-    ch.name = uniqueName(sig.displayName.empty() ? sig.name : sig.displayName);
+    ch.name =
+        st.allocUniqueName(sig.displayName.empty() ? sig.name : sig.displayName);
     ch.width = std::max(1U, sig.width);
     ch.isClock = (sig.kind == "clock");
     ch.cycleValues = sig.cycleBinValues;
-    channels.push_back(ch);
+    st.channels.push_back(ch);
 
     if (sig.kind == "fsm" && !sig.fsmStateNames.empty()) {
       VcdChannel stCh;
-      stCh.id = makeVcdId(nextId++);
+      stCh.id = makeVcdId(st.nextId++);
       stCh.vcdType = "string";
-      stCh.name = uniqueName(ch.name + "_state");
+      stCh.name = st.allocUniqueName(ch.name + "_state");
       stCh.width = 1U;
       stCh.isString = true;
       stCh.cycleValues = sig.fsmStateNames;
-      channels.push_back(std::move(stCh));
+      st.channels.push_back(std::move(stCh));
     }
   }
 }
 
-void buildMemWriteVcdChannels(const CounterexampleTrace &cex, size_t &nextId,
-                              std::vector<VcdChannel> &channels) {
+void buildMemWriteVcdChannels(const CounterexampleTrace &cex,
+                              VcdChannelBuilderState &st) {
   if (cex.memWrites.empty() || cex.numCycles == 0U)
     return;
 
@@ -140,13 +152,26 @@ void buildMemWriteVcdChannels(const CounterexampleTrace &cex, size_t &nextId,
   for (const auto &kv : grouped) {
     std::string prefix = sanitizeVcdIdent(kv.first.memName) + "_wr" +
                          std::to_string(kv.first.writeIndex);
-    VcdChannel weCh{makeVcdId(nextId++), "wire", prefix + "_we", 1U,
-                    false,               false,  {}};
-    VcdChannel addrCh{makeVcdId(nextId++), "wire", prefix + "_addr",
-                      kv.second.addrW,     false,  false,
+    VcdChannel weCh{makeVcdId(st.nextId++),
+                    "wire",
+                    st.allocUniqueName(prefix + "_we"),
+                    1U,
+                    false,
+                    false,
+                    {}};
+    VcdChannel addrCh{makeVcdId(st.nextId++),
+                      "wire",
+                      st.allocUniqueName(prefix + "_addr"),
+                      kv.second.addrW,
+                      false,
+                      false,
                       {}};
-    VcdChannel dataCh{makeVcdId(nextId++), "wire", prefix + "_data",
-                      kv.second.dataW,     false,  false,
+    VcdChannel dataCh{makeVcdId(st.nextId++),
+                      "wire",
+                      st.allocUniqueName(prefix + "_data"),
+                      kv.second.dataW,
+                      false,
+                      false,
                       {}};
     weCh.cycleValues.reserve(cex.numCycles);
     addrCh.cycleValues.reserve(cex.numCycles);
@@ -159,9 +184,9 @@ void buildMemWriteVcdChannels(const CounterexampleTrace &cex, size_t &nextId,
       dataCh.cycleValues.push_back(
           ev != nullptr ? ev->dataBin : std::string(kv.second.dataW, '0'));
     }
-    channels.push_back(std::move(weCh));
-    channels.push_back(std::move(addrCh));
-    channels.push_back(std::move(dataCh));
+    st.channels.push_back(std::move(weCh));
+    st.channels.push_back(std::move(addrCh));
+    st.channels.push_back(std::move(dataCh));
   }
 }
 
@@ -346,14 +371,13 @@ std::string renderCounterexampleVcd(const ModuleVerificationResult &res) {
   if (prop == nullptr)
     return "";
 
-  std::vector<VcdChannel> channels;
-  size_t nextId = 0;
-  buildSignalVcdChannels(prop->cex, nextId, channels);
-  buildMemWriteVcdChannels(prop->cex, nextId, channels);
+  VcdChannelBuilderState st;
+  buildSignalVcdChannels(prop->cex, st);
+  buildMemWriteVcdChannels(prop->cex, st);
 
   std::ostringstream os;
-  writeVcdDefinitions(os, res, *prop, channels);
-  writeVcdTimeline(os, prop->cex, channels);
+  writeVcdDefinitions(os, res, *prop, st.channels);
+  writeVcdTimeline(os, prop->cex, st.channels);
   return os.str();
 }
 

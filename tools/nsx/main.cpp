@@ -954,17 +954,23 @@ bool takeNextVerifyValue(const std::vector<std::string> &args, size_t &idx,
   return true;
 }
 
+bool applyTopArg(const std::string &raw, std::string &topOut) {
+  if (raw.empty() || !isValidNsxIdentifier(raw)) {
+    // @req CLI-1.4-006
+    // @req CLI-3.0-002
+    std::cerr << "nsx verify: invalid --top module identifier '" << raw
+              << "'\n";
+    return false;
+  }
+  topOut = raw;
+  return true;
+}
+
 bool parseAttachedVerifyFlag(const std::string &a, VerifyCmdConfig &cfg,
                              bool &matched) {
   matched = true;
-  if (a.rfind("--top=", 0) == 0) {
-    cfg.topOverride = a.substr(6);
-    if (cfg.topOverride.empty()) {
-      std::cerr << "nsx verify: empty --top module name\n";
-      return false;
-    }
-    return true;
-  }
+  if (a.rfind("--top=", 0) == 0)
+    return applyTopArg(a.substr(6), cfg.topOverride);
   if (a.rfind("--bound=", 0) == 0)
     return applyBoundArg(a.substr(8), cfg.bound);
   if (a.rfind("--wave=", 0) == 0)
@@ -985,9 +991,11 @@ bool parseValuedVerifyFlag(const std::vector<std::string> &args, size_t &idx,
                            VerifyCmdConfig &cfg, bool &matched) {
   const std::string &a = args[idx];
   matched = true;
-  if (a == "--top")
-    return takeNextVerifyValue(args, idx, "--top", cfg.topOverride);
   std::string val;
+  if (a == "--top") {
+    return takeNextVerifyValue(args, idx, "--top", val) &&
+           applyTopArg(val, cfg.topOverride);
+  }
   if (a == "--bound") {
     return takeNextVerifyValue(args, idx, "--bound", val) &&
            applyBoundArg(val, cfg.bound);
@@ -1040,6 +1048,13 @@ bool parseVerifyArgs(const std::vector<std::string> &args,
   for (size_t i = 0; i < args.size(); ++i) {
     if (!parseSingleVerifyArg(args, i, cfg))
       return false;
+  }
+  if (cfg.jsonStdout && cfg.emitSmt2Path == "-") {
+    // @req CLI-1.4-006
+    // @req CLI-3.0-002
+    std::cerr << "nsx verify: --json cannot be combined with '--emit-smt2 -' "
+                 "on stdout\n";
+    return false;
   }
   return true;
 }
@@ -1130,6 +1145,42 @@ int loadVerifyInputs(const VerifyCmdConfig &cfg, ScopedWorkDir &cwdGuard,
   return 0;
 }
 
+bool emitVerifyArtifacts(const fs::path &callerCwd, const VerifyCmdConfig &cfg,
+                         const nsx::verify::ModuleVerificationResult &vRes) {
+  // @req CLI-1.4-004
+  if (!writeVerifyArtifact(callerCwd, cfg.emitSmt2Path, vRes.smt2))
+    return false;
+
+  // @req CLI-1.4-003
+  if (!cfg.wavePath.empty() &&
+      vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
+    std::string wavePayload;
+    std::string waveErr;
+    if (!nsx::verify::renderCounterexampleWaveform(vRes, cfg.waveFmt,
+                                                   wavePayload, waveErr) ||
+        !writeVerifyArtifact(callerCwd, cfg.wavePath, wavePayload)) {
+      if (!waveErr.empty())
+        std::cerr << "nsx verify: " << waveErr << "\n";
+      return false;
+    }
+  }
+  return true;
+}
+
+void emitVerifyFinalReport(const VerifyCmdConfig &cfg,
+                           const nsx::verify::ModuleVerificationResult &vRes) {
+  if (cfg.jsonStdout) {
+    std::cout << nsx::verify::verificationResultToJson(vRes);
+    return;
+  }
+  std::ostream &summaryOs = (cfg.emitSmt2Path == "-") ? std::cerr : std::cout;
+  summaryOs << "nsx verify: module '" << vRes.moduleName << "' "
+            << nsx::verify::overallVerifyStatusToString(vRes.overallStatus)
+            << " (mode=" << (vRes.proveMode ? "k-induction" : "bmc")
+            << ", bound=" << vRes.bound
+            << ", properties=" << vRes.properties.size() << ")\n";
+}
+
 // @req CLI-1.4-005
 int cmdVerify(const std::vector<std::string> &args) {
   VerifyCmdConfig cfg;
@@ -1181,33 +1232,9 @@ int cmdVerify(const std::vector<std::string> &args) {
     feRes.diag.diags.push_back(vd);
   emitRichVerifyDiagnostics(feRes.diag.diags);
 
-  // @req CLI-1.4-004
-  if (!writeVerifyArtifact(callerCwd, cfg.emitSmt2Path, vRes.smt2))
+  if (!emitVerifyArtifacts(callerCwd, cfg, vRes))
     return 2;
-
-  // @req CLI-1.4-003
-  if (!cfg.wavePath.empty() &&
-      vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
-    std::string wavePayload;
-    std::string waveErr;
-    if (!nsx::verify::renderCounterexampleWaveform(vRes, cfg.waveFmt,
-                                                   wavePayload, waveErr) ||
-        !writeVerifyArtifact(callerCwd, cfg.wavePath, wavePayload)) {
-      if (!waveErr.empty())
-        std::cerr << "nsx verify: " << waveErr << "\n";
-      return 2;
-    }
-  }
-
-  if (cfg.jsonStdout) {
-    std::cout << nsx::verify::verificationResultToJson(vRes);
-  } else {
-    std::cout << "nsx verify: module '" << vRes.moduleName << "' "
-              << nsx::verify::overallVerifyStatusToString(vRes.overallStatus)
-              << " (mode=" << (vRes.proveMode ? "k-induction" : "bmc")
-              << ", bound=" << vRes.bound
-              << ", properties=" << vRes.properties.size() << ")\n";
-  }
+  emitVerifyFinalReport(cfg, vRes);
   return vRes.passed() ? 0 : 1;
 }
 

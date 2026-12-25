@@ -187,6 +187,90 @@ module MultiFsm {
     assert mc_sigs["FSM"]["state_names"] == ["INIT", "STEP1", "DANGER"]
     assert mc_sigs["acc"]["values_hex"] == ["0", "1", "2"]
 
+    # VCD reference-name collision check: user output `m_wr0_we` + memory `m` write channel
+    collide_src = tmp / "vcd_name_collide.nsx"
+    collide_src.write_text(
+        """\
+declare VcdCollide {
+    input we1, we2, a[2], d1[4], d2[4];
+    output m_wr0_we;
+}
+module VcdCollide {
+    mem m[4][4];
+    m_wr0_we = we1;
+    if (we1) m[a] := d1;
+    if (we2) m[a] := d2;
+}
+""",
+        encoding="utf-8",
+    )
+    col_vcd = tmp / "collide.vcd"
+    assert (
+        subprocess.run(
+            list(cmd_prefix) + ["--wave", str(col_vcd), str(collide_src)],
+            capture_output=True,
+            text=True,
+        ).returncode
+        != 0
+    )
+    col_vars, _ = parse_vcd_header_and_timestamps(col_vcd.read_text(encoding="utf-8"))
+    assert "m_wr0_we" in col_vars and "m_wr0_we_1" in col_vars
+    assert col_vars["m_wr0_we"]["id"] != col_vars["m_wr0_we_1"]["id"]
+
+
+def verify_standalone_and_nsxc_edge_cases(
+    standalone: Path | None, nsxc: Path | None, tmp: Path
+) -> None:
+    sim_conflict = tmp / "sim_conflict.nsx"
+    sim_conflict.write_text(
+        """\
+declare SimOnly simulation {
+    input c1, c2;
+    output y[4];
+}
+module SimOnly {
+    reg r[4] = 4'd0;
+    if (c1) r := 4'd1;
+    if (c2) r := 4'd2;
+    y = r;
+}
+""",
+        encoding="utf-8",
+    )
+    for idx, exe in enumerate(p for p in (standalone, nsxc) if p is not None and p.is_file()):
+        # `--wave` alone (without `--verify`) must enable checkOnly so `simulation` modules verify
+        sim_vcd = tmp / f"sim_only_{idx}.vcd"
+        r_sim = subprocess.run(
+            [str(exe), "--wave", str(sim_vcd), str(sim_conflict)],
+            capture_output=True,
+            text=True,
+        )
+        assert r_sim.returncode != 0
+        assert "V6001" in r_sim.stderr and "E5001" not in r_sim.stderr
+        assert sim_vcd.is_file()
+
+        # When `--wave` points to an existing directory (write failure), diagnostics &
+        # `--diagnostics-json` must still be flushed before returning nonzero!
+        bad_dir_vcd = tmp / f"dir_wave_{idx}.vcd"
+        bad_dir_vcd.mkdir(exist_ok=True)
+        diag_json = tmp / f"flushed_diag_{idx}.json"
+        r_fail = subprocess.run(
+            [
+                str(exe),
+                "--wave",
+                str(bad_dir_vcd),
+                "--diagnostics-json",
+                str(diag_json),
+                str(sim_conflict),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert r_fail.returncode != 0
+        assert "V6001" in r_fail.stderr
+        assert diag_json.is_file()
+        assert any(d["code"] == "V6001" for d in json.loads(diag_json.read_text(encoding="utf-8")))
+
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -212,6 +296,7 @@ def main() -> None:
             sub.mkdir(parents=True, exist_ok=True)
             verify_reg_fsm_waveforms(cmd_prefix, sub, is_nsx_subcmd)
             verify_mem_hazard_and_multicycle_waveforms(cmd_prefix, sub)
+        verify_standalone_and_nsxc_edge_cases(args.standalone, args.nsxc, tmp)
 
     print("check_nsx_verify: VCD/JSON counterexample waveforms & nsx verify passed")
 

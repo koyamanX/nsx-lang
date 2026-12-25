@@ -1295,9 +1295,18 @@ def test_nsx_verify_bmc_prove_and_waveforms(nsx: Path, nsxc: Path) -> None:
         assert _run([str(nsx), "verify", str(broken)], cwd=root).returncode == 1
 
         assert _run([str(nsx), "verify", "--unknown-opt", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", "--top", "--prove", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", "--top=123bad", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", "--json", "--emit-smt2", "-", str(reg_fsm)], cwd=root).returncode == 2
         assert _run([str(nsx), "verify", "--bound", "-1", str(reg_fsm)], cwd=root).returncode == 2
         assert _run([str(nsx), "verify", "--wave", "bad.txt", str(reg_fsm)], cwd=root).returncode == 2
         assert _run([str(nsx), "verify", str(root / "nonexistent.nsx")], cwd=root).returncode == 2
+
+        smt_stdout = _run([str(nsx), "verify", "--emit-smt2", "-", str(reg_fsm)], cwd=root)
+        assert smt_stdout.returncode == 1
+        assert "(set-logic QF_ABV)" in smt_stdout.stdout
+        assert "nsx verify: module" not in smt_stdout.stdout
+        assert "nsx verify: module" in smt_stdout.stderr
 
 
 CLI_CASES = [

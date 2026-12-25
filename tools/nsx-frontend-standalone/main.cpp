@@ -164,6 +164,7 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
   if (arg == "--verify-json") {
     app.fe.usedEmitFlag = true;
     app.verifyMode = true;
+    app.fe.checkOnly = true;
     app.verifyJsonOutPath = val;
     return true;
   }
@@ -175,6 +176,7 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     }
     app.fe.usedEmitFlag = true;
     app.verifyMode = true;
+    app.fe.checkOnly = true;
     app.waveOutPath = val;
     return true;
   }
@@ -344,6 +346,7 @@ int executeStandaloneVerify(const StandaloneAppConfig &app,
   auto vRes = nsx::verify::verifyCoreModule(*res.selectedModule, vOpts);
   for (const auto &vd : vRes.diagnostics)
     res.diag.diags.push_back(vd);
+  bool diagOk = reportDiagnostics(res.diag, app.diagJsonOutPath);
   if (!app.smt2OutPath.empty() && !emitDestination(app.smt2OutPath, vRes.smt2))
     return 1;
   if (!emitDestination(app.verifyJsonOutPath,
@@ -360,7 +363,7 @@ int executeStandaloneVerify(const StandaloneAppConfig &app,
       return 1;
     }
   }
-  if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
+  if (!diagOk)
     return 1;
   return vRes.passed() ? 0 : 1;
 }

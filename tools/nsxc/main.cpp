@@ -754,6 +754,7 @@ int runVerifyMode(const CliOptions &opts, const CoreModule *selectedMod,
   auto vRes = nsx::verify::verifyCoreModule(*selectedMod, vOpts);
   for (const auto &vd : vRes.diagnostics)
     diag.diags.push_back(vd);
+  flushDiagnostics(diag, opts.diagJsonPath);
   if (!opts.emitSmt2Path.empty() &&
       !emitVerifyOutput(opts.emitSmt2Path, vRes.smt2)) {
     return 1;
@@ -772,7 +773,6 @@ int runVerifyMode(const CliOptions &opts, const CoreModule *selectedMod,
       return 1;
     }
   }
-  flushDiagnostics(diag, opts.diagJsonPath);
   return vRes.passed() ? 0 : 1;
 }
 
