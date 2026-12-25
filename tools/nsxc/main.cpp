@@ -11,6 +11,7 @@
 #include "nsx/Frontend/SemanticIndex.h"
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
+#include "nsx/Verify/Waveform.h"
 
 #include "mlir/IR/AsmState.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -79,6 +80,7 @@ void printHelp() {
       << "  --verify                     Run implicit safety BMC verification\n"
       << "  --prove                      Run unbounded k-induction safety proof (implies --verify)\n"
       << "  --verify-json FILE           Emit verification report JSON\n"
+      << "  --wave FILE                  Emit counterexample waveform (.vcd or .json)\n"
       << "  --bound K                    Unroll bound K for --emit-smt2/--verify (default: 20)\n"
       << "  --emit-semantic-index FILE   Emit SemanticIndex JSON\n"
       << "  --semantic-query LOC         Query SemanticIndex at FILE:LINE:COL\n"
@@ -146,6 +148,8 @@ struct CliOptions {
   std::string emitTracePath;
   std::string emitSmt2Path;
   std::string verifyJsonPath;
+  std::string wavePath;
+  nsx::verify::WaveformFormat waveFmt = nsx::verify::WaveformFormat::Vcd;
   unsigned smtBound = 20;
   bool verifyMode = false;
   bool proveMode = false;
@@ -520,6 +524,19 @@ ArgAction parseVerifyOption(const std::string &arg, int argc, char **argv,
     return assignEmitPathOption(argc, argv, index, arg, opts,
                                 opts.verifyJsonPath);
   }
+  if (arg == "--wave") {
+    opts.verifyMode = true;
+    ArgAction act =
+        assignEmitPathOption(argc, argv, index, arg, opts, opts.wavePath);
+    if (act != ArgAction::Handled)
+      return act;
+    if (!nsx::verify::detectWaveformFormat(opts.wavePath, opts.waveFmt)) {
+      std::cerr << "nsxc: --wave '" << opts.wavePath
+                << "' must end with .vcd or .json\n";
+      return ArgAction::ExitError;
+    }
+    return ArgAction::Handled;
+  }
   if (arg == "--bound") {
     const char *v = consumeOptionArg(argc, argv, index, arg);
     if (!v)
@@ -745,6 +762,16 @@ bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
   if (!emitVerifyOutput(opts.verifyJsonPath,
                         nsx::verify::verificationResultToJson(vRes))) {
     return false;
+  }
+  if (!opts.wavePath.empty() &&
+      vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
+    std::string waveText;
+    std::string waveErr;
+    if (!nsx::verify::renderCounterexampleWaveform(vRes, opts.waveFmt, waveText,
+                                                   waveErr) ||
+        !emitVerifyOutput(opts.wavePath, waveText)) {
+      return false;
+    }
   }
   return vRes.passed();
 }

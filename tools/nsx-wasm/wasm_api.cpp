@@ -7,6 +7,7 @@
 #include "nsx/Lint/Lint.h"
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
+#include "nsx/Verify/Waveform.h"
 
 #include <emscripten/bind.h>
 
@@ -51,6 +52,8 @@ struct WasmVerifyResult {
   std::string selectedModule;
   std::string overallStatus;
   std::string reportJson;
+  std::string vcd;
+  std::string waveformJson;
   std::string diagnosticsJson = "[]";
   std::string errorMessage;
 };
@@ -464,6 +467,10 @@ WasmVerifyResult wasmVerifySource(const std::string &filename,
   out.overallStatus =
       nsx::verify::overallVerifyStatusToString(vRes.overallStatus);
   out.reportJson = nsx::verify::verificationResultToJson(vRes);
+  if (vRes.overallStatus == nsx::verify::OverallVerifyStatus::Violated) {
+    out.vcd = nsx::verify::renderCounterexampleVcd(vRes);
+    out.waveformJson = nsx::verify::renderCounterexampleJson(vRes);
+  }
   out.diagnosticsJson = diagnosticsToJson(feRes.diag.diags);
   return out;
 }
@@ -573,6 +580,8 @@ EMSCRIPTEN_BINDINGS(nsx_frontend) {
       .field("selectedModule", &WasmVerifyResult::selectedModule)
       .field("overallStatus", &WasmVerifyResult::overallStatus)
       .field("reportJson", &WasmVerifyResult::reportJson)
+      .field("vcd", &WasmVerifyResult::vcd)
+      .field("waveformJson", &WasmVerifyResult::waveformJson)
       .field("diagnosticsJson", &WasmVerifyResult::diagnosticsJson)
       .field("errorMessage", &WasmVerifyResult::errorMessage);
 

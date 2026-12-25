@@ -60,7 +60,7 @@ def test_upward_manifest_and_relative_paths(nsx: Path, nsxc: Path) -> None:
         # Missing nsx.toml upward -> error on stderr, non-zero exit
         missing_dir = root / "empty"
         missing_dir.mkdir()
-        for sub in ("fmt", "lint", "check", "build"):
+        for sub in ("fmt", "lint", "check", "verify", "build"):
             res = _run([str(nsx), sub], cwd=missing_dir, env=env)
             assert res.returncode != 0, f"nsx {sub} unexpectedly succeeded without nsx.toml"
             assert res.stderr.strip(), f"nsx {sub} must report error on stderr"
@@ -1183,6 +1183,132 @@ def test_nsx_lint_rules_and_options(nsx: Path, nsxc: Path) -> None:
                 locked_inc.chmod(0o644)
 
 
+def test_nsx_verify_bmc_prove_and_waveforms(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.4-001..006: nsx verify zero-testbench BMC, --prove, --wave (.vcd/.json), --emit-smt2, --json."""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_verify_") as tmp:
+        root = Path(tmp)
+
+        # 1. Zero-testbench direct verification on reg_fsm_conflict.nsx and mem_hazard.nsx
+        reg_fsm = REPO_ROOT / "test" / "sim_runtime" / "reg_fsm_conflict.nsx"
+        mem_haz = REPO_ROOT / "test" / "sim_runtime" / "mem_hazard.nsx"
+        reg_vcd = root / "reg_fsm.vcd"
+        reg_json = root / "reg_fsm.json"
+        mem_json = root / "mem_haz.json"
+        smt_p = root / "reg_fsm.smt2"
+
+        r1 = _run(
+            [
+                str(nsx),
+                "verify",
+                "--bound",
+                "4",
+                "--wave",
+                str(reg_vcd),
+                "--emit-smt2",
+                str(smt_p),
+                "--json",
+                str(reg_fsm),
+            ],
+            cwd=root,
+        )
+        assert r1.returncode == 1, f"expected violation exit 1, got {r1.returncode}: {r1.stderr}"
+        assert "NSX-3.2-018" in r1.stderr and "NSX-4.3-015" in r1.stderr
+        rep1 = json.loads(r1.stdout)
+        assert rep1["overall_status"] == "VIOLATED"
+        assert reg_vcd.is_file()
+        vcd_txt = reg_vcd.read_text(encoding="utf-8")
+        assert "$timescale 1ns $end" in vcd_txt and "$dumpvars" in vcd_txt
+        assert "FSM_state" in vcd_txt
+        assert smt_p.is_file() and "(set-logic QF_ABV)" in smt_p.read_text(encoding="utf-8")
+
+        r1_j = _run([str(nsx), "verify", "--wave", str(reg_json), str(reg_fsm)], cwd=root)
+        assert r1_j.returncode == 1 and reg_json.is_file()
+        wj1 = json.loads(reg_json.read_text(encoding="utf-8"))
+        assert wj1["schema_version"] == "1.0"
+        assert wj1["violation_cycle"] == 0
+
+        r2 = _run([str(nsx), "verify", "--wave", str(mem_json), str(mem_haz)], cwd=root)
+        assert r2.returncode == 1 and mem_json.is_file()
+        assert "NSX-5.3-031" in r2.stderr and "NSX-1.4-021" in r2.stderr
+        wj2 = json.loads(mem_json.read_text(encoding="utf-8"))
+        assert len(wj2["violations"]) >= 2
+
+        # 2. Manifest + [dependencies] project mode with --top, BMC SAFE (exit 0), and --prove PROVED (exit 0)
+        dep = root / "dep_pkg"
+        (dep / "src").mkdir(parents=True)
+        (dep / "nsx.toml").write_text(
+            '[package]\nname = "dep_pkg"\n[build]\nsources = ["src/adder.nsx"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (dep / "src" / "adder.nsx").write_text(
+            "declare Adder { input a[4], b[4]; output s[4]; }\nmodule Adder { s = a + b; }\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        app = root / "verify_app"
+        (app / "src").mkdir(parents=True)
+        (app / "nsx.toml").write_text(
+            '[package]\nname = "verify_app"\n'
+            '[build]\nsources = ["src/top.nsx"]\ntop = "SafeTop"\n'
+            'options = ["--reset-polarity", "active-low"]\n'
+            '[dependencies]\ndep_pkg = { path = "../dep_pkg" }\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (app / "src" / "top.nsx").write_text(
+            "declare SafeTop { input en, x[4]; output y[4]; }\n"
+            "module SafeTop {\n"
+            "    Adder u;\n"
+            "    reg acc[4] = 4'd0;\n"
+            "    u.a = acc;\n"
+            "    u.b = x;\n"
+            "    if (en) acc := u.s; else acc := acc;\n"
+            "    y = acc;\n"
+            "}\n"
+            "declare BadAlt { input c1, c2; output z[4]; }\n"
+            "module BadAlt {\n"
+            "    if (c1) z = 4'd1;\n"
+            "    if (c2) z = 4'd2;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        unused_wave = root / "should_not_exist.vcd"
+        ok_prove = _run(
+            [str(nsx), "verify", "--prove", "--bound", "6", "--wave", str(unused_wave), "--json"],
+            cwd=app / "src",
+        )
+        assert ok_prove.returncode == 0, f"expected PROVED exit 0: {ok_prove.stderr}"
+        assert json.loads(ok_prove.stdout)["overall_status"] == "PROVED"
+        assert not unused_wave.exists(), "safe verification must not write counterexample --wave"
+
+        bad_top = _run([str(nsx), "verify", "--top", "BadAlt", "--json"], cwd=app)
+        assert bad_top.returncode == 1
+        assert json.loads(bad_top.stdout)["module"] == "BadAlt"
+
+        # 3. Error exit codes: compile error -> 1; CLI/manifest/IO errors -> 2
+        broken = root / "broken.nsx"
+        broken.write_text("declare B { output y; }\nmodule B { y = ; }\n", encoding="utf-8")
+        assert _run([str(nsx), "verify", str(broken)], cwd=root).returncode == 1
+
+        assert _run([str(nsx), "verify", "--unknown-opt", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", "--top", "--prove", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", "--top=123bad", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", "--json", "--emit-smt2", "-", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", "--bound", "-1", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", "--wave", "bad.txt", str(reg_fsm)], cwd=root).returncode == 2
+        assert _run([str(nsx), "verify", str(root / "nonexistent.nsx")], cwd=root).returncode == 2
+
+        smt_stdout = _run([str(nsx), "verify", "--emit-smt2", "-", str(reg_fsm)], cwd=root)
+        assert smt_stdout.returncode == 1
+        assert "(set-logic QF_ABV)" in smt_stdout.stdout
+        assert "nsx verify: module" not in smt_stdout.stdout
+        assert "nsx verify: module" in smt_stdout.stderr
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -1241,6 +1367,16 @@ CLI_CASES = [
             "CLI-3.0-002", "CLI-3.0-003",
         ],
         test_nsx_lint_rules_and_options,
+    ),
+    (
+        "nsx_verify_bmc_prove_and_waveforms",
+        [
+            "CLI-1.0-007", "CLI-1.1-006", "CLI-1.1-009",
+            "CLI-1.4-001", "CLI-1.4-002", "CLI-1.4-003",
+            "CLI-1.4-004", "CLI-1.4-005", "CLI-1.4-006",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_nsx_verify_bmc_prove_and_waveforms,
     ),
 ]
 

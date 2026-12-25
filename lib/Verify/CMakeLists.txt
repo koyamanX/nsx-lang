@@ -2,6 +2,7 @@
 add_library(NSXVerify STATIC
   SMTEncoder.cpp
   Verifier.cpp
+  Waveform.cpp
 )
 
 if(MSVC)
