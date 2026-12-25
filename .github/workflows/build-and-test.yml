@@ -378,6 +378,17 @@ jobs:
         run: |
           source scripts/env.sh
           ./scripts/test_submodules.sh --only "${{ matrix.submodule }}"
+      - name: Run formal verification sweep (BMC & --prove) on ${{ matrix.submodule }}
+        run: |
+          source scripts/env.sh
+          python3 scripts/verify_third_party.py \
+            --exe build/nsxc \
+            --only "${{ matrix.submodule }}" \
+            --summary-json "build/verify-${{ matrix.submodule }}.json" \
+            --summary-md "build/verify-${{ matrix.submodule }}.md"
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" && -f "build/verify-${{ matrix.submodule }}.md" ]]; then
+            cat "build/verify-${{ matrix.submodule }}.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   build-and-tests:
     name: NSX build and tests
