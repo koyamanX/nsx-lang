@@ -117,6 +117,8 @@ struct CoreReg {
   std::string resetSignal;
   bool hasReset = true;
   std::vector<CoreGuardedValue> writes;
+  std::vector<std::string> fsmStateNames;
+  std::vector<CoreGuardedValue> rawFsmTransitions;
   SourceLoc loc;
   std::vector<std::string> reqIds;
 };

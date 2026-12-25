@@ -57,6 +57,7 @@ struct SMTMemAccessCheck {
   unsigned cycle = 0;
   unsigned depth = 1;
   bool isWrite = false;
+  const void *siteKey = nullptr;
   nsx::fe::SourceLoc loc;
   DualBool activeCond;
   DualBool outOfBounds;
@@ -201,10 +202,17 @@ private:
   TriStateDriver encodeTriStateDriver(const nsx::fe::CoreExpr &drv,
                                       unsigned cycle);
 
+  struct MemAccessSite {
+    const MemMeta *meta = nullptr;
+    unsigned cycle = 0;
+    bool isWrite = false;
+    const void *siteKey = nullptr;
+    nsx::fe::SourceLoc loc;
+  };
+
   void collectGuardedMemReads(const nsx::fe::CoreExpr &expr, unsigned cycle,
                               const DualBool &activeCond);
-  void recordMemAccessCheck(const MemMeta &meta, unsigned cycle, bool isWrite,
-                            const nsx::fe::SourceLoc &loc,
+  void recordMemAccessCheck(const MemAccessSite &site,
                             const DualBool &activeCond, const DualTerm &addr);
 
   DualBool makeTrueBool();

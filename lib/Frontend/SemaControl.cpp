@@ -181,6 +181,7 @@ void ModuleElaborator::finalizeFsmInit(FsmInfo &fsm) {
   fsm.regName = allocCtrlReg("__fsm_" + std::to_string(fsm.id), fsm.loc,
                              fsm.scopeId, {fsm.width, apIntToHex(iv), true});
   syms_[fsm.regName].isFsmState = true;
+  syms_[fsm.regName].fsmStateNames = fsm.stateNames;
 }
 
 void ModuleElaborator::addDirectCombWrite(const std::string &wireFq,
@@ -440,6 +441,15 @@ void ModuleElaborator::finalizeSingleFsmHardware(FsmInfo &fsm) {
   }
   if (activeTrans.empty())
     return;
+  auto &rawList = syms_[fsm.regName].rawFsmTransitions;
+  rawList.reserve(activeTrans.size());
+  for (const auto &t : activeTrans) {
+    CoreGuardedValue gv;
+    gv.guard = buildGuardExpr(t.conds, t.loc);
+    gv.value = makeConst(fsm.width, FeAPInt(256, t.targetIdx), t.loc);
+    gv.loc = t.loc;
+    rawList.push_back(std::move(gv));
+  }
   if (areFsmTransitionsAllMutex(activeTrans))
     emitMutexFsmTransitions(fsm, activeTrans);
   else

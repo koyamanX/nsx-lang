@@ -5,6 +5,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Verify/SMTEncoder.h"
+#include "nsx/Verify/Verifier.h"
 
 #include <emscripten/bind.h>
 
@@ -39,6 +40,16 @@ struct WasmSmtResult {
   bool ok = false;
   std::string selectedModule;
   std::string smt2;
+  std::string diagnosticsJson = "[]";
+  std::string errorMessage;
+};
+
+struct WasmVerifyResult {
+  bool ok = false;
+  bool passed = false;
+  std::string selectedModule;
+  std::string overallStatus;
+  std::string reportJson;
   std::string diagnosticsJson = "[]";
   std::string errorMessage;
 };
@@ -387,6 +398,37 @@ WasmSmtResult wasmEmitSmt2Source(const std::string &filename,
   return out;
 }
 
+WasmVerifyResult wasmVerifySource(const std::string &filename,
+                                  const std::string &source, unsigned bound,
+                                  bool prove,
+                                  const std::string &optionsJson) {
+  WasmVerifyResult out;
+  FrontendCompileOptions opts;
+  if (!parseWasmCompileOptions(optionsJson, opts, out.errorMessage))
+    return out;
+  opts.checkOnly = true;
+  std::string name = filename.empty() ? "input.nsx" : filename;
+  FrontendCompileResult feRes = compileSourceToCoreIR(name, source, opts);
+  if (feRes.diag.hasError || feRes.selectedModule == nullptr) {
+    out.diagnosticsJson = diagnosticsToJson(feRes.diag.diags);
+    return out;
+  }
+  out.ok = true;
+  out.selectedModule = feRes.selectedModule->name;
+  nsx::verify::VerifyOptions vOpts;
+  vOpts.bound = bound;
+  vOpts.prove = prove;
+  auto vRes = nsx::verify::verifyCoreModule(*feRes.selectedModule, vOpts);
+  for (const auto &vd : vRes.diagnostics)
+    feRes.diag.diags.push_back(vd);
+  out.passed = vRes.passed();
+  out.overallStatus =
+      nsx::verify::overallVerifyStatusToString(vRes.overallStatus);
+  out.reportJson = nsx::verify::verificationResultToJson(vRes);
+  out.diagnosticsJson = diagnosticsToJson(feRes.diag.diags);
+  return out;
+}
+
 bool materializeVirtualFiles(
     const fs::path &root,
     const std::vector<std::pair<std::string, std::string>> &files,
@@ -465,9 +507,19 @@ EMSCRIPTEN_BINDINGS(nsx_frontend) {
       .field("diagnosticsJson", &WasmSmtResult::diagnosticsJson)
       .field("errorMessage", &WasmSmtResult::errorMessage);
 
+  emscripten::value_object<WasmVerifyResult>("VerifyResult")
+      .field("ok", &WasmVerifyResult::ok)
+      .field("passed", &WasmVerifyResult::passed)
+      .field("selectedModule", &WasmVerifyResult::selectedModule)
+      .field("overallStatus", &WasmVerifyResult::overallStatus)
+      .field("reportJson", &WasmVerifyResult::reportJson)
+      .field("diagnosticsJson", &WasmVerifyResult::diagnosticsJson)
+      .field("errorMessage", &WasmVerifyResult::errorMessage);
+
   emscripten::function("version", &wasmVersion);
   emscripten::function("formatSource", &wasmFormatSource);
   emscripten::function("compileSource", &wasmCompileSource);
   emscripten::function("compileWorkspace", &wasmCompileWorkspace);
   emscripten::function("emitSmt2Source", &wasmEmitSmt2Source);
+  emscripten::function("verifySource", &wasmVerifySource);
 }

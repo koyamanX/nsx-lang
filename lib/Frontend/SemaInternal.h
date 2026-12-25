@@ -140,6 +140,8 @@ struct SymbolEntry {
   bool intAssignedByStmt = false;
   bool structIsReg = false;
   bool subIsExternal = false;
+  std::vector<std::string> fsmStateNames;
+  std::vector<CoreGuardedValue> rawFsmTransitions;
 };
 
 struct CondTerm {

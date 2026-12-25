@@ -426,8 +426,8 @@ SMTEncoder::computeMemNextArray(const MemMeta &meta, unsigned cycle) {
     DualTerm dataVal =
         resizeBv(encodeExprDual(*wr.data, cycle), meta.dataWidth, false);
 
-    recordMemAccessCheck(meta, cycle, /*isWrite=*/true, wr.loc, gActive,
-                         addrVal);
+    recordMemAccessCheck({&meta, cycle, /*isWrite=*/true, &wr, wr.loc},
+                         gActive, addrVal);
 
     unsigned cmpW = std::max(addrVal.width, meta.addrWidth + 1U);
     DualTerm addrExt = resizeBv(addrVal, cmpW, false);
@@ -977,16 +977,17 @@ void SMTEncoder::collectGuardedMemReads(const CoreExpr &expr, unsigned cycle,
     auto it = memMeta_.find(expr.name);
     if (it != memMeta_.end()) {
       DualTerm addr = encodeExprDual(*expr.args[0], cycle);
-      recordMemAccessCheck(it->second, cycle, /*isWrite=*/false, expr.loc,
-                           activeCond, addr);
+      recordMemAccessCheck(
+          {&it->second, cycle, /*isWrite=*/false, &expr, expr.loc}, activeCond,
+          addr);
     }
   }
 }
 
-void SMTEncoder::recordMemAccessCheck(const MemMeta &meta, unsigned cycle,
-                                      bool isWrite, const SourceLoc &loc,
+void SMTEncoder::recordMemAccessCheck(const MemAccessSite &site,
                                       const DualBool &activeCond,
                                       const DualTerm &addr) {
+  const MemMeta &meta = *site.meta;
   unsigned cmpW = std::max(addr.width, meta.addrWidth + 1U);
   DualTerm addrExt = resizeBv(addr, cmpW, false);
   std::string depthBin = uint64ToExactBinary(cmpW, meta.mem->depth);
@@ -998,10 +999,11 @@ void SMTEncoder::recordMemAccessCheck(const MemMeta &meta, unsigned cycle,
   };
   SMTMemAccessCheck chk;
   chk.memName = meta.mem->name;
-  chk.cycle = cycle;
+  chk.cycle = site.cycle;
   chk.depth = meta.mem->depth;
-  chk.isWrite = isWrite;
-  chk.loc = loc;
+  chk.isWrite = site.isWrite;
+  chk.siteKey = site.siteKey;
+  chk.loc = site.loc;
   chk.activeCond = activeCond;
   chk.outOfBounds = std::move(oob);
   chk.addr = addr;

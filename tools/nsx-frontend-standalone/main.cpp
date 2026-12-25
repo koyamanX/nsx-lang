@@ -5,6 +5,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Verify/SMTEncoder.h"
+#include "nsx/Verify/Verifier.h"
 
 #include <cstdlib>
 #include <filesystem> // IWYU pragma: keep
@@ -30,7 +31,10 @@ struct StandaloneAppConfig {
   std::string coreIrOutPath;
   std::string programIrOutPath;
   std::string smt2OutPath;
+  std::string verifyJsonOutPath;
   unsigned smtBound = 20;
+  bool verifyMode = false;
+  bool proveMode = false;
   std::string diagJsonOutPath;
   std::vector<std::string> files;
 };
@@ -46,7 +50,10 @@ void showStandaloneUsage() {
       << "  --emit-core-ir FILE          Write selected module CoreIR JSON ('-' stdout)\n"
       << "  --emit-program-core-ir FILE  Write whole-program CoreIR JSON ('-' stdout)\n"
       << "  --emit-smt2 FILE             Write selected module QF_ABV SMT-LIB2 ('-' stdout)\n"
-      << "  --bound K                    Unroll bound K for SMT transition encoding (default: 20)\n"
+      << "  --verify                     Run implicit safety BMC verification\n"
+      << "  --prove                      Run unbounded k-induction safety proof (implies --verify)\n"
+      << "  --verify-json FILE           Write verification report JSON ('-' stdout)\n"
+      << "  --bound K                    Unroll bound K for SMT/BMC/k-induction (default: 20)\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON ('-' stdout)\n"
       << "  --output FILE                Destination path for --format or -E\n"
       << "  --top / --target / --compat / --clock-edge / --reset-polarity /\n"
@@ -143,6 +150,12 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     app.smt2OutPath = val;
     return true;
   }
+  if (arg == "--verify-json") {
+    app.fe.usedEmitFlag = true;
+    app.verifyMode = true;
+    app.verifyJsonOutPath = val;
+    return true;
+  }
   if (arg == "--bound") {
     char *endPtr = nullptr;
     long parsed = std::strtol(val.c_str(), &endPtr, 10);
@@ -172,7 +185,7 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
       arg == "--emit-core-ir" || arg == "--emit-program-core-ir" ||
-      arg == "--emit-smt2" || arg == "--bound" ||
+      arg == "--emit-smt2" || arg == "--verify-json" || arg == "--bound" ||
       arg == "--diagnostics-json") {
     return true;
   }
@@ -190,6 +203,17 @@ bool handleFlagToggle(const std::string &arg, StandaloneAppConfig &app) {
   }
   if (arg == "-E") {
     app.preprocessMode = true;
+    return true;
+  }
+  if (arg == "--verify") {
+    app.verifyMode = true;
+    app.fe.checkOnly = true;
+    return true;
+  }
+  if (arg == "--prove") {
+    app.verifyMode = true;
+    app.proveMode = true;
+    app.fe.checkOnly = true;
     return true;
   }
   return false;
@@ -316,6 +340,24 @@ int main(int argc, char **argv) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
+  if (app.verifyMode && res.selectedModule != nullptr) {
+    nsx::verify::VerifyOptions vOpts;
+    vOpts.bound = app.smtBound;
+    vOpts.prove = app.proveMode;
+    vOpts.emitSmt2 = !app.smt2OutPath.empty();
+    auto vRes = nsx::verify::verifyCoreModule(*res.selectedModule, vOpts);
+    for (const auto &vd : vRes.diagnostics)
+      res.diag.diags.push_back(vd);
+    if (!app.smt2OutPath.empty() && !emitDestination(app.smt2OutPath, vRes.smt2))
+      return 1;
+    if (!emitDestination(app.verifyJsonOutPath,
+                         nsx::verify::verificationResultToJson(vRes))) {
+      return 1;
+    }
+    if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
+      return 1;
+    return vRes.passed() ? 0 : 1;
+  }
   if (!app.smt2OutPath.empty() && res.selectedModule != nullptr) {
     nsx::verify::SMTUnrollOptions smtOpts;
     smtOpts.bound = app.smtBound;
