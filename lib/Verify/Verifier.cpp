@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional> // IWYU pragma: keep
+#include <ios>        // IWYU pragma: keep
 #include <memory>     // IWYU pragma: keep
 #include <sstream>
 #include <string>
@@ -555,6 +556,7 @@ bitwuzla::Term buildStateDistinctTerm(const CoreModule &mod, SMTEncoder &enc,
                                       unsigned c1, unsigned c2) {
   auto &tm = enc.termManager();
   std::vector<bitwuzla::Term> eqs;
+  eqs.reserve(mod.registers.size() + mod.memories.size());
   for (const auto &r : mod.registers) {
     eqs.push_back(tm.mk_term(
         bitwuzla::Kind::EQUAL,
@@ -570,6 +572,64 @@ bitwuzla::Term buildStateDistinctTerm(const CoreModule &mod, SMTEncoder &enc,
   bitwuzla::Term allEq =
       (eqs.size() == 1U) ? eqs[0] : tm.mk_term(bitwuzla::Kind::AND, eqs);
   return tm.mk_term(bitwuzla::Kind::NOT, {allEq});
+}
+
+PropertyVerificationResult evaluatePropertyInBmc(
+    const CoreModule &mod, SMTEncoder &enc, bitwuzla::Bitwuzla &solver,
+    const EncodedProperty &ep, unsigned bound) {
+  auto &tm = enc.termManager();
+  PropertyVerificationResult pr;
+  pr.kind = ep.kind;
+  pr.reqId = ep.reqId;
+  pr.diagCode = ep.diagCode;
+  pr.targetName = ep.targetName;
+  pr.description = ep.description;
+  pr.primaryLoc = ep.primaryLoc;
+  pr.secondaryLoc = ep.secondaryLoc;
+  pr.hasSecondaryLoc = ep.hasSecondaryLoc;
+  pr.boundChecked = bound;
+
+  bitwuzla::Term anyBad = (ep.cycleBadTerms.size() == 1U)
+                              ? ep.cycleBadTerms[0]
+                              : tm.mk_term(bitwuzla::Kind::OR, ep.cycleBadTerms);
+  if (solver.check_sat({anyBad}) != bitwuzla::Result::SAT) {
+    pr.status = PropertyStatus::SafeBounded;
+    return pr;
+  }
+
+  pr.status = PropertyStatus::Violated;
+  for (unsigned c = 0; c <= bound; ++c) {
+    if (solver.check_sat({ep.cycleBadTerms[c]}) == bitwuzla::Result::SAT) {
+      pr.violationCycle = c;
+      pr.cex = extractCounterexample(mod, enc, solver, c);
+      break;
+    }
+  }
+  return pr;
+}
+
+std::string buildBmcSmtLib2Output(const SMTEncoder &enc,
+                                  const std::vector<EncodedProperty> &encoded) {
+  std::vector<std::string> allBadSmt2;
+  for (const auto &ep : encoded) {
+    for (const auto &s : ep.cycleBadSmt2) {
+      if (s != "false")
+        allBadSmt2.push_back(s);
+    }
+  }
+  std::vector<std::string> extra;
+  if (!allBadSmt2.empty()) {
+    std::string disj = (allBadSmt2.size() == 1U) ? allBadSmt2[0] : "(or";
+    if (allBadSmt2.size() > 1U) {
+      for (const auto &s : allBadSmt2) {
+        disj.push_back(' ');
+        disj.append(s);
+      }
+      disj.push_back(')');
+    }
+    extra.push_back(std::move(disj));
+  }
+  return enc.emitSmtLib2(extra);
 }
 
 void runBmcPhase(const CoreModule &mod, const VerifyOptions &opts,
@@ -592,58 +652,13 @@ void runBmcPhase(const CoreModule &mod, const VerifyOptions &opts,
     solver.assert_formula(c);
 
   results.reserve(encoded.size());
-  std::vector<std::string> allBadSmt2;
-  for (auto &ep : encoded) {
-    PropertyVerificationResult pr;
-    pr.kind = ep.kind;
-    pr.reqId = ep.reqId;
-    pr.diagCode = ep.diagCode;
-    pr.targetName = ep.targetName;
-    pr.description = ep.description;
-    pr.primaryLoc = ep.primaryLoc;
-    pr.secondaryLoc = ep.secondaryLoc;
-    pr.hasSecondaryLoc = ep.hasSecondaryLoc;
-    pr.boundChecked = opts.bound;
-
-    for (const auto &s : ep.cycleBadSmt2) {
-      if (s != "false")
-        allBadSmt2.push_back(s);
-    }
-
-    bitwuzla::Term anyBad =
-        (ep.cycleBadTerms.size() == 1U)
-            ? ep.cycleBadTerms[0]
-            : tm.mk_term(bitwuzla::Kind::OR, ep.cycleBadTerms);
-    if (solver.check_sat({anyBad}) == bitwuzla::Result::SAT) {
-      pr.status = PropertyStatus::Violated;
-      for (unsigned c = 0; c <= opts.bound; ++c) {
-        if (solver.check_sat({ep.cycleBadTerms[c]}) == bitwuzla::Result::SAT) {
-          pr.violationCycle = c;
-          pr.cex = extractCounterexample(mod, enc, solver, c);
-          break;
-        }
-      }
-    } else {
-      pr.status = PropertyStatus::SafeBounded;
-    }
-    results.push_back(std::move(pr));
+  for (const auto &ep : encoded) {
+    results.push_back(
+        evaluatePropertyInBmc(mod, enc, solver, ep, opts.bound));
   }
 
-  if (opts.emitSmt2) {
-    std::vector<std::string> extra;
-    if (!allBadSmt2.empty()) {
-      std::string disj = (allBadSmt2.size() == 1U) ? allBadSmt2[0] : "(or";
-      if (allBadSmt2.size() > 1U) {
-        for (const auto &s : allBadSmt2) {
-          disj.push_back(' ');
-          disj.append(s);
-        }
-        disj.push_back(')');
-      }
-      extra.push_back(std::move(disj));
-    }
-    smt2Out = enc.emitSmtLib2(extra);
-  }
+  if (opts.emitSmt2)
+    smt2Out = buildBmcSmtLib2Output(enc, encoded);
 }
 
 bool pruneNonInductiveCandidates(
@@ -653,7 +668,7 @@ bool pruneNonInductiveCandidates(
   bool removedAny = false;
   while (!candidates.empty()) {
     std::vector<bitwuzla::Term> baseAssumps;
-    baseAssumps.reserve((proved.size() + candidates.size()) * k + 1U);
+    baseAssumps.reserve(((proved.size() + candidates.size()) * k) + 1U);
     for (unsigned c = 0; c < k; ++c) {
       for (size_t pIdx : proved) {
         baseAssumps.push_back(

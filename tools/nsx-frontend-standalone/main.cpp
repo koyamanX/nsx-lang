@@ -303,6 +303,67 @@ int executePreprocessMode(const StandaloneAppConfig &app) {
   return emitDestination(dest, bundle) ? 0 : 1;
 }
 
+int executeStandaloneVerify(const StandaloneAppConfig &app,
+                            FrontendCompileResult &res) {
+  nsx::verify::VerifyOptions vOpts;
+  vOpts.bound = app.smtBound;
+  vOpts.prove = app.proveMode;
+  vOpts.emitSmt2 = !app.smt2OutPath.empty();
+  auto vRes = nsx::verify::verifyCoreModule(*res.selectedModule, vOpts);
+  for (const auto &vd : vRes.diagnostics)
+    res.diag.diags.push_back(vd);
+  if (!app.smt2OutPath.empty() && !emitDestination(app.smt2OutPath, vRes.smt2))
+    return 1;
+  if (!emitDestination(app.verifyJsonOutPath,
+                       nsx::verify::verificationResultToJson(vRes))) {
+    return 1;
+  }
+  if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
+    return 1;
+  return vRes.passed() ? 0 : 1;
+}
+
+bool emitStandaloneSmt2(const StandaloneAppConfig &app,
+                        const CoreModule *selectedMod) {
+  if (app.smt2OutPath.empty() || selectedMod == nullptr)
+    return true;
+  nsx::verify::SMTUnrollOptions smtOpts;
+  smtOpts.bound = app.smtBound;
+  std::string smt2Text;
+  std::string smtErr;
+  if (!nsx::verify::encodeModuleToSmtLib2(*selectedMod, smtOpts, smt2Text,
+                                          smtErr)) {
+    std::cerr << "nsx-frontend-standalone: " << smtErr << "\n";
+    return false;
+  }
+  return emitDestination(app.smt2OutPath, smt2Text);
+}
+
+int executeCompileMode(const StandaloneAppConfig &app) {
+  FrontendCompileResult res;
+  std::string ioErr;
+  if (!compileFilesToCoreIR(app.files, app.fe, res, ioErr)) {
+    std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
+    return 1;
+  }
+  if (res.diag.hasError) {
+    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+    return 1;
+  }
+  if (res.selectedModule != nullptr &&
+      !emitDestination(app.coreIrOutPath,
+                       coreModuleToJson(*res.selectedModule))) {
+    return 1;
+  }
+  if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
+    return 1;
+  if (app.verifyMode && res.selectedModule != nullptr)
+    return executeStandaloneVerify(app, res);
+  if (!emitStandaloneSmt2(app, res.selectedModule))
+    return 1;
+  return reportDiagnostics(res.diag, app.diagJsonOutPath) ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -322,56 +383,5 @@ int main(int argc, char **argv) {
     return executeFormatMode(app);
   if (app.preprocessMode)
     return executePreprocessMode(app);
-
-  FrontendCompileResult res;
-  std::string ioErr;
-  if (!compileFilesToCoreIR(app.files, app.fe, res, ioErr)) {
-    std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
-    return 1;
-  }
-  if (res.diag.hasError) {
-    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
-    return 1;
-  }
-  if (res.selectedModule != nullptr &&
-      !emitDestination(app.coreIrOutPath,
-                       coreModuleToJson(*res.selectedModule))) {
-    return 1;
-  }
-  if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
-    return 1;
-  if (app.verifyMode && res.selectedModule != nullptr) {
-    nsx::verify::VerifyOptions vOpts;
-    vOpts.bound = app.smtBound;
-    vOpts.prove = app.proveMode;
-    vOpts.emitSmt2 = !app.smt2OutPath.empty();
-    auto vRes = nsx::verify::verifyCoreModule(*res.selectedModule, vOpts);
-    for (const auto &vd : vRes.diagnostics)
-      res.diag.diags.push_back(vd);
-    if (!app.smt2OutPath.empty() && !emitDestination(app.smt2OutPath, vRes.smt2))
-      return 1;
-    if (!emitDestination(app.verifyJsonOutPath,
-                         nsx::verify::verificationResultToJson(vRes))) {
-      return 1;
-    }
-    if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
-      return 1;
-    return vRes.passed() ? 0 : 1;
-  }
-  if (!app.smt2OutPath.empty() && res.selectedModule != nullptr) {
-    nsx::verify::SMTUnrollOptions smtOpts;
-    smtOpts.bound = app.smtBound;
-    std::string smt2Text;
-    std::string smtErr;
-    if (!nsx::verify::encodeModuleToSmtLib2(*res.selectedModule, smtOpts,
-                                            smt2Text, smtErr)) {
-      std::cerr << "nsx-frontend-standalone: " << smtErr << "\n";
-      return 1;
-    }
-    if (!emitDestination(app.smt2OutPath, smt2Text))
-      return 1;
-  }
-  if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
-    return 1;
-  return 0;
+  return executeCompileMode(app);
 }
