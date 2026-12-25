@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 add_library(NSXVerify STATIC
   SMTEncoder.cpp
+  Verifier.cpp
 )
 
 if(MSVC)

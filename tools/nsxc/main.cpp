@@ -10,6 +10,7 @@
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/SemanticIndex.h"
 #include "nsx/Verify/SMTEncoder.h"
+#include "nsx/Verify/Verifier.h"
 
 #include "mlir/IR/AsmState.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -75,7 +76,10 @@ void printHelp() {
       << "  --emit-hw-mlir FILE          Emit lowered CIRCT HW/Comb/Seq MLIR\n"
       << "  --emit-trace FILE            Emit requirement traceability JSON\n"
       << "  --emit-smt2 FILE             Emit QF_ABV SMT-LIB2 transition system\n"
-      << "  --bound K                    Unroll bound K for --emit-smt2 (default: 20)\n"
+      << "  --verify                     Run implicit safety BMC verification\n"
+      << "  --prove                      Run unbounded k-induction safety proof (implies --verify)\n"
+      << "  --verify-json FILE           Emit verification report JSON\n"
+      << "  --bound K                    Unroll bound K for --emit-smt2/--verify (default: 20)\n"
       << "  --emit-semantic-index FILE   Emit SemanticIndex JSON\n"
       << "  --semantic-query LOC         Query SemanticIndex at FILE:LINE:COL\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON array\n"
@@ -141,7 +145,10 @@ struct CliOptions {
   std::string emitHWMLIRPath;
   std::string emitTracePath;
   std::string emitSmt2Path;
+  std::string verifyJsonPath;
   unsigned smtBound = 20;
+  bool verifyMode = false;
+  bool proveMode = false;
   std::string emitSemanticIndexPath;
   std::vector<SemanticCursorQuery> semanticQueries;
   std::string diagJsonPath;
@@ -466,20 +473,6 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
     return assignEmitPathOption(argc, argv, index, arg, opts,
                                 opts.emitSmt2Path);
   }
-  if (arg == "--bound") {
-    const char *v = consumeOptionArg(argc, argv, index, arg);
-    if (!v)
-      return ArgAction::ExitError;
-    char *endB = nullptr;
-    long bVal = std::strtol(v, &endB, 10);
-    if (!endB || endB == v || *endB != '\0' || bVal < 0 ||
-        bVal > static_cast<long>(nsx::verify::kMaxSmtUnrollBound)) {
-      std::cerr << "nsxc: invalid --bound '" << v << "'\n";
-      return ArgAction::ExitError;
-    }
-    opts.smtBound = static_cast<unsigned>(bVal);
-    return ArgAction::Handled;
-  }
   if (arg == "--emit-semantic-index") {
     // @req CLI-2.0-009
     return assignEmitPathOption(argc, argv, index, arg, opts,
@@ -511,6 +504,39 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
   return ArgAction::Unhandled;
 }
 
+ArgAction parseVerifyOption(const std::string &arg, int argc, char **argv,
+                            int &index, CliOptions &opts) {
+  if (arg == "--verify") {
+    opts.verifyMode = true;
+    return ArgAction::Handled;
+  }
+  if (arg == "--prove") {
+    opts.verifyMode = true;
+    opts.proveMode = true;
+    return ArgAction::Handled;
+  }
+  if (arg == "--verify-json") {
+    opts.verifyMode = true;
+    return assignEmitPathOption(argc, argv, index, arg, opts,
+                                opts.verifyJsonPath);
+  }
+  if (arg == "--bound") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    char *endB = nullptr;
+    long bVal = std::strtol(v, &endB, 10);
+    if (!endB || endB == v || *endB != '\0' || bVal < 0 ||
+        bVal > static_cast<long>(nsx::verify::kMaxSmtUnrollBound)) {
+      std::cerr << "nsxc: invalid --bound '" << v << "'\n";
+      return ArgAction::ExitError;
+    }
+    opts.smtBound = static_cast<unsigned>(bVal);
+    return ArgAction::Handled;
+  }
+  return ArgAction::Unhandled;
+}
+
 ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
                          int &index, CliOptions &opts) {
   ArgAction act = parseGeneralOption(arg, argc, argv, index, opts);
@@ -525,6 +551,9 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
   act = parseEmitAndToolOption(arg, argc, argv, index, opts);
   if (act != ArgAction::Unhandled)
     return act;
+  act = parseVerifyOption(arg, argc, argv, index, opts);
+  if (act != ArgAction::Unhandled)
+    return act;
   if (!arg.empty() && arg[0] == '-') {
     // @req CLI-3.0-002
     std::cerr << "nsxc: unknown option '" << arg << "'\n";
@@ -532,6 +561,10 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
   }
   opts.inputFiles.push_back(arg);
   return ArgAction::Handled;
+}
+
+bool skipSvSynthesis(const CliOptions &opts) {
+  return opts.checkOnly || (opts.verifyMode && !opts.hasOutputFlag);
 }
 
 bool validateAndFinalizeOptions(CliOptions &opts) {
@@ -543,7 +576,7 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     std::cerr << "nsxc: --check cannot be combined with --output\n";
     return false;
   }
-  if (!opts.checkOnly && !opts.preprocessOnly && !opts.hasOutputFlag) {
+  if (!skipSvSynthesis(opts) && !opts.preprocessOnly && !opts.hasOutputFlag) {
     if (opts.inputFiles.size() > 1) {
       std::cerr << "nsxc: --output is required when compiling multiple files\n";
       return false;
@@ -573,7 +606,7 @@ FrontendCompileOptions makeDriverCompileOptions(const CliOptions &opts) {
   feOpts.config = opts.config;
   feOpts.ppOpts = opts.ppOpts;
   feOpts.topName = opts.topName;
-  feOpts.checkOnly = opts.checkOnly;
+  feOpts.checkOnly = skipSvSynthesis(opts);
   feOpts.recordCliReqIds = true;
   feOpts.usedClockResetFlag = opts.usedClockResetFlag;
   feOpts.usedResetPolarityFlag = opts.usedResetPolarityFlag;
@@ -676,6 +709,46 @@ bool emitCoreIRIfRequested(const CliOptions &opts,
   return true;
 }
 
+bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
+  if (dest.empty())
+    return true;
+  if (dest == "-") {
+    std::cout << payload;
+    std::cout.flush();
+    return static_cast<bool>(std::cout);
+  }
+  std::string err;
+  if (!writeTextFile(dest, payload, err)) {
+    std::cerr << "nsxc: " << err << "\n";
+    return false;
+  }
+  return true;
+}
+
+bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
+                   DiagnosticEngine &diag) {
+  if (!selectedMod) {
+    std::cerr << "nsxc: no target module available for verification\n";
+    return false;
+  }
+  nsx::verify::VerifyOptions vOpts;
+  vOpts.bound = opts.smtBound;
+  vOpts.prove = opts.proveMode;
+  vOpts.emitSmt2 = !opts.emitSmt2Path.empty();
+  auto vRes = nsx::verify::verifyCoreModule(*selectedMod, vOpts);
+  for (const auto &vd : vRes.diagnostics)
+    diag.diags.push_back(vd);
+  if (!opts.emitSmt2Path.empty() &&
+      !emitVerifyOutput(opts.emitSmt2Path, vRes.smt2)) {
+    return false;
+  }
+  if (!emitVerifyOutput(opts.verifyJsonPath,
+                        nsx::verify::verificationResultToJson(vRes))) {
+    return false;
+  }
+  return vRes.passed();
+}
+
 bool emitSmt2IfRequested(const CliOptions &opts,
                          const CoreModule *selectedMod) {
   if (opts.emitSmt2Path.empty())
@@ -701,7 +774,7 @@ bool emitSmt2IfRequested(const CliOptions &opts,
 }
 
 bool isCheckOnlyWithoutBackendEmissions(const CliOptions &opts) {
-  return opts.checkOnly && opts.emitMLIRPath.empty() &&
+  return skipSvSynthesis(opts) && opts.emitMLIRPath.empty() &&
          opts.emitHWMLIRPath.empty() && opts.emitTracePath.empty();
 }
 
@@ -944,8 +1017,14 @@ int main(int argc, char **argv) {
 
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
-  if (!emitSmt2IfRequested(opts, selectedMod))
+  if (opts.verifyMode) {
+    if (!runVerifyStep(opts, selectedMod, diag)) {
+      flushDiagnostics(diag, opts.diagJsonPath);
+      return 1;
+    }
+  } else if (!emitSmt2IfRequested(opts, selectedMod)) {
     return 1;
+  }
 
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
@@ -961,7 +1040,7 @@ int main(int argc, char **argv) {
     return 1;
 
   std::string svText;
-  if (!opts.checkOnly &&
+  if (!skipSvSynthesis(opts) &&
       !emitSystemVerilogWithFirtool(argv[0], opts, *modOp, reqIds, svText))
     return 1;
 

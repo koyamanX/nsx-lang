@@ -433,6 +433,8 @@ void ModuleElaborator::flushCoreRegs(CoreModule &out, size_t &emittedRegIdx) {
     cr.powerOnZero = sym.powerOnZero;
     cr.isFsmState = sym.isFsmState;
     cr.displayName = sym.displayName;
+    cr.fsmStateNames = sym.fsmStateNames;
+    cr.rawFsmTransitions = sym.rawFsmTransitions;
     cr.loc = sym.loc;
     // @req NSX-3.1-009
     // @req NSX-3.1-010

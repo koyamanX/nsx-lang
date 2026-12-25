@@ -246,4 +246,39 @@ const badWasmBound = nsx.emitSmt2Source("complex.nsx", complexDesign, 20000, "{}
 assert.equal(badWasmBound.ok, false);
 assert.ok(badWasmBound.errorMessage.includes("exceeds maximum"));
 
+// 8. Implicit safety BMC + k-induction (--prove) verification in Wasm.
+const provedRes = nsx.verifySource(
+  "complex.nsx",
+  complexDesign,
+  5,
+  true,
+  JSON.stringify({ top: "Top", target: "synth" }),
+);
+assert.equal(provedRes.ok, true);
+assert.equal(provedRes.passed, true);
+assert.equal(provedRes.overallStatus, "PROVED");
+
+const conflictSrc = `
+declare BadReg {
+    input c1, c2;
+    output y[4];
+}
+module BadReg {
+    reg r[4] = 4'd0;
+    if (c1) r := 4'd1;
+    if (c2) r := 4'd2;
+    y = r;
+}
+`;
+const badVerifyRes = nsx.verifySource("bad_reg.nsx", conflictSrc, 5, false, "{}");
+assert.equal(badVerifyRes.ok, true);
+assert.equal(badVerifyRes.passed, false);
+assert.equal(badVerifyRes.overallStatus, "VIOLATED");
+const badReport = JSON.parse(badVerifyRes.reportJson);
+assert.ok(
+  badReport.properties.some(
+    (p) => p.req_id === "NSX-3.2-018" && p.status === "SAT" && p.violation_cycle === 0,
+  ),
+);
+
 console.log("nsx-wasm Node.js smoke tests: all checks passed");
