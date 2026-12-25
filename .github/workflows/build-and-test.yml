@@ -341,7 +341,7 @@ jobs:
             git submodule update --init third_party/turboV
           else
             git submodule update --init third_party/rv32x_dev
-            git -C third_party/rv32x_dev submodule update --init integration/mmcspi
+            git -C third_party/rv32x_dev submodule update --init integration/mmcspi FPGA/SDRAM_Controler
             git -C third_party/rv32x_dev submodule update --init --recursive software/riscv-tests
           fi
       - name: Install build, Verilator, and RISC-V cross-compilation packages

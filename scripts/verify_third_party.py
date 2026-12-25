@@ -254,15 +254,59 @@ def collect_rv32x_targets(
     mmcspi_srcs = sorted(staged_mmcspi_src.glob("*.nsl"))
     sim_top_src = rv32x_dir / "simulation" / "rv32x_simulation.nsx"
 
+    skipped = [
+        {
+            "submodule": "rv32x",
+            "file": "FPGA/sim/topsd_sim.nsx",
+            "reason": "upstream scratch testbench includes non-existent mmcspi_slave.h",
+        }
+    ]
+
     fpga_top_srcs = sorted((rv32x_dir / "FPGA").glob("*.nsx"))
     fpga_bram_srcs = sorted((rv32x_dir / "FPGA" / "bram").glob("*.nsx"))
     fpga_pll_src = rv32x_dir / "FPGA" / "pll" / "pll.nsx"
-    fpga_sdram_srcs = sorted(
-        (rv32x_dir / "FPGA" / "SDRAM_Controler").glob("*.nsl")
-    )
-    fpga_sdram_sim_src = (
-        rv32x_dir / "FPGA" / "SDRAM_Controler" / "simulation" / "SDRAM_SIM.nsl"
-    )
+    sdram_initialized = (
+        rv32x_dir / "FPGA" / "SDRAM_Controler" / "SDRAM_CTR.inc"
+    ).is_file()
+    if sdram_initialized:
+        fpga_sdram_srcs = sorted(
+            (rv32x_dir / "FPGA" / "SDRAM_Controler").glob("*.nsl")
+        )
+        fpga_sdram_sim_src = (
+            rv32x_dir
+            / "FPGA"
+            / "SDRAM_Controler"
+            / "simulation"
+            / "SDRAM_SIM.nsl"
+        )
+        fpga_sdram_extra = (
+            (*fpga_sdram_srcs, fpga_sdram_sim_src)
+            if fpga_sdram_sim_src.is_file()
+            else tuple(fpga_sdram_srcs)
+        )
+    else:
+        print(
+            f"[SKIP] rv32x/FPGA/top_sdram.nsx and rv32x/FPGA/SDRAM_Controler/* "
+            f"(nested submodule FPGA/SDRAM_Controler not initialized at "
+            f"{rv32x_dir / 'FPGA' / 'SDRAM_Controler'})",
+            flush=True,
+        )
+        fpga_top_srcs = [p for p in fpga_top_srcs if p.name != "top_sdram.nsx"]
+        fpga_sdram_extra = ()
+        skipped.extend(
+            [
+                {
+                    "submodule": "rv32x",
+                    "file": "FPGA/top_sdram.nsx",
+                    "reason": "nested submodule FPGA/SDRAM_Controler is not initialized",
+                },
+                {
+                    "submodule": "rv32x",
+                    "file": "FPGA/SDRAM_Controler/*",
+                    "reason": "nested submodule FPGA/SDRAM_Controler is not initialized",
+                },
+            ]
+        )
 
     targets: list[VerifyTarget] = []
     for src in (*core_srcs, *integ_srcs):
@@ -305,8 +349,7 @@ def collect_rv32x_targets(
         *fpga_top_srcs,
         *fpga_bram_srcs,
         fpga_pll_src,
-        *fpga_sdram_srcs,
-        fpga_sdram_sim_src,
+        *fpga_sdram_extra,
     )
     for src in fpga_indiv:
         ram_macro = "-DSDRAM" if src.name == "top_sdram.nsx" else "-DBRAM"
@@ -364,13 +407,6 @@ def collect_rv32x_targets(
             )
         )
 
-    skipped = [
-        {
-            "submodule": "rv32x",
-            "file": "FPGA/sim/topsd_sim.nsx",
-            "reason": "upstream scratch testbench includes non-existent mmcspi_slave.h",
-        }
-    ]
     return targets, skipped
 
 
