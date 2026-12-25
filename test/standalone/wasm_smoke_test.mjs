@@ -288,4 +288,104 @@ assert.equal(badWave.schema_version, "1.0");
 assert.equal(badWave.violation_cycle, 0);
 assert.equal(badWave.violated_property.req_id, "NSX-3.2-018");
 
+// 9. Extended Wasm verifySource matrix: V6002..V6005, INCONCLUSIVE (V6000),
+//    optionsJson (compat + active-low + falling), and compile-error handling.
+const wasmViolationCases = [
+  [
+    "bad_fsm.nsx",
+    "declare F { input a, b; output y[2]; }\n" +
+      "module F { state_name S0, S1, S2; first_state S0; y = 2'd0;\n" +
+      "  state S0 { any { a: goto S1; b: goto S2; } }\n" +
+      "  state S1 { goto S0; }\n  state S2 { goto S0; }\n}\n",
+    "V6002",
+    "NSX-4.3-015",
+    "sX ",
+  ],
+  [
+    "bad_mem_wr.nsx",
+    "declare M { input w1, w2, a[2], d[4]; output y[4]; }\n" +
+      "module M { mem m[4][4]; if (w1) m[a] := d; if (w2) m[a] := d; y = m[2'd0]; }\n",
+    "V6003",
+    "NSX-5.3-031",
+    "bxxxx ",
+  ],
+  [
+    "bad_oob.nsx",
+    "declare O { input idx[3]; output y[4]; }\n" +
+      "module O { mem rom[5][4]; y = rom[idx]; }\n",
+    "V6004",
+    "NSX-1.4-021",
+    "_oob_read",
+  ],
+  [
+    "bad_drv.nsx",
+    "declare D { input c1, c2, a[4], b[4]; output y[4]; }\n" +
+      "module D { if (c1) y = a; if (c2) y = b; }\n",
+    "V6005",
+    "NSX-5.3-017",
+    "bxxxx ",
+  ],
+];
+
+for (const [fname, src, code, reqId, vcdToken] of wasmViolationCases) {
+  const vr = nsx.verifySource(fname, src, 3, false, "{}");
+  assert.equal(vr.ok, true, `Expected verifySource ok for ${fname}: ${vr.errorMessage}`);
+  assert.equal(vr.passed, false);
+  assert.equal(vr.overallStatus, "VIOLATED");
+  const rep = JSON.parse(vr.reportJson);
+  assert.ok(rep.properties.some((p) => p.code === code && p.req_id === reqId && p.status === "SAT"));
+  assert.ok(JSON.parse(vr.diagnosticsJson).some((d) => d.code === code));
+  assert.ok(vr.vcd.includes(vcdToken), `Expected '${vcdToken}' in VCD for ${code}`);
+}
+
+const pipe4Src =
+  "declare Pipe4 { input din[3]; output y[4]; }\n" +
+  "module Pipe4 {\n" +
+  "  mem tbl[5][4];\n" +
+  "  reg s0[3] = 3'd0, s1[3] = 3'd0, s2[3] = 3'd0, s3[3] = 3'd0;\n" +
+  "  s0 := if (din < 3'd5) din else 3'd0;\n" +
+  "  s1 := s0; s2 := s1; s3 := s2;\n" +
+  "  y = tbl[s3];\n" +
+  "}\n";
+const incRes = nsx.verifySource("pipe4.nsx", pipe4Src, 3, true, "{}");
+assert.equal(incRes.ok, true);
+assert.equal(incRes.passed, false);
+assert.equal(incRes.overallStatus, "INCONCLUSIVE");
+assert.equal(incRes.vcd, "");
+assert.ok(JSON.parse(incRes.diagnosticsJson).some((d) => d.code === "V6000" && d.severity === "warning"));
+
+const pipeProved = nsx.verifySource("pipe4.nsx", pipe4Src, 4, true, "{}");
+assert.equal(pipeProved.ok, true);
+assert.equal(pipeProved.passed, true);
+assert.equal(pipeProved.overallStatus, "PROVED");
+
+const compatOptSrc =
+  "declare CompatVerify { input do, x[8]; output y[8]; }\n" +
+  "module CompatVerify {\n" +
+  "  reg a[4] = 4'd0, b[4] = 4'd0;\n" +
+  "  if (do) { .{a, b} := x; }\n" +
+  "  y = {a, b};\n" +
+  "}\n";
+const compatProved = nsx.verifySource(
+  "compat_verify.nsl",
+  compatOptSrc,
+  3,
+  true,
+  JSON.stringify({ compat: "nsl", resetPolarity: "active-low", clockEdge: "falling" }),
+);
+assert.equal(compatProved.ok, true, compatProved.diagnosticsJson);
+assert.equal(compatProved.passed, true);
+assert.equal(compatProved.overallStatus, "PROVED");
+
+const compileFailVerify = nsx.verifySource(
+  "broken.nsx",
+  "declare B { output y[4]; }\nmodule B { y = missing_sig; }\n",
+  2,
+  false,
+  "{}",
+);
+assert.equal(compileFailVerify.ok, false);
+assert.equal(compileFailVerify.passed, false);
+assert.ok(JSON.parse(compileFailVerify.diagnosticsJson).length >= 1);
+
 console.log("nsx-wasm Node.js smoke tests: all checks passed");

@@ -89,6 +89,28 @@ bool areSameStaticConst(const CoreExpr &a, const CoreExpr &b) {
          a.hexVal == b.hexVal;
 }
 
+std::string canonicalLowerHex(const std::string &hexVal) {
+  std::string out;
+  out.reserve(hexVal.size());
+  for (char c : hexVal) {
+    if (c == '_')
+      continue;
+    char lo =
+        (c >= 'A' && c <= 'F') ? static_cast<char>(c - 'A' + 'a') : c;
+    if (!out.empty() || lo != '0')
+      out.push_back(lo);
+  }
+  return out.empty() ? "0" : out;
+}
+
+bool areDistinctStaticConstAddrs(const CoreExpr &a, const CoreExpr &b) {
+  if (a.kind != CoreExpr::Kind::Const || b.kind != CoreExpr::Kind::Const ||
+      a.hasZ || a.hasX || b.hasZ || b.hasX) {
+    return false;
+  }
+  return canonicalLowerHex(a.hexVal) != canonicalLowerHex(b.hexVal);
+}
+
 DualBool makeAnd(bitwuzla::TermManager &tm, const DualBool &a,
                  const DualBool &b) {
   if (a.term.is_false() || b.term.is_false())
@@ -239,9 +261,31 @@ void buildFsmConflictProps(const CoreModule &mod, SMTEncoder &enc,
   }
 }
 
+DualBool encodeMemHazardCycle(const CoreMem &m, const CoreMemWrite &wi,
+                              const CoreMemWrite &wj, unsigned idxW, unsigned c,
+                              SMTEncoder &enc) {
+  auto &tm = enc.termManager();
+  DualBool nr = m.hasReset ? enc.getResetInactive(c, m.resetSignal)
+                           : DualBool{tm.mk_true(), "true"};
+  DualBool gi = enc.bv1ToBool(enc.encodeExprDual(*wi.guard, c));
+  DualBool gj = enc.bv1ToBool(enc.encodeExprDual(*wj.guard, c));
+  DualTerm ai = enc.encodeExprDual(*wi.addr, c);
+  DualTerm aj = enc.encodeExprDual(*wj.addr, c);
+  unsigned cmpW = std::max({ai.width, aj.width, idxW + 1U});
+  DualTerm aiExt = enc.resizeBv(ai, cmpW, false);
+  DualTerm ajExt = enc.resizeBv(aj, cmpW, false);
+  DualTerm depthTerm = enc.makeConstBits(cmpW, uint64ToHex(m.depth));
+  DualBool sameAddr = makeEqBv(tm, aiExt, ajExt);
+  DualBool inBounds{
+      tm.mk_term(bitwuzla::Kind::BV_ULT, {aiExt.term, depthTerm.term}),
+      "(bvult " + aiExt.smt2 + " " + depthTerm.smt2 + ")",
+  };
+  return makeAnd(
+      tm, nr, makeAnd(tm, makeAnd(tm, gi, gj), makeAnd(tm, sameAddr, inBounds)));
+}
+
 void buildMemHazardProps(const CoreModule &mod, SMTEncoder &enc,
                          std::vector<EncodedProperty> &out) {
-  auto &tm = enc.termManager();
   unsigned nCyc = enc.numCycles();
   for (const auto &m : mod.memories) {
     if (m.writes.size() < 2U)
@@ -258,31 +302,15 @@ void buildMemHazardProps(const CoreModule &mod, SMTEncoder &enc,
     unsigned idxW = enc.getMemoryAddrWidth(m.name);
     for (size_t i = 0; i < m.writes.size(); ++i) {
       for (size_t j = i + 1U; j < m.writes.size(); ++j) {
+        if (areDistinctStaticConstAddrs(*m.writes[i].addr, *m.writes[j].addr))
+          continue;
         EncodedProperty p =
             makePairProperty(spec, m.writes[i].loc, m.writes[j].loc, nCyc);
         p.primaryWriteIndex = static_cast<int>(i);
         p.secondaryWriteIndex = static_cast<int>(j);
         for (unsigned c = 0; c < nCyc; ++c) {
-          DualBool nr = m.hasReset ? enc.getResetInactive(c, m.resetSignal)
-                                   : DualBool{tm.mk_true(), "true"};
-          DualBool gi =
-              enc.bv1ToBool(enc.encodeExprDual(*m.writes[i].guard, c));
-          DualBool gj =
-              enc.bv1ToBool(enc.encodeExprDual(*m.writes[j].guard, c));
-          DualTerm ai = enc.encodeExprDual(*m.writes[i].addr, c);
-          DualTerm aj = enc.encodeExprDual(*m.writes[j].addr, c);
-          unsigned cmpW = std::max({ai.width, aj.width, idxW + 1U});
-          DualTerm aiExt = enc.resizeBv(ai, cmpW, false);
-          DualTerm ajExt = enc.resizeBv(aj, cmpW, false);
-          DualTerm depthTerm = enc.makeConstBits(cmpW, uint64ToHex(m.depth));
-          DualBool sameAddr = makeEqBv(tm, aiExt, ajExt);
-          DualBool inBounds{
-              tm.mk_term(bitwuzla::Kind::BV_ULT, {aiExt.term, depthTerm.term}),
-              "(bvult " + aiExt.smt2 + " " + depthTerm.smt2 + ")",
-          };
-          DualBool bad = makeAnd(
-              tm, nr,
-              makeAnd(tm, makeAnd(tm, gi, gj), makeAnd(tm, sameAddr, inBounds)));
+          DualBool bad = encodeMemHazardCycle(m, m.writes[i], m.writes[j], idxW,
+                                              c, enc);
           p.cycleBadTerms.push_back(bad.term);
           p.cycleBadSmt2.push_back(bad.smt2);
         }
