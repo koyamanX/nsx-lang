@@ -15,6 +15,7 @@ on:
       - 'tools/**'
       - 'test/**'
       - 'Dockerfile'
+      - 'specs/compliance/cases/syntax/statements/main-book-Acc.nsx'
       - 'specs/lean/lean-toolchain'
       - 'specs/traceability/rtm.json'
       - '.github/workflows/local-build.yml'
@@ -57,6 +58,7 @@ jobs:
               "CMakeLists.txt",
               "scripts/env.sh",
               "scripts/check_readme_local_build.py",
+              "specs/compliance/cases/syntax/statements/main-book-Acc.nsx",
               ".github/workflows/local-build.yml",
           }
           BUILD_PREFIXES = ("cmake/", "include/", "lib/", "tools/", "test/")
@@ -120,18 +122,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zsh
-          mkdir -p .tools/circt/firtool-1.164.0/bin .tools/node/bin
-          bash -ec '
+          CIRCT_TAG="$(python3 scripts/check_readme_local_build.py --print-circt-tag)"
+          mkdir -p ".tools/circt/${CIRCT_TAG}/bin" .tools/node/bin .tools/jre/bin
+          CIRCT_TAG="${CIRCT_TAG}" bash -ec '
             source scripts/env.sh
-            test "${CIRCT_SDK_DIR}" = "$PWD/.tools/circt/firtool-1.164.0"
-            case ":$PATH:" in *":$PWD/.tools/circt/firtool-1.164.0/bin:"*) ;; *) exit 1 ;; esac
+            test "${CIRCT_SDK_DIR}" = "$PWD/.tools/circt/${CIRCT_TAG}"
+            test "${JAVA_HOME}" = "$PWD/.tools/jre"
+            case ":$PATH:" in *":$PWD/.tools/circt/${CIRCT_TAG}/bin:"*) ;; *) exit 1 ;; esac
             case ":$PATH:" in *":$PWD/.tools/node/bin:"*) ;; *) exit 1 ;; esac
+            case ":$PATH:" in *":$PWD/.tools/jre/bin:"*) ;; *) exit 1 ;; esac
           '
-          zsh -ec '
+          CIRCT_TAG="${CIRCT_TAG}" zsh -ec '
             source scripts/env.sh
-            test "${CIRCT_SDK_DIR}" = "$PWD/.tools/circt/firtool-1.164.0"
-            case ":$PATH:" in *":$PWD/.tools/circt/firtool-1.164.0/bin:"*) ;; *) exit 1 ;; esac
+            test "${CIRCT_SDK_DIR}" = "$PWD/.tools/circt/${CIRCT_TAG}"
+            test "${JAVA_HOME}" = "$PWD/.tools/jre"
+            case ":$PATH:" in *":$PWD/.tools/circt/${CIRCT_TAG}/bin:"*) ;; *) exit 1 ;; esac
             case ":$PATH:" in *":$PWD/.tools/node/bin:"*) ;; *) exit 1 ;; esac
+            case ":$PATH:" in *":$PWD/.tools/jre/bin:"*) ;; *) exit 1 ;; esac
           '
 
   bare-ubuntu-standalone:
@@ -175,12 +182,12 @@ jobs:
           echo "circt_url=$(python3 scripts/check_readme_local_build.py --print-circt-url-linux)" >> "$GITHUB_OUTPUT"
           echo "circt_sha=$(python3 scripts/check_readme_local_build.py --print-circt-sha256-linux)" >> "$GITHUB_OUTPUT"
           echo "apt_pkgs=$(python3 scripts/check_readme_local_build.py --print-apt-packages full)" >> "$GITHUB_OUTPUT"
-      - name: Cache CIRCT SDK (firtool-1.164.0)
+      - name: Cache CIRCT SDK keyed by README tag and SHA-256
         id: circt-cache
         uses: actions/cache@v5
         with:
           path: .tools/circt/${{ steps.meta.outputs.circt_tag }}
-          key: circt-sdk-linux-x64-1.164.0
+          key: circt-sdk-linux-x64-${{ steps.meta.outputs.circt_tag }}-${{ steps.meta.outputs.circt_sha }}
       - name: Download and verify CIRCT SDK using README.md URL and SHA-256
         if: steps.circt-cache.outputs.cache-hit != 'true'
         env:

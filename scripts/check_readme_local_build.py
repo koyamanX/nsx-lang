@@ -11,10 +11,14 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shlex
 import sys
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+CHECKSUM_LINE_RE = re.compile(
+    r'^echo "[0-9a-f]{64}  /tmp/[A-Za-z0-9._-]+" \| (?:sha256sum|shasum -a 256) -c - && \\$'
+)
 
 
 def _read_repo_text(rel_path: str) -> str:
@@ -37,13 +41,46 @@ def _extract_fenced_block_after(readme: str, heading: str, lang: str = "sh") -> 
     return fence.group(1)
 
 
+def _tokenize_shell_statement(stmt: str) -> list[tuple[str, ...]]:
+    lexer = shlex.shlex(stmt, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    tokens = list(lexer)
+    segments: list[tuple[str, ...]] = []
+    cur: list[str] = []
+    for tok in tokens:
+        if tok in ("&&", "||", ";", "|"):
+            if cur:
+                segments.append(tuple(cur))
+                cur = []
+            segments.append((tok,))
+        else:
+            cur.append(tok)
+    if cur:
+        segments.append(tuple(cur))
+    return segments
+
+
+def _extract_active_commands(block: str) -> set[tuple[str, ...]]:
+    collapsed = re.sub(r"\\\n", " ", block)
+    cmds: set[tuple[str, ...]] = set()
+    for raw_line in collapsed.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        for seg in _tokenize_shell_statement(stripped):
+            if seg not in (("&&",), ("||",), (";",), ("|",)):
+                cmds.add(seg)
+    return cmds
+
+
 def _extract_first_apt_packages(block: str, label: str) -> list[str]:
     collapsed = re.sub(r"\\\n", " ", block)
     for raw_line in collapsed.splitlines():
         line = raw_line.strip()
         if line.startswith("#") or "apt-get install" not in line:
             continue
-        tokens = line.split()
+        tokens = shlex.split(line, comments=True)
         inst_idx = tokens.index("install")
         pkgs = [tok for tok in tokens[inst_idx + 1 :] if not tok.startswith("-")]
         if not pkgs:
@@ -59,6 +96,9 @@ def extract_readme_build_specs(readme: str) -> dict[str, object]:
     sec1_ubuntu = _extract_fenced_block_after(readme, "#### Ubuntu 22.04 / 24.04・Debian")
     sec2_standalone = _extract_fenced_block_after(
         readme, "### 2. 軽量スタンドアロンビルド ＆ WebAssembly"
+    )
+    sec3_analysis = _extract_fenced_block_after(
+        readme, "### 3. 静的解析・形式検証（Lean 4 / Quint）・仕様検査ツールの導入"
     )
     linux_url_match = _require_match(
         r"(https://github\.com/llvm/circt/releases/download/"
@@ -76,8 +116,12 @@ def extract_readme_build_specs(readme: str) -> dict[str, object]:
         "apt_standalone": _extract_first_apt_packages(
             sec2_standalone, "README §2 Ubuntu standalone build"
         ),
+        "apt_analysis": _extract_first_apt_packages(
+            sec3_analysis, "README §3 Ubuntu/Debian analysis setup"
+        ),
         "sec1_block": sec1_ubuntu,
         "sec2_block": sec2_standalone,
+        "sec3_block": sec3_analysis,
         "circt_linux_url": linux_url_match.group(1),
         "circt_tag": linux_url_match.group(2),
         "circt_linux_sha256": linux_sha_match.group(1),
@@ -137,7 +181,7 @@ def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list
             errors.append(f"README.md out of sync for {item_label}: expected {needle}")
 
 
-def _check_toolchain_versions(readme: str, errors: list[str]) -> None:
+def _check_toolchain_versions(readme: str, specs: dict[str, object], errors: list[str]) -> None:
     bat = _read_repo_text(".github/workflows/build-and-test.yml")
     spec_wf = _read_repo_text(".github/workflows/specification.yml")
     bitwuzla_cmake = _read_repo_text("cmake/Bitwuzla.cmake")
@@ -192,6 +236,71 @@ def _check_toolchain_versions(readme: str, errors: list[str]) -> None:
         if token not in readme:
             errors.append(f"README.md missing expected {label}: {token}")
 
+    apt_analysis = list(specs["apt_analysis"])
+    if "python3-venv" not in apt_analysis:
+        errors.append("README §3 apt-get prerequisites must include 'python3-venv'")
+    if "openjdk-21-jre-headless" in apt_analysis:
+        errors.append(
+            "README §3 apt-get prerequisites must not include 'openjdk-21-jre-headless' "
+            "(unavailable in Debian 12 bookworm default repos; use portable .tools/jre)"
+        )
+
+
+def _validate_checksum_statement(stmt: str, errors: list[str]) -> None:
+    segs = _tokenize_shell_statement(stmt)
+    if ("||",) in segs or (";",) in segs:
+        errors.append(f"Checksum/extraction chain must not contain '||' or ';': {stmt}")
+        return
+    chk_indices = [
+        idx
+        for idx, seg in enumerate(segs)
+        if seg in (("sha256sum", "-c", "-"), ("shasum", "-a", "256", "-c", "-"))
+    ]
+    tar_indices = [
+        idx for idx, seg in enumerate(segs) if seg and seg[0] == "tar" and any("x" in a for a in seg[1:])
+    ]
+    if not chk_indices:
+        if tar_indices:
+            errors.append(f"Archive extraction must be preceded by '&&'-gated checksum check: {stmt}")
+        return
+    for chk_idx in chk_indices:
+        if chk_idx + 1 >= len(segs) or segs[chk_idx + 1] != ("&&",):
+            errors.append(f"Checksum verification must connect directly to '&&': {stmt}")
+    if tar_indices and min(tar_indices) < max(chk_indices):
+        errors.append(f"Archive extraction appears before checksum verification: {stmt}")
+
+
+def _check_checksum_and_security_rules(readme: str, errors: list[str]) -> None:
+    for raw_line in readme.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if ("sha256sum" in stripped or "shasum" in stripped) and not CHECKSUM_LINE_RE.fullmatch(
+            stripped
+        ):
+            errors.append(
+                "Checksum line must strictly match "
+                '\'echo "<sha256>  /tmp/<file>" | sha256sum -c - && \\\\\': '
+                f"{stripped}"
+            )
+        if re.search(r"(?:curl|wget)\b.*\|\s*sudo\b", stripped):
+            errors.append(f"Disallowed privileged pipe-to-shell in README.md: {stripped}")
+
+    if "--dearmor" in readme:
+        errors.append(
+            "README.md must export only the single pinned PGP fingerprint via 'gpg --export', "
+            "not '--dearmor' an entire downloaded bundle"
+        )
+
+    for block in re.findall(r"```sh\n(.*?)\n```", readme, flags=re.DOTALL):
+        collapsed = re.sub(r"\\\n", " ", block)
+        for raw_stmt in collapsed.splitlines():
+            stmt = raw_stmt.strip()
+            if not stmt or stmt.startswith("#"):
+                continue
+            if "sha256sum" in stmt or "shasum" in stmt or "/tmp/" in stmt and "tar " in stmt:
+                _validate_checksum_statement(stmt, errors)
+
 
 def _check_rtm_and_commands(readme: str, specs: dict[str, object], errors: list[str]) -> None:
     rtm = json.loads(_read_repo_text("specs/traceability/rtm.json"))
@@ -203,33 +312,28 @@ def _check_rtm_and_commands(readme: str, specs: dict[str, object], errors: list[
     if expected_rtm not in readme:
         errors.append(f"README.md RTM summary mismatch: expected {expected_rtm}")
 
-    sec1 = str(specs["sec1_block"])
-    sec2 = str(specs["sec2_block"])
+    sec1_cmds = _extract_active_commands(str(specs["sec1_block"]))
     for cmd in (
         "source scripts/env.sh",
         "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release",
         "cmake --build build",
         "ctest --test-dir build --output-on-failure",
     ):
-        if cmd not in sec1:
-            errors.append(f"README §1 Ubuntu block missing command: {cmd}")
+        expected_tuple = tuple(shlex.split(cmd))
+        if expected_tuple not in sec1_cmds:
+            errors.append(f"README §1 Ubuntu block missing exact command: {cmd}")
 
+    sec2_cmds = _extract_active_commands(str(specs["sec2_block"]))
     for cmd in (
         "cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON",
         "cmake --build build-standalone",
         "ctest --test-dir build-standalone --output-on-failure -E nsx_standalone_compliance_check",
     ):
-        if cmd not in sec2:
-            errors.append(f"README §2 standalone block missing command: {cmd}")
+        expected_tuple = tuple(shlex.split(cmd))
+        if expected_tuple not in sec2_cmds:
+            errors.append(f"README §2 standalone block missing exact command: {cmd}")
 
-    for raw_line in readme.splitlines():
-        stripped = raw_line.strip()
-        if ("sha256sum -c -" in stripped or "shasum -a 256 -c -" in stripped) and not re.search(
-            r"&&\s*\\?$", stripped
-        ):
-            errors.append(f"Checksum verification line must gate extraction with '&&': {stripped}")
-        if re.search(r"curl\b.*\|\s*sudo\b", stripped) or re.search(r"wget\b.*\|\s*sudo\b", stripped):
-            errors.append(f"Disallowed privileged pipe-to-shell in README.md: {stripped}")
+    _check_checksum_and_security_rules(readme, errors)
 
 
 def run_all_checks() -> int:
@@ -237,7 +341,7 @@ def run_all_checks() -> int:
     specs = extract_readme_build_specs(readme)
     errors: list[str] = []
     _check_circt_consistency(readme, specs, errors)
-    _check_toolchain_versions(readme, errors)
+    _check_toolchain_versions(readme, specs, errors)
     _check_rtm_and_commands(readme, specs, errors)
     if errors:
         for err in errors:

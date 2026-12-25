@@ -105,6 +105,11 @@ winget install --id 7zip.7zip -e
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e `
   --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 
+# 導入直後の同一セッションで git / cmake / ninja 等を解決できるよう PATH を再読み込み
+# （または新しい PowerShell セッションを開いてから以降の手順を実行してください）
+$env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + `
+  [System.Environment]::GetEnvironmentVariable("Path", "User")
+
 # 2. リポジトリの取得と静的 CIRCT SDK（firtool-1.164.0）の導入（SHA-256 検証付き）
 git clone https://github.com/koyamanX/nsx-lang.git
 Set-Location nsx-lang
@@ -175,25 +180,46 @@ node test/standalone/wasm_smoke_test.mjs build-wasm/nsx_frontend.js
 CI と同一の静的解析 6 種・EBNF 文法検査・Lean 4 普遍証明・Quint ゴールデンモデル検査をローカルで実行するための追加依存導入手順（Ubuntu 24.04 `x86_64` 推奨、Ubuntu 22.04 / Debian 12 対応注記付き）です。[scripts/env.sh](scripts/env.sh) が `.tools/` および `~/.elan` 配下のパスを自動認識します。
 
 ```sh
-# 1. C++ 静的解析ツール・Java 21（Quint 実行用）の導入
+# 1. C++ 静的解析ツール・Python 仮想環境・アーカイブ展開ツールの導入
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  curl tar xz-utils clang-tidy clang-tools cppcheck iwyu openjdk-21-jre-headless
+  ca-certificates curl tar xz-utils gnupg python3 python3-venv \
+  clang-tidy clang-tools cppcheck iwyu
 
 # 【Ubuntu 22.04 (jammy) / Debian 12 (bookworm) の場合の補足】
 # 標準の clang-tools が LLVM 14 のため clang-include-cleaner が含まれません。
-# 公式 LLVM APT 署名鍵のフィンガープリントを検証した上で clang-tools-18（clang-include-cleaner-18）を導入してください:
-#   sudo apt-get install -y --no-install-recommends ca-certificates curl gpg lsb-release
-#   curl -fsSL -o /tmp/llvm-snapshot.gpg.key https://apt.llvm.org/llvm-snapshot.gpg.key && \
-#   gpg --with-colons --show-keys /tmp/llvm-snapshot.gpg.key | grep -q '^fpr:::::::::6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:' && \
-#   sudo mkdir -p /etc/apt/keyrings && \
-#   sudo gpg --yes --dearmor -o /etc/apt/keyrings/llvm.gpg /tmp/llvm-snapshot.gpg.key && \
-#   rm -f /tmp/llvm-snapshot.gpg.key && \
-#   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-18 main" | \
+# 一時 GNUPGHOME に公式 LLVM APT 署名鍵を取り込み、フィンガープリントを検証した単一鍵のみを書き出して
+# clang-tools-18（clang-include-cleaner-18）を導入してください:
+#   sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg lsb-release
+#   (
+#     set -euo pipefail
+#     GNUPGHOME="$(mktemp -d)"
+#     trap 'rm -rf "$GNUPGHOME" /tmp/llvm-snapshot.gpg.key' EXIT
+#     curl -fsSL -o /tmp/llvm-snapshot.gpg.key https://apt.llvm.org/llvm-snapshot.gpg.key
+#     gpg --homedir "$GNUPGHOME" --batch --import /tmp/llvm-snapshot.gpg.key
+#     gpg --homedir "$GNUPGHOME" --batch --with-colons \
+#       --fingerprint 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421 | \
+#       grep -q '^fpr:::::::::6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:'
+#     gpg --homedir "$GNUPGHOME" --batch \
+#       --export 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421 > "$GNUPGHOME/llvm-archive-keyring.gpg"
+#     gpg --homedir "$GNUPGHOME" --batch --no-default-keyring \
+#       --keyring "$GNUPGHOME/llvm-archive-keyring.gpg" --with-colons --list-keys | \
+#       awk -F: '$1=="pub"{c++} END{exit(c!=1)}'
+#     sudo install -m 0644 "$GNUPGHOME/llvm-archive-keyring.gpg" /usr/share/keyrings/llvm-archive-keyring.gpg
+#   ) && \
+#   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-18 main" | \
 #     sudo tee /etc/apt/sources.list.d/llvm-18.list >/dev/null && \
 #   sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-tools-18
 
-# 2. Node.js v22.14.0 のユーザー領域導入（未導入の場合・SHA-256 検証成功時のみ展開）
+# 2. Eclipse Temurin JRE 21（Quint 実行用）および Node.js v22.14.0 のユーザー領域導入（SHA-256 検証成功時のみ展開）
+if [ ! -x .tools/jre/bin/java ]; then
+  curl -fsSL -o /tmp/temurin-jre21.tar.gz \
+    https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz && \
+  echo "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0  /tmp/temurin-jre21.tar.gz" | sha256sum -c - && \
+  mkdir -p .tools/jre && \
+  tar -xzf /tmp/temurin-jre21.tar.gz -C .tools/jre --strip-components=1 && \
+  rm -f /tmp/temurin-jre21.tar.gz
+fi
 if [ ! -x .tools/node/bin/node ]; then
   curl -fsSL -o /tmp/node.tar.xz \
     https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz && \
