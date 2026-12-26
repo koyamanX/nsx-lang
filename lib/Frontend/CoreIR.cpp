@@ -343,10 +343,14 @@ void writeOutputs(std::ostringstream &os,
   os << "]";
 }
 
-void writeSimTask(std::ostringstream &os, const CoreSimTask &st) {
+void writeSimTask(std::ostringstream &os, const CoreSimTask &st,
+                  const CompileConfig &cfg) {
+  const std::string &clk =
+      st.clockSignal.empty() ? cfg.clockName : st.clockSignal;
   os << "{\"kind\":\"" << jsonEscape(st.kind) << "\""
      << ",\"has_format\":" << boolStr(st.hasFormat)
      << ",\"format\":\"" << jsonEscape(st.formatStr) << "\""
+     << ",\"clock_signal\":\"" << jsonEscape(clk) << "\""
      << ",\"guard\":";
   writeExpr(os, *st.guard);
   os << ",\"args\":";
@@ -359,12 +363,13 @@ void writeSimTask(std::ostringstream &os, const CoreSimTask &st) {
 }
 
 void writeSimTasks(std::ostringstream &os,
-                   const std::vector<CoreSimTask> &simTasks) {
+                   const std::vector<CoreSimTask> &simTasks,
+                   const CompileConfig &cfg) {
   os << "[";
   for (size_t i = 0; i < simTasks.size(); ++i) {
     if (i > 0)
       os << ",";
-    writeSimTask(os, simTasks[i]);
+    writeSimTask(os, simTasks[i], cfg);
   }
   os << "]";
 }
@@ -599,7 +604,7 @@ std::string coreModuleToJson(const CoreModule &mod) {
 
   if (!mod.simTasks.empty()) {
     os << "\"sim_tasks\":";
-    writeSimTasks(os, mod.simTasks);
+    writeSimTasks(os, mod.simTasks, mod.config);
     os << ",";
   }
 

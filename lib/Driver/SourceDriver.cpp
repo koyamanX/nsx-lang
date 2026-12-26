@@ -1400,4 +1400,140 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
   return true;
 }
 
+namespace {
+
+bool tryExpandSymlinkStep(const std::filesystem::path &cand,
+                          std::filesystem::path &cur,
+                          std::vector<std::filesystem::path> &stack,
+                          unsigned &hops) {
+  if (hops >= 40U)
+    return false;
+  std::error_code ec;
+  auto st = std::filesystem::symlink_status(cand, ec);
+  if (ec || !std::filesystem::is_symlink(st))
+    return false;
+  auto target = std::filesystem::read_symlink(cand, ec);
+  if (ec)
+    return false;
+  ++hops;
+  if (target.is_absolute())
+    cur.clear();
+  std::vector<std::filesystem::path> parts(target.begin(), target.end());
+  for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+    stack.push_back(*it);
+  return true;
+}
+
+std::filesystem::path resolveOutputTargetPath(const std::filesystem::path &p) {
+  std::error_code ec;
+  std::filesystem::path absPath = std::filesystem::absolute(p, ec);
+  if (ec)
+    absPath = p;
+  std::vector<std::filesystem::path> initParts(absPath.begin(), absPath.end());
+  std::vector<std::filesystem::path> stack(initParts.rbegin(),
+                                           initParts.rend());
+  std::filesystem::path cur;
+  unsigned hops = 0;
+  while (!stack.empty()) {
+    std::filesystem::path comp = std::move(stack.back());
+    stack.pop_back();
+    if (comp.empty() || comp == ".")
+      continue;
+    if (comp == comp.root_name() || comp == comp.root_directory()) {
+      cur /= comp;
+      continue;
+    }
+    if (comp == "..") {
+      if (cur.has_relative_path())
+        cur = cur.parent_path();
+      continue;
+    }
+    std::filesystem::path cand = cur / comp;
+    if (!tryExpandSymlinkStep(cand, cur, stack, hops))
+      cur = std::move(cand);
+  }
+  return cur.lexically_normal();
+}
+
+#ifdef _WIN32
+bool equalsAsciiCaseInsensitive(std::string_view a, std::string_view b) {
+  if (a.size() != b.size())
+    return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    char ca = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] + 32) : a[i];
+    char cb = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] + 32) : b[i];
+    if (ca != cb)
+      return false;
+  }
+  return true;
+}
+#endif
+
+bool isDiscardDevicePath(const std::string &rawPath,
+                         const std::filesystem::path &resolved) {
+#ifdef _WIN32
+  (void)resolved;
+  return equalsAsciiCaseInsensitive(rawPath, "nul") ||
+         equalsAsciiCaseInsensitive(rawPath, "\\\\.\\nul") ||
+         equalsAsciiCaseInsensitive(rawPath, "//./nul");
+#else
+  if (rawPath == "/dev/null" || resolved == std::filesystem::path("/dev/null"))
+    return true;
+  std::error_code ec;
+  if (std::filesystem::exists(rawPath, ec) && !ec) {
+    std::error_code eqEc;
+    if (std::filesystem::equivalent(rawPath, "/dev/null", eqEc) && !eqEc)
+      return true;
+  }
+  return false;
+#endif
+}
+
+bool outputPathsCollide(const OutputDestinationSpec &a,
+                        const OutputDestinationSpec &b) {
+  bool aStdout = (a.path == "-" && a.dashIsStdout);
+  bool bStdout = (b.path == "-" && b.dashIsStdout);
+  if (aStdout || bStdout)
+    return aStdout && bStdout;
+
+  std::filesystem::path pa(a.path);
+  std::filesystem::path pb(b.path);
+  std::filesystem::path resolvedA = resolveOutputTargetPath(pa);
+  std::filesystem::path resolvedB = resolveOutputTargetPath(pb);
+  if (isDiscardDevicePath(a.path, resolvedA) ||
+      isDiscardDevicePath(b.path, resolvedB)) {
+    return false;
+  }
+  std::error_code ecA;
+  std::error_code ecB;
+  if (std::filesystem::exists(pa, ecA) && !ecA &&
+      std::filesystem::exists(pb, ecB) && !ecB) {
+    std::error_code eqEc;
+    if (std::filesystem::equivalent(pa, pb, eqEc) && !eqEc)
+      return true;
+  }
+  return resolvedA == resolvedB;
+}
+
+} // namespace
+
+bool validateDistinctOutputPaths(
+    const std::vector<OutputDestinationSpec> &specs, std::string &errOut) {
+  for (size_t i = 0; i < specs.size(); ++i) {
+    if (specs[i].path.empty())
+      continue;
+    for (size_t j = i + 1U; j < specs.size(); ++j) {
+      if (specs[j].path.empty())
+        continue;
+      if (outputPathsCollide(specs[i], specs[j])) {
+        errOut = std::string("conflicting output destination '") +
+                 specs[i].path + "' between " + specs[i].flagName + " and " +
+                 specs[j].flagName;
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 } // namespace nsx::driver

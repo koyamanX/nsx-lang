@@ -14,6 +14,7 @@ target_link_libraries(nsx-wasm
   NSXFormat
   NSXLint
   NSXFrontend
+  NSXSim
   NSXVerify
 )
 

@@ -13,5 +13,6 @@ target_link_libraries(nsx-frontend-standalone
   NSXFormat
   NSXLint
   NSXFrontend
+  NSXSim
   NSXVerify
 )

@@ -8,6 +8,7 @@
 #include <iosfwd>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -21,6 +22,13 @@ enum class OptLevel { O0, O1, O2 };
 
 const char *optLevelToString(OptLevel level);
 
+struct ReadMemSnapshotEntry {
+  bool exists = false;
+  std::string contents;
+};
+using ReadMemSnapshotCache =
+    std::unordered_map<std::string, ReadMemSnapshotEntry>;
+
 struct CompileConfig {
   ClockEdge clockEdge = ClockEdge::Rising;
   ResetPolarity resetPolarity = ResetPolarity::ActiveHigh;
@@ -32,6 +40,7 @@ struct CompileConfig {
   std::string emitDebugMapPath;
   std::string clockName = "m_clock";
   std::string resetName = "p_reset";
+  ReadMemSnapshotCache *readMemCache = nullptr;
 };
 
 bool isWireSymbolPreservedInSv(const CompileConfig &cfg,
@@ -144,6 +153,7 @@ struct CoreSimTask {
   std::string kind; // "display", "write", "monitor", "finish", "stop"
   bool hasFormat = false;
   std::string formatStr;
+  std::string clockSignal;
   std::shared_ptr<CoreExpr> guard;
   std::vector<std::shared_ptr<CoreExpr>> args;
   SourceLoc loc;
@@ -168,6 +178,7 @@ struct CoreMem {
   std::string clockSignal;
   std::string resetSignal;
   bool hasReset = true;
+  bool hasSimReset = true;
   std::vector<CoreMemWrite> writes;
   SourceLoc loc;
   std::vector<std::string> reqIds;

@@ -892,6 +892,15 @@ private:
     }
   }
 
+  mlir::Value resolveSimTaskClock(const CoreSimTask &st) const {
+    if (!st.clockSignal.empty()) {
+      auto it = env_.find(st.clockSignal);
+      if (it != env_.end())
+        return it->second;
+    }
+    return resolveModuleClock();
+  }
+
   void emitSimTasks(mlir::Location modLoc, circt::sv::EventControl modEdge) {
     if (mod_.config.target != CompileTarget::Sim || mod_.simTasks.empty())
       return;
@@ -901,9 +910,6 @@ private:
       // @req NSX-6.3-037
       addCodegenReq("NSX-6.3-037");
     }
-    mlir::Value simClk = resolveModuleClock();
-    if (!simClk)
-      return;
 
     std::vector<EmittedSimTask> emTasks;
     emTasks.reserve(mod_.simTasks.size());
@@ -911,13 +917,31 @@ private:
     for (const auto &st : mod_.simTasks)
       emTasks.push_back(prepareSimTask(st, nextMonitorIdx));
 
-    circt::sv::AlwaysFFOp::create(b_, modLoc, modEdge, simClk, [&]() {
-      for (const auto &et : emTasks) {
-        circt::sv::IfOp::create(b_, et.loc, et.guard, [&]() {
-          emitSingleClockedSimTask(et);
-        });
+    std::vector<mlir::Value> clkOrder;
+    std::vector<std::vector<size_t>> tasksByClk;
+    for (size_t idx = 0; idx < emTasks.size(); ++idx) {
+      mlir::Value taskClk = resolveSimTaskClock(*emTasks[idx].task);
+      if (!taskClk)
+        continue;
+      auto it = std::find(clkOrder.begin(), clkOrder.end(), taskClk);
+      if (it == clkOrder.end()) {
+        clkOrder.push_back(taskClk);
+        tasksByClk.push_back({idx});
+      } else {
+        tasksByClk[static_cast<size_t>(it - clkOrder.begin())].push_back(idx);
       }
-    });
+    }
+
+    for (size_t g = 0; g < clkOrder.size(); ++g) {
+      circt::sv::AlwaysFFOp::create(b_, modLoc, modEdge, clkOrder[g], [&]() {
+        for (size_t idx : tasksByClk[g]) {
+          const auto &et = emTasks[idx];
+          circt::sv::IfOp::create(b_, et.loc, et.guard, [&]() {
+            emitSingleClockedSimTask(et);
+          });
+        }
+      });
+    }
     emitMonitorWatchBlocks(emTasks);
   }
 

@@ -9,6 +9,9 @@
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/SemanticIndex.h"
+#include "nsx/Sim/FourState.h"
+#include "nsx/Sim/SimEngine.h"
+#include "nsx/Sim/SimWaveform.h"
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
@@ -38,6 +41,7 @@
 #include <algorithm> // IWYU pragma: keep
 #include <array>
 #include <cstddef> // IWYU pragma: keep
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -85,6 +89,12 @@ void printHelp() {
       << "  --verify-json FILE           Emit verification report JSON\n"
       << "  --wave FILE                  Emit counterexample waveform (.vcd or .json)\n"
       << "  --bound K                    Unroll bound K for --emit-smt2/--verify (default: 20)\n"
+      << "  --sim                        Run CoreIR 4-state cycle simulator (NSXSim)\n"
+      << "  --max-cycles N               Max simulation cycles (default: 100000)\n"
+      << "  --reset-cycles N             Initial active reset ticks for auto-sim (default: 1)\n"
+      << "  --sim-stim FILE              Execute simulation stimulus script\n"
+      << "  --sim-wave FILE              Emit simulation waveform (.vcd or .json)\n"
+      << "  --sim-json FILE              Emit simulation report JSON\n"
       << "  --emit-semantic-index FILE   Emit SemanticIndex JSON\n"
       << "  --semantic-query LOC         Query SemanticIndex at FILE:LINE:COL\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON array\n"
@@ -159,6 +169,9 @@ struct CliOptions {
   unsigned smtBound = 20;
   bool verifyMode = false;
   bool proveMode = false;
+  bool simMode = false;
+  nsx::sim::SimCliInvocation simInv;
+  std::string simStimPath;
   std::string emitSemanticIndexPath;
   std::vector<SemanticCursorQuery> semanticQueries;
   std::string diagJsonPath;
@@ -598,6 +611,53 @@ ArgAction parseVerifyOption(const std::string &arg, int argc, char **argv,
   return ArgAction::Unhandled;
 }
 
+ArgAction parseSimOption(const std::string &arg, int argc, char **argv,
+                         int &index, CliOptions &opts) {
+  if (arg == "--sim") {
+    opts.simMode = true;
+    return ArgAction::Handled;
+  }
+  if (arg == "--max-cycles" || arg == "--reset-cycles") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    uint64_t parsed = 0;
+    if (!nsx::sim::parseSimUint64(v, parsed)) {
+      std::cerr << "nsxc: invalid " << arg << " '" << v << "'\n";
+      return ArgAction::ExitError;
+    }
+    if (arg == "--max-cycles")
+      opts.simInv.maxCycles = parsed;
+    else
+      opts.simInv.resetCycles = parsed;
+    return ArgAction::Handled;
+  }
+  if (arg == "--sim-stim") {
+    opts.simMode = true;
+    return assignEmitPathOption(argc, argv, index, arg, opts, opts.simStimPath);
+  }
+  if (arg == "--sim-wave") {
+    opts.simMode = true;
+    ArgAction act = assignEmitPathOption(argc, argv, index, arg, opts,
+                                         opts.simInv.wavePath);
+    if (act != ArgAction::Handled)
+      return act;
+    if (!nsx::sim::detectSimWaveFormat(opts.simInv.wavePath,
+                                       opts.simInv.waveFmt)) {
+      std::cerr << "nsxc: --sim-wave '" << opts.simInv.wavePath
+                << "' must end with .vcd or .json\n";
+      return ArgAction::ExitError;
+    }
+    return ArgAction::Handled;
+  }
+  if (arg == "--sim-json") {
+    opts.simMode = true;
+    return assignEmitPathOption(argc, argv, index, arg, opts,
+                                opts.simInv.reportJsonPath);
+  }
+  return ArgAction::Unhandled;
+}
+
 ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
                          int &index, CliOptions &opts) {
   ArgAction act = parseGeneralOption(arg, argc, argv, index, opts);
@@ -615,6 +675,9 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
   act = parseVerifyOption(arg, argc, argv, index, opts);
   if (act != ArgAction::Unhandled)
     return act;
+  act = parseSimOption(arg, argc, argv, index, opts);
+  if (act != ArgAction::Unhandled)
+    return act;
   if (!arg.empty() && arg[0] == '-') {
     // @req CLI-3.0-002
     std::cerr << "nsxc: unknown option '" << arg << "'\n";
@@ -625,14 +688,24 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
 }
 
 bool skipSvSynthesis(const CliOptions &opts) {
-  return opts.checkOnly || (opts.verifyMode && !opts.hasOutputFlag);
+  return opts.checkOnly || ((opts.verifyMode || opts.simMode) && !opts.hasOutputFlag);
+}
+
+bool hasPrimaryArtifactEmission(const CliOptions &opts) {
+  return !skipSvSynthesis(opts) || !opts.emitMLIRPath.empty() ||
+         !opts.emitHWMLIRPath.empty() || !opts.emitCoreIRPath.empty();
 }
 
 bool nsxcHasOtherStdoutOutput(const CliOptions &opts) {
   if (opts.preprocessOnly && (!opts.hasOutputFlag || opts.outputPath.empty()))
     return true;
-  return opts.verifyMode &&
-         (opts.verifyJsonPath == "-" || opts.emitSmt2Path == "-");
+  if (opts.simMode &&
+      (opts.simInv.wavePath == "-" || opts.simInv.reportJsonPath == "-" ||
+       opts.emitSmt2Path == "-")) {
+    return true;
+  }
+  return opts.verifyMode && (opts.verifyJsonPath == "-" ||
+                             opts.wavePath == "-" || opts.emitSmt2Path == "-");
 }
 
 bool checkAutoDerivedDebugMapSafe(const CliOptions &opts) {
@@ -680,8 +753,16 @@ bool checkNsxcDebugMapNoCollisions(
     addNsxcStdoutAwareCandidate(cands, "--verify-json output",
                                 opts.verifyJsonPath);
     addNsxcStdoutAwareCandidate(cands, "--wave output", opts.wavePath);
+  } else if (opts.simMode) {
+    addNsxcStdoutAwareCandidate(cands, "--emit-smt2 output", opts.emitSmt2Path);
   } else {
     addNsxcFileCandidate(cands, "--emit-smt2 output", opts.emitSmt2Path);
+  }
+  if (opts.simMode) {
+    addNsxcStdoutAwareCandidate(cands, "--sim-wave output",
+                                opts.simInv.wavePath);
+    addNsxcStdoutAwareCandidate(cands, "--sim-json output",
+                                opts.simInv.reportJsonPath);
   }
   addNsxcFileCandidate(cands, "--emit-semantic-index output",
                        opts.emitSemanticIndexPath);
@@ -717,6 +798,10 @@ bool finalizeSvAndDebugMapPaths(CliOptions &opts) {
 }
 
 bool validateAndFinalizeOptions(CliOptions &opts) {
+  if (opts.simMode && !opts.usedTargetFlag &&
+      !hasPrimaryArtifactEmission(opts)) {
+    opts.config.target = CompileTarget::Sim;
+  }
   if (opts.inputFiles.empty()) {
     std::cerr << "nsxc: no input files\n";
     return false;
@@ -738,7 +823,29 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
                  "'-' output\n";
     return false;
   }
-  return checkNsxcDebugMapNoCollisions(opts, {});
+  if (!checkNsxcDebugMapNoCollisions(opts, {}))
+    return false;
+  const bool smtDashIsStdout = opts.verifyMode || opts.simMode;
+  std::string outConflictErr;
+  std::vector<OutputDestinationSpec> outSpecs = {
+      {"--output", opts.outputPath, false},
+      {"--emit-core-ir", opts.emitCoreIRPath, false},
+      {"--emit-mlir", opts.emitMLIRPath, false},
+      {"--emit-hw-mlir", opts.emitHWMLIRPath, false},
+      {"--emit-trace", opts.emitTracePath, false},
+      {"--emit-smt2", opts.emitSmt2Path, smtDashIsStdout},
+      {"--emit-semantic-index", opts.emitSemanticIndexPath, false},
+      {"--diagnostics-json", opts.diagJsonPath, false},
+      {"--verify-json", opts.verifyJsonPath, opts.verifyMode},
+      {"--wave", opts.wavePath, opts.verifyMode},
+      {"--sim-wave", opts.simInv.wavePath, true},
+      {"--sim-json", opts.simInv.reportJsonPath, true},
+  };
+  if (!validateDistinctOutputPaths(outSpecs, outConflictErr)) {
+    std::cerr << "nsxc: " << outConflictErr << "\n";
+    return false;
+  }
+  return true;
 }
 
 CliParseStatus parseCliArgs(int argc, char **argv, CliOptions &opts) {
@@ -759,7 +866,7 @@ FrontendCompileOptions makeDriverCompileOptions(const CliOptions &opts) {
   feOpts.config = opts.config;
   feOpts.ppOpts = opts.ppOpts;
   feOpts.topName = opts.topName;
-  feOpts.checkOnly = skipSvSynthesis(opts);
+  feOpts.checkOnly = opts.checkOnly || !hasPrimaryArtifactEmission(opts);
   feOpts.recordCliReqIds = true;
   feOpts.usedClockResetFlag = opts.usedClockResetFlag;
   feOpts.usedResetPolarityFlag = opts.usedResetPolarityFlag;
@@ -943,6 +1050,74 @@ bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
   return vRes.passed();
 }
 
+bool runSimStep(CliOptions &opts, const CoreModule *selectedMod) {
+  if (!selectedMod) {
+    std::cerr << "nsxc: no target module available for simulation\n";
+    return false;
+  }
+  if (!opts.simStimPath.empty()) {
+    std::string readErr;
+    if (!readTextFile(opts.simStimPath, opts.simInv.stimulusText, readErr)) {
+      std::cerr << "nsxc: " << readErr << "\n";
+      return false;
+    }
+    opts.simInv.hasStimulus = true;
+  }
+  nsx::sim::SimCliOutputs out;
+  std::string err;
+  if (!nsx::sim::executeSimSession(*selectedMod, opts.simInv, out, err)) {
+    std::cerr << "nsxc: " << err << "\n";
+    return false;
+  }
+  bool hasStdoutPayload =
+      (opts.config.emitDebugMapPath == "-" ||
+       opts.simInv.reportJsonPath == "-" || opts.simInv.wavePath == "-" ||
+       (opts.verifyMode &&
+        (opts.verifyJsonPath == "-" || opts.wavePath == "-")) ||
+       opts.emitSmt2Path == "-");
+  if (!hasStdoutPayload && !out.result.stdoutText.empty()) {
+    std::cout << out.result.stdoutText;
+    std::cout.flush();
+    if (!std::cout) {
+      std::cerr << "nsxc: failed writing to stdout\n";
+      return false;
+    }
+  }
+  for (const auto &warnLine : out.result.warnings)
+    std::cerr << warnLine << "\n";
+  for (const auto &errLine : out.result.errors)
+    std::cerr << errLine << "\n";
+  if (!emitVerifyOutput(opts.simInv.wavePath, out.wavePayload) ||
+      !emitVerifyOutput(opts.simInv.reportJsonPath, out.reportJsonPayload)) {
+    return false;
+  }
+  return out.result.passed();
+}
+
+bool executeRequestedSimulation(CliOptions &opts, const SourceUnitAST &ast,
+                                const CoreModule *selectedMod,
+                                DiagnosticEngine &diag) {
+  if (opts.usedTargetFlag || opts.config.target == CompileTarget::Sim)
+    return runSimStep(opts, selectedMod);
+
+  CompileConfig simCfg = opts.config;
+  simCfg.target = CompileTarget::Sim;
+  DiagnosticEngine simDiag;
+  std::vector<std::string> simReqs;
+  CoreProgram simProg =
+      elaborateAndCheck(ast, simCfg, simDiag, simReqs, nullptr);
+  if (simDiag.hasError) {
+    if (!diag.hasError) {
+      for (const auto &d : simDiag.diags)
+        diag.diags.push_back(d);
+    }
+    diag.hasError = true;
+    return false;
+  }
+  const CoreModule *simMod = selectTargetCoreModule(simProg, opts.topName);
+  return runSimStep(opts, simMod);
+}
+
 bool emitSmt2IfRequested(const CliOptions &opts,
                          const CoreModule *selectedMod) {
   if (opts.emitSmt2Path.empty())
@@ -960,6 +1135,8 @@ bool emitSmt2IfRequested(const CliOptions &opts,
     std::cerr << "nsxc: " << err << "\n";
     return false;
   }
+  if (opts.verifyMode || opts.simMode)
+    return emitVerifyOutput(opts.emitSmt2Path, smt2Text);
   if (!writeTextFile(opts.emitSmt2Path, smt2Text, err)) {
     std::cerr << "nsxc: " << err << "\n";
     return false;
@@ -967,7 +1144,7 @@ bool emitSmt2IfRequested(const CliOptions &opts,
   return true;
 }
 
-bool runPostElaborationChecks(const CliOptions &opts,
+bool runPostElaborationChecks(CliOptions &opts, const SourceUnitAST &ast,
                               const CoreModule *selectedMod,
                               DiagnosticEngine &diag) {
   if (!opts.config.emitDebugMapPath.empty() && !selectedMod) {
@@ -977,6 +1154,11 @@ bool runPostElaborationChecks(const CliOptions &opts,
   }
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return false;
+  if (opts.simMode &&
+      !executeRequestedSimulation(opts, ast, selectedMod, diag)) {
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return false;
+  }
   if (opts.verifyMode) {
     if (!runVerifyStep(opts, selectedMod, diag)) {
       flushDiagnostics(diag, opts.diagJsonPath);
@@ -1238,6 +1420,9 @@ int main(int argc, char **argv) {
   if (!parseNsxcSourcesAndValidateIncludes(opts, diag, reqIds, ast))
     return 1;
 
+  ReadMemSnapshotCache readMemCache;
+  opts.config.readMemCache = &readMemCache;
+
   SemanticIndex semIndex;
   SemanticIndex *indexPtr =
       opts.emitSemanticIndexPath.empty() ? nullptr : &semIndex;
@@ -1268,7 +1453,7 @@ int main(int argc, char **argv) {
   if (opts.usedTopFlag || selectedMod)
     reqIds.emplace_back("CLI-2.0-006");
 
-  if (!runPostElaborationChecks(opts, selectedMod, diag))
+  if (!runPostElaborationChecks(opts, ast, selectedMod, diag))
     return 1;
 
   if (opts.checkOnly)
