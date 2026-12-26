@@ -12,6 +12,7 @@
 #include "nsx/Sim/FourState.h"
 #include "nsx/Sim/SimEngine.h"
 #include "nsx/Sim/SimWaveform.h"
+#include "nsx/Verify/EquivCheck.h"
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
@@ -82,8 +83,12 @@ void printHelp() {
       << "  --emit-trace FILE            Emit requirement traceability JSON\n"
       << "  --emit-smt2 FILE             Emit QF_ABV SMT-LIB2 transition system\n"
       << "  --verify                     Run implicit safety BMC verification\n"
-      << "  --prove                      Run unbounded k-induction safety proof (implies --verify)\n"
+      << "  --prove                      Run unbounded k-induction proof\n"
       << "  --verify-json FILE           Emit verification report JSON\n"
+      << "  --equiv-rhs FILE             Compare LHS against RHS NSX/NSL file (repeatable)\n"
+      << "  --equiv-rhs-top NAME         Top module name for RHS equivalence target\n"
+      << "  --equiv-rhs-compat strict|nsl  Compatibility mode for RHS target\n"
+      << "  --equiv-json FILE            Emit equivalence check report JSON\n"
       << "  --wave FILE                  Emit counterexample waveform (.vcd or .json)\n"
       << "  --bound K                    Unroll bound K for --emit-smt2/--verify (default: 20)\n"
       << "  --sim                        Run CoreIR 4-state cycle simulator (NSXSim)\n"
@@ -161,8 +166,13 @@ struct CliOptions {
   std::string wavePath;
   nsx::verify::WaveformFormat waveFmt = nsx::verify::WaveformFormat::Vcd;
   unsigned smtBound = 20;
-  bool verifyMode = false;
+  bool explicitVerifyFlag = false;
   bool proveMode = false;
+  bool hasRhsCompatOverride = false;
+  CompatMode rhsCompatOverride = CompatMode::Strict;
+  std::string equivRhsTop;
+  std::string equivJsonPath;
+  std::vector<std::string> equivRhsFiles;
   bool simMode = false;
   nsx::sim::SimCliInvocation simInv;
   std::string simStimPath;
@@ -171,6 +181,24 @@ struct CliOptions {
   std::string diagJsonPath;
   std::string firtoolOverride;
   std::vector<std::string> inputFiles;
+
+  bool isEquivMode() const { return !equivRhsFiles.empty(); }
+  bool hasOrphanEquivFlag() const {
+    return equivRhsFiles.empty() &&
+           (!equivRhsTop.empty() || !equivJsonPath.empty() ||
+            hasRhsCompatOverride);
+  }
+  bool hasAnyEquivFlag() const {
+    return isEquivMode() || hasOrphanEquivFlag();
+  }
+  bool hasAnyVerifyFlag() const {
+    return explicitVerifyFlag || proveMode || !verifyJsonPath.empty() ||
+           !wavePath.empty();
+  }
+  bool isSafetyVerifyMode() const {
+    return explicitVerifyFlag ||
+           (!isEquivMode() && (proveMode || !wavePath.empty()));
+  }
 };
 
 enum class ArgAction {
@@ -521,24 +549,68 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
   return ArgAction::Unhandled;
 }
 
+bool applyRhsCompatMode(llvm::StringRef val, CliOptions &opts) {
+  if (val == "strict") {
+    opts.hasRhsCompatOverride = true;
+    opts.rhsCompatOverride = CompatMode::Strict;
+    return true;
+  }
+  if (val == "nsl") {
+    opts.hasRhsCompatOverride = true;
+    opts.rhsCompatOverride = CompatMode::Nsl;
+    return true;
+  }
+  std::cerr << "nsxc: invalid --equiv-rhs-compat '" << val.str() << "'\n";
+  return false;
+}
+
+ArgAction parseEquivOption(const std::string &arg, int argc, char **argv,
+                           int &index, CliOptions &opts) {
+  if (arg == "--equiv-rhs" || arg == "--lec-rhs") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    opts.equivRhsFiles.emplace_back(v);
+    return ArgAction::Handled;
+  }
+  if (arg == "--equiv-rhs-top") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    opts.equivRhsTop = v;
+    return ArgAction::Handled;
+  }
+  if (arg == "--equiv-rhs-compat") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    return toArgAction(v && applyRhsCompatMode(v, opts));
+  }
+  if (llvm::StringRef(arg).starts_with("--equiv-rhs-compat=")) {
+    return toArgAction(
+        applyRhsCompatMode(llvm::StringRef(arg).substr(19), opts));
+  }
+  if (arg == "--equiv-json") {
+    return assignEmitPathOption(argc, argv, index, arg, opts,
+                                opts.equivJsonPath);
+  }
+  return ArgAction::Unhandled;
+}
+
 ArgAction parseVerifyOption(const std::string &arg, int argc, char **argv,
                             int &index, CliOptions &opts) {
   if (arg == "--verify") {
-    opts.verifyMode = true;
+    opts.explicitVerifyFlag = true;
     return ArgAction::Handled;
   }
   if (arg == "--prove") {
-    opts.verifyMode = true;
     opts.proveMode = true;
     return ArgAction::Handled;
   }
   if (arg == "--verify-json") {
-    opts.verifyMode = true;
+    opts.explicitVerifyFlag = true;
     return assignEmitPathOption(argc, argv, index, arg, opts,
                                 opts.verifyJsonPath);
   }
   if (arg == "--wave") {
-    opts.verifyMode = true;
     ArgAction act =
         assignEmitPathOption(argc, argv, index, arg, opts, opts.wavePath);
     if (act != ArgAction::Handled)
@@ -631,6 +703,9 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
   act = parseVerifyOption(arg, argc, argv, index, opts);
   if (act != ArgAction::Unhandled)
     return act;
+  act = parseEquivOption(arg, argc, argv, index, opts);
+  if (act != ArgAction::Unhandled)
+    return act;
   act = parseSimOption(arg, argc, argv, index, opts);
   if (act != ArgAction::Unhandled)
     return act;
@@ -644,7 +719,9 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
 }
 
 bool skipSvSynthesis(const CliOptions &opts) {
-  return opts.checkOnly || ((opts.verifyMode || opts.simMode) && !opts.hasOutputFlag);
+  return opts.checkOnly ||
+         ((opts.isSafetyVerifyMode() || opts.isEquivMode() || opts.simMode) &&
+          !opts.hasOutputFlag);
 }
 
 bool hasPrimaryArtifactEmission(const CliOptions &opts) {
@@ -652,7 +729,77 @@ bool hasPrimaryArtifactEmission(const CliOptions &opts) {
          !opts.emitHWMLIRPath.empty() || !opts.emitCoreIRPath.empty();
 }
 
+std::vector<nsx::verify::OutputDestinationEntry>
+collectActiveNsxcOutputs(const CliOptions &opts) {
+  using nsx::verify::makeStdoutCapableDestination;
+  using nsx::verify::OutputDestinationEntry;
+  using nsx::verify::StdoutClaim;
+  if (opts.preprocessOnly) {
+    OutputDestinationEntry ppDest =
+        opts.hasOutputFlag
+            ? OutputDestinationEntry{"--output", opts.outputPath,
+                                     StdoutClaim::None}
+            : OutputDestinationEntry{"-E", std::string(),
+                                     StdoutClaim::OnSuccessOnly};
+    return {
+        std::move(ppDest),
+        {"--diagnostics-json", opts.diagJsonPath, StdoutClaim::None},
+    };
+  }
+  return {
+      {"--output", skipSvSynthesis(opts) ? std::string() : opts.outputPath,
+       StdoutClaim::None},
+      {"--emit-core-ir", opts.emitCoreIRPath, StdoutClaim::None},
+      {"--emit-mlir", opts.emitMLIRPath, StdoutClaim::None},
+      {"--emit-hw-mlir", opts.emitHWMLIRPath, StdoutClaim::None},
+      {"--emit-trace", opts.emitTracePath, StdoutClaim::None},
+      makeStdoutCapableDestination("--emit-smt2", opts.emitSmt2Path),
+      {"--emit-semantic-index", opts.emitSemanticIndexPath, StdoutClaim::None},
+      makeStdoutCapableDestination("--verify-json", opts.verifyJsonPath),
+      makeStdoutCapableDestination("--equiv-json", opts.equivJsonPath),
+      makeStdoutCapableDestination("--wave", opts.wavePath),
+      makeStdoutCapableDestination("--sim-wave", opts.simInv.wavePath),
+      makeStdoutCapableDestination("--sim-json", opts.simInv.reportJsonPath),
+      {"--diagnostics-json", opts.diagJsonPath, StdoutClaim::None},
+  };
+}
+
+std::vector<nsx::verify::InputSourceEntry>
+collectNsxcInputSources(const CliOptions &opts) {
+  std::vector<nsx::verify::InputSourceEntry> inputs;
+  inputs.reserve(opts.inputFiles.size() + opts.equivRhsFiles.size() + 1U);
+  for (const auto &f : opts.inputFiles)
+    inputs.push_back({"input file", f});
+  for (const auto &rf : opts.equivRhsFiles)
+    inputs.push_back({"--equiv-rhs file", rf});
+  if (!opts.simStimPath.empty())
+    inputs.push_back({"--sim-stim file", opts.simStimPath});
+  return inputs;
+}
+
+bool validateModeCombinations(const CliOptions &opts) {
+  if (opts.preprocessOnly &&
+      (opts.hasAnyEquivFlag() || opts.hasAnyVerifyFlag())) {
+    const char *kind = opts.hasAnyEquivFlag() ? "equivalence checking options"
+                                              : "verification options";
+    std::cerr << "nsxc: -E cannot be combined with " << kind << "\n";
+    return false;
+  }
+  if (opts.hasOrphanEquivFlag()) {
+    std::cerr << "nsxc: --equiv-rhs is required for equivalence checking\n";
+    return false;
+  }
+  if (opts.isEquivMode() && opts.explicitVerifyFlag && !opts.wavePath.empty()) {
+    std::cerr << "nsxc: --wave cannot be combined with both --equiv-rhs and "
+                 "--verify\n";
+    return false;
+  }
+  return true;
+}
+
 bool validateAndFinalizeOptions(CliOptions &opts) {
+  if (!validateModeCombinations(opts))
+    return false;
   if (opts.simMode && !opts.usedTargetFlag &&
       !hasPrimaryArtifactEmission(opts)) {
     opts.config.target = CompileTarget::Sim;
@@ -674,23 +821,12 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     llvm::sys::path::replace_extension(outBuf, ".sv");
     opts.outputPath = std::string(outBuf);
   }
-  std::string outConflictErr;
-  std::vector<OutputDestinationSpec> outSpecs = {
-      {"--output", opts.outputPath, false},
-      {"--emit-core-ir", opts.emitCoreIRPath, false},
-      {"--emit-mlir", opts.emitMLIRPath, false},
-      {"--emit-hw-mlir", opts.emitHWMLIRPath, false},
-      {"--emit-trace", opts.emitTracePath, false},
-      {"--emit-smt2", opts.emitSmt2Path, true},
-      {"--emit-semantic-index", opts.emitSemanticIndexPath, false},
-      {"--diagnostics-json", opts.diagJsonPath, false},
-      {"--verify-json", opts.verifyJsonPath, true},
-      {"--wave", opts.wavePath, true},
-      {"--sim-wave", opts.simInv.wavePath, true},
-      {"--sim-json", opts.simInv.reportJsonPath, true},
-  };
-  if (!validateDistinctOutputPaths(outSpecs, outConflictErr)) {
-    std::cerr << "nsxc: " << outConflictErr << "\n";
+  auto activeOutputs = collectActiveNsxcOutputs(opts);
+  std::string outErr;
+  if (!nsx::verify::validateDistinctOutputDestinations(activeOutputs, outErr) ||
+      !nsx::verify::validateOutputsDoNotAliasInputs(
+          activeOutputs, collectNsxcInputSources(opts), outErr)) {
+    std::cerr << "nsxc: " << outErr << "\n";
     return false;
   }
   return true;
@@ -765,15 +901,28 @@ void flushDiagnostics(const DiagnosticEngine &diag,
   }
 }
 
+bool verifyNsxcIncludedHeaders(const CliOptions &opts,
+                               const std::vector<std::string> &includedFiles,
+                               const char *label) {
+  std::string outErr;
+  if (!nsx::verify::validateOutputsDoNotAliasIncludedFiles(
+          collectActiveNsxcOutputs(opts), includedFiles, label, outErr)) {
+    std::cerr << "nsxc: " << outErr << "\n";
+    return false;
+  }
+  return true;
+}
+
 int runPreprocessOnly(const CliOptions &opts, DiagnosticEngine &diag,
                       std::vector<std::string> &reqIds) {
-  std::string preprocessedBundle;
-  std::string ioErr;
+  PreprocessBundleOutput ppOut;
   if (!preprocessFilesToBundle(opts.inputFiles, opts.ppOpts, diag, reqIds,
-                               preprocessedBundle, ioErr)) {
-    std::cerr << "nsxc: " << ioErr << "\n";
+                               ppOut)) {
+    std::cerr << "nsxc: " << ppOut.ioError << "\n";
     return 1;
   }
+  if (!verifyNsxcIncludedHeaders(opts, ppOut.includedFiles, "included file"))
+    return 1;
   if (diag.hasError) {
     flushDiagnostics(diag, opts.diagJsonPath);
     return 1;
@@ -781,12 +930,12 @@ int runPreprocessOnly(const CliOptions &opts, DiagnosticEngine &diag,
   flushDiagnostics(diag, opts.diagJsonPath);
   if (opts.hasOutputFlag) {
     std::string err;
-    if (!writeTextFile(opts.outputPath, preprocessedBundle, err)) {
+    if (!writeTextFile(opts.outputPath, ppOut.bundle, err)) {
       std::cerr << "nsxc: " << err << "\n";
       return 1;
     }
   } else {
-    std::cout << preprocessedBundle;
+    std::cout << ppOut.bundle;
   }
   return 0;
 }
@@ -831,6 +980,24 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
     return false;
   }
   return true;
+}
+
+nsx::verify::EquivCliRequest makeNsxcEquivRequest(const CliOptions &opts) {
+  nsx::verify::EquivCliRequest req;
+  req.toolName = "nsxc";
+  req.rhsFe = makeDriverCompileOptions(opts);
+  req.rhsFe.topName = opts.equivRhsTop;
+  if (opts.hasRhsCompatOverride) {
+    req.rhsFe.config.compatMode = opts.rhsCompatOverride;
+    req.rhsFe.ppOpts.compatMode = opts.rhsCompatOverride;
+  }
+  req.rhsFiles = opts.equivRhsFiles;
+  req.lhsTopFallback = opts.topName;
+  req.equivJsonPath = opts.equivJsonPath;
+  req.wavePath = opts.wavePath;
+  req.waveFmt = opts.waveFmt;
+  req.equivOpts = {opts.smtBound, opts.proveMode};
+  return req;
 }
 
 bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
@@ -893,7 +1060,8 @@ bool runSimStep(CliOptions &opts, const CoreModule *selectedMod) {
   }
   bool hasStdoutPayload =
       (opts.simInv.reportJsonPath == "-" || opts.simInv.wavePath == "-" ||
-       (opts.verifyMode &&
+       opts.equivJsonPath == "-" ||
+       (opts.isSafetyVerifyMode() &&
         (opts.verifyJsonPath == "-" || opts.wavePath == "-")) ||
        opts.emitSmt2Path == "-");
   if (!hasStdoutPayload && !out.result.stdoutText.empty()) {
@@ -1144,6 +1312,74 @@ bool emitFinalTraceIfRequested(const CliOptions &opts,
   return true;
 }
 
+struct NsxcEquivState {
+  nsx::verify::EquivCliRequest req;
+  nsx::verify::PreparedEquivCliRhs preparedRhs;
+};
+
+bool prepareNsxcEquivIfRequested(const CliOptions &opts,
+                                 const CoreModule *selectedMod,
+                                 const SemanticIndex &semIndex,
+                                 NsxcEquivState &equivState,
+                                 DiagnosticEngine &diag) {
+  if (!opts.isEquivMode())
+    return true;
+  equivState.req = makeNsxcEquivRequest(opts);
+  const bool rhsOk = nsx::verify::prepareEquivCliRhs(
+      equivState.req, selectedMod, equivState.preparedRhs, diag);
+  if (!verifyNsxcIncludedHeaders(
+          opts, equivState.preparedRhs.rhsCompile.includedFiles,
+          "--equiv-rhs included file")) {
+    return false;
+  }
+  if (!rhsOk) {
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return false;
+  }
+  return emitSemanticIndexIfRequested(opts, semIndex);
+}
+
+bool runFormalSteps(const CliOptions &opts, const CoreModule *selectedMod,
+                    const nsx::verify::EquivCliRequest &equivReq,
+                    const nsx::verify::PreparedEquivCliRhs &preparedRhs,
+                    DiagnosticEngine &diag) {
+  bool equivOk = true;
+  if (opts.isEquivMode()) {
+    auto eqOut = nsx::verify::executePreparedEquivCliFlow(
+        equivReq, selectedMod, preparedRhs, diag);
+    if (eqOut.hadFatalError) {
+      flushDiagnostics(diag, opts.diagJsonPath);
+      return false;
+    }
+    equivOk = eqOut.ok;
+  }
+  bool verifyOk = true;
+  if (opts.isSafetyVerifyMode()) {
+    verifyOk = runVerifyStep(opts, selectedMod, diag);
+  } else if (equivOk && !emitSmt2IfRequested(opts, selectedMod)) {
+    return false;
+  }
+  if (!equivOk || !verifyOk) {
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return false;
+  }
+  return true;
+}
+
+int handleNsxcLhsError(const CliOptions &opts, const SemanticIndex &semIndex,
+                       const DiagnosticEngine &diag) {
+  if (opts.isEquivMode()) {
+    auto rhsInc =
+        nsx::verify::discoverEquivRhsIncludedFiles(makeNsxcEquivRequest(opts));
+    if (!verifyNsxcIncludedHeaders(opts, rhsInc, "--equiv-rhs included file") ||
+        !emitSemanticIndexIfRequested(opts, semIndex)) {
+      return 1;
+    }
+  }
+  flushDiagnostics(diag, opts.diagJsonPath);
+  return 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1161,15 +1397,14 @@ int main(int argc, char **argv) {
   if (opts.preprocessOnly)
     return runPreprocessOnly(opts, diag, reqIds);
 
-  SourceUnitAST ast;
-  {
-    std::string ioErr;
-    if (!parseSourceFiles(opts.inputFiles, opts.ppOpts, diag, reqIds, ast,
-                          ioErr)) {
-      std::cerr << "nsxc: " << ioErr << "\n";
-      return 1;
-    }
+  ParsedSourcesOutput parsed;
+  if (!parseSourceFiles(opts.inputFiles, opts.ppOpts, diag, reqIds, parsed)) {
+    std::cerr << "nsxc: " << parsed.ioError << "\n";
+    return 1;
   }
+  if (!verifyNsxcIncludedHeaders(opts, parsed.includedFiles, "included file"))
+    return 1;
+  const SourceUnitAST &ast = parsed.ast;
 
   ReadMemSnapshotCache readMemCache;
   opts.config.readMemCache = &readMemCache;
@@ -1184,7 +1419,7 @@ int main(int argc, char **argv) {
     feRes.program = elaborateAndCheck(ast, opts.config, feRes.diag,
                                       feRes.reqIds, indexPtr);
   }
-  if (!emitSemanticIndexIfRequested(opts, semIndex))
+  if (!opts.isEquivMode() && !emitSemanticIndexIfRequested(opts, semIndex))
     return 1;
 
   FrontendCompileOptions feOpts = makeDriverCompileOptions(opts);
@@ -1195,14 +1430,18 @@ int main(int argc, char **argv) {
   CoreProgram prog = std::move(feRes.program);
 
   // @req CLI-3.0-004
-  if (diag.hasError) {
-    flushDiagnostics(diag, opts.diagJsonPath);
-    return 1;
-  }
+  if (diag.hasError)
+    return handleNsxcLhsError(opts, semIndex, diag);
 
   const CoreModule *selectedMod = selectTargetCoreModule(prog, opts.topName);
   if (opts.usedTopFlag || selectedMod)
     reqIds.emplace_back("CLI-2.0-006");
+
+  NsxcEquivState equivState;
+  if (!prepareNsxcEquivIfRequested(opts, selectedMod, semIndex, equivState,
+                                   diag)) {
+    return 1;
+  }
 
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
@@ -1211,12 +1450,8 @@ int main(int argc, char **argv) {
     flushDiagnostics(diag, opts.diagJsonPath);
     return 1;
   }
-  if (opts.verifyMode) {
-    if (!runVerifyStep(opts, selectedMod, diag)) {
-      flushDiagnostics(diag, opts.diagJsonPath);
-      return 1;
-    }
-  } else if (!emitSmt2IfRequested(opts, selectedMod)) {
+  if (!runFormalSteps(opts, selectedMod, equivState.req,
+                      equivState.preparedRhs, diag)) {
     return 1;
   }
 

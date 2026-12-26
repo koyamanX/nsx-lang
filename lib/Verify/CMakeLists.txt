@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 add_library(NSXVerify STATIC
+  EquivCheck.cpp
   SMTEncoder.cpp
   Verifier.cpp
   Waveform.cpp
@@ -15,6 +16,7 @@ endif()
 
 target_link_libraries(NSXVerify
   PUBLIC
+  NSXDriver
   NSXFrontend
   bitwuzla_static
 )

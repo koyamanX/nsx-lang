@@ -39,8 +39,21 @@ struct FrontendCompileResult {
   const nsx::fe::CoreModule *selectedModule = nullptr;
   nsx::fe::DiagnosticEngine diag;
   std::vector<std::string> reqIds;
+  std::vector<std::string> includedFiles;
   std::string preprocessIoError;
   bool hadPreprocessIoError = false;
+};
+
+struct ParsedSourcesOutput {
+  nsx::fe::SourceUnitAST ast;
+  std::vector<std::string> includedFiles;
+  std::string ioError;
+};
+
+struct PreprocessBundleOutput {
+  std::string bundle;
+  std::vector<std::string> includedFiles;
+  std::string ioError;
 };
 
 /// Reads an entire text file in binary mode into `out`.
@@ -85,6 +98,14 @@ bool parseSourceFiles(const std::vector<std::string> &inputFiles,
                       nsx::fe::SourceUnitAST &astOut,
                       std::string &ioErrOut);
 
+/// Reads, preprocesses, tokenizes, and parses multiple input files, recording
+/// resolved `#include` header paths in `out.includedFiles`.
+bool parseSourceFiles(const std::vector<std::string> &inputFiles,
+                      const nsx::fe::PreprocessorOptions &options,
+                      nsx::fe::DiagnosticEngine &diag,
+                      std::vector<std::string> &reqIds,
+                      ParsedSourcesOutput &out);
+
 /// Reads and preprocesses multiple input files, concatenating output into `bundleOut`.
 bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              const nsx::fe::PreprocessorOptions &options,
@@ -92,6 +113,21 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              std::vector<std::string> &reqIds,
                              std::string &bundleOut,
                              std::string &ioErrOut);
+
+/// Reads and preprocesses multiple input files, recording resolved `#include`
+/// header paths in `out.includedFiles`.
+bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
+                             const nsx::fe::PreprocessorOptions &options,
+                             nsx::fe::DiagnosticEngine &diag,
+                             std::vector<std::string> &reqIds,
+                             PreprocessBundleOutput &out);
+
+/// Preprocesses readable `inputFiles` with a scratch diagnostic engine to
+/// collect all resolved `#include` header paths into `includedFilesOut`.
+void collectIncludedFilesBestEffort(
+    const std::vector<std::string> &inputFiles,
+    const nsx::fe::PreprocessorOptions &options,
+    std::vector<std::string> &includedFilesOut);
 
 /// Applies a single frontend configuration key/value pair to `opts`.
 bool applyFrontendSetting(std::string_view key, std::string_view value,
