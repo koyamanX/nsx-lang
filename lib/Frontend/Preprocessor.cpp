@@ -1463,6 +1463,7 @@ private:
                   "cannot find included file '" + incTarget + "'");
       return;
     }
+    state.out.includedFiles.push_back(resolved);
     std::string key = canonicalFileKey(resolved);
     if (pragmaOnceSet_.count(key))
       return;

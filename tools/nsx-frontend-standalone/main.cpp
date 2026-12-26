@@ -316,6 +316,46 @@ bool standaloneHasOtherStdoutOutput(const StandaloneAppConfig &app) {
          app.diagJsonOutPath == "-";
 }
 
+void addStandaloneFileOutput(std::vector<ArtifactPathEntry> &out,
+                             const char *label, const std::string &path) {
+  if (!path.empty() && path != "-")
+    out.push_back(ArtifactPathEntry{label, path});
+}
+
+bool checkStandaloneDebugMapCollisions(
+    const StandaloneAppConfig &app,
+    const std::vector<std::string> &includedFiles) {
+  const std::string &mapPath = app.fe.config.emitDebugMapPath;
+  if (mapPath.empty() || mapPath == "-")
+    return true;
+  std::vector<ArtifactPathEntry> cands;
+  for (const auto &inFile : app.files) {
+    if (!inFile.empty())
+      cands.push_back(ArtifactPathEntry{"input file", inFile});
+  }
+  for (const auto &incFile : includedFiles) {
+    if (!incFile.empty())
+      cands.push_back(ArtifactPathEntry{"included file", incFile});
+  }
+  addStandaloneFileOutput(cands, "--emit-core-ir output", app.coreIrOutPath);
+  addStandaloneFileOutput(cands, "--emit-program-core-ir output",
+                          app.programIrOutPath);
+  addStandaloneFileOutput(cands, "--emit-smt2 output", app.smt2OutPath);
+  if (app.verifyMode) {
+    addStandaloneFileOutput(cands, "--verify-json output",
+                            app.verifyJsonOutPath);
+    addStandaloneFileOutput(cands, "--wave output", app.waveOutPath);
+  }
+  addStandaloneFileOutput(cands, "--diagnostics-json output",
+                          app.diagJsonOutPath);
+  std::string err;
+  if (!checkDebugMapNoPathCollisions(mapPath, cands, err)) {
+    std::cerr << "nsx-frontend-standalone: " << err << "\n";
+    return false;
+  }
+  return true;
+}
+
 bool validateStandaloneCli(const StandaloneAppConfig &app) {
   if (app.files.empty()) {
     std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
@@ -337,7 +377,7 @@ bool validateStandaloneCli(const StandaloneAppConfig &app) {
                  "stdout with another '-' output\n";
     return false;
   }
-  return true;
+  return checkStandaloneDebugMapCollisions(app, {});
 }
 
 bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
@@ -483,6 +523,8 @@ int executeCompileMode(const StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
     return 1;
   }
+  if (!checkStandaloneDebugMapCollisions(app, res.includedFiles))
+    return 1;
   if (res.diag.hasError) {
     (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
     return 1;

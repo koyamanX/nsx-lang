@@ -629,78 +629,67 @@ bool skipSvSynthesis(const CliOptions &opts) {
 }
 
 bool nsxcHasOtherStdoutOutput(const CliOptions &opts) {
-  const bool activeSvStdout =
-      !skipSvSynthesis(opts) && !opts.preprocessOnly && opts.outputPath == "-";
-  const bool preprocStdout =
-      opts.preprocessOnly &&
-      (!opts.hasOutputFlag || opts.outputPath.empty() || opts.outputPath == "-");
-  if (activeSvStdout || preprocStdout)
+  if (opts.preprocessOnly && (!opts.hasOutputFlag || opts.outputPath.empty()))
     return true;
-  if (opts.emitCoreIRPath == "-" || opts.emitMLIRPath == "-" ||
-      opts.emitHWMLIRPath == "-" || opts.emitTracePath == "-") {
-    return true;
-  }
-  if (opts.emitSemanticIndexPath == "-" || opts.diagJsonPath == "-")
-    return true;
-  return opts.emitSmt2Path == "-" ||
-         (opts.verifyMode && opts.verifyJsonPath == "-");
+  return opts.verifyMode &&
+         (opts.verifyJsonPath == "-" || opts.emitSmt2Path == "-");
 }
 
-bool checkAutoDerivedDebugMapNotSymlink(const CliOptions &opts) {
+bool checkAutoDerivedDebugMapSafe(const CliOptions &opts) {
   if (!opts.hasAutoDerivedDebugMap || opts.config.emitDebugMapPath.empty())
     return true;
-  std::error_code ec;
-  if (std::filesystem::is_symlink(
-          std::filesystem::symlink_status(opts.config.emitDebugMapPath, ec))) {
-    std::cerr << "nsxc: refusing to overwrite symlink '"
-              << opts.config.emitDebugMapPath
-              << "' with auto-derived debug map (pass --emit-debug-map "
-                 "explicitly to write there)\n";
+  std::string err;
+  if (!checkAutoDerivedDebugMapDestination(opts.config.emitDebugMapPath, err)) {
+    std::cerr << "nsxc: " << err << "\n";
     return false;
   }
   return true;
 }
 
-std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p) {
-  std::error_code ec;
-  for (int depth = 0; depth < 16; ++depth) {
-    std::filesystem::path wc = std::filesystem::weakly_canonical(p, ec);
-    if (!ec && !wc.empty())
-      p = std::move(wc);
-    else
-      p = std::filesystem::absolute(p, ec).lexically_normal();
-    if (!std::filesystem::is_symlink(std::filesystem::symlink_status(p, ec)))
-      break;
-    std::filesystem::path target = std::filesystem::read_symlink(p, ec);
-    if (ec)
-      break;
-    if (target.is_absolute())
-      p = std::move(target);
-    else
-      p = p.parent_path() / target;
-  }
-  return p.lexically_normal();
+void addNsxcFileCandidate(std::vector<ArtifactPathEntry> &out,
+                          const char *label, const std::string &path) {
+  if (!path.empty())
+    out.push_back(ArtifactPathEntry{label, path});
 }
 
-bool checkDebugMapDoesNotAliasOutput(const CliOptions &opts) {
-  if (skipSvSynthesis(opts) || opts.preprocessOnly)
+void addNsxcStdoutAwareCandidate(std::vector<ArtifactPathEntry> &out,
+                                 const char *label, const std::string &path) {
+  if (!path.empty() && path != "-")
+    out.push_back(ArtifactPathEntry{label, path});
+}
+
+bool checkNsxcDebugMapNoCollisions(
+    const CliOptions &opts, const std::vector<std::string> &includedFiles) {
+  if (opts.config.emitDebugMapPath.empty() ||
+      opts.config.emitDebugMapPath == "-") {
     return true;
-  const std::string &outPath = opts.outputPath;
-  const std::string &mapPath = opts.config.emitDebugMapPath;
-  if (outPath.empty() || mapPath.empty() || outPath == "-" || mapPath == "-")
-    return true;
-  std::error_code ecOut;
-  std::error_code ecMap;
-  std::error_code ecEq;
-  const bool bothExist = std::filesystem::exists(outPath, ecOut) &&
-                         std::filesystem::exists(mapPath, ecMap);
-  const bool sameFile =
-      (bothExist && std::filesystem::equivalent(outPath, mapPath, ecEq) &&
-       !ecEq) ||
-      (resolvePathForAliasCheck(outPath) == resolvePathForAliasCheck(mapPath));
-  if (sameFile) {
-    std::cerr << "nsxc: debug map path '" << mapPath
-              << "' must not alias SystemVerilog output '" << outPath << "'\n";
+  }
+  std::vector<ArtifactPathEntry> cands;
+  for (const auto &inFile : opts.inputFiles)
+    addNsxcFileCandidate(cands, "input file", inFile);
+  for (const auto &incFile : includedFiles)
+    addNsxcFileCandidate(cands, "included file", incFile);
+  if (!skipSvSynthesis(opts) && !opts.preprocessOnly)
+    addNsxcFileCandidate(cands, "SystemVerilog output", opts.outputPath);
+  addNsxcFileCandidate(cands, "--emit-core-ir output", opts.emitCoreIRPath);
+  addNsxcFileCandidate(cands, "--emit-mlir output", opts.emitMLIRPath);
+  addNsxcFileCandidate(cands, "--emit-hw-mlir output", opts.emitHWMLIRPath);
+  addNsxcFileCandidate(cands, "--emit-trace output", opts.emitTracePath);
+  if (opts.verifyMode) {
+    addNsxcStdoutAwareCandidate(cands, "--emit-smt2 output", opts.emitSmt2Path);
+    addNsxcStdoutAwareCandidate(cands, "--verify-json output",
+                                opts.verifyJsonPath);
+    addNsxcStdoutAwareCandidate(cands, "--wave output", opts.wavePath);
+  } else {
+    addNsxcFileCandidate(cands, "--emit-smt2 output", opts.emitSmt2Path);
+  }
+  addNsxcFileCandidate(cands, "--emit-semantic-index output",
+                       opts.emitSemanticIndexPath);
+  addNsxcFileCandidate(cands, "--diagnostics-json output", opts.diagJsonPath);
+  std::string err;
+  if (!checkDebugMapNoPathCollisions(opts.config.emitDebugMapPath, cands,
+                                     err)) {
+    std::cerr << "nsxc: " << err << "\n";
     return false;
   }
   return true;
@@ -724,8 +713,7 @@ bool finalizeSvAndDebugMapPaths(CliOptions &opts) {
         defaultDebugMapPathForOutput(opts.outputPath);
     opts.hasAutoDerivedDebugMap = true;
   }
-  return checkAutoDerivedDebugMapNotSymlink(opts) &&
-         checkDebugMapDoesNotAliasOutput(opts);
+  return checkAutoDerivedDebugMapSafe(opts);
 }
 
 bool validateAndFinalizeOptions(CliOptions &opts) {
@@ -750,7 +738,7 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
                  "'-' output\n";
     return false;
   }
-  return true;
+  return checkNsxcDebugMapNoCollisions(opts, {});
 }
 
 CliParseStatus parseCliArgs(int argc, char **argv, CliOptions &opts) {
@@ -892,7 +880,8 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
 }
 
 bool emitDebugMapIfRequested(const CliOptions &opts,
-                             const CoreModule *selectedMod) {
+                             const CoreModule *selectedMod,
+                             const std::vector<std::string> &includedFiles) {
   // @req CLI-2.0-012
   if (opts.config.emitDebugMapPath.empty())
     return true;
@@ -900,12 +889,19 @@ bool emitDebugMapIfRequested(const CliOptions &opts,
     std::cerr << "nsxc: no target module available for --emit-debug-map\n";
     return false;
   }
-  if (!checkAutoDerivedDebugMapNotSymlink(opts) ||
-      !checkDebugMapDoesNotAliasOutput(opts)) {
+  if (!checkNsxcDebugMapNoCollisions(opts, includedFiles))
     return false;
+  std::string payload = coreModuleToDebugMapJson(*selectedMod);
+  if (opts.hasAutoDerivedDebugMap) {
+    std::string err;
+    if (!writeAutoDerivedDebugMapFile(opts.config.emitDebugMapPath, payload,
+                                      err)) {
+      std::cerr << "nsxc: " << err << "\n";
+      return false;
+    }
+    return true;
   }
-  return emitVerifyOutput(opts.config.emitDebugMapPath,
-                          coreModuleToDebugMapJson(*selectedMod));
+  return emitVerifyOutput(opts.config.emitDebugMapPath, payload);
 }
 
 bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
@@ -1208,6 +1204,19 @@ bool emitFinalTraceIfRequested(const CliOptions &opts,
   return true;
 }
 
+bool parseNsxcSourcesAndValidateIncludes(const CliOptions &opts,
+                                         DiagnosticEngine &diag,
+                                         std::vector<std::string> &reqIds,
+                                         SourceUnitAST &ast) {
+  std::string ioErr;
+  if (!parseSourceFiles(opts.inputFiles, opts.ppOpts, diag, reqIds, ast,
+                        ioErr)) {
+    std::cerr << "nsxc: " << ioErr << "\n";
+    return false;
+  }
+  return checkNsxcDebugMapNoCollisions(opts, ast.includedFiles);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1226,14 +1235,8 @@ int main(int argc, char **argv) {
     return runPreprocessOnly(opts, diag, reqIds);
 
   SourceUnitAST ast;
-  {
-    std::string ioErr;
-    if (!parseSourceFiles(opts.inputFiles, opts.ppOpts, diag, reqIds, ast,
-                          ioErr)) {
-      std::cerr << "nsxc: " << ioErr << "\n";
-      return 1;
-    }
-  }
+  if (!parseNsxcSourcesAndValidateIncludes(opts, diag, reqIds, ast))
+    return 1;
 
   SemanticIndex semIndex;
   SemanticIndex *indexPtr =
@@ -1271,7 +1274,8 @@ int main(int argc, char **argv) {
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
   if (isCheckOnlyWithoutBackendEmissions(opts)) {
-    const bool mapOk = emitDebugMapIfRequested(opts, selectedMod);
+    const bool mapOk =
+        emitDebugMapIfRequested(opts, selectedMod, ast.includedFiles);
     flushDiagnostics(diag, opts.diagJsonPath);
     return mapOk ? 0 : 1;
   }
@@ -1279,7 +1283,7 @@ int main(int argc, char **argv) {
   std::string svText;
   if (!dispatchBackendCodegen(argv[0], opts, prog, reqIds, svText))
     return 1;
-  if (!emitDebugMapIfRequested(opts, selectedMod))
+  if (!emitDebugMapIfRequested(opts, selectedMod, ast.includedFiles))
     return 1;
 
   if (!emitFinalTraceIfRequested(opts, diag, selectedMod, svText, reqIds))

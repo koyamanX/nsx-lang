@@ -150,6 +150,136 @@ def check_debug_map_payload(
     )
 
 
+def verify_common_debug_map_collisions(
+    tool_bin: Path,
+    tag: str,
+    artifact_flags: list[tuple[list[str], str, str]],
+    sandbox: Path,
+    env: dict[str, str] | None = None,
+) -> None:
+    col_dir = sandbox / f"collisions_{tag}"
+    col_dir.mkdir()
+
+    # Input source file collision (e.g. `--check --emit-debug-map a.nsx a.nsx`)
+    src_victim = col_dir / "a.nsx"
+    src_victim.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+    assert_rejected(
+        [str(tool_bin), "--check", "--emit-debug-map", str(src_victim), str(src_victim)],
+        env=env,
+        stderr_substr="must not alias input file",
+    )
+    assert src_victim.read_text(encoding="utf-8") == SAMPLE_CIRCUIT
+
+    # `#include`d header file collision
+    hdr_text = "#define ACC_SEED 8'h00\n"
+    inc_hdr = col_dir / "defs.nh"
+    inc_hdr.write_text(hdr_text, encoding="utf-8", newline="\n")
+    inc_src = col_dir / "with_inc.nsx"
+    inc_src.write_text(
+        '#include "defs.nh"\n' + SAMPLE_CIRCUIT.replace("8'h00", "ACC_SEED"),
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert_rejected(
+        [str(tool_bin), "--check", "--emit-debug-map", str(inc_hdr), str(inc_src)],
+        env=env,
+        stderr_substr="must not alias included file",
+    )
+    assert inc_hdr.read_text(encoding="utf-8") == hdr_text
+
+    # Active artifact output collisions (including --verify-json and --wave)
+    for idx, (prefix_flags, suffix_ext, expected_role) in enumerate(artifact_flags):
+        shared_out = col_dir / f"shared_{idx}{suffix_ext}"
+        assert_rejected(
+            [
+                str(tool_bin),
+                *prefix_flags,
+                str(shared_out),
+                "--emit-debug-map",
+                str(shared_out),
+                str(src_victim),
+            ],
+            env=env,
+            stderr_substr=f"must not alias {expected_role}",
+        )
+        assert not shared_out.exists()
+
+    # Pre-existing --wave file must neither be overwritten nor deleted on collision
+    existing_wave = col_dir / "keep_wave.json"
+    existing_wave.write_text('{"keep":true}\n', encoding="utf-8")
+    assert_rejected(
+        [
+            str(tool_bin),
+            "--verify",
+            "--bound",
+            "1",
+            "--wave",
+            str(existing_wave),
+            "--emit-debug-map",
+            str(existing_wave),
+            str(src_victim),
+        ],
+        env=env,
+        stderr_substr="must not alias --wave output",
+    )
+    assert existing_wave.read_text(encoding="utf-8") == '{"keep":true}\n'
+
+    # POSIX /dev/null sink is exempt, while literal 'NUL' on POSIX is a normal file
+    if os.name != "nt":
+        null_res = invoke_binary(
+            [
+                str(tool_bin),
+                "--check",
+                "--emit-core-ir",
+                "/dev/null",
+                "--emit-debug-map",
+                "/dev/null",
+                str(src_victim),
+            ],
+            env=env,
+        )
+        assert null_res.returncode == 0, null_res.stderr
+        assert_rejected(
+            [
+                str(tool_bin),
+                "--check",
+                "--emit-core-ir",
+                "NUL",
+                "--emit-debug-map",
+                "./NUL",
+                str(src_victim),
+            ],
+            cwd=col_dir,
+            env=env,
+            stderr_substr="must not alias --emit-core-ir output",
+        )
+        assert not (col_dir / "NUL").exists()
+
+
+def assert_true(cond: bool, detail: object = None) -> None:
+    assert cond, detail
+
+
+def verify_nsxc_dash_file_with_stdout_map(
+    cmd: list[str],
+    scratch_dir: Path,
+    file_validator,
+    env: dict[str, str],
+) -> None:
+    scratch_dir.mkdir()
+    res = invoke_binary(cmd, cwd=scratch_dir, env=env)
+    assert res.returncode == 0, f"{cmd} failed: {res.stderr}"
+    check_debug_map_payload(
+        json.loads(res.stdout),
+        expected_opt="O0",
+        expected_debug=True,
+    )
+    dash_file = scratch_dir / "-"
+    assert dash_file.is_file(), f"expected literal '-' file in {scratch_dir}"
+    file_validator(dash_file.read_text(encoding="utf-8"))
+    dash_file.unlink()
+
+
 def verify_standalone_frontend(
     standalone: Path,
     ref_nsxc: Path | None,
@@ -302,6 +432,21 @@ def verify_standalone_frontend(
     ):
         assert_rejected(bad)
 
+    verify_common_debug_map_collisions(
+        standalone,
+        "standalone",
+        [
+            (["--check", "--emit-core-ir"], ".json", "--emit-core-ir output"),
+            (["--check", "--emit-program-core-ir"], ".json", "--emit-program-core-ir output"),
+            (["--check", "--emit-smt2"], ".smt2", "--emit-smt2 output"),
+            (["--verify", "--bound", "1", "--emit-smt2"], ".smt2", "--emit-smt2 output"),
+            (["--verify", "--bound", "1", "--verify-json"], ".json", "--verify-json output"),
+            (["--verify", "--bound", "1", "--wave"], ".json", "--wave output"),
+            (["--check", "--diagnostics-json"], ".json", "--diagnostics-json output"),
+        ],
+        sandbox,
+    )
+
 
 def verify_nsxc_and_nsx_frontend_only(
     nsx: Path,
@@ -344,23 +489,90 @@ def verify_nsxc_and_nsx_frontend_only(
         expected_opt="O0",
         expected_debug=True,
     )
-    for nsxc_conflict in (
-        ["--output", "-"],
-        ["--verify", "--bound", "1", "--output", "-"],
-        ["--check", "--emit-core-ir", "-"],
-        ["--check", "--emit-mlir", "-"],
-        ["--check", "--emit-hw-mlir", "-"],
-        ["--check", "--emit-trace", "-"],
+    # Actual stdout writers in nsxc conflict with '--emit-debug-map -'
+    for nsxc_stdout_conflict in (
         ["--verify", "--bound", "1", "--emit-smt2", "-"],
         ["--verify", "--bound", "1", "--verify-json", "-"],
-        ["--check", "--emit-semantic-index", "-"],
-        ["--check", "--diagnostics-json", "-"],
+        ["--verify-json", "-"],
     ):
         assert_rejected(
-            [str(nsxc), *nsxc_conflict, "--emit-debug-map", "-", str(design)],
+            [str(nsxc), *nsxc_stdout_conflict, "--emit-debug-map", "-", str(design)],
             env=env,
             stderr_substr="cannot share stdout",
         )
+
+    # File-only '-' flags in nsxc write literal '-' file while '--emit-debug-map=-' writes stdout
+    nsxc_dash_cases = [
+        (
+            ["--check", "--debug", "--emit-core-ir", "-"],
+            lambda txt: assert_true(
+                json.loads(txt)["module"] == "DebugTarget"
+                and json.loads(txt)["config"]["opt_level"] == "O0",
+                txt,
+            ),
+        ),
+        (
+            ["--check", "--debug", "--emit-mlir", "-"],
+            lambda txt: assert_true("DebugTarget" in txt, txt),
+        ),
+        (
+            ["--check", "--debug", "--emit-hw-mlir", "-"],
+            lambda txt: assert_true("hw.module" in txt, txt),
+        ),
+        (
+            ["--check", "--debug", "--emit-trace", "-"],
+            lambda txt: assert_true("applied_requirements" in json.loads(txt), txt),
+        ),
+        (
+            ["--check", "--debug", "--emit-smt2", "-"],
+            lambda txt: assert_true("(set-logic QF_ABV)" in txt, txt),
+        ),
+        (
+            ["--check", "--debug", "--emit-semantic-index", "-"],
+            lambda txt: assert_true(isinstance(json.loads(txt), dict), txt),
+        ),
+        (
+            ["--check", "--debug", "--diagnostics-json", "-"],
+            lambda txt: assert_true(json.loads(txt) == [], txt),
+        ),
+    ]
+    for idx_dash, (dash_flags, validator) in enumerate(nsxc_dash_cases):
+        verify_nsxc_dash_file_with_stdout_map(
+            [str(nsxc), *dash_flags, "--emit-debug-map=-", str(design)],
+            sandbox / f"nsxc_dash_fe_{idx_dash}",
+            validator,
+            env,
+        )
+
+    # Literal '-' file output MUST collide with '--emit-debug-map ./-'
+    dash_alias_dir = sandbox / "nsxc_dash_alias"
+    dash_alias_dir.mkdir()
+    assert_rejected(
+        [str(nsxc), "--check", "--emit-core-ir", "-", "--emit-debug-map", "./-", str(design)],
+        cwd=dash_alias_dir,
+        env=env,
+        stderr_substr="must not alias --emit-core-ir output",
+    )
+    assert not (dash_alias_dir / "-").exists()
+
+    verify_common_debug_map_collisions(
+        nsxc,
+        "nsxc",
+        [
+            (["--check", "--emit-core-ir"], ".json", "--emit-core-ir output"),
+            (["--check", "--emit-mlir"], ".mlir", "--emit-mlir output"),
+            (["--check", "--emit-hw-mlir"], ".mlir", "--emit-hw-mlir output"),
+            (["--check", "--emit-trace"], ".json", "--emit-trace output"),
+            (["--check", "--emit-smt2"], ".smt2", "--emit-smt2 output"),
+            (["--verify", "--bound", "1", "--emit-smt2"], ".smt2", "--emit-smt2 output"),
+            (["--verify", "--bound", "1", "--verify-json"], ".json", "--verify-json output"),
+            (["--verify", "--bound", "1", "--wave"], ".json", "--wave output"),
+            (["--check", "--emit-semantic-index"], ".json", "--emit-semantic-index output"),
+            (["--check", "--diagnostics-json"], ".json", "--diagnostics-json output"),
+        ],
+        sandbox,
+        env=env,
+    )
 
     # Reject debug-map path aliasing --output SV destination
     alias_sv = sandbox / "alias_same.sv"
@@ -490,6 +702,20 @@ def verify_nsxc_and_nsx_sv_synthesis(
     assert not (sandbox / "out_o0.debug.json").exists(), "-O0 without --debug must not auto-emit .debug.json"
     trace_reqs = set(json.loads(trace_o0.read_text(encoding="utf-8"))["applied_requirements"])
     assert "CLI-2.0-012" in trace_reqs, trace_reqs
+
+    # `--output -` in nsxc writes SV to literal '-' file alongside '--emit-debug-map=-' stdout
+    for idx_sv_dash, sv_dash_flags in enumerate(
+        (
+            ["--debug", "--output", "-"],
+            ["--verify", "--bound", "1", "--debug", "--output", "-"],
+        )
+    ):
+        verify_nsxc_dash_file_with_stdout_map(
+            [*nsxc_ft, *sv_dash_flags, "--emit-debug-map=-", str(design)],
+            sandbox / f"nsxc_dash_sv_{idx_sv_dash}",
+            lambda txt: assert_true("module DebugTarget(" in txt, txt),
+            env,
+        )
 
     # Empty .nsx: plain synthesis succeeds; --debug fails because companion .debug.json has no module
     empty_plain_sv = sandbox / "empty_plain.sv"
@@ -632,6 +858,70 @@ def verify_posix_debug_map_symlink_safety(
     )
     assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
     target_map.unlink()
+
+    # Auto-derived debug map refuses hard-linked target/<pkg>.debug.json and direct <out>.debug.json
+    hl_sv = sym_dir / "auto_hardlink.sv"
+    hl_map = sym_dir / "auto_hardlink.debug.json"
+    os.link(victim, hl_map)
+    assert_rejected(
+        [*nsxc_ft, "--debug", "--output", str(hl_sv), str(design)],
+        env=env,
+        stderr_substr="refusing to overwrite multi-linked file",
+    )
+    assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
+    assert not hl_sv.exists()
+    hl_map.unlink()
+
+    os.link(victim, target_map)
+    assert_rejected(
+        [str(nsx), "build"],
+        cwd=proj,
+        env=env,
+        stderr_substr="refusing to overwrite multi-linked file",
+    )
+    assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
+    target_map.unlink()
+
+    # Auto-derived debug map refuses symlinked relative parent directory `target` in `nsx build`
+    sym_target_proj = sym_dir / "sym_target_proj"
+    (sym_target_proj / "src").mkdir(parents=True)
+    (sym_target_proj / "src" / "main.nsx").write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+    (sym_target_proj / "nsx.toml").write_text(
+        '[package]\nname = "sym_pkg"\n[build]\nsources = ["src/main.nsx"]\n'
+        'options = ["--debug"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    outside_target = sym_dir / "outside_target"
+    outside_target.mkdir()
+    outside_victim = outside_target / "sym_pkg.debug.json"
+    outside_victim.write_text("OUTSIDE_KEEP\n", encoding="utf-8")
+    (sym_target_proj / "target").symlink_to(outside_target, target_is_directory=True)
+    assert_rejected(
+        [str(nsx), "build"],
+        cwd=sym_target_proj,
+        env=env,
+        stderr_substr="refusing to overwrite symlink",
+    )
+    assert outside_victim.read_text(encoding="utf-8") == "OUTSIDE_KEEP\n"
+
+    # Consecutive normal `nsx build` runs create and overwrite single-link target/<pkg>.debug.json cleanly
+    b_clean1 = invoke_binary([str(nsx), "build"], cwd=proj, env=env)
+    assert b_clean1.returncode == 0, b_clean1.stderr
+    assert target_map.stat().st_nlink == 1
+    check_debug_map_payload(
+        json.loads(target_map.read_text(encoding="utf-8")),
+        expected_opt="O0",
+        expected_debug=True,
+    )
+    b_clean2 = invoke_binary([str(nsx), "build", "-O1"], cwd=proj, env=env)
+    assert b_clean2.returncode == 0, b_clean2.stderr
+    assert target_map.stat().st_nlink == 1
+    check_debug_map_payload(
+        json.loads(target_map.read_text(encoding="utf-8")),
+        expected_opt="O1",
+        expected_debug=True,
+    )
 
     # Explicit --emit-debug-map <symlink> continues to work when not aliasing --output
     explicit_real = sym_dir / "explicit_real.json"

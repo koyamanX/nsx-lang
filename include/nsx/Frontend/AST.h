@@ -374,6 +374,7 @@ struct SourceUnitAST {
   std::vector<std::pair<TopItemKind, size_t>> order;
   std::vector<std::string> poisonedStructs;
   std::vector<std::string> poisonedDeclares;
+  std::vector<std::string> includedFiles;
 };
 
 } // namespace nsx::fe

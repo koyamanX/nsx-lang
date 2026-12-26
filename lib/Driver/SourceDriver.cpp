@@ -22,6 +22,14 @@
 #include <utility>
 #include <vector>
 
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h> // IWYU pragma: keep
+#include <unistd.h>
+#endif
+
 namespace nsx::driver {
 
 using namespace nsx::fe;
@@ -78,6 +86,311 @@ bool writeTextFile(const std::filesystem::path &path, const std::string &content
     return false;
   }
   return true;
+}
+
+namespace {
+
+bool isNullSinkPath(const std::filesystem::path &raw) {
+  if (raw.empty())
+    return false;
+#ifdef _WIN32
+  std::string name = raw.filename().string();
+  if (name.size() != 3)
+    return false;
+  const bool isNulName = (name[0] == 'n' || name[0] == 'N') &&
+                         (name[1] == 'u' || name[1] == 'U') &&
+                         (name[2] == 'l' || name[2] == 'L');
+  if (!isNulName)
+    return false;
+  std::string parent = raw.parent_path().string();
+  return parent.empty() || parent == R"(\\.\)" || parent == "//./";
+#else
+  if (raw == "/dev/null")
+    return true;
+  return resolvePathForAliasCheck(raw) == std::filesystem::path("/dev/null");
+#endif
+}
+
+std::string formatAutoMapRefusal(std::string_view reason,
+                                 const std::filesystem::path &mapPath,
+                                 bool suggestExplicitFlag) {
+  std::string msg = "refusing to overwrite ";
+  msg += reason;
+  msg += " '";
+  msg += mapPath.string();
+  msg += "' with auto-derived debug map";
+  if (suggestExplicitFlag)
+    msg += " (pass --emit-debug-map explicitly to write there)";
+  return msg;
+}
+
+bool hasRelativeParentSymlink(const std::filesystem::path &mapPath) {
+  if (!mapPath.is_relative())
+    return false;
+  std::filesystem::path acc;
+  std::error_code ec;
+  for (const auto &part : mapPath.parent_path()) {
+    if (part.empty() || part == ".")
+      continue;
+    acc /= part;
+    if (part != ".." &&
+        std::filesystem::is_symlink(std::filesystem::symlink_status(acc, ec))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+struct ScopedPosixFd {
+  int fd = -1;
+  explicit ScopedPosixFd(int rawFd = -1) : fd(rawFd) {}
+  ScopedPosixFd(const ScopedPosixFd &) = delete;
+  ScopedPosixFd &operator=(const ScopedPosixFd &) = delete;
+  ~ScopedPosixFd() {
+    if (fd >= 0)
+      (void)::close(fd);
+  }
+  int release() {
+    int out = fd;
+    fd = -1;
+    return out;
+  }
+};
+
+bool isNoFollowSymlinkErrno(int errNum) {
+#ifdef EFTYPE
+  if (errNum == EFTYPE)
+    return true;
+#endif
+  return errNum == ELOOP || errNum == EMLINK;
+}
+
+std::string posixErrnoMessage(int errNum) {
+  return std::error_code(errNum, std::generic_category()).message();
+}
+
+int openAutoMapParentDirPosix(const std::filesystem::path &mapPath,
+                              std::string &errOut) {
+  if (mapPath.is_absolute()) {
+    std::filesystem::path parent = mapPath.parent_path();
+    int fd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+      int saved = errno;
+      errOut = "cannot open directory for '" + mapPath.string() +
+               "': " + posixErrnoMessage(saved);
+    }
+    return fd;
+  }
+  ScopedPosixFd cur(::open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  if (cur.fd < 0) {
+    int saved = errno;
+    errOut = "cannot open working directory for '" + mapPath.string() +
+             "': " + posixErrnoMessage(saved);
+    return -1;
+  }
+  for (const auto &part : mapPath.parent_path()) {
+    std::string comp = part.string();
+    if (comp.empty() || comp == ".")
+      continue;
+    int next = ::openat(cur.fd, comp.c_str(),
+                        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0) {
+      int saved = errno;
+      if (isNoFollowSymlinkErrno(saved)) {
+        errOut = formatAutoMapRefusal("symlink", mapPath, true);
+      } else {
+        errOut = "cannot open directory for '" + mapPath.string() +
+                 "': " + posixErrnoMessage(saved);
+      }
+      return -1;
+    }
+    (void)::close(cur.release());
+    cur.fd = next;
+  }
+  return cur.release();
+}
+
+bool validateOpenedAutoMapFdPosix(int fd, const std::filesystem::path &mapPath,
+                                  std::string &errOut) {
+  struct stat st {};
+  if (::fstat(fd, &st) != 0) {
+    int saved = errno;
+    errOut = "cannot stat file '" + mapPath.string() +
+             "': " + posixErrnoMessage(saved);
+    return false;
+  }
+  if (!S_ISREG(st.st_mode)) {
+    errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    return false;
+  }
+  if (st.st_nlink > 1) {
+    errOut = formatAutoMapRefusal("multi-linked file", mapPath, true);
+    return false;
+  }
+  if (st.st_nlink < 1) {
+    errOut = "refusing to write unlinked file '" + mapPath.string() + "'";
+    return false;
+  }
+  return true;
+}
+
+bool writeAllToPosixFd(int fd, const std::string &content,
+                       const std::filesystem::path &mapPath,
+                       std::string &errOut) {
+  int fl = ::fcntl(fd, F_GETFL);
+  if (fl >= 0 && (fl & O_NONBLOCK) != 0)
+    (void)::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+  if (::ftruncate(fd, 0) != 0) {
+    errOut = "failed truncating file: " + mapPath.string();
+    return false;
+  }
+  size_t offset = 0;
+  while (offset < content.size()) {
+    ssize_t n =
+        ::write(fd, content.data() + offset, content.size() - offset);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      errOut = "failed writing file: " + mapPath.string();
+      return false;
+    }
+    offset += static_cast<size_t>(n);
+  }
+  return true;
+}
+#endif
+
+} // namespace
+
+std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p) {
+  std::error_code ec;
+  for (int depth = 0; depth < 16; ++depth) {
+    if (p.is_relative())
+      p = std::filesystem::absolute(p, ec);
+    std::filesystem::path wc = std::filesystem::weakly_canonical(p, ec);
+    if (!ec && !wc.empty())
+      p = std::move(wc);
+    else
+      p = p.lexically_normal();
+    if (!std::filesystem::is_symlink(std::filesystem::symlink_status(p, ec)))
+      break;
+    std::filesystem::path target = std::filesystem::read_symlink(p, ec);
+    if (ec)
+      break;
+    if (target.is_absolute())
+      p = std::move(target);
+    else
+      p = p.parent_path() / target;
+  }
+  return p.lexically_normal();
+}
+
+bool pathsAliasSameFile(const std::filesystem::path &a,
+                        const std::filesystem::path &b) {
+  if (a.empty() || b.empty())
+    return false;
+  if (isNullSinkPath(a) || isNullSinkPath(b))
+    return false;
+  std::error_code ecA;
+  std::error_code ecB;
+  if (std::filesystem::exists(a, ecA) && std::filesystem::exists(b, ecB)) {
+    std::error_code ecEq;
+    if (std::filesystem::equivalent(a, b, ecEq) && !ecEq)
+      return true;
+  }
+  return resolvePathForAliasCheck(a) == resolvePathForAliasCheck(b);
+}
+
+bool checkDebugMapNoPathCollisions(
+    const std::string &debugMapPath,
+    const std::vector<ArtifactPathEntry> &candidates, std::string &errOut) {
+  if (debugMapPath.empty() || debugMapPath == "-")
+    return true;
+  const std::filesystem::path mapFsPath(debugMapPath);
+  if (isNullSinkPath(mapFsPath))
+    return true;
+  for (const auto &cand : candidates) {
+    if (cand.path.empty())
+      continue;
+    if (pathsAliasSameFile(mapFsPath, cand.path)) {
+      errOut = "debug map path '" + debugMapPath + "' must not alias " +
+               cand.label + " '" + cand.path + "'";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool checkAutoDerivedDebugMapDestination(const std::filesystem::path &mapPath,
+                                         std::string &errOut) {
+  if (mapPath.empty())
+    return true;
+  if (hasRelativeParentSymlink(mapPath)) {
+    errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    return false;
+  }
+  std::error_code ec;
+  std::filesystem::file_status st =
+      std::filesystem::symlink_status(mapPath, ec);
+  if (std::filesystem::is_symlink(st)) {
+    errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    return false;
+  }
+  if (!ec && st.type() != std::filesystem::file_type::not_found) {
+    if (!std::filesystem::is_regular_file(st)) {
+      errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+      return false;
+    }
+    auto nlink = std::filesystem::hard_link_count(mapPath, ec);
+    if (ec || nlink > 1) {
+      errOut = formatAutoMapRefusal("multi-linked file", mapPath, true);
+      return false;
+    }
+  }
+  return true;
+}
+
+bool writeAutoDerivedDebugMapFile(const std::filesystem::path &mapPath,
+                                  const std::string &content,
+                                  std::string &errOut) {
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+  std::filesystem::path fname = mapPath.filename();
+  if (fname.empty() || fname == "." || fname == "..") {
+    errOut = "cannot open file for writing: " + mapPath.string();
+    return false;
+  }
+  ScopedPosixFd dirFd(openAutoMapParentDirPosix(mapPath, errOut));
+  if (dirFd.fd < 0)
+    return false;
+  std::string base = fname.string();
+  const int openFlags =
+      O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
+  ScopedPosixFd fileFd(::openat(dirFd.fd, base.c_str(), openFlags, 0666));
+  if (fileFd.fd < 0) {
+    int saved = errno;
+    if (isNoFollowSymlinkErrno(saved))
+      errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    else if (saved == EISDIR || saved == ENXIO)
+      errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    else
+      errOut = "cannot open file for writing: " + mapPath.string();
+    return false;
+  }
+  if (!validateOpenedAutoMapFdPosix(fileFd.fd, mapPath, errOut) ||
+      !writeAllToPosixFd(fileFd.fd, content, mapPath, errOut)) {
+    return false;
+  }
+  if (::close(fileFd.release()) != 0) {
+    errOut = "failed writing file: " + mapPath.string();
+    return false;
+  }
+  return true;
+#else
+  if (!checkAutoDerivedDebugMapDestination(mapPath, errOut))
+    return false;
+  return writeTextFile(mapPath, content, errOut);
+#endif
 }
 
 bool isValidNsxIdentifier(const std::string &s) {
@@ -160,6 +473,13 @@ void remapPreprocessedLoc(const PreprocessResult &pp, SourceLoc &loc) {
 
 namespace {
 
+struct ParseFilesContext {
+  DiagnosticEngine &diag;
+  std::vector<std::string> &reqIds;
+  std::string *ppIoErrOut = nullptr;
+  std::vector<std::string> *includedFilesOut = nullptr;
+};
+
 void remapPreprocessedFixIt(const PreprocessResult &pp, FixItEdit &edit) {
   SourceLoc range{edit.file, edit.line, edit.column, edit.endLine,
                   edit.endColumn};
@@ -167,6 +487,30 @@ void remapPreprocessedFixIt(const PreprocessResult &pp, FixItEdit &edit) {
   edit.file = std::move(range.file);
   edit.line = range.line;
   edit.endLine = range.endLine;
+}
+
+std::vector<Token> preprocessAndTokenizeImpl(const std::string &filename,
+                                             const std::string &source,
+                                             const PreprocessorOptions &options,
+                                             ParseFilesContext &ctx) {
+  auto pp = preprocessSource(filename, source, options, ctx.diag, ctx.reqIds);
+  if (pp.hadIoError && ctx.ppIoErrOut != nullptr && ctx.ppIoErrOut->empty())
+    *ctx.ppIoErrOut = pp.ioErrorMessage;
+  if (ctx.includedFilesOut != nullptr) {
+    for (auto &inc : pp.includedFiles)
+      ctx.includedFilesOut->push_back(std::move(inc));
+  }
+  size_t prevDiags = ctx.diag.diags.size();
+  auto toks = tokenize(filename, pp.used ? pp.text : source, ctx.diag,
+                       ctx.reqIds, options.compatMode);
+  for (size_t di = prevDiags; di < ctx.diag.diags.size(); ++di) {
+    remapPreprocessedLoc(pp, ctx.diag.diags[di].loc);
+    for (auto &fx : ctx.diag.diags[di].fixits)
+      remapPreprocessedFixIt(pp, fx);
+  }
+  for (auto &tok : toks)
+    remapPreprocessedLoc(pp, tok.loc);
+  return toks;
 }
 
 } // namespace
@@ -178,20 +522,8 @@ preprocessAndTokenizeSource(const std::string &filename,
                             DiagnosticEngine &diag,
                             std::vector<std::string> &reqIds,
                             std::string *ppIoErrOut) {
-  auto pp = preprocessSource(filename, source, options, diag, reqIds);
-  if (pp.hadIoError && ppIoErrOut != nullptr && ppIoErrOut->empty())
-    *ppIoErrOut = pp.ioErrorMessage;
-  size_t prevDiags = diag.diags.size();
-  auto toks = tokenize(filename, pp.used ? pp.text : source, diag, reqIds,
-                       options.compatMode);
-  for (size_t di = prevDiags; di < diag.diags.size(); ++di) {
-    remapPreprocessedLoc(pp, diag.diags[di].loc);
-    for (auto &fx : diag.diags[di].fixits)
-      remapPreprocessedFixIt(pp, fx);
-  }
-  for (auto &tok : toks)
-    remapPreprocessedLoc(pp, tok.loc);
-  return toks;
+  ParseFilesContext ctx{diag, reqIds, ppIoErrOut, nullptr};
+  return preprocessAndTokenizeImpl(filename, source, options, ctx);
 }
 
 SourceUnitAST
@@ -199,20 +531,18 @@ parseSingleSourceSyntax(const std::string &filename, const std::string &source,
                         const PreprocessorOptions &options,
                         DiagnosticEngine &diag,
                         std::vector<std::string> &reqIds) {
-  auto toks =
-      preprocessAndTokenizeSource(filename, source, options, diag, reqIds);
+  std::vector<std::string> included;
+  ParseFilesContext ctx{diag, reqIds, nullptr, &included};
+  auto toks = preprocessAndTokenizeImpl(filename, source, options, ctx);
   if (diag.hasError)
     return {};
-  return parseSourceUnit(toks, diag, reqIds, options.compatMode);
+  SourceUnitAST ast =
+      parseSourceUnit(toks, diag, reqIds, options.compatMode);
+  ast.includedFiles = std::move(included);
+  return ast;
 }
 
 namespace {
-
-struct ParseFilesContext {
-  DiagnosticEngine &diag;
-  std::vector<std::string> &reqIds;
-  std::string *ppIoErrOut = nullptr;
-};
 
 bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
                           const PreprocessorOptions &options,
@@ -223,12 +553,14 @@ bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
     return false;
   }
   std::vector<Token> combinedTokens;
+  std::vector<std::string> included;
+  ctx.includedFilesOut = &included;
   for (const auto &inFile : inputFiles) {
     std::string text;
     if (!readTextFile(inFile, text, ioErrOut))
       return false;
-    auto fileToks = preprocessAndTokenizeSource(
-        inFile, text, options, ctx.diag, ctx.reqIds, ctx.ppIoErrOut);
+    auto fileToks =
+        preprocessAndTokenizeImpl(inFile, text, options, ctx);
     if (!fileToks.empty() && fileToks.back().kind == TokKind::Eof)
       fileToks.pop_back();
     for (auto &tok : fileToks)
@@ -237,6 +569,7 @@ bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
   combinedTokens.push_back(Token{TokKind::Eof, "", {inputFiles.back(), 1, 1}});
   astOut =
       parseSourceUnit(combinedTokens, ctx.diag, ctx.reqIds, options.compatMode);
+  astOut.includedFiles = std::move(included);
   return true;
 }
 
@@ -588,6 +921,7 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   SourceUnitAST ast =
       parseSingleSourceSyntax(filename, source, opts.ppOpts, res.diag,
                               res.reqIds);
+  res.includedFiles = ast.includedFiles;
   SemanticIndex *idxPtr = opts.buildSemanticIndex ? &res.index : nullptr;
   if (!hasPreprocOrLexError(res.diag)) {
     res.program =
@@ -608,9 +942,11 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
   SourceUnitAST ast;
   std::string ppIoErr;
   if (!parseSourceFilesImpl(inputFiles, opts.ppOpts,
-                            {out.diag, out.reqIds, &ppIoErr}, ast, ioErrOut)) {
+                            {out.diag, out.reqIds, &ppIoErr, nullptr}, ast,
+                            ioErrOut)) {
     return false;
   }
+  out.includedFiles = ast.includedFiles;
   if (!ppIoErr.empty()) {
     out.hadPreprocessIoError = true;
     out.preprocessIoError = std::move(ppIoErr);

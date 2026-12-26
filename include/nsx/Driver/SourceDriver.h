@@ -40,8 +40,14 @@ struct FrontendCompileResult {
   const nsx::fe::CoreModule *selectedModule = nullptr;
   nsx::fe::DiagnosticEngine diag;
   std::vector<std::string> reqIds;
+  std::vector<std::string> includedFiles;
   std::string preprocessIoError;
   bool hadPreprocessIoError = false;
+};
+
+struct ArtifactPathEntry {
+  std::string label;
+  std::string path;
 };
 
 /// Reads an entire text file in binary mode into `out`.
@@ -51,6 +57,30 @@ bool readTextFile(const std::filesystem::path &path, std::string &out,
 /// Writes `content` to `path` in binary mode, truncating any prior file.
 bool writeTextFile(const std::filesystem::path &path, const std::string &content,
                    std::string &errOut);
+
+/// Resolves `p` for file-alias checks without requiring `p` to exist on disk.
+std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p);
+
+/// Returns true when `a` and `b` refer to the same non-null-sink file path.
+bool pathsAliasSameFile(const std::filesystem::path &a,
+                        const std::filesystem::path &b);
+
+/// Verifies that `debugMapPath` (when non-empty and not stdout `"-"`) does not
+/// alias any input or active file destination in `candidates`.
+bool checkDebugMapNoPathCollisions(
+    const std::string &debugMapPath,
+    const std::vector<ArtifactPathEntry> &candidates, std::string &errOut);
+
+/// Validates an auto-derived `<output>.debug.json` path before codegen,
+/// refusing symlinks, non-regular files, and multi-linked files.
+bool checkAutoDerivedDebugMapDestination(const std::filesystem::path &mapPath,
+                                         std::string &errOut);
+
+/// Publishes `content` to an auto-derived `<output>.debug.json` path without
+/// following symlinks (`O_NOFOLLOW`) or truncating hard-linked files.
+bool writeAutoDerivedDebugMapFile(const std::filesystem::path &mapPath,
+                                  const std::string &content,
+                                  std::string &errOut);
 
 /// Checks NSX/NSL non-reserved identifier validity (no "__").
 bool isValidNsxIdentifier(const std::string &s);
