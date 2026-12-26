@@ -432,9 +432,7 @@ private:
         }
       }
       mlir::Value wVal = emitGuardedList(w.drives, w.width, wLoc);
-      if (mod_.config.compatMode == CompatMode::Nsl &&
-          mod_.config.target == CompileTarget::Sim && !w.name.empty() &&
-          w.name.find("__") == std::string::npos) {
+      if (isWireSymbolPreservedInSv(mod_.config, w.name)) {
         mlir::StringAttr symName = svIdentAttr(w.name);
         auto namedWire = circt::sv::WireOp::create(
             b_, wLoc, b_.getIntegerType(w.width), symName,

@@ -142,7 +142,7 @@ add_test(
           --standalone "$<TARGET_FILE_DIR:nsx>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
 )
 
-set(_nsx_opt_dbg_firtool_args "")
+set(_nsx_opt_dbg_firtool_args --without-firtool)
 if(NSX_FIRTOOL_EXE)
   set(_nsx_opt_dbg_firtool_args --firtool "${NSX_FIRTOOL_EXE}")
 endif()
@@ -152,6 +152,7 @@ add_test(
           --nsx $<TARGET_FILE:nsx>
           --nsxc $<TARGET_FILE:nsxc>
           --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+          --allow-missing-standalone
           ${_nsx_opt_dbg_firtool_args}
 )
 

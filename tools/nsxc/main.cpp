@@ -636,6 +636,11 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     std::cerr << "nsxc: --check cannot be combined with --output\n";
     return false;
   }
+  if (opts.preprocessOnly && opts.hasExplicitDebugMapFlag) {
+    // @req CLI-3.0-002
+    std::cerr << "nsxc: --emit-debug-map cannot be combined with -E\n";
+    return false;
+  }
   if (!skipSvSynthesis(opts) && !opts.preprocessOnly && !opts.hasOutputFlag) {
     if (opts.inputFiles.size() > 1) {
       std::cerr << "nsxc: --output is required when compiling multiple files\n";
@@ -795,8 +800,12 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
 bool emitDebugMapIfRequested(const CliOptions &opts,
                              const CoreModule *selectedMod) {
   // @req CLI-2.0-012
-  if (opts.config.emitDebugMapPath.empty() || !selectedMod)
+  if (opts.config.emitDebugMapPath.empty())
     return true;
+  if (!selectedMod) {
+    std::cerr << "nsxc: no target module available for --emit-debug-map\n";
+    return false;
+  }
   return emitVerifyOutput(opts.config.emitDebugMapPath,
                           coreModuleToDebugMapJson(*selectedMod));
 }
@@ -862,6 +871,26 @@ bool emitSmt2IfRequested(const CliOptions &opts,
     return false;
   }
   return true;
+}
+
+bool runPostElaborationChecks(const CliOptions &opts,
+                              const CoreModule *selectedMod,
+                              DiagnosticEngine &diag) {
+  if (!opts.config.emitDebugMapPath.empty() && !selectedMod) {
+    std::cerr << "nsxc: no target module available for --emit-debug-map\n";
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return false;
+  }
+  if (!emitCoreIRIfRequested(opts, selectedMod))
+    return false;
+  if (opts.verifyMode) {
+    if (!runVerifyStep(opts, selectedMod, diag)) {
+      flushDiagnostics(diag, opts.diagJsonPath);
+      return false;
+    }
+    return true;
+  }
+  return emitSmt2IfRequested(opts, selectedMod);
 }
 
 bool isCheckOnlyWithoutBackendEmissions(const CliOptions &opts) {
@@ -1138,16 +1167,8 @@ int main(int argc, char **argv) {
   if (opts.usedTopFlag || selectedMod)
     reqIds.emplace_back("CLI-2.0-006");
 
-  if (!emitCoreIRIfRequested(opts, selectedMod))
+  if (!runPostElaborationChecks(opts, selectedMod, diag))
     return 1;
-  if (opts.verifyMode) {
-    if (!runVerifyStep(opts, selectedMod, diag)) {
-      flushDiagnostics(diag, opts.diagJsonPath);
-      return 1;
-    }
-  } else if (!emitSmt2IfRequested(opts, selectedMod)) {
-    return 1;
-  }
 
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");

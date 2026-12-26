@@ -2,6 +2,7 @@
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
+#include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Lint/Lint.h"

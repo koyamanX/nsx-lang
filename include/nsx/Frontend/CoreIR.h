@@ -34,6 +34,9 @@ struct CompileConfig {
   std::string resetName = "p_reset";
 };
 
+bool isWireSymbolPreservedInSv(const CompileConfig &cfg,
+                               const std::string &wireName);
+
 struct CoreExpr {
   enum class Kind {
     Const,

@@ -2,6 +2,7 @@
 #include "nsx/Driver/Manifest.h"
 
 #include "nsx/Driver/SourceDriver.h"
+#include "nsx/Frontend/CoreIR.h"
 
 #include <algorithm> // IWYU pragma: keep
 #include <array>

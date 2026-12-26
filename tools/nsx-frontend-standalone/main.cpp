@@ -327,6 +327,11 @@ bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
     return false;
   }
+  if (app.preprocessMode && !app.fe.config.emitDebugMapPath.empty()) {
+    std::cerr << "nsx-frontend-standalone: --emit-debug-map cannot be "
+                 "combined with -E\n";
+    return false;
+  }
   return true;
 }
 
@@ -436,6 +441,20 @@ bool emitStandaloneSmt2(const StandaloneAppConfig &app,
   return emitDestination(app.smt2OutPath, smt2Text);
 }
 
+bool emitStandaloneDebugMap(const StandaloneAppConfig &app,
+                            const FrontendCompileResult &res) {
+  if (app.fe.config.emitDebugMapPath.empty())
+    return true;
+  if (res.selectedModule == nullptr) {
+    std::cerr << "nsx-frontend-standalone: no target module available for "
+                 "--emit-debug-map\n";
+    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+    return false;
+  }
+  return emitDestination(app.fe.config.emitDebugMapPath,
+                         coreModuleToDebugMapJson(*res.selectedModule));
+}
+
 int executeCompileMode(const StandaloneAppConfig &app) {
   FrontendCompileResult res;
   std::string ioErr;
@@ -449,14 +468,11 @@ int executeCompileMode(const StandaloneAppConfig &app) {
   }
   if (app.lintMode)
     nsx::lint::runLintChecks(res.ast, res.index, res.program, res.diag);
+  if (!emitStandaloneDebugMap(app, res))
+    return 1;
   if (res.selectedModule != nullptr &&
       !emitDestination(app.coreIrOutPath,
                        coreModuleToJson(*res.selectedModule))) {
-    return 1;
-  }
-  if (res.selectedModule != nullptr &&
-      !emitDestination(app.fe.config.emitDebugMapPath,
-                       coreModuleToDebugMapJson(*res.selectedModule))) {
     return 1;
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))

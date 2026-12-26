@@ -408,15 +408,21 @@ void writeDebugPorts(std::ostringstream &os,
 }
 
 void writeDebugWires(std::ostringstream &os,
-                     const std::vector<CoreWire> &wires) {
+                     const std::vector<CoreWire> &wires,
+                     const CompileConfig &cfg) {
   os << "[";
   for (size_t i = 0; i < wires.size(); ++i) {
     if (i > 0)
       os << ",";
     const auto &w = wires[i];
-    os << "{\"name\":\"" << jsonEscape(w.name)
-       << "\",\"sv_name\":\"" << jsonEscape(w.name)
-       << "\",\"width\":" << w.width << ",\"loc\":";
+    const bool preserved = isWireSymbolPreservedInSv(cfg, w.name);
+    os << "{\"name\":\"" << jsonEscape(w.name) << "\",\"sv_name\":";
+    if (preserved)
+      os << "\"" << jsonEscape(w.name) << "\"";
+    else
+      os << "null";
+    os << ",\"emitted\":" << boolStr(preserved)
+       << ",\"width\":" << w.width << ",\"loc\":";
     writeJsonLoc(os, w.loc);
     os << "}";
   }
@@ -485,7 +491,8 @@ void writeDebugFsmStates(std::ostringstream &os,
 struct DebugSignalEntry {
   const char *kind;
   const std::string &logicalName;
-  const std::string &svName;
+  const std::string *svName;
+  bool emitted;
   unsigned width;
   const SourceLoc &loc;
 };
@@ -497,8 +504,13 @@ void appendDebugSignalEntry(std::ostringstream &os, bool &first,
   first = false;
   os << "{\"kind\":\"" << entry.kind
      << "\",\"logical_name\":\"" << jsonEscape(entry.logicalName)
-     << "\",\"sv_name\":\"" << jsonEscape(entry.svName)
-     << "\",\"width\":" << entry.width << ",\"loc\":";
+     << "\",\"sv_name\":";
+  if (entry.svName != nullptr)
+    os << "\"" << jsonEscape(*entry.svName) << "\"";
+  else
+    os << "null";
+  os << ",\"emitted\":" << boolStr(entry.emitted)
+     << ",\"width\":" << entry.width << ",\"loc\":";
   writeJsonLoc(os, entry.loc);
   os << "}";
 }
@@ -506,21 +518,38 @@ void appendDebugSignalEntry(std::ostringstream &os, bool &first,
 void writeDebugSignals(std::ostringstream &os, const CoreModule &mod) {
   os << "[";
   bool first = true;
-  for (const auto &p : mod.ports)
-    appendDebugSignalEntry(os, first, {"port", p.name, p.name, p.width, p.loc});
-  for (const auto &w : mod.wires)
-    appendDebugSignalEntry(os, first, {"wire", w.name, w.name, w.width, w.loc});
+  for (const auto &p : mod.ports) {
+    appendDebugSignalEntry(
+        os, first, {"port", p.name, &p.name, true, p.width, p.loc});
+  }
+  for (const auto &w : mod.wires) {
+    const bool preserved = isWireSymbolPreservedInSv(mod.config, w.name);
+    appendDebugSignalEntry(os, first,
+                           {"wire", w.name, preserved ? &w.name : nullptr,
+                            preserved, w.width, w.loc});
+  }
   for (const auto &r : mod.registers) {
     const char *kind = r.isFsmState ? "state_enum" : "reg";
     appendDebugSignalEntry(
-        os, first, {kind, regLogicalName(r), r.name, r.width, r.loc});
+        os, first, {kind, regLogicalName(r), &r.name, true, r.width, r.loc});
   }
-  for (const auto &m : mod.memories)
-    appendDebugSignalEntry(os, first, {"mem", m.name, m.name, m.width, m.loc});
+  for (const auto &m : mod.memories) {
+    appendDebugSignalEntry(
+        os, first, {"mem", m.name, &m.name, true, m.width, m.loc});
+  }
   os << "]";
 }
 
 } // namespace
+
+bool isWireSymbolPreservedInSv(const CompileConfig &cfg,
+                               const std::string &wireName) {
+  const bool preserveMode =
+      cfg.debugMode || cfg.optLevel == OptLevel::O0 ||
+      (cfg.compatMode == CompatMode::Nsl && cfg.target == CompileTarget::Sim);
+  return preserveMode && !wireName.empty() &&
+         wireName.find("__") == std::string::npos;
+}
 
 void writeJsonLoc(std::ostream &os, const SourceLoc &loc) {
   os << "{\"file\":\"" << jsonEscape(loc.file) << "\",\"line\":" << loc.line
@@ -606,7 +635,7 @@ std::string coreModuleToDebugMapJson(const CoreModule &mod) {
   os << ",\"ports\":";
   writeDebugPorts(os, mod.ports);
   os << ",\"wires\":";
-  writeDebugWires(os, mod.wires);
+  writeDebugWires(os, mod.wires, mod.config);
   os << ",\"registers\":";
   writeDebugRegisters(os, mod.registers);
   os << ",\"memories\":";
