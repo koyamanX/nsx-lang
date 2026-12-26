@@ -514,6 +514,7 @@ void ModuleElaborator::emitCoreMemories(CoreModule &out) {
     cm.clockSignal = sym.clockSignal;
     cm.resetSignal = sym.resetSignal;
     cm.hasReset = sym.hasReset;
+    cm.hasSimReset = sym.hasSimReset;
     cm.initHexVals = sym.memInitHex;
     cm.initZMaskHexVals = sym.memInitZMaskHex;
     cm.initHasZVals = sym.memInitHasZ;
@@ -637,6 +638,7 @@ void ModuleElaborator::emitCoreSimTasks(CoreModule &out) {
     cst.kind = rst.kind;
     cst.hasFormat = rst.hasFormat;
     cst.formatStr = rst.formatStr;
+    cst.clockSignal = scopes_[rst.scopeId].clockSignal;
     cst.guard = buildGuardExpr(rst.conds, rst.loc);
     cst.loc = rst.loc;
     for (size_t i = 0; i < rst.argAsts.size(); ++i) {

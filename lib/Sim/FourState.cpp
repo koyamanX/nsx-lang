@@ -682,9 +682,9 @@ namespace {
 
 Vec4 shiftVec(const Vec4 &a, const Vec4 &sh, unsigned outWidth, bool isLeft) {
   unsigned w = std::max(1U, outWidth);
-  Vec4 aw = a.resizeUnsigned(w);
-  if (aw.hasXZ() || sh.hasXZ())
+  if (sh.hasXZ())
     return Vec4::allX(w);
+  Vec4 aw = a.resizeUnsigned(w);
   auto shOpt = sh.toUint64();
   if (!shOpt.has_value() || *shOpt >= w)
     return Vec4::allZero(w);

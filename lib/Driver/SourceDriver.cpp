@@ -547,4 +547,68 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
   return true;
 }
 
+namespace {
+
+std::filesystem::path resolveOutputTargetPath(std::filesystem::path p) {
+  std::error_code ec;
+  p = std::filesystem::absolute(p, ec).lexically_normal();
+  for (unsigned depth = 0; depth < 32U; ++depth) {
+    auto st = std::filesystem::symlink_status(p, ec);
+    if (ec || !std::filesystem::is_symlink(st))
+      break;
+    auto target = std::filesystem::read_symlink(p, ec);
+    if (ec)
+      break;
+    if (target.is_absolute())
+      p = target.lexically_normal();
+    else
+      p = (p.parent_path() / target).lexically_normal();
+  }
+  auto wc = std::filesystem::weakly_canonical(p, ec);
+  if (ec)
+    return p.lexically_normal();
+  return wc.lexically_normal();
+}
+
+bool outputPathsCollide(const OutputDestinationSpec &a,
+                        const OutputDestinationSpec &b) {
+  bool aStdout = (a.path == "-" && a.dashIsStdout);
+  bool bStdout = (b.path == "-" && b.dashIsStdout);
+  if (aStdout || bStdout)
+    return aStdout && bStdout;
+
+  std::filesystem::path pa(a.path);
+  std::filesystem::path pb(b.path);
+  std::error_code ecA;
+  std::error_code ecB;
+  if (std::filesystem::exists(pa, ecA) && !ecA &&
+      std::filesystem::exists(pb, ecB) && !ecB) {
+    std::error_code eqEc;
+    if (std::filesystem::equivalent(pa, pb, eqEc) && !eqEc)
+      return true;
+  }
+  return resolveOutputTargetPath(pa) == resolveOutputTargetPath(pb);
+}
+
+} // namespace
+
+bool validateDistinctOutputPaths(
+    const std::vector<OutputDestinationSpec> &specs, std::string &errOut) {
+  for (size_t i = 0; i < specs.size(); ++i) {
+    if (specs[i].path.empty())
+      continue;
+    for (size_t j = i + 1U; j < specs.size(); ++j) {
+      if (specs[j].path.empty())
+        continue;
+      if (outputPathsCollide(specs[i], specs[j])) {
+        errOut = std::string("conflicting output destination '") +
+                 specs[i].path + "' between " + specs[i].flagName + " and " +
+                 specs[j].flagName;
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 } // namespace nsx::driver

@@ -123,9 +123,10 @@ public:
 private:
   struct MonitorState {
     bool armed = false;
-    std::string lastRendered;
+    std::vector<Vec4> lastArgs;
   };
 
+  void addDistinctClock(const std::string &clkSignal);
   void initTraceDescriptors();
   void applyAsyncReset();
   void evaluateWiresAndOutputs();
@@ -144,8 +145,9 @@ private:
                                       const std::vector<Vec4> &curWords,
                                       bool &fatalStopOut);
   void dispatchSimTask(size_t idx, const nsx::fe::CoreSimTask &st,
-                       std::string rendered);
-  void evaluatePreEdgeSimTasks();
+                       std::vector<Vec4> argVals);
+  void evaluatePreEdgeSimTasks(
+      const std::unordered_map<std::string, bool> &fired);
   void evaluatePostEdgeMonitors();
   void accumulateGuardCounts(
       const std::vector<nsx::fe::CoreGuardedValue> &list,

@@ -377,6 +377,22 @@ bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
     return false;
   }
+  std::string outConflictErr;
+  std::vector<OutputDestinationSpec> outSpecs = {
+      {"--output", app.outputPath, true},
+      {"--emit-core-ir", app.coreIrOutPath, true},
+      {"--emit-program-core-ir", app.programIrOutPath, true},
+      {"--emit-smt2", app.smt2OutPath, true},
+      {"--verify-json", app.verifyJsonOutPath, true},
+      {"--wave", app.waveOutPath, true},
+      {"--sim-wave", app.simInv.wavePath, true},
+      {"--sim-json", app.simInv.reportJsonPath, true},
+      {"--diagnostics-json", app.diagJsonOutPath, true},
+  };
+  if (!validateDistinctOutputPaths(outSpecs, outConflictErr)) {
+    std::cerr << "nsx-frontend-standalone: " << outConflictErr << "\n";
+    return false;
+  }
   return true;
 }
 

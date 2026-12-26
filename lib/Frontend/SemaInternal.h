@@ -131,6 +131,7 @@ struct SymbolEntry {
   bool regHasInit = false;
   bool initHasZ = false;
   bool hasReset = true;
+  bool hasSimReset = true;
   bool powerOnZero = false;
   bool isFsmState = false;
   bool funcHasBody = false;

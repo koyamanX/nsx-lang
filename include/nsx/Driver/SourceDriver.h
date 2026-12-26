@@ -125,6 +125,16 @@ FrontendCompileResult
 compileSourceToCoreIR(const std::string &filename, const std::string &source,
                       const FrontendCompileOptions &opts);
 
+struct OutputDestinationSpec {
+  const char *flagName = "";
+  std::string path;
+  bool dashIsStdout = false;
+};
+
+/// Rejects colliding file or stdout ('-') destinations across distinct CLI flags.
+bool validateDistinctOutputPaths(
+    const std::vector<OutputDestinationSpec> &specs, std::string &errOut);
+
 /// Compiles one or more on-disk NSX/NSL files to finalized CoreIR.
 bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
                           const FrontendCompileOptions &opts,

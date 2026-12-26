@@ -135,6 +135,7 @@ struct CoreSimTask {
   std::string kind; // "display", "write", "monitor", "finish", "stop"
   bool hasFormat = false;
   std::string formatStr;
+  std::string clockSignal;
   std::shared_ptr<CoreExpr> guard;
   std::vector<std::shared_ptr<CoreExpr>> args;
   SourceLoc loc;
@@ -159,6 +160,7 @@ struct CoreMem {
   std::string clockSignal;
   std::string resetSignal;
   bool hasReset = true;
+  bool hasSimReset = true;
   std::vector<CoreMemWrite> writes;
   SourceLoc loc;
   std::vector<std::string> reqIds;

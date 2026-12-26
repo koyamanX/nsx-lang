@@ -300,23 +300,28 @@ SimEngine::SimEngine(const CoreModule &mod, const SimConfig &cfg)
       }
     }
   }
-  for (const auto &r : mod_.registers) {
-    std::string clk =
-        r.clockSignal.empty() ? mod_.config.clockName : r.clockSignal;
-    if (std::find(distinctClocks_.begin(), distinctClocks_.end(), clk) ==
-        distinctClocks_.end()) {
-      distinctClocks_.push_back(std::move(clk));
-    }
+  if (inputWidths_.count(mod_.config.clockName) > 0U ||
+      !mod_.simTasks.empty()) {
+    addDistinctClock(mod_.config.clockName);
   }
-  for (const auto &m : mod_.memories) {
-    std::string clk =
-        m.clockSignal.empty() ? mod_.config.clockName : m.clockSignal;
-    if (std::find(distinctClocks_.begin(), distinctClocks_.end(), clk) ==
-        distinctClocks_.end()) {
-      distinctClocks_.push_back(std::move(clk));
-    }
-  }
+  for (const auto &r : mod_.registers)
+    addDistinctClock(r.clockSignal);
+  for (const auto &m : mod_.memories)
+    addDistinctClock(m.clockSignal);
+  for (const auto &st : mod_.simTasks)
+    addDistinctClock(st.clockSignal);
   resetToInitialState();
+}
+
+void SimEngine::addDistinctClock(const std::string &clkSignal) {
+  std::string clk =
+      clkSignal.empty() ? mod_.config.clockName : clkSignal;
+  if (clk.empty())
+    return;
+  if (std::find(distinctClocks_.begin(), distinctClocks_.end(), clk) ==
+      distinctClocks_.end()) {
+    distinctClocks_.push_back(std::move(clk));
+  }
 }
 
 void SimEngine::initTraceDescriptors() {
@@ -364,8 +369,11 @@ void SimEngine::resetToInitialState() {
       inputVals_[p.name] = Vec4::allZ(p.width);
     }
   }
-  for (const auto &r : mod_.registers)
-    regVals_[r.name] = Vec4::allZero(r.width);
+  for (const auto &r : mod_.registers) {
+    bool startZero = r.hasInit || r.powerOnZero;
+    regVals_[r.name] =
+        startZero ? Vec4::allZero(r.width) : Vec4::allX(r.width);
+  }
   for (const auto &m : mod_.memories)
     memVals_[m.name] = makeInitialMemoryWords(m);
 
@@ -408,12 +416,14 @@ void SimEngine::applyAsyncReset() {
     }
   }
   for (const auto &m : mod_.memories) {
-    if (!m.hasReset || !hasRunNormalTick_)
+    if (!m.hasSimReset || !hasRunNormalTick_)
       continue;
     const std::string &rstSig =
         m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
-    if (isSignalResetActive(rstSig))
+    if (isSignalResetActive(rstSig)) {
       memVals_[m.name].assign(m.depth, Vec4::allX(m.width));
+      mutated = true;
+    }
   }
   if (mutated)
     evaluateWiresAndOutputs();
@@ -588,6 +598,9 @@ void SimEngine::driveInputBatch(
   std::unordered_map<std::string, Bit4> preClks;
   for (const auto &c : distinctClocks_)
     preClks[c] = evalClockTruth(c);
+  auto savedInputs = inputVals_;
+  auto savedRegs = regVals_;
+  auto savedMems = memVals_;
 
   for (const auto &kv : updates) {
     auto wIt = inputWidths_.find(kv.first);
@@ -604,8 +617,20 @@ void SimEngine::driveInputBatch(
     fired[c] = f;
     anyFired = anyFired || f;
   }
-  if (anyFired)
+  if (anyFired) {
+    if (cycleCount_ >= cfg_.maxCycles) {
+      inputVals_ = std::move(savedInputs);
+      regVals_ = std::move(savedRegs);
+      memVals_ = std::move(savedMems);
+      evaluateWiresAndOutputs();
+      stopped_ = true;
+      stopReason_ = SimStopReason::MaxCycles;
+      return;
+    }
+    ++cycleCount_;
+    recordCurrentCycleWaveform();
     executeClockCascade(fired);
+  }
   if (!stopped_)
     evaluatePostEdgeMonitors();
 }
@@ -666,7 +691,8 @@ Vec4 SimEngine::computeRegisterNext(const CoreReg &reg, const Vec4 &curVal,
   bool rstActive = reg.hasReset && isSignalResetActive(rstSig);
   if (rstActive) {
     anyResetActiveOut = true;
-    return reg.hasInit ? makeRegInitVec(reg).resizeUnsigned(reg.width) : curVal;
+    if (reg.hasInit)
+      return makeRegInitVec(reg).resizeUnsigned(reg.width);
   }
 
   enum class AccState { Hold, One, Conflict };
@@ -711,7 +737,7 @@ SimEngine::computeMemoryNext(const CoreMem &mem,
                              bool &fatalStopOut) {
   const std::string &rstSig =
       mem.resetSignal.empty() ? mod_.config.resetName : mem.resetSignal;
-  if (mem.hasReset && isSignalResetActive(rstSig)) {
+  if (mem.hasSimReset && isSignalResetActive(rstSig)) {
     return hasRunNormalTick_ ? std::vector<Vec4>(mem.depth, Vec4::allX(mem.width))
                              : curWords;
   }
@@ -829,6 +855,7 @@ void SimEngine::executeClockCascade(
     for (const auto &c : distinctClocks_)
       preStepClks[c] = evalClockTruth(c);
 
+    evaluatePreEdgeSimTasks(fired);
     executeClockStep(fired);
     settleCombinational();
     if (stopped_)
@@ -852,7 +879,21 @@ void SimEngine::executeClockCascade(
 }
 
 void SimEngine::dispatchSimTask(size_t idx, const CoreSimTask &st,
-                                std::string rendered) {
+                                std::vector<Vec4> argVals) {
+  if (st.kind == "monitor") {
+    auto &ms = monitors_[idx];
+    if (!ms.armed || ms.lastArgs != argVals) {
+      ms.armed = true;
+      ms.lastArgs = std::move(argVals);
+      std::string rendered =
+          formatSimDisplayString(st.formatStr, ms.lastArgs) + "\n";
+      stdoutBuf_ += rendered;
+      events_.push_back(SimEvent{cycleCount_, "monitor", "", "", rendered});
+    }
+    return;
+  }
+  std::string rendered =
+      st.hasFormat ? formatSimDisplayString(st.formatStr, argVals) : "";
   if (st.kind == "display") {
     rendered.push_back('\n');
     stdoutBuf_ += rendered;
@@ -862,17 +903,6 @@ void SimEngine::dispatchSimTask(size_t idx, const CoreSimTask &st,
   if (st.kind == "write") {
     stdoutBuf_ += rendered;
     events_.push_back(SimEvent{cycleCount_, "write", "", "", rendered});
-    return;
-  }
-  if (st.kind == "monitor") {
-    rendered.push_back('\n');
-    auto &ms = monitors_[idx];
-    if (!ms.armed || ms.lastRendered != rendered) {
-      ms.armed = true;
-      ms.lastRendered = rendered;
-      stdoutBuf_ += rendered;
-      events_.push_back(SimEvent{cycleCount_, "monitor", "", "", rendered});
-    }
     return;
   }
   if (st.kind == "finish" || st.kind == "stop") {
@@ -887,21 +917,24 @@ void SimEngine::dispatchSimTask(size_t idx, const CoreSimTask &st,
   }
 }
 
-void SimEngine::evaluatePreEdgeSimTasks() {
+void SimEngine::evaluatePreEdgeSimTasks(
+    const std::unordered_map<std::string, bool> &fired) {
   if (!cfg_.executeSimTasks || mod_.simTasks.empty())
     return;
   for (size_t idx = 0; idx < mod_.simTasks.size(); ++idx) {
     const auto &st = mod_.simTasks[idx];
+    const std::string &clk =
+        st.clockSignal.empty() ? mod_.config.clockName : st.clockSignal;
+    auto fIt = fired.find(clk);
+    if (fIt == fired.end() || !fIt->second)
+      continue;
     if (evalExpr(*st.guard).truth() != Bit4::B1)
       continue;
     std::vector<Vec4> argVals;
     argVals.reserve(st.args.size());
     for (const auto &a : st.args)
       argVals.push_back(evalExpr(*a));
-
-    std::string rendered =
-        st.hasFormat ? formatSimDisplayString(st.formatStr, argVals) : "";
-    dispatchSimTask(idx, st, std::move(rendered));
+    dispatchSimTask(idx, st, std::move(argVals));
   }
 }
 
@@ -910,15 +943,17 @@ void SimEngine::evaluatePostEdgeMonitors() {
     return;
   for (size_t idx = 0; idx < mod_.simTasks.size(); ++idx) {
     const auto &st = mod_.simTasks[idx];
-    if (st.kind != "monitor" || !monitors_[idx].armed)
+    auto &ms = monitors_[idx];
+    if (st.kind != "monitor" || !ms.armed)
       continue;
     std::vector<Vec4> argVals;
     argVals.reserve(st.args.size());
     for (const auto &a : st.args)
       argVals.push_back(evalExpr(*a));
-    std::string rendered = formatSimDisplayString(st.formatStr, argVals) + "\n";
-    if (monitors_[idx].lastRendered != rendered) {
-      monitors_[idx].lastRendered = rendered;
+    if (ms.lastArgs != argVals) {
+      ms.lastArgs = std::move(argVals);
+      std::string rendered =
+          formatSimDisplayString(st.formatStr, ms.lastArgs) + "\n";
       stdoutBuf_ += rendered;
       events_.push_back(SimEvent{cycleCount_, "monitor", "", "", rendered});
     }
@@ -976,7 +1011,6 @@ void SimEngine::tick() {
   ++cycleCount_;
   settleCombinational();
   recordCurrentCycleWaveform();
-  evaluatePreEdgeSimTasks();
   auto fired = computeTickFiredClocks();
   executeClockCascade(std::move(fired));
   if (!stopped_)

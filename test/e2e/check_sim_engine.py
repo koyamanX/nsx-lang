@@ -2,12 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """E2E binary tests for CoreIR-native 4-state cycle simulator NSXSim (#163)."""
 import argparse
+from collections import Counter
+import concurrent.futures
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+SPECS_TOOLS = REPO_ROOT / "specs" / "tools"
+if str(SPECS_TOOLS) not in sys.path:
+    sys.path.insert(0, str(SPECS_TOOLS))
+
+from check import discover, events_match, matches, read_case  # noqa: E402
+from nsx_adapter_common import write_request_workspace  # noqa: E402
 
 
 def run_sim_bin(
@@ -118,6 +128,59 @@ sample y_rev y_bit y_sext bus_obs
     assert s1["y_sext"]["bin"] == "111010"
     assert s1["bus_obs"]["bin"] == "1x00"
 
+    # 3. 4-state shifts preserve X and Z data bits when shift count is known (NSX-2.3-015)
+    shift_src = work / "four_state_shift.nsx"
+    shift_src.write_text(
+        """\
+declare FourStateShift {
+    input a[4];
+    input sh[3];
+    output y_shl[4], y_shr[4];
+}
+module FourStateShift {
+    y_shl = a << sh;
+    y_shr = a >> sh;
+}
+""",
+        encoding="utf-8",
+    )
+    shift_stim = work / "four_state_shift.stim"
+    shift_stim.write_text(
+        """\
+drive a=4'b00x1 sh=3'd1
+sample y_shl y_shr
+drive a=4'b0z10 sh=3'd1
+sample y_shl y_shr
+drive a=4'b1z0x sh=3'd0
+sample y_shl y_shr
+drive a=4'b1z0x sh=3'd4
+sample y_shl y_shr
+drive a=4'b0101 sh=3'b00x
+sample y_shl y_shr
+drive a=4'b0101 sh=3'b0z0
+sample y_shl y_shr
+""",
+        encoding="utf-8",
+    )
+    shift_rep = work / "four_state_shift.json"
+    p_shift = run_sim_bin(
+        exe, [shift_src], ["--sim-stim", str(shift_stim), "--sim-json", str(shift_rep)]
+    )
+    assert p_shift.returncode == 0, p_shift.stderr
+    sh_s = json.loads(shift_rep.read_text(encoding="utf-8"))["scripted_samples"]
+    assert sh_s[0]["y_shl"]["bin"] == "0x10"
+    assert sh_s[0]["y_shr"]["bin"] == "000x"
+    assert sh_s[1]["y_shl"]["bin"] == "z100"
+    assert sh_s[1]["y_shr"]["bin"] == "00z1"
+    assert sh_s[2]["y_shl"]["bin"] == "1z0x"
+    assert sh_s[2]["y_shr"]["bin"] == "1z0x"
+    assert sh_s[3]["y_shl"]["bin"] == "0000"
+    assert sh_s[3]["y_shr"]["bin"] == "0000"
+    assert sh_s[4]["y_shl"]["bin"] == "xxxx"
+    assert sh_s[4]["y_shr"]["bin"] == "xxxx"
+    assert sh_s[5]["y_shl"]["bin"] == "xxxx"
+    assert sh_s[5]["y_shr"]["bin"] == "xxxx"
+
 
 def check_reset_modes_and_readmem(exe: Path, work: Path) -> None:
     (work / "rom_init.hex").write_text("A5 3C 0F F0\n", encoding="utf-8")
@@ -155,8 +218,8 @@ module ResetMemDut {
     )
 
     # 1. Async active-low reset: asserting reset_on immediately restores r=0x42 without tick,
-    #    _readmemh memory (hasReset=false) preserves written value, while inline-init memory
-    #    (hasReset=true) invalidates to all-X on re-reset after normal tick (NSX-1.4-020).
+    #    and invalidates all memories connected to reset (both _readmemh/_readmemb and inline)
+    #    to all-X on re-reset after a normal tick (NSX-1.4-020).
     stim_async = work / "reset_async.stim"
     stim_async.write_text(
         """\
@@ -173,7 +236,7 @@ drive raddr=3'd1
 sample q_hex q_inline
 reset_on
 drive raddr=3'd1
-sample q_reg q_hex q_inline
+sample q_reg q_hex q_bin q_inline
 """,
         encoding="utf-8",
     )
@@ -204,10 +267,11 @@ sample q_reg q_hex q_inline
     assert samples_a[3]["q_hex"]["hex"] == "99"
     assert samples_a[3]["q_inline"]["hex"] == "99"
     assert samples_a[4]["q_reg"]["hex"] == "42"  # immediate async reset
-    assert samples_a[4]["q_hex"]["hex"] == "99"  # _readmemh preserved across reset
+    assert samples_a[4]["q_hex"]["bin"] == "xxxxxxxx"  # NSX-1.4-020 re-reset invalidates _readmemh mem
+    assert samples_a[4]["q_bin"]["bin"] == "xxxx"  # NSX-1.4-020 re-reset invalidates _readmemb mem
     assert samples_a[4]["q_inline"]["bin"] == "xxxxxxxx"  # NSX-1.4-020 re-reset invalidates inline mem
 
-    # 2. Sync reset: reset_on does NOT change q_reg until clock edge ticks!
+    # 2. Sync reset: reset_on does NOT change q_reg or memories until clock edge ticks!
     stim_sync = work / "reset_sync.stim"
     stim_sync.write_text(
         """\
@@ -216,13 +280,13 @@ sample q_reg
 tick 1
 sample q_reg
 reset_off
-drive we=1 waddr=2'd0 wdata=8'h77
+drive we=1 waddr=2'd0 wdata=8'h77 raddr=3'd0
 tick 1
 drive we=0
 reset_on
-sample q_reg
+sample q_reg q_hex
 tick 1
-sample q_reg
+sample q_reg q_hex q_bin q_inline
 """,
         encoding="utf-8",
     )
@@ -245,7 +309,88 @@ sample q_reg
     assert samples_s[0]["q_reg"]["hex"] == "00"
     assert samples_s[1]["q_reg"]["hex"] == "42"
     assert samples_s[2]["q_reg"]["hex"] == "77"  # held before sync clock edge!
+    assert samples_s[2]["q_hex"]["hex"] == "77"  # held before sync clock edge!
     assert samples_s[3]["q_reg"]["hex"] == "42"  # reset on clock edge
+    assert samples_s[3]["q_hex"]["bin"] == "xxxxxxxx"  # NSX-1.4-020 sync re-reset invalidates _readmemh
+    assert samples_s[3]["q_bin"]["bin"] == "xxxx"
+    assert samples_s[3]["q_inline"]["bin"] == "xxxxxxxx"
+
+    # 3. Uninitialized ordinary registers start as all-X (NSX-1.4-006, NSX-6.1-014) AND
+    #    accept enabled writes even while synchronous/asynchronous reset is active!
+    #    Also verify resetless flattened interface child memory is NOT invalidated by parent reset.
+    uninit_src = work / "uninit_and_resetless.nsx"
+    uninit_src.write_text(
+        """\
+declare ResetlessChild interface {
+    input m_clock, we, addr;
+    input wdata[8];
+    output rdata[8];
+}
+module ResetlessChild {
+    mem cm[2][8] = { 8'hAA, 8'h55 };
+    if (we) cm[addr] := wdata;
+    rdata = cm[addr];
+}
+declare UninitRegDut simulation {
+    input en;
+    input d[4];
+    input cwe, caddr;
+    input cwdata[8];
+    output q[4];
+    output cq[8];
+}
+module UninitRegDut {
+    reg r[4];
+    ResetlessChild u;
+    if (en) r := d;
+    q = r;
+    u.m_clock = m_clock;
+    u.we = cwe;
+    u.addr = caddr;
+    u.wdata = cwdata;
+    cq = u.rdata;
+}
+""",
+        encoding="utf-8",
+    )
+    uninit_stim = work / "uninit_sync.stim"
+    uninit_stim.write_text(
+        """\
+# Initial state before any write: q must be xxxx and persist across unwritten ticks
+drive en=0 d=4'd0 cwe=0 caddr=0 cwdata=8'h00
+sample q cq
+tick 1
+sample q cq
+# Write 5 during normal operation, and write 8'hCC to resetless child mem
+drive en=1 d=4'd5 cwe=1 caddr=0 cwdata=8'hCC
+tick 1
+drive en=0 cwe=0
+sample q cq
+# Assert sync reset WHILE writing 9 to uninitialized reg r: write MUST NOT be suppressed,
+# and resetless child interface memory u.cm MUST NOT be invalidated by parent p_reset!
+reset_on
+drive en=1 d=4'd9
+tick 1
+sample q cq
+""",
+        encoding="utf-8",
+    )
+    uninit_rep = work / "uninit_sync.json"
+    p_uninit = run_sim_bin(
+        exe,
+        [uninit_src],
+        ["--reset-mode", "sync", "--sim-stim", str(uninit_stim), "--sim-json", str(uninit_rep)],
+        cwd=work,
+    )
+    assert p_uninit.returncode == 0, p_uninit.stderr
+    us = json.loads(uninit_rep.read_text(encoding="utf-8"))["scripted_samples"]
+    assert us[0]["q"]["bin"] == "xxxx"
+    assert us[0]["cq"]["hex"] == "aa"
+    assert us[1]["q"]["bin"] == "xxxx"
+    assert us[2]["q"]["uint"] == 5
+    assert us[2]["cq"]["hex"] == "cc"
+    assert us[3]["q"]["uint"] == 9
+    assert us[3]["cq"]["hex"] == "cc"
 
 
 def check_sim_tasks_and_runtime_hazards(exe: Path, work: Path) -> None:
@@ -315,6 +460,46 @@ tick 1
     ]
     assert mon_lines == ["v=0", "w=0", "v=1", "w=5", "v=0"], mon_lines
 
+    # 2b. _monitor change detection compares argument Vec4 values, NOT rendered text (NSX-6.3-006):
+    #     changing 16-bit v from 16'h0041 -> 16'h0141 must re-emit "A", while holding suppresses.
+    mon_char_nsx = work / "mon_char_arg.nsx"
+    mon_char_nsx.write_text(
+        """\
+declare MonCharArg {
+    input en;
+    input v[16];
+    output y;
+}
+module MonCharArg {
+    y = v[0];
+    if (en) _monitor("c=%c", v);
+}
+""",
+        encoding="utf-8",
+    )
+    mon_char_stim = work / "mon_char_arg.stim"
+    mon_char_stim.write_text(
+        """\
+drive en=1 v=16'h0041
+tick 1
+# Hold identical 16'h0041 across active pre-edge and post-edge -> suppressed
+tick 1
+drive en=0 v=16'h0041
+tick 1
+# Change upper byte 16'h0041 -> 16'h0141 (both render as 'A') -> MUST emit!
+drive v=16'h0141
+# Hold 16'h0141 -> suppressed
+tick 1
+""",
+        encoding="utf-8",
+    )
+    p_mon_char = run_sim_bin(exe, [mon_char_nsx], ["--sim-stim", str(mon_char_stim)])
+    assert p_mon_char.returncode == 0, p_mon_char.stderr
+    char_lines = [
+        ln.strip() for ln in p_mon_char.stdout.splitlines() if ln.strip().startswith("c=")
+    ]
+    assert char_lines == ["c=A", "c=A"], char_lines
+
     # 3. _stop task must exit non-zero with stop_reason == "stop"
     stop_nsx = work / "stop_tb.nsx"
     stop_nsx.write_text(
@@ -332,6 +517,35 @@ module StopTb {
     assert p_stop.returncode != 0
     assert "STOP_TRIGGERED" in p_stop.stdout
     assert json.loads(stop_rep.read_text(encoding="utf-8"))["stop_reason"] == "stop"
+
+    # 3b. Input-driven clock edge (drive m_clock=1) MUST execute pre-edge simulation tasks
+    #     (NSX-6.2-010) and charge state-advancing stimulus edges against --max-cycles!
+    drv_stop_nsx = work / "drive_clk_stop.nsx"
+    drv_stop_nsx.write_text(
+        """\
+declare DriveClkStop {
+    output y;
+}
+module DriveClkStop {
+    y = 1'b1;
+    _stop("EDGE_STOP");
+}
+""",
+        encoding="utf-8",
+    )
+    drv_stop_stim = work / "drive_clk_stop.stim"
+    drv_stop_stim.write_text("drive m_clock=0\ndrive m_clock=1\n", encoding="utf-8")
+    drv_stop_rep = work / "drive_clk_stop.json"
+    p_drv_stop = run_sim_bin(
+        exe,
+        [drv_stop_nsx],
+        ["--sim-stim", str(drv_stop_stim), "--sim-json", str(drv_stop_rep)],
+    )
+    assert p_drv_stop.returncode != 0
+    assert "EDGE_STOP" in p_drv_stop.stdout
+    drv_stop_j = json.loads(drv_stop_rep.read_text(encoding="utf-8"))
+    assert drv_stop_j["stop_reason"] == "stop"
+    assert drv_stop_j["cycles_executed"] == 1
 
     # 4. Register write conflict (NSX-3.2-018) & FSM transition conflict (NSX-4.3-015)
     reg_fsm_nsx = REPO_ROOT / "test" / "sim_runtime" / "reg_fsm_conflict.nsx"
@@ -740,13 +954,72 @@ module ParentClkDiv {
     assert "external interface instance 'bx'" in p_ext.stderr
 
     smt_combo_out = work / "combo_sim.smt2"
+    disp_smt_nsx = work / "disp_with_smt.nsx"
+    disp_smt_nsx.write_text(
+        """\
+declare DispSmt simulation { output y; }
+module DispSmt {
+    y = 1'b1;
+    _init {
+        _display("VISIBLE_WITH_FILE_SMT");
+        _finish;
+    }
+}
+""",
+        encoding="utf-8",
+    )
     p_combo = run_sim_bin(
-        exe, [pipe_nsx], ["--max-cycles", "2", "--emit-smt2", str(smt_combo_out)]
+        exe, [disp_smt_nsx], ["--max-cycles", "5", "--emit-smt2", str(smt_combo_out)]
     )
     assert p_combo.returncode == 0, p_combo.stderr
+    assert "VISIBLE_WITH_FILE_SMT" in p_combo.stdout
     assert smt_combo_out.is_file() and "(set-logic QF_ABV)" in smt_combo_out.read_text(encoding="utf-8")
 
-    # Enforce --max-cycles across auto reset & stimulus tick loops
+    # --sim --emit-smt2 - must write SMT-LIB2 cleanly to stdout (never creating a literal '-' file)
+    dash_dir = work / "smt_dash_cwd"
+    dash_dir.mkdir(parents=True, exist_ok=True)
+    p_smt_stdout = run_sim_bin(
+        exe, [disp_smt_nsx], ["--max-cycles", "5", "--emit-smt2", "-"], cwd=dash_dir
+    )
+    assert p_smt_stdout.returncode == 0, p_smt_stdout.stderr
+    assert "(set-logic QF_ABV)" in p_smt_stdout.stdout
+    assert "VISIBLE_WITH_FILE_SMT" not in p_smt_stdout.stdout
+    assert not (dash_dir / "-").exists()
+
+    # Reject conflicting output destinations upfront (--sim-wave vs --wave, symlinks, duplicate '-')
+    same_vcd = work / "same_conflict.vcd"
+    same_vcd.write_text("KEEP_PREEXISTING_VCD\n", encoding="utf-8")
+    p_conflict = run_sim_bin(
+        exe,
+        [pipe_nsx],
+        ["--max-cycles", "2", "--sim-wave", str(same_vcd), "--verify", "--wave", str(same_vcd)],
+    )
+    assert p_conflict.returncode != 0
+    assert "conflicting output destination" in p_conflict.stderr
+    assert same_vcd.is_file() and same_vcd.read_text(encoding="utf-8") == "KEEP_PREEXISTING_VCD\n"
+
+    if os.name != "nt":
+        dangling_target = work / "dangling_target.vcd"
+        dangling_link = work / "dangling_link.vcd"
+        dangling_link.symlink_to(dangling_target)
+        p_sym_conflict = run_sim_bin(
+            exe,
+            [pipe_nsx],
+            ["--max-cycles", "2", "--sim-wave", str(dangling_link), "--verify", "--wave", str(dangling_target)],
+        )
+        assert p_sym_conflict.returncode != 0
+        assert "conflicting output destination" in p_sym_conflict.stderr
+        assert not dangling_target.exists()
+
+    p_dash_conflict = run_sim_bin(
+        exe,
+        [pipe_nsx],
+        ["--max-cycles", "2", "--sim-json", "-", "--emit-smt2", "-"],
+    )
+    assert p_dash_conflict.returncode != 0
+    assert "conflicting output destination" in p_dash_conflict.stderr
+
+    # Enforce --max-cycles across auto reset, stimulus tick loops, AND input-driven clock edges
     zero_rep = work / "zero_budget.json"
     assert run_sim_bin(exe, [pipe_nsx], ["--max-cycles", "0", "--sim-json", str(zero_rep)]).returncode == 0
     zj = json.loads(zero_rep.read_text(encoding="utf-8"))
@@ -760,6 +1033,24 @@ module ParentClkDiv {
     ).returncode == 0
     cj = json.loads(cap_rep.read_text(encoding="utf-8"))
     assert cj["stop_reason"] == "max_cycles" and cj["cycles_executed"] == 3
+
+    drv_clk_stim = work / "drv_clk_budget.stim"
+    drv_clk_stim.write_text(
+        "reset_on\ndrive m_clock=0 go=1 d=8'd10\ndrive m_clock=1\nreset_off\n"
+        + "drive m_clock=0 go=1 d=8'd77\ndrive m_clock=1\n" * 8
+        + "sample q\n",
+        encoding="utf-8",
+    )
+    drv_clk_rep = work / "drv_clk_budget.json"
+    assert run_sim_bin(
+        exe,
+        [pipe_nsx],
+        ["--max-cycles", "3", "--sim-stim", str(drv_clk_stim), "--sim-json", str(drv_clk_rep)],
+    ).returncode == 0
+    dcj = json.loads(drv_clk_rep.read_text(encoding="utf-8"))
+    assert dcj["stop_reason"] == "max_cycles"
+    assert dcj["cycles_executed"] == 3
+    assert dcj["scripted_samples"][0]["q"]["uint"] == 77
 
     # CLI & stimulus tick validation errors
     bad_ext = run_sim_bin(exe, [src], ["--sim-wave", str(work / "bad.txt")])
@@ -779,17 +1070,184 @@ module ParentClkDiv {
         assert run_sim_bin(exe, [src], ["--sim-stim", str(bad_stim)]).returncode != 0
 
 
+def _decode_sim_sample_entry(entry: dict) -> int | str:
+    b = entry["bin"]
+    if all(ch in "01" for ch in b):
+        return int(b, 2)
+    if all(ch == "z" for ch in b):
+        return "z"
+    return "x"
+
+
+def _run_one_compliance_case(exe: Path, case_path: Path) -> str | None:
+    case = read_case(case_path)
+    req = case.request()
+    cfg = req.get("config", {})
+    actions = req.get("actions", [])
+    pol = "active-low" if req.get("reset") == "negative" else "active-high"
+
+    with tempfile.TemporaryDirectory(prefix="nsx_sim_comp_") as td:
+        tmp = Path(td)
+        src_path = write_request_workspace(req, tmp)
+        if src_path is None:
+            return f"{case_path}: failed materializing workspace"
+
+        diag_out = tmp / "out.diag.json"
+        core_out = tmp / "out.core.json"
+        cmd = [
+            str(exe),
+            "--reset-polarity",
+            pol,
+            "--reset-mode",
+            cfg.get("reset_mode", "async"),
+            "--target",
+            cfg.get("target", "sim"),
+            "--clock-name",
+            cfg.get("clock_name", "m_clock"),
+            "--reset-name",
+            cfg.get("reset_name", "p_reset"),
+            "--diagnostics-json",
+            str(diag_out),
+            "--emit-core-ir",
+            str(core_out),
+        ]
+        for flag, val in (
+            ("--top", req.get("top")),
+            ("--clock-edge", cfg.get("clock_edge")),
+            ("-I", req.get("source_dir")),
+        ):
+            if val:
+                cmd += [flag, str(val)]
+
+        rep_out = tmp / "out.sim.json"
+        if actions:
+            stim_lines: list[str] = []
+            for act in actions:
+                op = act["op"]
+                if op == "drive":
+                    kvs = " ".join(f"{k}={v}" for k, v in act["signals"].items())
+                    stim_lines.append(f"drive {kvs}")
+                elif op == "reset":
+                    stim_lines.append("reset_on" if act["active"] else "reset_off")
+                elif op == "tick":
+                    stim_lines.append("tick 1")
+                elif op == "sample":
+                    stim_lines.append("sample " + " ".join(act["signals"]))
+            stim_path = tmp / "run.stim"
+            stim_path.write_text("\n".join(stim_lines) + "\n", encoding="utf-8")
+            cmd += ["--sim", "--sim-stim", str(stim_path), "--sim-json", str(rep_out)]
+        else:
+            cmd.append("--check")
+
+        cmd.append(str(src_path))
+        for extra in req.get("extra_sources", []):
+            cmd.append(str(tmp / extra))
+
+        proc = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True)
+        diags = json.loads(diag_out.read_text(encoding="utf-8")) if diag_out.exists() else []
+        err_diags = [d for d in diags if d.get("severity") == "error"]
+        compile_ok = not err_diags and (proc.returncode == 0 or rep_out.exists())
+        expected_accept = case.metadata["EXPECT"] == "accept"
+        if compile_ok != expected_accept:
+            return f"{case_path}: expected {case.metadata['EXPECT']}, got accept={compile_ok}\n{proc.stderr}"
+
+        codes = [d["code"] for d in diags]
+        if case.diagnostic_mode == "DIAG-SET":
+            if Counter(codes) != Counter(case.diagnostics):
+                return f"{case_path}: DIAG-SET mismatch {codes!r} != {case.diagnostics!r}"
+        elif case.diagnostic_mode == "DIAG-SUBSET":
+            if not codes or (Counter(codes) - Counter(case.diagnostics)):
+                return f"{case_path}: DIAG-SUBSET mismatch {codes!r} vs {case.diagnostics!r}"
+        elif case.diagnostic_mode:
+            if codes != case.diagnostics:
+                return f"{case_path}: DIAG mismatch {codes!r} != {case.diagnostics!r}"
+
+        if not compile_ok:
+            return None
+
+        if "ports" in case.observations:
+            core = json.loads(core_out.read_text(encoding="utf-8"))
+            actual_ports = {p["name"]: [p["dir"], p["width"]] for p in core["ports"]}
+            if actual_ports != case.observations["ports"]:
+                return f"{case_path}: CHECK-PORTS mismatch {actual_ports!r}"
+
+        if not actions:
+            return None
+
+        rep = json.loads(rep_out.read_text(encoding="utf-8"))
+        raw_samples = rep["scripted_samples"]
+        if len(raw_samples) != len(case.checks):
+            return f"{case_path}: expected {len(case.checks)} samples, got {len(raw_samples)}"
+        for s_idx, ((line_no, wanted_map), got_map) in enumerate(zip(case.checks, raw_samples), 1):
+            for sig_name, wanted_val in wanted_map.items():
+                actual_val = _decode_sim_sample_entry(got_map[sig_name])
+                if not matches(actual_val, wanted_val):
+                    return (
+                        f"{case_path}:{line_no} sample {s_idx} {sig_name}: "
+                        f"expected {wanted_val!r}, got {actual_val!r}"
+                    )
+
+        if "events" in case.observations:
+            emit_time_ns = ("clock_period_ns" in cfg) or ("first_edge_ns" in cfg)
+            period_ns = int(cfg.get("clock_period_ns", 10))
+            first_ns = int(cfg.get("first_edge_ns", 5))
+            actual_events: list[dict] = []
+            seen_tick_flags: set[tuple[int, str]] = set()
+            for ev in rep["events"]:
+                cyc = int(ev["cycle"])
+                k = ev["kind"]
+                txt = ev["text"]
+                mapped_pairs: list[tuple[str, str]] = []
+                if k == "warning":
+                    mapped_pairs.append(("hazard", ""))
+                elif k == "error":
+                    mapped_pairs.extend([("hazard", ""), ("error-stop", "")])
+                else:
+                    mapped_pairs.append((k, txt))
+                for mk, mtxt in mapped_pairs:
+                    if mk in ("hazard", "error-stop"):
+                        if (cyc, mk) in seen_tick_flags:
+                            continue
+                        seen_tick_flags.add((cyc, mk))
+                    ev_obj: dict = {"tick": cyc, "kind": mk, "text": mtxt}
+                    if emit_time_ns:
+                        ev_obj["time_ns"] = 0 if cyc == 0 else first_ns + (cyc - 1) * period_ns
+                    actual_events.append(ev_obj)
+            if not events_match(case.observations["events"], actual_events):
+                return (
+                    f"{case_path}: CHECK-EVENTS mismatch:\n"
+                    f"  expected: {case.observations['events']}\n"
+                    f"  actual  : {actual_events}"
+                )
+    return None
+
+
+def check_full_compliance_suite(exe: Path) -> None:
+    cases_dir = REPO_ROOT / "specs" / "compliance" / "cases"
+    cases = list(discover([cases_dir]))
+    assert len(cases) >= 1377, f"Expected >= 1377 compliance cases, found {len(cases)}"
+    workers = max(1, os.cpu_count() or 4)
+    failures: list[str] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        for err in pool.map(lambda p: _run_one_compliance_case(exe, p), cases):
+            if err is not None:
+                failures.append(err)
+    assert not failures, f"{len(failures)} compliance failure(s):\n" + "\n".join(failures[:20])
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--standalone", type=Path, default=None)
     ap.add_argument("--nsxc", type=Path, default=None)
+    ap.add_argument("--allow-missing-standalone", action="store_true")
     args = ap.parse_args()
 
     runners: list[Path] = []
-    if args.standalone is not None and args.standalone.is_file():
-        runners.append(args.standalone.resolve())
-    elif args.nsxc is None:
-        raise AssertionError(f"Missing standalone binary: {args.standalone}")
+    if args.standalone is not None:
+        if args.standalone.is_file():
+            runners.append(args.standalone.resolve())
+        elif not args.allow_missing_standalone:
+            raise AssertionError(f"Missing standalone binary: {args.standalone}")
     if args.nsxc is not None:
         assert args.nsxc.is_file(), f"Missing nsxc binary: {args.nsxc}"
         runners.append(args.nsxc.resolve())
@@ -805,7 +1263,8 @@ def main() -> None:
             check_sim_tasks_and_runtime_hazards(exe, sub)
             check_hierarchical_waveforms_and_cli_errors(exe, sub)
 
-    print("check_sim_engine: all 4-state, task, hazard, and hierarchical waveform E2E checks passed")
+    check_full_compliance_suite(runners[0])
+    print("check_sim_engine: all 4-state, task, hazard, waveform, and compliance suite E2E checks passed")
 
 
 if __name__ == "__main__":

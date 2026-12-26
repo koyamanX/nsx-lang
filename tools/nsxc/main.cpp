@@ -667,6 +667,25 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     llvm::sys::path::replace_extension(outBuf, ".sv");
     opts.outputPath = std::string(outBuf);
   }
+  std::string outConflictErr;
+  std::vector<OutputDestinationSpec> outSpecs = {
+      {"--output", opts.outputPath, false},
+      {"--emit-core-ir", opts.emitCoreIRPath, false},
+      {"--emit-mlir", opts.emitMLIRPath, false},
+      {"--emit-hw-mlir", opts.emitHWMLIRPath, false},
+      {"--emit-trace", opts.emitTracePath, false},
+      {"--emit-smt2", opts.emitSmt2Path, true},
+      {"--emit-semantic-index", opts.emitSemanticIndexPath, false},
+      {"--diagnostics-json", opts.diagJsonPath, false},
+      {"--verify-json", opts.verifyJsonPath, true},
+      {"--wave", opts.wavePath, true},
+      {"--sim-wave", opts.simInv.wavePath, true},
+      {"--sim-json", opts.simInv.reportJsonPath, true},
+  };
+  if (!validateDistinctOutputPaths(outSpecs, outConflictErr)) {
+    std::cerr << "nsxc: " << outConflictErr << "\n";
+    return false;
+  }
   return true;
 }
 
@@ -867,8 +886,9 @@ bool runSimStep(CliOptions &opts, const CoreModule *selectedMod) {
   }
   bool hasStdoutPayload =
       (opts.simInv.reportJsonPath == "-" || opts.simInv.wavePath == "-" ||
-       opts.verifyJsonPath == "-" || opts.emitSmt2Path == "-" ||
-       opts.wavePath == "-");
+       (opts.verifyMode &&
+        (opts.verifyJsonPath == "-" || opts.wavePath == "-")) ||
+       opts.emitSmt2Path == "-");
   if (!hasStdoutPayload && !out.result.stdoutText.empty()) {
     std::cout << out.result.stdoutText;
     std::cout.flush();
@@ -905,11 +925,7 @@ bool emitSmt2IfRequested(const CliOptions &opts,
     std::cerr << "nsxc: " << err << "\n";
     return false;
   }
-  if (!writeTextFile(opts.emitSmt2Path, smt2Text, err)) {
-    std::cerr << "nsxc: " << err << "\n";
-    return false;
-  }
-  return true;
+  return emitVerifyOutput(opts.emitSmt2Path, smt2Text);
 }
 
 bool isCheckOnlyWithoutBackendEmissions(const CliOptions &opts) {
