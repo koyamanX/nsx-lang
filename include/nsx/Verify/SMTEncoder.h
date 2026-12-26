@@ -29,6 +29,7 @@ struct SMTUnrollOptions {
   unsigned bound = 20;
   InitialStateMode initialMode = InitialStateMode::ResetInit;
   bool constrainResetInactive = true;
+  std::string symbolPrefix;
 };
 
 struct DualTerm {
@@ -68,6 +69,11 @@ struct SMTMemAccessCheck {
   DualTerm addr;
 };
 
+struct SMTInoutMasks {
+  bitwuzla::Term onesMask;
+  bitwuzla::Term zerosMask;
+};
+
 class SMTEncoder {
 public:
   explicit SMTEncoder(bitwuzla::TermManager &tm);
@@ -101,6 +107,14 @@ public:
   bitwuzla::Term getMemoryTerm(unsigned cycle, const std::string &name) const;
   std::string getMemorySmt2(unsigned cycle, const std::string &name) const;
   unsigned getMemoryAddrWidth(const std::string &name) const;
+
+  bool hasInoutExtOe(unsigned cycle, const std::string &name) const;
+  bitwuzla::Term getInoutExtOeTerm(unsigned cycle,
+                                   const std::string &name) const;
+  SMTInoutMasks encodeInternalInoutMasks(const nsx::fe::CoreOutput &io,
+                                         unsigned cycle);
+  void appendStateEqualityTerms(unsigned c1, unsigned c2,
+                                std::vector<bitwuzla::Term> &eqsOut) const;
 
   DualBool getResetActive(unsigned cycle, const std::string &resetSignal);
   DualBool getResetInactive(unsigned cycle, const std::string &resetSignal);
@@ -246,6 +260,7 @@ private:
   std::unordered_set<std::string> inoutPortNames_;
   std::unordered_map<std::string, MemMeta> memMeta_;
   std::vector<std::unordered_map<std::string, DualTerm>> signalEnv_;
+  std::vector<std::unordered_map<std::string, DualTerm>> inoutExtOeEnv_;
   std::vector<std::unordered_map<std::string,
                                  std::pair<bitwuzla::Term, std::string>>>
       memEnv_;

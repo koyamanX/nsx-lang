@@ -9,6 +9,7 @@
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/SemanticIndex.h"
+#include "nsx/Verify/EquivCheck.h"
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
@@ -78,8 +79,12 @@ void printHelp() {
       << "  --emit-trace FILE            Emit requirement traceability JSON\n"
       << "  --emit-smt2 FILE             Emit QF_ABV SMT-LIB2 transition system\n"
       << "  --verify                     Run implicit safety BMC verification\n"
-      << "  --prove                      Run unbounded k-induction safety proof (implies --verify)\n"
+      << "  --prove                      Run unbounded k-induction proof\n"
       << "  --verify-json FILE           Emit verification report JSON\n"
+      << "  --equiv-rhs FILE             Compare LHS against RHS NSX/NSL file (repeatable)\n"
+      << "  --equiv-rhs-top NAME         Top module name for RHS equivalence target\n"
+      << "  --equiv-rhs-compat strict|nsl  Compatibility mode for RHS target\n"
+      << "  --equiv-json FILE            Emit equivalence check report JSON\n"
       << "  --wave FILE                  Emit counterexample waveform (.vcd or .json)\n"
       << "  --bound K                    Unroll bound K for --emit-smt2/--verify (default: 20)\n"
       << "  --emit-semantic-index FILE   Emit SemanticIndex JSON\n"
@@ -151,13 +156,29 @@ struct CliOptions {
   std::string wavePath;
   nsx::verify::WaveformFormat waveFmt = nsx::verify::WaveformFormat::Vcd;
   unsigned smtBound = 20;
-  bool verifyMode = false;
+  bool explicitVerifyFlag = false;
   bool proveMode = false;
+  bool hasRhsCompatOverride = false;
+  CompatMode rhsCompatOverride = CompatMode::Strict;
+  std::string equivRhsTop;
+  std::string equivJsonPath;
+  std::vector<std::string> equivRhsFiles;
   std::string emitSemanticIndexPath;
   std::vector<SemanticCursorQuery> semanticQueries;
   std::string diagJsonPath;
   std::string firtoolOverride;
   std::vector<std::string> inputFiles;
+
+  bool isEquivMode() const { return !equivRhsFiles.empty(); }
+  bool hasOrphanEquivFlag() const {
+    return equivRhsFiles.empty() &&
+           (!equivRhsTop.empty() || !equivJsonPath.empty() ||
+            hasRhsCompatOverride);
+  }
+  bool isSafetyVerifyMode() const {
+    return explicitVerifyFlag ||
+           (!isEquivMode() && (proveMode || !wavePath.empty()));
+  }
 };
 
 enum class ArgAction {
@@ -508,24 +529,68 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
   return ArgAction::Unhandled;
 }
 
+bool applyRhsCompatMode(llvm::StringRef val, CliOptions &opts) {
+  if (val == "strict") {
+    opts.hasRhsCompatOverride = true;
+    opts.rhsCompatOverride = CompatMode::Strict;
+    return true;
+  }
+  if (val == "nsl") {
+    opts.hasRhsCompatOverride = true;
+    opts.rhsCompatOverride = CompatMode::Nsl;
+    return true;
+  }
+  std::cerr << "nsxc: invalid --equiv-rhs-compat '" << val.str() << "'\n";
+  return false;
+}
+
+ArgAction parseEquivOption(const std::string &arg, int argc, char **argv,
+                           int &index, CliOptions &opts) {
+  if (arg == "--equiv-rhs" || arg == "--lec-rhs") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    opts.equivRhsFiles.emplace_back(v);
+    return ArgAction::Handled;
+  }
+  if (arg == "--equiv-rhs-top") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    opts.equivRhsTop = v;
+    return ArgAction::Handled;
+  }
+  if (arg == "--equiv-rhs-compat") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    return toArgAction(v && applyRhsCompatMode(v, opts));
+  }
+  if (llvm::StringRef(arg).starts_with("--equiv-rhs-compat=")) {
+    return toArgAction(
+        applyRhsCompatMode(llvm::StringRef(arg).substr(19), opts));
+  }
+  if (arg == "--equiv-json") {
+    return assignEmitPathOption(argc, argv, index, arg, opts,
+                                opts.equivJsonPath);
+  }
+  return ArgAction::Unhandled;
+}
+
 ArgAction parseVerifyOption(const std::string &arg, int argc, char **argv,
                             int &index, CliOptions &opts) {
   if (arg == "--verify") {
-    opts.verifyMode = true;
+    opts.explicitVerifyFlag = true;
     return ArgAction::Handled;
   }
   if (arg == "--prove") {
-    opts.verifyMode = true;
     opts.proveMode = true;
     return ArgAction::Handled;
   }
   if (arg == "--verify-json") {
-    opts.verifyMode = true;
+    opts.explicitVerifyFlag = true;
     return assignEmitPathOption(argc, argv, index, arg, opts,
                                 opts.verifyJsonPath);
   }
   if (arg == "--wave") {
-    opts.verifyMode = true;
     ArgAction act =
         assignEmitPathOption(argc, argv, index, arg, opts, opts.wavePath);
     if (act != ArgAction::Handled)
@@ -571,6 +636,9 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
   act = parseVerifyOption(arg, argc, argv, index, opts);
   if (act != ArgAction::Unhandled)
     return act;
+  act = parseEquivOption(arg, argc, argv, index, opts);
+  if (act != ArgAction::Unhandled)
+    return act;
   if (!arg.empty() && arg[0] == '-') {
     // @req CLI-3.0-002
     std::cerr << "nsxc: unknown option '" << arg << "'\n";
@@ -581,10 +649,16 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
 }
 
 bool skipSvSynthesis(const CliOptions &opts) {
-  return opts.checkOnly || (opts.verifyMode && !opts.hasOutputFlag);
+  return opts.checkOnly ||
+         ((opts.isSafetyVerifyMode() || opts.isEquivMode()) &&
+          !opts.hasOutputFlag);
 }
 
 bool validateAndFinalizeOptions(CliOptions &opts) {
+  if (opts.hasOrphanEquivFlag()) {
+    std::cerr << "nsxc: --equiv-rhs is required for equivalence checking\n";
+    return false;
+  }
   if (opts.inputFiles.empty()) {
     std::cerr << "nsxc: no input files\n";
     return false;
@@ -740,6 +814,25 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
     return false;
   }
   return true;
+}
+
+bool runEquivStep(const CliOptions &opts, const CoreModule *selectedMod,
+                  DiagnosticEngine &diag) {
+  nsx::verify::EquivCliRequest req;
+  req.toolName = "nsxc";
+  req.rhsFe = makeDriverCompileOptions(opts);
+  req.rhsFe.topName = opts.equivRhsTop;
+  if (opts.hasRhsCompatOverride) {
+    req.rhsFe.config.compatMode = opts.rhsCompatOverride;
+    req.rhsFe.ppOpts.compatMode = opts.rhsCompatOverride;
+  }
+  req.rhsFiles = opts.equivRhsFiles;
+  req.lhsTopFallback = opts.topName;
+  req.equivJsonPath = opts.equivJsonPath;
+  req.wavePath = opts.wavePath;
+  req.waveFmt = opts.waveFmt;
+  req.equivOpts = {opts.smtBound, opts.proveMode};
+  return nsx::verify::runEquivCliFlow(req, selectedMod, diag).ok;
 }
 
 bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
@@ -1049,7 +1142,11 @@ int main(int argc, char **argv) {
 
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
-  if (opts.verifyMode) {
+  if (opts.isEquivMode() && !runEquivStep(opts, selectedMod, diag)) {
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return 1;
+  }
+  if (opts.isSafetyVerifyMode()) {
     if (!runVerifyStep(opts, selectedMod, diag)) {
       flushDiagnostics(diag, opts.diagJsonPath);
       return 1;

@@ -1,0 +1,1238 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "nsx/Verify/EquivCheck.h"
+
+#include "nsx/Driver/SourceDriver.h"
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Verify/SMTEncoder.h"
+#include "nsx/Verify/Verifier.h"
+#include "nsx/Verify/Waveform.h"
+
+#include <bitwuzla/cpp/bitwuzla.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional> // IWYU pragma: keep
+#include <ios>        // IWYU pragma: keep
+#include <iostream>
+#include <ostream>
+#include <set>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace nsx::verify {
+
+using namespace nsx::fe;
+
+namespace {
+
+const char *portDirLabel(CorePort::Dir dir) {
+  if (dir == CorePort::Dir::Input)
+    return "input";
+  if (dir == CorePort::Dir::Output)
+    return "output";
+  return "inout";
+}
+
+bool isClockInfraPort(const CoreModule &mod, const CorePort &p) {
+  if (p.role == "clock")
+    return true;
+  return mod.isInterface && p.dir == CorePort::Dir::Input && p.width == 1U &&
+         p.name == mod.config.clockName;
+}
+
+bool isResetInfraPort(const CoreModule &mod, const CorePort &p) {
+  if (p.role == "reset")
+    return true;
+  return mod.isInterface && p.dir == CorePort::Dir::Input && p.width == 1U &&
+         p.name == mod.config.resetName;
+}
+
+bool isInfraPort(const CoreModule &mod, const CorePort &p) {
+  return isClockInfraPort(mod, p) || isResetInfraPort(mod, p);
+}
+
+struct MiterInterface {
+  std::vector<const CorePort *> sharedInputs;
+  std::vector<const CorePort *> outputs;
+  std::vector<const CorePort *> inouts;
+};
+
+struct MiterPairContext {
+  const CoreModule &lhsMod;
+  const CoreModule &rhsMod;
+  const MiterInterface &iface;
+};
+
+std::vector<const CorePort *> collectUserPorts(const CoreModule &mod) {
+  std::vector<const CorePort *> out;
+  out.reserve(mod.ports.size());
+  for (const auto &p : mod.ports) {
+    if (!isInfraPort(mod, p))
+      out.push_back(&p);
+  }
+  return out;
+}
+
+void classifyMatchedPort(const CorePort &p, MiterInterface &iface) {
+  if (p.dir == CorePort::Dir::Input) {
+    iface.sharedInputs.push_back(&p);
+  } else if (p.dir == CorePort::Dir::Output) {
+    iface.outputs.push_back(&p);
+  } else {
+    iface.sharedInputs.push_back(&p);
+    iface.inouts.push_back(&p);
+  }
+}
+
+bool checkPortCompatibility(const CoreModule &lhsMod, const CoreModule &rhsMod,
+                            MiterInterface &ifaceOut, DiagnosticEngine &diag) {
+  // @req NSX-0.1-003
+  // @req NSX-0.1-004
+  auto lhsUser = collectUserPorts(lhsMod);
+  auto rhsUser = collectUserPorts(rhsMod);
+
+  std::unordered_map<std::string, const CorePort *> rhsMap;
+  rhsMap.reserve(rhsUser.size());
+  for (const auto *rp : rhsUser)
+    rhsMap[rp->name] = rp;
+
+  std::unordered_set<std::string> seenLhs;
+  seenLhs.reserve(lhsUser.size());
+  bool ok = true;
+
+  for (const auto *lp : lhsUser) {
+    seenLhs.insert(lp->name);
+    auto it = rhsMap.find(lp->name);
+    if (it == rhsMap.end()) {
+      diag.error("V6101", "verify", lp->loc,
+                 "external port '" + lp->name + "' in module '" + lhsMod.name +
+                     "' is missing in module '" + rhsMod.name + "'",
+                 "NSX-0.1-003");
+      ok = false;
+      continue;
+    }
+    const CorePort *rp = it->second;
+    if (lp->dir != rp->dir) {
+      diag.error("V6101", "verify", rp->loc,
+                 "external port '" + lp->name + "' direction mismatch: '" +
+                     portDirLabel(lp->dir) + "' in '" + lhsMod.name +
+                     "' vs '" + portDirLabel(rp->dir) + "' in '" +
+                     rhsMod.name + "'",
+                 "NSX-0.1-003");
+      ok = false;
+    }
+    if (lp->width != rp->width) {
+      diag.error("V6102", "verify", rp->loc,
+                 "external port '" + lp->name + "' bit-width mismatch: " +
+                     std::to_string(lp->width) + " in '" + lhsMod.name +
+                     "' vs " + std::to_string(rp->width) + " in '" +
+                     rhsMod.name + "'",
+                 "NSX-0.1-004");
+      ok = false;
+    }
+    if (ok)
+      classifyMatchedPort(*lp, ifaceOut);
+  }
+
+  for (const auto *rp : rhsUser) {
+    if (seenLhs.count(rp->name) == 0U) {
+      diag.error("V6101", "verify", rp->loc,
+                 "external port '" + rp->name + "' in module '" + rhsMod.name +
+                     "' is missing in module '" + lhsMod.name + "'",
+                 "NSX-0.1-003");
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+const CoreOutput *findInoutEntry(const CoreModule &mod,
+                                 const std::string &name) {
+  for (const auto &io : mod.inouts) {
+    if (io.name == name)
+      return &io;
+  }
+  return nullptr;
+}
+
+struct MiterInoutCycleTerms {
+  std::string name;
+  unsigned width = 1;
+  SMTInoutMasks lhsMasks;
+  SMTInoutMasks rhsMasks;
+  bitwuzla::Term diffTerm;
+};
+
+struct MiterSession {
+  bitwuzla::TermManager tm;
+  SMTEncoder lhsEnc;
+  SMTEncoder rhsEnc;
+  std::vector<bitwuzla::Term> miterConstraints;
+  std::vector<bitwuzla::Term> cycleBadTerms;
+  std::vector<std::vector<MiterInoutCycleTerms>> cycleInouts;
+
+  MiterSession() : lhsEnc(tm), rhsEnc(tm) {}
+};
+
+void pinInfraClockPort(const CoreModule &mod, SMTEncoder &enc,
+                       unsigned numCycles,
+                       std::vector<bitwuzla::Term> &outConstraints) {
+  auto &tm = enc.termManager();
+  const std::string activeBit =
+      (mod.config.clockEdge == ClockEdge::Rising) ? "1" : "0";
+  for (const auto &p : mod.ports) {
+    if (!isClockInfraPort(mod, p) || p.width != 1U)
+      continue;
+    bitwuzla::Term lit = enc.makeConstBits(1U, activeBit).term;
+    for (unsigned c = 0; c < numCycles; ++c) {
+      if (enc.hasSignal(c, p.name)) {
+        outConstraints.push_back(
+            tm.mk_term(bitwuzla::Kind::EQUAL,
+                       {enc.getSignalTerm(c, p.name), lit}));
+      }
+    }
+  }
+}
+
+void addSharedInputConstraints(const MiterInterface &iface, unsigned numCycles,
+                               MiterSession &ms) {
+  for (unsigned c = 0; c < numCycles; ++c) {
+    for (const auto *p : iface.sharedInputs) {
+      if (ms.lhsEnc.hasSignal(c, p->name) && ms.rhsEnc.hasSignal(c, p->name)) {
+        ms.miterConstraints.push_back(ms.tm.mk_term(
+            bitwuzla::Kind::EQUAL, {ms.lhsEnc.getSignalTerm(c, p->name),
+                                    ms.rhsEnc.getSignalTerm(c, p->name)}));
+      }
+      if (p->dir == CorePort::Dir::Inout &&
+          ms.lhsEnc.hasInoutExtOe(c, p->name) &&
+          ms.rhsEnc.hasInoutExtOe(c, p->name)) {
+        ms.miterConstraints.push_back(ms.tm.mk_term(
+            bitwuzla::Kind::EQUAL, {ms.lhsEnc.getInoutExtOeTerm(c, p->name),
+                                    ms.rhsEnc.getInoutExtOeTerm(c, p->name)}));
+      }
+    }
+  }
+}
+
+MiterInoutCycleTerms buildInoutCycleDiff(const CoreModule &lhsMod,
+                                         const CoreModule &rhsMod,
+                                         const CorePort &port, unsigned cycle,
+                                         MiterSession &ms) {
+  CoreOutput emptyIo;
+  emptyIo.name = port.name;
+  emptyIo.width = port.width;
+  const CoreOutput *lIo = findInoutEntry(lhsMod, port.name);
+  const CoreOutput *rIo = findInoutEntry(rhsMod, port.name);
+
+  MiterInoutCycleTerms entry;
+  entry.name = port.name;
+  entry.width = port.width;
+  entry.lhsMasks =
+      ms.lhsEnc.encodeInternalInoutMasks(lIo ? *lIo : emptyIo, cycle);
+  entry.rhsMasks =
+      ms.rhsEnc.encodeInternalInoutMasks(rIo ? *rIo : emptyIo, cycle);
+
+  bitwuzla::Term eqOnes = ms.tm.mk_term(
+      bitwuzla::Kind::EQUAL, {entry.lhsMasks.onesMask, entry.rhsMasks.onesMask});
+  bitwuzla::Term eqZeros =
+      ms.tm.mk_term(bitwuzla::Kind::EQUAL,
+                    {entry.lhsMasks.zerosMask, entry.rhsMasks.zerosMask});
+  bitwuzla::Term sameMasks =
+      ms.tm.mk_term(bitwuzla::Kind::AND, {eqOnes, eqZeros});
+  entry.diffTerm = ms.tm.mk_term(bitwuzla::Kind::NOT, {sameMasks});
+
+  std::string resWire = port.name + "__resolved";
+  if (ms.lhsEnc.hasSignal(cycle, resWire) &&
+      ms.rhsEnc.hasSignal(cycle, resWire)) {
+    bitwuzla::Term sameRes =
+        ms.tm.mk_term(bitwuzla::Kind::EQUAL,
+                      {ms.lhsEnc.getSignalTerm(cycle, resWire),
+                       ms.rhsEnc.getSignalTerm(cycle, resWire)});
+    ms.miterConstraints.push_back(
+        ms.tm.mk_term(bitwuzla::Kind::IMPLIES, {sameMasks, sameRes}));
+  }
+  return entry;
+}
+
+void buildMiterSession(const MiterPairContext &ctx, unsigned bound,
+                       InitialStateMode initMode, MiterSession &ms) {
+  SMTUnrollOptions lOpts;
+  lOpts.bound = bound;
+  lOpts.initialMode = initMode;
+  lOpts.constrainResetInactive = true;
+  lOpts.symbolPrefix = "lhs_";
+  ms.lhsEnc.unrollModule(ctx.lhsMod, lOpts);
+
+  SMTUnrollOptions rOpts = lOpts;
+  rOpts.symbolPrefix = "rhs_";
+  ms.rhsEnc.unrollModule(ctx.rhsMod, rOpts);
+
+  const unsigned nCyc = bound + 1U;
+  ms.miterConstraints.insert(ms.miterConstraints.end(),
+                             ms.lhsEnc.constraints().begin(),
+                             ms.lhsEnc.constraints().end());
+  ms.miterConstraints.insert(ms.miterConstraints.end(),
+                             ms.rhsEnc.constraints().begin(),
+                             ms.rhsEnc.constraints().end());
+
+  pinInfraClockPort(ctx.lhsMod, ms.lhsEnc, nCyc, ms.miterConstraints);
+  pinInfraClockPort(ctx.rhsMod, ms.rhsEnc, nCyc, ms.miterConstraints);
+
+  ms.cycleInouts.resize(nCyc);
+  ms.cycleBadTerms.reserve(nCyc);
+  for (unsigned c = 0; c < nCyc; ++c) {
+    std::vector<bitwuzla::Term> diffs;
+    diffs.reserve(ctx.iface.outputs.size() + ctx.iface.inouts.size());
+    for (const auto *op : ctx.iface.outputs) {
+      bitwuzla::Term lOut = ms.lhsEnc.hasSignal(c, op->name)
+                                ? ms.lhsEnc.getSignalTerm(c, op->name)
+                                : ms.lhsEnc.makeConstBits(op->width, "0").term;
+      bitwuzla::Term rOut = ms.rhsEnc.hasSignal(c, op->name)
+                                ? ms.rhsEnc.getSignalTerm(c, op->name)
+                                : ms.rhsEnc.makeConstBits(op->width, "0").term;
+      diffs.push_back(ms.tm.mk_term(bitwuzla::Kind::DISTINCT, {lOut, rOut}));
+    }
+    ms.cycleInouts[c].reserve(ctx.iface.inouts.size());
+    for (const auto *io : ctx.iface.inouts) {
+      auto ioEntry = buildInoutCycleDiff(ctx.lhsMod, ctx.rhsMod, *io, c, ms);
+      diffs.push_back(ioEntry.diffTerm);
+      ms.cycleInouts[c].push_back(std::move(ioEntry));
+    }
+    if (diffs.empty())
+      ms.cycleBadTerms.push_back(ms.tm.mk_false());
+    else if (diffs.size() == 1U)
+      ms.cycleBadTerms.push_back(diffs[0]);
+    else
+      ms.cycleBadTerms.push_back(ms.tm.mk_term(bitwuzla::Kind::OR, diffs));
+  }
+  addSharedInputConstraints(ctx.iface, nCyc, ms);
+}
+
+bool moduleHasState(const CoreModule &mod) {
+  return !mod.registers.empty() || !mod.memories.empty();
+}
+
+std::string formatTriStateMaskBits(const std::string &onesBin,
+                                   const std::string &zerosBin) {
+  std::string out(onesBin.size(), 'z');
+  for (size_t i = 0; i < onesBin.size() && i < zerosBin.size(); ++i) {
+    const bool isOne = onesBin[i] == '1';
+    const bool isZero = zerosBin[i] == '1';
+    if (isOne && isZero)
+      out[i] = 'x';
+    else if (isOne)
+      out[i] = '1';
+    else if (isZero)
+      out[i] = '0';
+  }
+  return out;
+}
+
+std::string triStateToHexOrRaw(const std::string &bits) {
+  if (bits.find('z') != std::string::npos ||
+      bits.find('x') != std::string::npos) {
+    return bits;
+  }
+  return binToLowerHexString(bits);
+}
+
+void collectDivergedOutputs(const MiterInterface &iface, const MiterSession &ms,
+                            bitwuzla::Bitwuzla &solver, unsigned badCycle,
+                            std::vector<EquivDivergedOutput> &out) {
+  for (const auto *op : iface.outputs) {
+    std::string lBin =
+        ms.lhsEnc.hasSignal(badCycle, op->name)
+            ? solver.get_value(ms.lhsEnc.getSignalTerm(badCycle, op->name))
+                  .value<std::string>(2)
+            : std::string(std::max(1U, op->width), '0');
+    std::string rBin =
+        ms.rhsEnc.hasSignal(badCycle, op->name)
+            ? solver.get_value(ms.rhsEnc.getSignalTerm(badCycle, op->name))
+                  .value<std::string>(2)
+            : std::string(std::max(1U, op->width), '0');
+    if (lBin != rBin) {
+      out.push_back({op->name, op->width, lBin, binToLowerHexString(lBin), rBin,
+                     binToLowerHexString(rBin)});
+    }
+  }
+  for (const auto &io : ms.cycleInouts[badCycle]) {
+    std::string lOnes =
+        solver.get_value(io.lhsMasks.onesMask).value<std::string>(2);
+    std::string lZeros =
+        solver.get_value(io.lhsMasks.zerosMask).value<std::string>(2);
+    std::string rOnes =
+        solver.get_value(io.rhsMasks.onesMask).value<std::string>(2);
+    std::string rZeros =
+        solver.get_value(io.rhsMasks.zerosMask).value<std::string>(2);
+    if (lOnes != rOnes || lZeros != rZeros) {
+      std::string lBits = formatTriStateMaskBits(lOnes, lZeros);
+      std::string rBits = formatTriStateMaskBits(rOnes, rZeros);
+      out.push_back({io.name, io.width, lBits, triStateToHexOrRaw(lBits), rBits,
+                     triStateToHexOrRaw(rBits)});
+    }
+  }
+}
+
+void extractEncoderSignalTrace(
+    const SMTEncoder &enc, bitwuzla::Bitwuzla &solver, unsigned maxCycle,
+    const std::string &rawName, CounterexampleSignalTrace &sig,
+    const std::vector<std::string> *fsmNames = nullptr) {
+  sig.cycleBinValues.reserve(maxCycle + 1U);
+  sig.cycleHexValues.reserve(maxCycle + 1U);
+  if (fsmNames != nullptr)
+    sig.fsmStateNames.reserve(maxCycle + 1U);
+  for (unsigned c = 0; c <= maxCycle; ++c) {
+    std::string binVal(sig.width, '0');
+    if (enc.hasSignal(c, rawName)) {
+      binVal =
+          solver.get_value(enc.getSignalTerm(c, rawName)).value<std::string>(2);
+    }
+    sig.cycleBinValues.push_back(binVal);
+    sig.cycleHexValues.push_back(binToLowerHexString(binVal));
+    if (fsmNames != nullptr) {
+      uint64_t idx = binToUint64Value(binVal);
+      sig.fsmStateNames.push_back(idx < fsmNames->size()
+                                      ? (*fsmNames)[idx]
+                                      : ("#" + std::to_string(idx)));
+    }
+  }
+}
+
+void appendSideSignals(const CoreModule &mod, const SMTEncoder &enc,
+                       bitwuzla::Bitwuzla &solver, unsigned badCycle,
+                       const std::string &prefix,
+                       std::vector<CounterexampleSignalTrace> &dest) {
+  for (const auto &p : mod.ports) {
+    if (p.dir != CorePort::Dir::Output && p.dir != CorePort::Dir::Inout)
+      continue;
+    CounterexampleSignalTrace st;
+    st.name = prefix + p.name;
+    st.displayName = prefix + formatVerifyDisplayName(p.name);
+    st.kind = (p.dir == CorePort::Dir::Output) ? "output" : "inout";
+    st.width = p.width;
+    extractEncoderSignalTrace(enc, solver, badCycle, p.name, st);
+    dest.push_back(std::move(st));
+  }
+  for (const auto &w : mod.wires) {
+    if (w.name.rfind("__", 0) == 0 ||
+        (w.name.size() > 10U &&
+         w.name.compare(w.name.size() - 10U, 10U, "__resolved") == 0)) {
+      continue;
+    }
+    CounterexampleSignalTrace st;
+    st.name = prefix + w.name;
+    st.displayName = prefix + formatVerifyDisplayName(w.name);
+    st.kind = "wire";
+    st.width = w.width;
+    extractEncoderSignalTrace(enc, solver, badCycle, w.name, st);
+    dest.push_back(std::move(st));
+  }
+  for (const auto &r : mod.registers) {
+    CounterexampleSignalTrace st;
+    st.name = prefix + r.name;
+    st.displayName = prefix + formatVerifyDisplayName(r.name, r.displayName);
+    st.kind = r.isFsmState ? "fsm" : "reg";
+    st.width = r.width;
+    extractEncoderSignalTrace(enc, solver, badCycle, r.name, st,
+                              r.isFsmState ? &r.fsmStateNames : nullptr);
+    dest.push_back(std::move(st));
+  }
+}
+
+void pinPostEdgeSide(const CoreModule &mod, const SMTEncoder &srcEnc,
+                     bitwuzla::Bitwuzla &srcSolver, unsigned badCycle,
+                     SMTEncoder &dstEnc, bitwuzla::Bitwuzla &dstSolver) {
+  auto &dstTm = dstEnc.termManager();
+  const unsigned obsCycle = badCycle + 1U;
+  for (const auto &p : mod.ports) {
+    if (p.dir == CorePort::Dir::Output)
+      continue;
+    for (unsigned c = 0; c <= obsCycle; ++c) {
+      unsigned sc = std::min(c, badCycle);
+      if (!srcEnc.hasSignal(sc, p.name) || !dstEnc.hasSignal(c, p.name))
+        continue;
+      bitwuzla::Term dt = dstEnc.getSignalTerm(c, p.name);
+      std::string bits = srcSolver.get_value(srcEnc.getSignalTerm(sc, p.name))
+                             .value<std::string>(2);
+      dstSolver.assert_formula(dstTm.mk_term(
+          bitwuzla::Kind::EQUAL, {dt, dstTm.mk_bv_value(dt.sort(), bits, 2)}));
+    }
+  }
+  for (const auto &r : mod.registers) {
+    if (!srcEnc.hasSignal(0U, r.name) || !dstEnc.hasSignal(0U, r.name))
+      continue;
+    bitwuzla::Term dt = dstEnc.getSignalTerm(0U, r.name);
+    std::string bits = srcSolver.get_value(srcEnc.getSignalTerm(0U, r.name))
+                           .value<std::string>(2);
+    dstSolver.assert_formula(dstTm.mk_term(
+        bitwuzla::Kind::EQUAL, {dt, dstTm.mk_bv_value(dt.sort(), bits, 2)}));
+  }
+}
+
+void fillSidePostEdgeValues(const CoreModule &mod, const SMTEncoder &obsEnc,
+                            bitwuzla::Bitwuzla &obsSolver, unsigned obsCycle,
+                            const std::string &prefix,
+                            std::vector<CounterexampleSignalTrace> &sigs) {
+  std::unordered_map<std::string, const CoreReg *> regMap;
+  for (const auto &r : mod.registers)
+    regMap[r.name] = &r;
+
+  for (auto &sig : sigs) {
+    std::string raw = sig.name.substr(prefix.size());
+    if (obsEnc.hasSignal(obsCycle, raw)) {
+      sig.postEdgeBinValue =
+          obsSolver.get_value(obsEnc.getSignalTerm(obsCycle, raw))
+              .value<std::string>(2);
+    } else if (!sig.cycleBinValues.empty()) {
+      sig.postEdgeBinValue = sig.cycleBinValues.back();
+    }
+    if (sig.kind == "fsm") {
+      auto it = regMap.find(raw);
+      uint64_t idx = binToUint64Value(sig.postEdgeBinValue);
+      sig.postEdgeFsmState =
+          (it != regMap.end() && idx < it->second->fsmStateNames.size())
+              ? it->second->fsmStateNames[idx]
+              : ("#" + std::to_string(idx));
+    }
+  }
+}
+
+void populateEquivPostEdge(const MiterPairContext &ctx,
+                           const MiterSession &srcMs,
+                           bitwuzla::Bitwuzla &srcSolver, unsigned badCycle,
+                           EquivCounterexample &cex) {
+  if (!moduleHasState(ctx.lhsMod) && !moduleHasState(ctx.rhsMod))
+    return;
+  if (badCycle >= kMaxSmtUnrollBound)
+    return;
+
+  const unsigned obsCycle = badCycle + 1U;
+  MiterSession obsMs;
+  buildMiterSession(ctx, obsCycle, InitialStateMode::ResetInit, obsMs);
+  bitwuzla::Options bOpts;
+  bOpts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
+  bitwuzla::Bitwuzla obsSolver(obsMs.tm, bOpts);
+  for (const auto &c : obsMs.miterConstraints)
+    obsSolver.assert_formula(c);
+
+  pinPostEdgeSide(ctx.lhsMod, srcMs.lhsEnc, srcSolver, badCycle, obsMs.lhsEnc,
+                  obsSolver);
+  pinPostEdgeSide(ctx.rhsMod, srcMs.rhsEnc, srcSolver, badCycle, obsMs.rhsEnc,
+                  obsSolver);
+  if (obsSolver.check_sat() != bitwuzla::Result::SAT)
+    return;
+
+  cex.hasPostEdge = true;
+  for (auto &inSig : cex.sharedInputs) {
+    if (inSig.kind != "clock" && !inSig.cycleBinValues.empty())
+      inSig.postEdgeBinValue = inSig.cycleBinValues.back();
+  }
+  fillSidePostEdgeValues(ctx.lhsMod, obsMs.lhsEnc, obsSolver, obsCycle, "lhs.",
+                         cex.lhsSignals);
+  fillSidePostEdgeValues(ctx.rhsMod, obsMs.rhsEnc, obsSolver, obsCycle, "rhs.",
+                         cex.rhsSignals);
+  cex.postEdgeMiterDiff =
+      obsSolver.get_value(obsMs.cycleBadTerms[obsCycle]).is_true() ? "1" : "0";
+}
+
+EquivCounterexample extractEquivCounterexample(const MiterPairContext &ctx,
+                                               const MiterSession &ms,
+                                               bitwuzla::Bitwuzla &solver,
+                                               unsigned badCycle) {
+  EquivCounterexample cex;
+  cex.numCycles = badCycle + 1U;
+  cex.clockName = ctx.lhsMod.config.clockName;
+  cex.resetName = ctx.lhsMod.config.resetName;
+  cex.clockRisingEdge = (ctx.lhsMod.config.clockEdge == ClockEdge::Rising);
+  cex.resetActiveHigh =
+      (ctx.lhsMod.config.resetPolarity == ResetPolarity::ActiveHigh);
+
+  CounterexampleSignalTrace clkSig;
+  clkSig.name = cex.clockName;
+  clkSig.displayName = cex.clockName;
+  clkSig.kind = "clock";
+  clkSig.width = 1U;
+  clkSig.cycleBinValues.assign(cex.numCycles, cex.clockRisingEdge ? "1" : "0");
+  clkSig.cycleHexValues.assign(cex.numCycles, cex.clockRisingEdge ? "1" : "0");
+  cex.sharedInputs.push_back(std::move(clkSig));
+
+  CounterexampleSignalTrace rstSig;
+  rstSig.name = cex.resetName;
+  rstSig.displayName = cex.resetName;
+  rstSig.kind = "reset";
+  rstSig.width = 1U;
+  std::string rstInactive = cex.resetActiveHigh ? "0" : "1";
+  rstSig.cycleBinValues.assign(cex.numCycles, rstInactive);
+  rstSig.cycleHexValues.assign(cex.numCycles, rstInactive);
+  cex.sharedInputs.push_back(std::move(rstSig));
+
+  for (const auto *p : ctx.iface.sharedInputs) {
+    CounterexampleSignalTrace st;
+    st.name = p->name;
+    st.displayName = formatVerifyDisplayName(p->name);
+    st.kind = (p->dir == CorePort::Dir::Input) ? "input" : "inout";
+    st.width = p->width;
+    extractEncoderSignalTrace(ms.lhsEnc, solver, badCycle, p->name, st);
+    cex.sharedInputs.push_back(std::move(st));
+  }
+
+  cex.miterDiffBits.assign(cex.numCycles, "0");
+  cex.miterDiffBits[badCycle] = "1";
+
+  appendSideSignals(ctx.lhsMod, ms.lhsEnc, solver, badCycle, "lhs.",
+                    cex.lhsSignals);
+  appendSideSignals(ctx.rhsMod, ms.rhsEnc, solver, badCycle, "rhs.",
+                    cex.rhsSignals);
+  populateEquivPostEdge(ctx, ms, solver, badCycle, cex);
+  return cex;
+}
+
+struct CandidateInvariant {
+  bool isFsmRange = false;
+  bool isLhsFsm = false;
+  std::string lhsReg;
+  std::string rhsReg;
+  unsigned width = 1;
+  uint64_t fsmBound = 0;
+};
+
+bitwuzla::Term encodeInvariantAtCycle(const CandidateInvariant &inv,
+                                      unsigned cycle, MiterSession &ms) {
+  if (inv.isFsmRange) {
+    SMTEncoder &enc = inv.isLhsFsm ? ms.lhsEnc : ms.rhsEnc;
+    unsigned cmpW = std::max(inv.width + 1U, 32U);
+    DualTerm regVal =
+        enc.resizeBv(enc.getSignalDual(cycle, inv.lhsReg), cmpW, false);
+    std::ostringstream hexOs;
+    hexOs << std::hex << inv.fsmBound;
+    DualTerm lim = enc.makeConstBits(cmpW, hexOs.str());
+    return ms.tm.mk_term(bitwuzla::Kind::BV_ULT, {regVal.term, lim.term});
+  }
+  return ms.tm.mk_term(bitwuzla::Kind::EQUAL,
+                       {ms.lhsEnc.getSignalTerm(cycle, inv.lhsReg),
+                        ms.rhsEnc.getSignalTerm(cycle, inv.rhsReg)});
+}
+
+void collectBaseValidInvariants(const CoreModule &lhsMod,
+                                const CoreModule &rhsMod, MiterSession &bmcMs,
+                                bitwuzla::Bitwuzla &bmcSolver,
+                                std::vector<CandidateInvariant> &out) {
+  auto addFsmRanges = [&](const CoreModule &mod, bool isLhs) {
+    for (const auto &r : mod.registers) {
+      if (!r.isFsmState || r.fsmStateNames.empty())
+        continue;
+      CandidateInvariant cand{true,   isLhs,  r.name,
+                              "",     r.width, r.fsmStateNames.size()};
+      bitwuzla::Term bad0 = bmcMs.tm.mk_term(
+          bitwuzla::Kind::NOT, {encodeInvariantAtCycle(cand, 0U, bmcMs)});
+      if (bmcSolver.check_sat({bad0}) != bitwuzla::Result::SAT)
+        out.push_back(std::move(cand));
+    }
+  };
+  addFsmRanges(lhsMod, true);
+  addFsmRanges(rhsMod, false);
+
+  size_t regPairsChecked = 0;
+  for (const auto &lr : lhsMod.registers) {
+    for (const auto &rr : rhsMod.registers) {
+      if (lr.width != rr.width)
+        continue;
+      if (regPairsChecked >= 256U && lr.name != rr.name)
+        continue;
+      ++regPairsChecked;
+      CandidateInvariant cand{false, false, lr.name, rr.name, lr.width, 0U};
+      bitwuzla::Term bad0 = bmcMs.tm.mk_term(
+          bitwuzla::Kind::NOT, {encodeInvariantAtCycle(cand, 0U, bmcMs)});
+      if (bmcSolver.check_sat({bad0}) != bitwuzla::Result::SAT)
+        out.push_back(std::move(cand));
+    }
+  }
+}
+
+std::vector<CandidateInvariant>
+discoverInductiveInvariants(const MiterPairContext &ctx,
+                            const std::vector<CandidateInvariant> &seedCands) {
+  std::vector<CandidateInvariant> active = seedCands;
+  if (active.empty())
+    return active;
+
+  MiterSession stepMs;
+  buildMiterSession(ctx, 1U, InitialStateMode::Unconstrained, stepMs);
+  bitwuzla::Options bOpts;
+  bOpts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
+  bitwuzla::Bitwuzla solver(stepMs.tm, bOpts);
+  for (const auto &c : stepMs.miterConstraints)
+    solver.assert_formula(c);
+
+  bool changed = true;
+  while (changed && !active.empty()) {
+    changed = false;
+    std::vector<bitwuzla::Term> assumps;
+    assumps.reserve(active.size() + 1U);
+    std::vector<bitwuzla::Term> nextTerms;
+    nextTerms.reserve(active.size());
+    for (const auto &inv : active) {
+      assumps.push_back(encodeInvariantAtCycle(inv, 0U, stepMs));
+      nextTerms.push_back(encodeInvariantAtCycle(inv, 1U, stepMs));
+    }
+
+    bitwuzla::Term allNext = (nextTerms.size() == 1U)
+                                 ? nextTerms[0]
+                                 : stepMs.tm.mk_term(bitwuzla::Kind::AND,
+                                                     nextTerms);
+    assumps.push_back(stepMs.tm.mk_term(bitwuzla::Kind::NOT, {allNext}));
+    if (solver.check_sat(assumps) != bitwuzla::Result::SAT)
+      break;
+
+    std::vector<CandidateInvariant> kept;
+    kept.reserve(active.size());
+    for (size_t i = 0; i < active.size(); ++i) {
+      if (solver.get_value(nextTerms[i]).is_true())
+        kept.push_back(std::move(active[i]));
+      else
+        changed = true;
+    }
+    active = std::move(kept);
+  }
+  return active;
+}
+
+bitwuzla::Term buildJointStateDistinctTerm(const CoreModule &lhsMod,
+                                           const CoreModule &rhsMod,
+                                           MiterSession &ms, unsigned c1,
+                                           unsigned c2) {
+  std::vector<bitwuzla::Term> eqs;
+  eqs.reserve(lhsMod.registers.size() + lhsMod.memories.size() +
+              rhsMod.registers.size() + rhsMod.memories.size());
+  ms.lhsEnc.appendStateEqualityTerms(c1, c2, eqs);
+  ms.rhsEnc.appendStateEqualityTerms(c1, c2, eqs);
+  if (eqs.empty())
+    return ms.tm.mk_true();
+  bitwuzla::Term allEq =
+      (eqs.size() == 1U) ? eqs[0] : ms.tm.mk_term(bitwuzla::Kind::AND, eqs);
+  return ms.tm.mk_term(bitwuzla::Kind::NOT, {allEq});
+}
+
+bool runEquivKInduction(const MiterPairContext &ctx, unsigned maxBound,
+                        const std::vector<CandidateInvariant> &invariants,
+                        unsigned &depthOut) {
+  const bool hasState =
+      moduleHasState(ctx.lhsMod) || moduleHasState(ctx.rhsMod);
+  if (!hasState) {
+    depthOut = 0U;
+    return true;
+  }
+
+  MiterSession indMs;
+  buildMiterSession(ctx, maxBound, InitialStateMode::Unconstrained, indMs);
+  bitwuzla::Options bOpts;
+  bitwuzla::Bitwuzla solver(indMs.tm, bOpts);
+  for (const auto &c : indMs.miterConstraints)
+    solver.assert_formula(c);
+
+  for (unsigned c = 0; c <= maxBound; ++c) {
+    for (const auto &inv : invariants)
+      solver.assert_formula(encodeInvariantAtCycle(inv, c, indMs));
+  }
+
+  for (unsigned k = 0; k <= maxBound; ++k) {
+    if (k > 0U) {
+      for (unsigned i = 0; i < k; ++i) {
+        solver.assert_formula(
+            buildJointStateDistinctTerm(ctx.lhsMod, ctx.rhsMod, indMs, i, k));
+      }
+      solver.assert_formula(
+          indMs.tm.mk_term(bitwuzla::Kind::NOT, {indMs.cycleBadTerms[k - 1U]}));
+    }
+    if (solver.check_sat({indMs.cycleBadTerms[k]}) != bitwuzla::Result::SAT) {
+      depthOut = k;
+      return true;
+    }
+  }
+  return false;
+}
+
+SourceLoc pickDivergenceDiagLoc(const CoreModule &rhsMod,
+                                const std::vector<EquivDivergedOutput> &divs) {
+  if (!divs.empty()) {
+    for (const auto &p : rhsMod.ports) {
+      if (p.name == divs.front().name && !p.loc.file.empty())
+        return p.loc;
+    }
+  }
+  for (const auto &p : rhsMod.ports) {
+    if (!p.loc.file.empty())
+      return p.loc;
+  }
+  return {};
+}
+
+void addEquivOutcomeDiagnostic(EquivCheckResult &res,
+                               const CoreModule &rhsMod) {
+  DiagnosticEngine eng;
+  if (res.status == EquivStatus::NotEquivalent) {
+    std::ostringstream msg;
+    msg << "circuits '" << res.lhsModuleName << "' and '" << res.rhsModuleName
+        << "' diverge at cycle " << res.violationCycle;
+    if (!res.divergedOutputs.empty()) {
+      const auto &d0 = res.divergedOutputs.front();
+      msg << " on output '" << d0.name << "' (lhs=0x" << d0.lhsHex
+          << ", rhs=0x" << d0.rhsHex << ")";
+    }
+    eng.error("V6103", "verify",
+              pickDivergenceDiagLoc(rhsMod, res.divergedOutputs), msg.str());
+  } else if (res.status == EquivStatus::Inconclusive) {
+    std::ostringstream msg;
+    msg << "equivalence k-induction inconclusive at bound " << res.boundChecked
+        << " between '" << res.lhsModuleName << "' and '" << res.rhsModuleName
+        << "' (no divergence up to cycle " << res.boundChecked << ")";
+    eng.warning("V6100", "verify", pickDivergenceDiagLoc(rhsMod, {}),
+                msg.str());
+  }
+  for (auto &d : eng.diags)
+    res.diagnostics.push_back(std::move(d));
+}
+
+struct ScopedVcdBuilder {
+  size_t nextId = 0;
+  std::vector<VcdSignalItem> allItems;
+  std::vector<size_t> sharedIndices;
+  std::vector<size_t> lhsIndices;
+  std::vector<size_t> rhsIndices;
+};
+
+std::string allocScopeUniqueVcdName(const std::string &base,
+                                    std::set<std::string> &used) {
+  std::string clean = sanitizeVcdIdentifier(base);
+  if (used.insert(clean).second)
+    return clean;
+  for (unsigned suffix = 1U;; ++suffix) {
+    std::string cand = clean + "_" + std::to_string(suffix);
+    if (used.insert(cand).second)
+      return cand;
+  }
+}
+
+std::string stripSidePrefix(const std::string &s, const std::string &prefix) {
+  if (!prefix.empty() && s.rfind(prefix, 0) == 0)
+    return s.substr(prefix.size());
+  return s;
+}
+
+void appendTraceListToScope(const std::vector<CounterexampleSignalTrace> &sigs,
+                            const std::string &stripPrefix, bool addPostEdge,
+                            ScopedVcdBuilder &b, std::vector<size_t> &indices) {
+  std::set<std::string> used;
+  for (const auto &sig : sigs) {
+    std::string baseDisp =
+        stripSidePrefix(sig.displayName.empty() ? sig.name : sig.displayName,
+                        stripPrefix);
+    VcdSignalItem item;
+    item.id = makeVcdIdentifierCode(b.nextId++);
+    item.vcdType = (sig.kind == "reg" || sig.kind == "fsm") ? "reg" : "wire";
+    item.name = allocScopeUniqueVcdName(baseDisp, used);
+    item.width = std::max(1U, sig.width);
+    item.isClock = (sig.kind == "clock");
+    item.cycleValues = sig.cycleBinValues;
+    if (addPostEdge && !item.isClock) {
+      item.cycleValues.push_back(
+          !sig.postEdgeBinValue.empty()
+              ? sig.postEdgeBinValue
+              : (sig.cycleBinValues.empty() ? std::string(item.width, '0')
+                                            : sig.cycleBinValues.back()));
+    }
+    std::string mainName = item.name;
+    indices.push_back(b.allItems.size());
+    b.allItems.push_back(std::move(item));
+
+    if (sig.kind == "fsm" && !sig.fsmStateNames.empty()) {
+      VcdSignalItem stItem;
+      stItem.id = makeVcdIdentifierCode(b.nextId++);
+      stItem.vcdType = "string";
+      stItem.name = allocScopeUniqueVcdName(mainName + "_state", used);
+      stItem.width = 1U;
+      stItem.isString = true;
+      stItem.cycleValues = sig.fsmStateNames;
+      if (addPostEdge) {
+        stItem.cycleValues.push_back(!sig.postEdgeFsmState.empty()
+                                         ? sig.postEdgeFsmState
+                                         : sig.fsmStateNames.back());
+      }
+      indices.push_back(b.allItems.size());
+      b.allItems.push_back(std::move(stItem));
+    }
+  }
+}
+
+void writeSignalArrayJson(std::ostream &os,
+                          const std::vector<CounterexampleSignalTrace> &sigs) {
+  os << "[";
+  for (size_t i = 0; i < sigs.size(); ++i) {
+    if (i > 0U)
+      os << ",";
+    writeCounterexampleSignalJson(os, sigs[i]);
+  }
+  os << "]";
+}
+
+void writeDivergedOutputsJson(std::ostream &os,
+                              const std::vector<EquivDivergedOutput> &divs) {
+  os << "[";
+  for (size_t i = 0; i < divs.size(); ++i) {
+    if (i > 0U)
+      os << ",";
+    const auto &d = divs[i];
+    os << "{"
+       << "\"name\":\"" << jsonEscape(d.name) << "\","
+       << "\"width\":" << d.width << ","
+       << "\"lhs_bin\":\"" << jsonEscape(d.lhsBin) << "\","
+       << "\"lhs_hex\":\"" << jsonEscape(d.lhsHex) << "\","
+       << "\"rhs_bin\":\"" << jsonEscape(d.rhsBin) << "\","
+       << "\"rhs_hex\":\"" << jsonEscape(d.rhsHex) << "\""
+       << "}";
+  }
+  os << "]";
+}
+
+void writeCombinedFlatSignalsJson(std::ostream &os,
+                                  const EquivCounterexample &cex) {
+  os << "[";
+  bool first = true;
+  auto emitGroup = [&](const std::vector<CounterexampleSignalTrace> &grp) {
+    for (const auto &s : grp) {
+      if (!first)
+        os << ",";
+      first = false;
+      writeCounterexampleSignalJson(os, s);
+    }
+  };
+  emitGroup(cex.sharedInputs);
+
+  CounterexampleSignalTrace diffSig;
+  diffSig.name = "miter_diff";
+  diffSig.displayName = "miter_diff";
+  diffSig.kind = "miter";
+  diffSig.width = 1U;
+  diffSig.cycleBinValues = cex.miterDiffBits;
+  diffSig.cycleHexValues = cex.miterDiffBits;
+  diffSig.postEdgeBinValue = cex.postEdgeMiterDiff;
+  if (!first)
+    os << ",";
+  first = false;
+  writeCounterexampleSignalJson(os, diffSig);
+
+  emitGroup(cex.lhsSignals);
+  emitGroup(cex.rhsSignals);
+  os << "]";
+}
+
+bool writeCliPayload(const char *toolName, const std::string &dest,
+                     const std::string &payload) {
+  if (dest.empty())
+    return true;
+  if (dest == "-") {
+    std::cout << payload;
+    std::cout.flush();
+    if (!std::cout) {
+      std::cerr << toolName << ": failed writing to stdout\n";
+      return false;
+    }
+    return true;
+  }
+  std::string err;
+  if (!nsx::driver::writeTextFile(dest, payload, err)) {
+    std::cerr << toolName << ": " << err << "\n";
+    return false;
+  }
+  return true;
+}
+
+} // namespace
+
+const char *equivStatusToString(EquivStatus status) {
+  switch (status) {
+  case EquivStatus::Equivalent:
+    return "EQUIVALENT";
+  case EquivStatus::Proved:
+    return "PROVED";
+  case EquivStatus::NotEquivalent:
+    return "NOT_EQUIVALENT";
+  case EquivStatus::Inconclusive:
+    return "INCONCLUSIVE";
+  case EquivStatus::PortMismatch:
+    return "PORT_MISMATCH";
+  }
+  return "EQUIVALENT";
+}
+
+EquivCheckResult checkCoreModuleEquivalence(const CoreModule &lhsMod,
+                                            const CoreModule &rhsMod,
+                                            const EquivOptions &opts) {
+  EquivCheckResult res;
+  res.lhsModuleName = lhsMod.name;
+  res.rhsModuleName = rhsMod.name;
+  res.proveMode = opts.prove;
+  res.bound = opts.bound;
+
+  DiagnosticEngine portDiag;
+  MiterInterface iface;
+  if (!checkPortCompatibility(lhsMod, rhsMod, iface, portDiag)) {
+    res.status = EquivStatus::PortMismatch;
+    res.diagnostics = std::move(portDiag.diags);
+    return res;
+  }
+
+  MiterPairContext ctx{lhsMod, rhsMod, iface};
+  MiterSession bmcMs;
+  buildMiterSession(ctx, opts.bound, InitialStateMode::ResetInit, bmcMs);
+  bitwuzla::Options bOpts;
+  bOpts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
+  bitwuzla::Bitwuzla bmcSolver(bmcMs.tm, bOpts);
+  for (const auto &c : bmcMs.miterConstraints)
+    bmcSolver.assert_formula(c);
+
+  res.boundChecked = opts.bound;
+  bitwuzla::Term anyBad =
+      (bmcMs.cycleBadTerms.size() == 1U)
+          ? bmcMs.cycleBadTerms[0]
+          : bmcMs.tm.mk_term(bitwuzla::Kind::OR, bmcMs.cycleBadTerms);
+
+  if (bmcSolver.check_sat({anyBad}) == bitwuzla::Result::SAT) {
+    res.status = EquivStatus::NotEquivalent;
+    for (unsigned c = 0; c <= opts.bound; ++c) {
+      if (bmcSolver.check_sat({bmcMs.cycleBadTerms[c]}) ==
+          bitwuzla::Result::SAT) {
+        res.violationCycle = c;
+        collectDivergedOutputs(iface, bmcMs, bmcSolver, c, res.divergedOutputs);
+        res.cex = extractEquivCounterexample(ctx, bmcMs, bmcSolver, c);
+        break;
+      }
+    }
+    addEquivOutcomeDiagnostic(res, rhsMod);
+    return res;
+  }
+
+  if (!opts.prove) {
+    res.status = EquivStatus::Equivalent;
+    return res;
+  }
+
+  std::vector<CandidateInvariant> baseInvs;
+  if (moduleHasState(lhsMod) || moduleHasState(rhsMod)) {
+    collectBaseValidInvariants(lhsMod, rhsMod, bmcMs, bmcSolver, baseInvs);
+  }
+  auto provedInvs = discoverInductiveInvariants(ctx, baseInvs);
+  if (runEquivKInduction(ctx, opts.bound, provedInvs, res.inductionDepth)) {
+    res.status = EquivStatus::Proved;
+  } else {
+    res.status = EquivStatus::Inconclusive;
+    addEquivOutcomeDiagnostic(res, rhsMod);
+  }
+  return res;
+}
+
+std::string renderEquivCounterexampleVcd(const EquivCheckResult &res) {
+  if (res.status != EquivStatus::NotEquivalent || res.cex.numCycles == 0U)
+    return "";
+
+  const auto &cex = res.cex;
+  const bool addPost = cex.hasPostEdge;
+  ScopedVcdBuilder b;
+  appendTraceListToScope(cex.sharedInputs, "", addPost, b, b.sharedIndices);
+
+  VcdSignalItem diffItem;
+  diffItem.id = makeVcdIdentifierCode(b.nextId++);
+  diffItem.vcdType = "wire";
+  diffItem.name = "miter_diff";
+  diffItem.width = 1U;
+  diffItem.cycleValues = cex.miterDiffBits;
+  if (addPost) {
+    diffItem.cycleValues.push_back(cex.postEdgeMiterDiff.empty()
+                                       ? cex.miterDiffBits.back()
+                                       : cex.postEdgeMiterDiff);
+  }
+  b.sharedIndices.push_back(b.allItems.size());
+  b.allItems.push_back(std::move(diffItem));
+
+  appendTraceListToScope(cex.lhsSignals, "lhs.", addPost, b, b.lhsIndices);
+  appendTraceListToScope(cex.rhsSignals, "rhs.", addPost, b, b.rhsIndices);
+
+  std::ostringstream os;
+  os << "$date\n   NSX Equivalence Miter Counterexample\n$end\n"
+     << "$version\n   NSX Verify 0.1.0\n$end\n"
+     << "$comment\n   Miter: " << res.lhsModuleName << " (lhs) vs "
+     << res.rhsModuleName << " (rhs) | Diverged at cycle "
+     << res.violationCycle;
+  for (const auto &d : res.divergedOutputs) {
+    os << " | lhs." << d.name << "=" << d.lhsBin << " rhs." << d.name << "="
+       << d.rhsBin;
+  }
+  os << "\n$end\n"
+     << "$timescale 1ns $end\n"
+     << "$scope module miter $end\n";
+  for (size_t idx : b.sharedIndices)
+    writeVcdVarDecl(os, b.allItems[idx]);
+  os << "$scope module lhs $end\n";
+  for (size_t idx : b.lhsIndices)
+    writeVcdVarDecl(os, b.allItems[idx]);
+  os << "$upscope $end\n"
+     << "$scope module rhs $end\n";
+  for (size_t idx : b.rhsIndices)
+    writeVcdVarDecl(os, b.allItems[idx]);
+  os << "$upscope $end\n"
+     << "$upscope $end\n"
+     << "$enddefinitions $end\n";
+
+  const unsigned totalCycles = cex.numCycles + (addPost ? 1U : 0U);
+  writeVcdValueTimeline(os, cex.clockRisingEdge, totalCycles, b.allItems);
+  return os.str();
+}
+
+std::string renderEquivResultJson(const EquivCheckResult &res) {
+  std::ostringstream os;
+  os << "{"
+     << "\"schema_version\":\"1.0\","
+     << "\"lhs_module\":\"" << jsonEscape(res.lhsModuleName) << "\","
+     << "\"rhs_module\":\"" << jsonEscape(res.rhsModuleName) << "\","
+     << "\"mode\":\"" << (res.proveMode ? "k-induction" : "bmc") << "\","
+     << "\"bound\":" << res.bound << ","
+     << "\"bound_checked\":" << res.boundChecked << ","
+     << "\"induction_depth\":" << res.inductionDepth << ","
+     << "\"status\":\"" << equivStatusToString(res.status) << "\","
+     << "\"passed\":" << (res.passed() ? "true" : "false") << ","
+     << "\"diverged_outputs\":";
+  writeDivergedOutputsJson(os, res.divergedOutputs);
+
+  if (res.status == EquivStatus::NotEquivalent) {
+    const auto &cex = res.cex;
+    os << ",\"violation_cycle\":" << res.violationCycle
+       << ",\"num_cycles\":" << cex.numCycles
+       << ",\"clock\":{\"name\":\"" << jsonEscape(cex.clockName)
+       << "\",\"edge\":\"" << (cex.clockRisingEdge ? "rising" : "falling")
+       << "\"},\"reset\":{\"name\":\"" << jsonEscape(cex.resetName)
+       << "\",\"polarity\":\""
+       << (cex.resetActiveHigh ? "active-high" : "active-low")
+       << "\"},\"miter_diff\":";
+    writeJsonStrList(os, cex.miterDiffBits);
+    os << ",\"shared_inputs\":";
+    writeSignalArrayJson(os, cex.sharedInputs);
+    os << ",\"lhs_signals\":";
+    writeSignalArrayJson(os, cex.lhsSignals);
+    os << ",\"rhs_signals\":";
+    writeSignalArrayJson(os, cex.rhsSignals);
+    os << ",\"signals\":";
+    writeCombinedFlatSignalsJson(os, cex);
+  }
+
+  os << ",\"diagnostics\":" << diagnosticsToJson(res.diagnostics) << "}\n";
+  return os.str();
+}
+
+bool renderEquivWaveform(const EquivCheckResult &res, WaveformFormat fmt,
+                         std::string &outText, std::string &errOut) {
+  if (res.status != EquivStatus::NotEquivalent) {
+    errOut = "equivalence check has no divergence counterexample to render";
+    return false;
+  }
+  outText = (fmt == WaveformFormat::Vcd) ? renderEquivCounterexampleVcd(res)
+                                         : renderEquivResultJson(res);
+  return true;
+}
+
+std::string formatEquivSummaryLine(const char *toolPrefix,
+                                   const EquivCheckResult &res) {
+  std::ostringstream os;
+  os << toolPrefix << ": equivalence check '" << res.lhsModuleName << "' vs '"
+     << res.rhsModuleName << "': " << equivStatusToString(res.status);
+  if (res.status == EquivStatus::NotEquivalent) {
+    os << " at cycle " << res.violationCycle;
+  }
+  if (res.status != EquivStatus::PortMismatch) {
+    os << " (mode=" << (res.proveMode ? "k-induction" : "bmc")
+       << ", bound=" << res.bound;
+    if (res.status == EquivStatus::Proved)
+      os << ", depth=" << res.inductionDepth;
+    os << ")";
+  }
+  os << "\n";
+  return os.str();
+}
+
+EquivCliOutcome runEquivCliFlow(const EquivCliRequest &req,
+                                const CoreModule *lhsMod,
+                                DiagnosticEngine &diag) {
+  EquivCliOutcome out;
+  if (lhsMod == nullptr) {
+    std::cerr << req.toolName
+              << ": no LHS target module available for equivalence check\n";
+    out.hadFatalError = true;
+    return out;
+  }
+
+  nsx::driver::FrontendCompileOptions rhsOpts = req.rhsFe;
+  rhsOpts.checkOnly = true;
+  nsx::driver::FrontendCompileResult rhsRes;
+  std::string ioErr;
+  if (!nsx::driver::compileFilesToCoreIR(req.rhsFiles, rhsOpts, rhsRes,
+                                         ioErr)) {
+    std::cerr << req.toolName << ": " << ioErr << "\n";
+    out.hadFatalError = true;
+    return out;
+  }
+
+  for (const auto &d : rhsRes.diag.diags)
+    diag.emit(d);
+  if (rhsRes.diag.hasError) {
+    out.hadFatalError = true;
+    return out;
+  }
+
+  const CoreModule *rhsMod = rhsRes.selectedModule;
+  if (rhsOpts.topName.empty() && !req.lhsTopFallback.empty()) {
+    const CoreModule *byLhsTop =
+        nsx::driver::selectTargetCoreModule(rhsRes.program, req.lhsTopFallback);
+    if (byLhsTop != nullptr)
+      rhsMod = byLhsTop;
+  }
+  if (rhsMod == nullptr) {
+    std::cerr << req.toolName
+              << ": no RHS target module available for equivalence check\n";
+    out.hadFatalError = true;
+    return out;
+  }
+
+  out.result = checkCoreModuleEquivalence(*lhsMod, *rhsMod, req.equivOpts);
+  for (const auto &d : out.result.diagnostics)
+    diag.emit(d);
+
+  if (!writeCliPayload(req.toolName, req.equivJsonPath,
+                       renderEquivResultJson(out.result))) {
+    out.hadFatalError = true;
+  }
+
+  if (!req.wavePath.empty()) {
+    std::string waveErr;
+    if (out.result.status == EquivStatus::NotEquivalent) {
+      std::string waveText;
+      if (!renderEquivWaveform(out.result, req.waveFmt, waveText, waveErr) ||
+          !writeCliPayload(req.toolName, req.wavePath, waveText)) {
+        out.hadFatalError = true;
+      }
+    } else if (!removeStaleWaveformFile(req.wavePath, waveErr)) {
+      std::cerr << req.toolName << ": " << waveErr << "\n";
+      out.hadFatalError = true;
+    }
+  }
+
+  std::cerr << formatEquivSummaryLine(req.toolName, out.result);
+  out.ok = !out.hadFatalError && out.result.passed();
+  return out;
+}
+
+} // namespace nsx::verify

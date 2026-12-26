@@ -4,7 +4,10 @@
 
 #include "nsx/Verify/Verifier.h"
 
+#include <cstddef>
+#include <iosfwd>
 #include <string>
+#include <vector>
 
 namespace nsx::verify {
 
@@ -12,6 +15,25 @@ enum class WaveformFormat {
   Vcd,
   Json,
 };
+
+struct VcdSignalItem {
+  std::string id;
+  std::string vcdType; // "wire", "reg", "string"
+  std::string name;
+  unsigned width = 1;
+  bool isClock = false;
+  bool isString = false;
+  std::vector<std::string> cycleValues;
+};
+
+std::string makeVcdIdentifierCode(size_t index);
+std::string sanitizeVcdIdentifier(const std::string &raw);
+void writeVcdVarDecl(std::ostream &os, const VcdSignalItem &item);
+void writeVcdValueTimeline(std::ostream &os, bool clockRisingEdge,
+                           unsigned totalCycles,
+                           const std::vector<VcdSignalItem> &items);
+void writeCounterexampleSignalJson(std::ostream &os,
+                                   const CounterexampleSignalTrace &sig);
 
 /// Determines `.vcd` or `.json` waveform format from `path` extension.
 bool detectWaveformFormat(const std::string &path, WaveformFormat &fmtOut);

@@ -171,6 +171,7 @@ void SMTEncoder::resetState() {
   inoutPortNames_.clear();
   memMeta_.clear();
   signalEnv_.clear();
+  inoutExtOeEnv_.clear();
   memEnv_.clear();
   exprCache_.clear();
   guardWalkVisited_.clear();
@@ -190,6 +191,7 @@ void SMTEncoder::prepareModuleMetadata() {
   }
   const unsigned totalCycles = opts_.bound + 1U;
   signalEnv_.resize(totalCycles);
+  inoutExtOeEnv_.resize(totalCycles);
   memEnv_.resize(totalCycles);
 
   std::unordered_set<std::string> candidateResets;
@@ -948,11 +950,16 @@ SMTEncoder::encodeTriStateDriver(const CoreExpr &drv, unsigned cycle) {
   if (drv.kind == CoreExpr::Kind::Input &&
       inoutPortNames_.count(drv.name) > 0U) {
     DualTerm val = resizeBv(encodeExprDual(drv, cycle), w, false);
-    DualTerm oe = allocSymbolicBv("c" + std::to_string(cycle) + "_io_oe_" +
-                                      drv.name + "_" +
-                                      std::to_string(nextUid_++),
-                                  w);
-    return {val, oe};
+    auto &oeMap = inoutExtOeEnv_[cycle];
+    auto it = oeMap.find(drv.name);
+    if (it == oeMap.end()) {
+      DualTerm oe = allocSymbolicBv("c" + std::to_string(cycle) + "_io_oe_" +
+                                        drv.name + "_" +
+                                        std::to_string(nextUid_++),
+                                    w);
+      it = oeMap.emplace(drv.name, std::move(oe)).first;
+    }
+    return {val, resizeBv(it->second, w, false)};
   }
   DualTerm val = resizeBv(encodeExprDual(drv, cycle), w, false);
   std::string onesBin(w, '1');
@@ -1184,8 +1191,9 @@ DualTerm SMTEncoder::concatBvs(const std::vector<DualTerm> &parts) {
 DualTerm SMTEncoder::allocSymbolicBv(const std::string &rawSym,
                                      unsigned width) {
   unsigned w = std::max(1U, width);
-  std::string sym = formatSmtSymbol(rawSym);
-  bitwuzla::Term t = tm_.mk_const(tm_.mk_bv_sort(w), rawSym);
+  std::string fullRaw = opts_.symbolPrefix + rawSym;
+  std::string sym = formatSmtSymbol(fullRaw);
+  bitwuzla::Term t = tm_.mk_const(tm_.mk_bv_sort(w), fullRaw);
   smtDecls_.push_back("(declare-const " + sym + " " + bvSortSmt2(w) + ")");
   return {t, sym, w};
 }
@@ -1193,17 +1201,18 @@ DualTerm SMTEncoder::allocSymbolicBv(const std::string &rawSym,
 std::pair<bitwuzla::Term, std::string>
 SMTEncoder::allocSymbolicArray(const std::string &rawSym, unsigned addrW,
                                unsigned dataW) {
-  std::string sym = formatSmtSymbol(rawSym);
+  std::string fullRaw = opts_.symbolPrefix + rawSym;
+  std::string sym = formatSmtSymbol(fullRaw);
   auto arrSort =
       tm_.mk_array_sort(tm_.mk_bv_sort(addrW), tm_.mk_bv_sort(dataW));
-  bitwuzla::Term t = tm_.mk_const(arrSort, rawSym);
+  bitwuzla::Term t = tm_.mk_const(arrSort, fullRaw);
   smtDecls_.push_back("(declare-const " + sym + " " +
                       arraySortSmt2(addrW, dataW) + ")");
   return {t, sym};
 }
 
 DualTerm SMTEncoder::bindDefBv(const std::string &rawSym, const DualTerm &val) {
-  std::string sym = formatSmtSymbol(rawSym);
+  std::string sym = formatSmtSymbol(opts_.symbolPrefix + rawSym);
   smtDefs_.push_back("(define-fun " + sym + " () " + bvSortSmt2(val.width) +
                      " " + val.smt2 + ")");
   return {val.term, sym, val.width};
@@ -1213,7 +1222,7 @@ std::pair<bitwuzla::Term, std::string>
 SMTEncoder::bindDefArray(const std::string &rawSym, unsigned addrW,
                          unsigned dataW, const bitwuzla::Term &arrTerm,
                          const std::string &arrSmt2) {
-  std::string sym = formatSmtSymbol(rawSym);
+  std::string sym = formatSmtSymbol(opts_.symbolPrefix + rawSym);
   smtDefs_.push_back("(define-fun " + sym + " () " +
                      arraySortSmt2(addrW, dataW) + " " + arrSmt2 + ")");
   return {arrTerm, sym};
@@ -1266,6 +1275,60 @@ std::string SMTEncoder::getMemorySmt2(unsigned cycle,
 unsigned SMTEncoder::getMemoryAddrWidth(const std::string &name) const {
   auto it = memMeta_.find(name);
   return it != memMeta_.end() ? it->second.addrWidth : 1U;
+}
+
+bool SMTEncoder::hasInoutExtOe(unsigned cycle, const std::string &name) const {
+  return cycle < inoutExtOeEnv_.size() && inoutExtOeEnv_[cycle].count(name) > 0U;
+}
+
+bitwuzla::Term SMTEncoder::getInoutExtOeTerm(unsigned cycle,
+                                             const std::string &name) const {
+  if (hasInoutExtOe(cycle, name))
+    return inoutExtOeEnv_[cycle].at(name).term;
+  return {};
+}
+
+SMTInoutMasks SMTEncoder::encodeInternalInoutMasks(const CoreOutput &io,
+                                                   unsigned cycle) {
+  unsigned w = std::max(1U, io.width);
+  bitwuzla::Term ones = makeConstBits(w, "0").term;
+  bitwuzla::Term zeros = ones;
+  for (const auto &gv : io.drives) {
+    if (!gv.value)
+      continue;
+    TriStateDriver d = encodeTriStateDriver(*gv.value, cycle);
+    bitwuzla::Term dv = resizeBv(d.val, w, false).term;
+    bitwuzla::Term dm = resizeBv(d.driven, w, false).term;
+    if (gv.guard) {
+      DualBool gBool =
+          bv1ToBool(resizeBv(encodeExprDual(*gv.guard, cycle), 1U, false));
+      dm = tm_.mk_term(bitwuzla::Kind::ITE,
+                       {gBool.term, dm, makeConstBits(w, "0").term});
+    }
+    bitwuzla::Term notDv = tm_.mk_term(bitwuzla::Kind::BV_NOT, {dv});
+    ones = tm_.mk_term(bitwuzla::Kind::BV_OR,
+                       {ones, tm_.mk_term(bitwuzla::Kind::BV_AND, {dm, dv})});
+    zeros =
+        tm_.mk_term(bitwuzla::Kind::BV_OR,
+                    {zeros, tm_.mk_term(bitwuzla::Kind::BV_AND, {dm, notDv})});
+  }
+  return {ones, zeros};
+}
+
+void SMTEncoder::appendStateEqualityTerms(
+    unsigned c1, unsigned c2, std::vector<bitwuzla::Term> &eqsOut) const {
+  if (mod_ == nullptr)
+    return;
+  for (const auto &r : mod_->registers) {
+    eqsOut.push_back(
+        tm_.mk_term(bitwuzla::Kind::EQUAL,
+                    {getSignalTerm(c1, r.name), getSignalTerm(c2, r.name)}));
+  }
+  for (const auto &m : mod_->memories) {
+    eqsOut.push_back(
+        tm_.mk_term(bitwuzla::Kind::EQUAL,
+                    {getMemoryTerm(c1, m.name), getMemoryTerm(c2, m.name)}));
+  }
 }
 
 DualBool SMTEncoder::getResetActive(unsigned cycle,

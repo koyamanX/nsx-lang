@@ -51,38 +51,6 @@ struct CanonicalMemSite {
   SourceLoc loc;
 };
 
-std::string binToLowerHex(const std::string &binStr) {
-  if (binStr.empty())
-    return "0";
-  static constexpr const char *kHex = "0123456789abcdef";
-  size_t rem = binStr.size() % 4U;
-  std::string padded =
-      (rem == 0U) ? binStr : (std::string(4U - rem, '0') + binStr);
-  std::string out;
-  out.reserve(padded.size() / 4U);
-  for (size_t i = 0; i < padded.size(); i += 4U) {
-    unsigned nib = 0;
-    for (size_t k = 0; k < 4U; ++k) {
-      nib <<= 1U;
-      if (padded[i + k] == '1')
-        nib |= 1U;
-    }
-    out.push_back(kHex[nib]);
-  }
-  size_t firstNonZero = out.find_first_not_of('0');
-  if (firstNonZero == std::string::npos)
-    return "0";
-  return out.substr(firstNonZero);
-}
-
-uint64_t binToUint64(const std::string &binStr) {
-  uint64_t v = 0;
-  for (char c : binStr) {
-    v = (v << 1U) | (c == '1' ? uint64_t{1} : uint64_t{0});
-  }
-  return v;
-}
-
 bool areSameStaticConst(const CoreExpr &a, const CoreExpr &b) {
   return a.kind == CoreExpr::Kind::Const && b.kind == CoreExpr::Kind::Const &&
          !a.hasZ && !a.hasX && !b.hasZ && !b.hasX && a.width == b.width &&
@@ -498,9 +466,9 @@ void extractSignalValues(const SMTEncoder &enc, bitwuzla::Bitwuzla &solver,
       binVal = mv.value<std::string>(2);
     }
     sig.cycleBinValues.push_back(binVal);
-    sig.cycleHexValues.push_back(binToLowerHex(binVal));
+    sig.cycleHexValues.push_back(binToLowerHexString(binVal));
     if (fsmNames) {
-      uint64_t idx = binToUint64(binVal);
+      uint64_t idx = binToUint64Value(binVal);
       sig.fsmStateNames.push_back(idx < fsmNames->size() ? (*fsmNames)[idx]
                                                          : ("#" + std::to_string(idx)));
     }
@@ -573,7 +541,7 @@ void pinObsInitialMemories(const CoreModule &mod, SMTEncoder &srcEnc,
       addrs.insert(idx);
     for (const auto &chk : srcEnc.memAccessChecks()) {
       if (chk.cycle <= badCycle && chk.memName == m.name) {
-        addrs.insert(binToUint64(
+        addrs.insert(binToUint64Value(
             srcSolver.get_value(chk.addr.term).value<std::string>(2)));
       }
     }
@@ -779,7 +747,7 @@ struct PostEdge3ValEvaluator {
     }
     if (e.kind == CoreExpr::Kind::MemRead && !anyX && !args.empty() &&
         hasCorruptedMem && e.name == corruptedMem &&
-        binToUint64(args[0]) == corruptedAddr) {
+        binToUint64Value(args[0]) == corruptedAddr) {
       return std::string(e.width, 'x');
     }
     if (!anyX) {
@@ -831,7 +799,7 @@ void seedPostEdgeState(const CoreModule &mod, const EncodedProperty &ep,
         static_cast<int>(mw.writeIndex) == ep.primaryWriteIndex) {
       ev.hasCorruptedMem = true;
       ev.corruptedMem = ep.rawTargetName;
-      ev.corruptedAddr = binToUint64(mw.addrBin);
+      ev.corruptedAddr = binToUint64Value(mw.addrBin);
       break;
     }
   }
@@ -843,7 +811,7 @@ std::string resolvePostEdgeFsmState(
   if (PostEdge3ValEvaluator::hasUnknown(postBin))
     return "X";
   auto rit = regMap.find(sigName);
-  uint64_t idx = binToUint64(postBin);
+  uint64_t idx = binToUint64Value(postBin);
   if (rit != regMap.end() && idx < rit->second->fsmStateNames.size())
     return rit->second->fsmStateNames[idx];
   return "#" + std::to_string(idx);
@@ -928,9 +896,9 @@ void extractCounterexampleMemWrites(const SMTEncoder &enc,
     mw.addrWidth = ev.addrWidth;
     mw.dataWidth = ev.dataWidth;
     mw.addrBin = solver.get_value(ev.addr.term).value<std::string>(2);
-    mw.addrHex = binToLowerHex(mw.addrBin);
+    mw.addrHex = binToLowerHexString(mw.addrBin);
     mw.dataBin = solver.get_value(ev.data.term).value<std::string>(2);
-    mw.dataHex = binToLowerHex(mw.dataBin);
+    mw.dataHex = binToLowerHexString(mw.dataBin);
     mw.loc = ev.loc;
     if (committed)
       trace.memWrites.push_back(std::move(mw));
@@ -994,16 +962,7 @@ bitwuzla::Term buildStateDistinctTerm(const CoreModule &mod, SMTEncoder &enc,
   auto &tm = enc.termManager();
   std::vector<bitwuzla::Term> eqs;
   eqs.reserve(mod.registers.size() + mod.memories.size());
-  for (const auto &r : mod.registers) {
-    eqs.push_back(tm.mk_term(
-        bitwuzla::Kind::EQUAL,
-        {enc.getSignalTerm(c1, r.name), enc.getSignalTerm(c2, r.name)}));
-  }
-  for (const auto &m : mod.memories) {
-    eqs.push_back(tm.mk_term(
-        bitwuzla::Kind::EQUAL,
-        {enc.getMemoryTerm(c1, m.name), enc.getMemoryTerm(c2, m.name)}));
-  }
+  enc.appendStateEqualityTerms(c1, c2, eqs);
   if (eqs.empty())
     return tm.mk_true();
   bitwuzla::Term allEq =
@@ -1268,6 +1227,37 @@ std::string formatVerifyDisplayName(const std::string &raw,
     ++pos;
   }
   return out;
+}
+
+std::string binToLowerHexString(const std::string &binStr) {
+  if (binStr.empty())
+    return "0";
+  static constexpr const char *kHex = "0123456789abcdef";
+  size_t rem = binStr.size() % 4U;
+  std::string padded =
+      (rem == 0U) ? binStr : (std::string(4U - rem, '0') + binStr);
+  std::string out;
+  out.reserve(padded.size() / 4U);
+  for (size_t i = 0; i < padded.size(); i += 4U) {
+    unsigned nib = 0;
+    for (size_t k = 0; k < 4U; ++k) {
+      nib <<= 1U;
+      if (padded[i + k] == '1')
+        nib |= 1U;
+    }
+    out.push_back(kHex[nib]);
+  }
+  size_t firstNonZero = out.find_first_not_of('0');
+  if (firstNonZero == std::string::npos)
+    return "0";
+  return out.substr(firstNonZero);
+}
+
+uint64_t binToUint64Value(const std::string &binStr) {
+  uint64_t v = 0;
+  for (char c : binStr)
+    v = (v << 1U) | (c == '1' ? uint64_t{1} : uint64_t{0});
+  return v;
 }
 
 const char *safetyPropertyKindToString(SafetyPropertyKind kind) {
