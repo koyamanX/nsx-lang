@@ -368,12 +368,88 @@ bool applyModeOrNameSetting(std::string_view key, std::string_view value,
   return false;
 }
 
+bool applyOptOrDebugSetting(std::string_view key, std::string_view value,
+                            FrontendCompileOptions &opts) {
+  if (key == "opt-level" || key == "opt_level" || key == "optLevel" ||
+      key == "O") {
+    if (value == "0" || value == "O0") {
+      opts.config.optLevel = OptLevel::O0;
+      opts.usedOptOrDebugFlag = true;
+      return true;
+    }
+    if (value == "1" || value == "O1") {
+      opts.config.optLevel = OptLevel::O1;
+      opts.usedOptOrDebugFlag = true;
+      return true;
+    }
+    if (value == "2" || value == "O2") {
+      opts.config.optLevel = OptLevel::O2;
+      opts.usedOptOrDebugFlag = true;
+      return true;
+    }
+    return false;
+  }
+  if (key == "debug") {
+    if (value == "true" || value == "1") {
+      opts.config.debugMode = true;
+      opts.config.optLevel = OptLevel::O0;
+      opts.usedOptOrDebugFlag = true;
+      return true;
+    }
+    if (value == "false" || value == "0") {
+      opts.config.debugMode = false;
+      opts.usedOptOrDebugFlag = true;
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 } // namespace
+
+// @req CLI-2.0-012
+bool applyOptOrDebugFlag(std::string_view arg, CompileConfig &cfg) {
+  if (arg == "-O0") {
+    cfg.optLevel = OptLevel::O0;
+    return true;
+  }
+  if (arg == "-O1") {
+    cfg.optLevel = OptLevel::O1;
+    return true;
+  }
+  if (arg == "-O2") {
+    cfg.optLevel = OptLevel::O2;
+    return true;
+  }
+  if (arg == "--debug") {
+    cfg.optLevel = OptLevel::O0;
+    cfg.debugMode = true;
+    return true;
+  }
+  return false;
+}
+
+// @req CLI-3.0-002
+bool isInvalidOptimizationFlag(std::string_view arg) {
+  return arg.size() >= 2 && arg[0] == '-' && arg[1] == 'O' && arg != "-O0" &&
+         arg != "-O1" && arg != "-O2";
+}
+
+// @req CLI-2.0-012
+std::string defaultDebugMapPathForOutput(const std::string &outputPath) {
+  if (outputPath.empty())
+    return {};
+  std::filesystem::path p(outputPath);
+  p.replace_extension(".debug.json");
+  return p.string();
+}
 
 bool applyFrontendSetting(std::string_view key, std::string_view value,
                           FrontendCompileOptions &opts, std::string &errOut) {
   if (applyEnumOrIdentSetting(key, value, opts) ||
-      applyModeOrNameSetting(key, value, opts)) {
+      applyModeOrNameSetting(key, value, opts) ||
+      applyOptOrDebugSetting(key, value, opts)) {
     return true;
   }
   errOut = "invalid frontend option '";
@@ -416,6 +492,9 @@ void recordFrontendCliReqIds(const FrontendCompileOptions &opts,
     reqIds.emplace_back("NSX-6.4-005");
   if (opts.usedEmitFlag)
     reqIds.emplace_back("CLI-2.0-009");
+  // @req CLI-2.0-012
+  if (opts.usedOptOrDebugFlag || !opts.config.emitDebugMapPath.empty())
+    reqIds.emplace_back("CLI-2.0-012");
   if (inputFileCount > 1)
     reqIds.emplace_back("NSX-1.2-024");
 }

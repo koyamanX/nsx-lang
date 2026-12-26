@@ -29,6 +29,7 @@ struct FrontendCompileOptions {
   bool usedCustomClkRstNames = false;
   bool usedTargetFlag = false;
   bool usedCompatFlag = false;
+  bool usedOptOrDebugFlag = false;
   bool usedEmitFlag = false;
 };
 
@@ -92,6 +93,15 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              std::vector<std::string> &reqIds,
                              std::string &bundleOut,
                              std::string &ioErrOut);
+
+/// Applies a standalone `-O0` / `-O1` / `-O2` / `--debug` CLI flag with last-flag-wins semantics.
+bool applyOptOrDebugFlag(std::string_view arg, nsx::fe::CompileConfig &cfg);
+
+/// Returns true if `arg` begins with `-O` (`-O`, `-O3`, `-Os`, etc.) and is not `-O0`/`-O1`/`-O2`.
+bool isInvalidOptimizationFlag(std::string_view arg);
+
+/// Computes the default `.debug.json` companion path for a SystemVerilog output path.
+std::string defaultDebugMapPathForOutput(const std::string &outputPath);
 
 /// Applies a single frontend configuration key/value pair to `opts`.
 bool applyFrontendSetting(std::string_view key, std::string_view value,

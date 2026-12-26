@@ -17,6 +17,9 @@ enum class ClockEdge { Rising, Falling };
 enum class ResetPolarity { ActiveHigh, ActiveLow };
 enum class ResetMode { Async, Sync };
 enum class CompileTarget { Synth, Sim };
+enum class OptLevel { O0, O1, O2 };
+
+const char *optLevelToString(OptLevel level);
 
 struct CompileConfig {
   ClockEdge clockEdge = ClockEdge::Rising;
@@ -24,6 +27,9 @@ struct CompileConfig {
   ResetMode resetMode = ResetMode::Async;
   CompileTarget target = CompileTarget::Synth;
   CompatMode compatMode = CompatMode::Strict;
+  OptLevel optLevel = OptLevel::O2;
+  bool debugMode = false;
+  std::string emitDebugMapPath;
   std::string clockName = "m_clock";
   std::string resetName = "p_reset";
 };
@@ -207,6 +213,7 @@ void writeJsonLoc(std::ostream &os, const SourceLoc &loc);
 void writeJsonStrList(std::ostream &os, const std::vector<std::string> &v);
 std::string coreModuleToJson(const CoreModule &mod);
 std::string coreProgramToJson(const CoreProgram &prog);
+std::string coreModuleToDebugMapJson(const CoreModule &mod);
 
 } // namespace nsx::fe
 

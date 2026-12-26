@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Binary E2E verification for -O0/-O1/-O2, --debug, and --emit-debug-map (#116)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+SAMPLE_CIRCUIT = """\
+declare SubPipe {
+    input din[8];
+    output dout[8];
+}
+module SubPipe {
+    dout = din ^ 8'h5A;
+}
+declare DebugTarget {
+    input en;
+    input addr[2];
+    input wdata[8];
+    output result[8];
+}
+module DebugTarget {
+    SubPipe stage0;
+    wire pipe_out[8];
+    reg acc_reg[8] = 8'h00;
+    mem table_mem[4][8];
+    state_name ST_WAIT, ST_ACCUM;
+    first_state ST_WAIT;
+
+    stage0.din = wdata;
+    pipe_out = stage0.dout;
+
+    state ST_WAIT {
+        if (en) {
+            table_mem[addr] := pipe_out;
+            goto ST_ACCUM;
+        }
+    }
+    state ST_ACCUM {
+        acc_reg := acc_reg + table_mem[addr];
+        goto ST_WAIT;
+    }
+    result = acc_reg;
+}
+"""
+
+
+def invoke_binary(
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def assert_rejected(
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> None:
+    proc = invoke_binary(argv, cwd=cwd, env=env)
+    assert proc.returncode != 0, f"expected failure for {argv}, got exit 0"
+    assert proc.stderr.strip(), f"expected stderr diagnostic for {argv}"
+
+
+def check_debug_map_payload(
+    payload: dict,
+    *,
+    expected_opt: str,
+    expected_debug: bool,
+) -> None:
+    assert payload["schema_version"] == "1.0", payload
+    assert payload["module"] == "DebugTarget", payload
+    assert payload["opt_level"] == expected_opt, payload
+    assert payload["debug"] is expected_debug, payload
+    assert payload["instances"][0]["logical_path"] == "DebugTarget", payload
+    port_names = {p["name"] for p in payload["ports"]}
+    assert {"en", "addr", "wdata", "result"} <= port_names, port_names
+    wire_names = {w["name"] for w in payload["wires"]}
+    assert "pipe_out" in wire_names, wire_names
+    reg_names = {r["name"] for r in payload["registers"]}
+    assert "acc_reg" in reg_names, reg_names
+    mem_names = {m["name"] for m in payload["memories"]}
+    assert "table_mem" in mem_names, mem_names
+    assert len(payload["fsm_states"]) == 1, payload["fsm_states"]
+    assert payload["fsm_states"][0]["states"] == ["ST_WAIT", "ST_ACCUM"], payload["fsm_states"]
+    kinds = {s["kind"] for s in payload["signals"]}
+    assert {"port", "wire", "reg", "mem", "state_enum"} <= kinds, kinds
+
+
+def verify_standalone_frontend(
+    standalone: Path,
+    ref_nsxc: Path | None,
+    sandbox: Path,
+) -> None:
+    design = sandbox / "standalone_design.nsx"
+    design.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+
+    # Help mentions the new optimization & debug options
+    help_proc = invoke_binary([str(standalone), "--help"])
+    assert help_proc.returncode == 0
+    assert "-O0" in help_proc.stdout and "--emit-debug-map" in help_proc.stdout
+
+    matrix = [
+        ([], "O2", False),
+        (["-O0"], "O0", False),
+        (["-O1"], "O1", False),
+        (["-O2"], "O2", False),
+        (["--debug"], "O0", True),
+        (["-O2", "--debug"], "O0", True),
+        (["--debug", "-O2"], "O2", True),
+        (["-O0", "-O2", "-O1"], "O1", False),
+        (["--opt-level", "O0", "--debug"], "O0", True),
+        (["--debug", "--opt-level", "O1"], "O1", True),
+    ]
+    for idx, (extra_flags, exp_opt, exp_dbg) in enumerate(matrix):
+        core_out = sandbox / f"st_{idx}.core.json"
+        map_out = sandbox / f"st_{idx}.debug.json"
+        cmd = [
+            str(standalone),
+            "--check",
+            *extra_flags,
+            "--emit-core-ir",
+            str(core_out),
+            "--emit-debug-map",
+            str(map_out),
+            str(design),
+        ]
+        res = invoke_binary(cmd)
+        assert res.returncode == 0, f"standalone case {idx} failed: {res.stderr}"
+        core_data = json.loads(core_out.read_text(encoding="utf-8"))
+        assert core_data["config"]["opt_level"] == exp_opt, core_data["config"]
+        assert core_data["config"]["debug"] is exp_dbg, core_data["config"]
+        map_data = json.loads(map_out.read_text(encoding="utf-8"))
+        check_debug_map_payload(map_data, expected_opt=exp_opt, expected_debug=exp_dbg)
+
+        if ref_nsxc is not None and "--opt-level" not in extra_flags:
+            nsxc_core = sandbox / f"nsxc_ref_{idx}.core.json"
+            nsxc_map = sandbox / f"nsxc_ref_{idx}.debug.json"
+            ref_res = invoke_binary(
+                [
+                    str(ref_nsxc),
+                    "--check",
+                    *extra_flags,
+                    "--emit-core-ir",
+                    str(nsxc_core),
+                    f"--emit-debug-map={nsxc_map}",
+                    str(design),
+                ]
+            )
+            assert ref_res.returncode == 0, f"nsxc parity {idx} failed: {ref_res.stderr}"
+            assert core_out.read_text(encoding="utf-8") == nsxc_core.read_text(encoding="utf-8")
+            assert map_out.read_text(encoding="utf-8") == nsxc_map.read_text(encoding="utf-8")
+
+    # Attached --emit-debug-map=- writes valid JSON to stdout
+    stdout_res = invoke_binary([str(standalone), "--check", "--debug", "--emit-debug-map=-", str(design)])
+    assert stdout_res.returncode == 0, stdout_res.stderr
+    check_debug_map_payload(json.loads(stdout_res.stdout), expected_opt="O0", expected_debug=True)
+
+    # Reject invalid optimization flags and missing/empty --emit-debug-map arguments
+    for bad in (
+        [str(standalone), "-O", "--check", str(design)],
+        [str(standalone), "-O3", "--check", str(design)],
+        [str(standalone), "-Os", "--check", str(design)],
+        [str(standalone), "-Ofast", "--check", str(design)],
+        [str(standalone), "--opt-level", "O3", "--check", str(design)],
+        [str(standalone), "--check", "--emit-debug-map"],
+        [str(standalone), "--check", "--emit-debug-map=", str(design)],
+    ):
+        assert_rejected(bad)
+
+
+def verify_nsxc_and_nsx_driver(
+    nsx: Path,
+    nsxc: Path,
+    firtool: Path | None,
+    sandbox: Path,
+) -> None:
+    design = sandbox / "full_design.nsx"
+    design.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+
+    env = os.environ.copy()
+    env["NSXC"] = str(nsxc)
+    if firtool is not None and firtool.is_file():
+        env["PATH"] = f"{firtool.resolve().parent}{os.pathsep}{env.get('PATH', '')}"
+
+    # 1. Invalid flags rejected on both nsxc and nsx check/build
+    for bad_nsxc in (
+        [str(nsxc), "-O3", "--check", str(design)],
+        [str(nsxc), "-O", "--check", str(design)],
+        [str(nsxc), "-Oz", "--check", str(design)],
+        [str(nsxc), "--emit-debug-map"],
+        [str(nsxc), "--emit-debug-map=", "--check", str(design)],
+    ):
+        assert_rejected(bad_nsxc, env=env)
+
+    # Check-only with --debug must NOT create an implicit sibling .debug.json
+    chk_dbg = invoke_binary([str(nsxc), "--check", "--debug", str(design)], env=env)
+    assert chk_dbg.returncode == 0, chk_dbg.stderr
+    assert not (sandbox / "full_design.debug.json").exists()
+    assert not (sandbox / "full_design.sv").exists()
+
+    has_firtool = (firtool is not None and firtool.is_file()) or (
+        shutil.which("firtool", path=env.get("PATH")) is not None
+    )
+    if not has_firtool:
+        return
+
+    # 2. Default vs explicit -O2 SystemVerilog byte-for-byte parity, plus -O0/-O1/--debug SV generation
+    sv_default = sandbox / "out_default.sv"
+    sv_o2 = sandbox / "out_o2.sv"
+    sv_o1 = sandbox / "out_o1.sv"
+    sv_o0 = sandbox / "out_o0.sv"
+    trace_o0 = sandbox / "out_o0.trace.json"
+
+    assert invoke_binary([str(nsxc), "--output", str(sv_default), str(design)], env=env).returncode == 0
+    assert invoke_binary([str(nsxc), "-O2", "--output", str(sv_o2), str(design)], env=env).returncode == 0
+    assert sv_default.read_text(encoding="utf-8") == sv_o2.read_text(encoding="utf-8")
+
+    assert invoke_binary([str(nsxc), "-O1", "--output", str(sv_o1), str(design)], env=env).returncode == 0
+    assert "module DebugTarget(" in sv_o1.read_text(encoding="utf-8")
+
+    r_o0 = invoke_binary(
+        [str(nsxc), "-O0", "--emit-trace", str(trace_o0), "--output", str(sv_o0), str(design)],
+        env=env,
+    )
+    assert r_o0.returncode == 0, r_o0.stderr
+    assert "module DebugTarget(" in sv_o0.read_text(encoding="utf-8")
+    assert not (sandbox / "out_o0.debug.json").exists(), "-O0 without --debug must not auto-emit .debug.json"
+    trace_reqs = set(json.loads(trace_o0.read_text(encoding="utf-8"))["applied_requirements"])
+    assert "CLI-2.0-012" in trace_reqs, trace_reqs
+
+    # Single-file default output path with --debug emits both <in>.sv and <in>.debug.json
+    single_dir = sandbox / "single_dbg"
+    single_dir.mkdir()
+    single_nsx = single_dir / "unit.nsx"
+    single_nsx.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+    r_single = invoke_binary([str(nsxc), "--debug", str(single_nsx)], env=env)
+    assert r_single.returncode == 0, r_single.stderr
+    assert (single_dir / "unit.sv").is_file()
+    check_debug_map_payload(
+        json.loads((single_dir / "unit.debug.json").read_text(encoding="utf-8")),
+        expected_opt="O0",
+        expected_debug=True,
+    )
+
+    # Failed compilation with --debug must NOT overwrite an existing .debug.json (CLI-3.0-004)
+    broken_nsx = single_dir / "broken.nsx"
+    broken_nsx.write_text("declare Bad { output y; }\nmodule Bad { y = missing_sig; }\n", encoding="utf-8")
+    prev_map_txt = (single_dir / "unit.debug.json").read_text(encoding="utf-8")
+    r_fail = invoke_binary(
+        [str(nsxc), "--debug", "--output", str(single_dir / "unit.sv"), str(broken_nsx)],
+        env=env,
+    )
+    assert r_fail.returncode != 0
+    assert (single_dir / "unit.debug.json").read_text(encoding="utf-8") == prev_map_txt
+
+    # 3. Project manifest [build].options = ["-O0", "--debug"] + CLI override `nsx build -O2` & `--emit-debug-map`
+    proj = sandbox / "pkg_opt"
+    (proj / "src").mkdir(parents=True)
+    (proj / "src" / "main.nsx").write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+    (proj / "nsx.toml").write_text(
+        '[package]\n'
+        'name = "pkg_opt"\n\n'
+        '[build]\n'
+        'sources = ["src/main.nsx"]\n'
+        'top = "DebugTarget"\n'
+        'options = ["-O0", "--debug"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # fmt / lint / verify / check all succeed with ["-O0", "--debug"] in build.options
+    assert invoke_binary([str(nsx), "fmt", "--check"], cwd=proj, env=env).returncode == 0
+    assert invoke_binary([str(nsx), "lint"], cwd=proj, env=env).returncode == 0
+    assert invoke_binary([str(nsx), "verify", "--bound", "3"], cwd=proj, env=env).returncode == 0
+    assert invoke_binary([str(nsx), "check"], cwd=proj, env=env).returncode == 0
+    assert invoke_binary([str(nsx), "check", "-O2"], cwd=proj, env=env).returncode == 0
+
+    # `nsx build` without CLI override uses manifest ["-O0", "--debug"] -> target/pkg_opt.debug.json has O0
+    b_manifest = invoke_binary([str(nsx), "build"], cwd=proj, env=env)
+    assert b_manifest.returncode == 0, b_manifest.stderr
+    target_sv = proj / "target" / "pkg_opt.sv"
+    target_map = proj / "target" / "pkg_opt.debug.json"
+    assert target_sv.is_file() and target_map.is_file()
+    check_debug_map_payload(
+        json.loads(target_map.read_text(encoding="utf-8")),
+        expected_opt="O0",
+        expected_debug=True,
+    )
+
+    # `nsx build -O2` overrides manifest -O0 to O2 while preserving debug=true
+    b_override = invoke_binary([str(nsx), "build", "-O2"], cwd=proj, env=env)
+    assert b_override.returncode == 0, b_override.stderr
+    check_debug_map_payload(
+        json.loads(target_map.read_text(encoding="utf-8")),
+        expected_opt="O2",
+        expected_debug=True,
+    )
+
+    # `nsx build --emit-debug-map rel_sub.debug.json` from proj/src resolves path relative to caller CWD
+    b_sub = invoke_binary(
+        [str(nsx), "build", "-O1", "--emit-debug-map", "rel_sub.debug.json"],
+        cwd=proj / "src",
+        env=env,
+    )
+    assert b_sub.returncode == 0, b_sub.stderr
+    sub_map = proj / "src" / "rel_sub.debug.json"
+    assert sub_map.is_file()
+    check_debug_map_payload(
+        json.loads(sub_map.read_text(encoding="utf-8")),
+        expected_opt="O1",
+        expected_debug=True,
+    )
+
+    # Reject invalid options on `nsx build`, `nsx check`, and `[build].options`
+    for bad_nsx in (
+        [str(nsx), "build", "-O3"],
+        [str(nsx), "build", "-O"],
+        [str(nsx), "build", "--emit-debug-map"],
+        [str(nsx), "build", "--emit-debug-map="],
+        [str(nsx), "check", "-O3"],
+        [str(nsx), "check", "--emit-debug-map", str(sandbox / "x.json")],
+    ):
+        assert_rejected(bad_nsx, cwd=proj, env=env)
+
+    bad_proj = sandbox / "bad_manifest_opt"
+    (bad_proj / "src").mkdir(parents=True)
+    (bad_proj / "src" / "main.nsx").write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+    for bad_opt_entry in ('"-O3"', '"--emit-debug-map", "out.json"'):
+        (bad_proj / "nsx.toml").write_text(
+            f'[package]\nname = "bad_manifest_opt"\n[build]\nsources = ["src/main.nsx"]\n'
+            f"options = [{bad_opt_entry}]\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        assert_rejected([str(nsx), "check"], cwd=bad_proj, env=env)
+
+
+def parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--standalone", type=Path, default=None)
+    parser.add_argument("--nsx", type=Path, default=None)
+    parser.add_argument("--nsxc", type=Path, default=None)
+    parser.add_argument("--firtool", type=Path, default=None)
+    return parser.parse_args()
+
+
+def main() -> int:
+    opts = parse_arguments()
+    ran_any = False
+
+    with tempfile.TemporaryDirectory(prefix="nsx_e2e_opt_dbg_") as td:
+        sandbox = Path(td)
+
+        if opts.standalone is not None:
+            st_bin = opts.standalone.resolve()
+            if st_bin.is_file():
+                ref = opts.nsxc.resolve() if (opts.nsxc and opts.nsxc.is_file()) else None
+                verify_standalone_frontend(st_bin, ref, sandbox)
+                ran_any = True
+            elif opts.nsx is None and opts.nsxc is None:
+                print(f"Missing standalone executable: {st_bin}", file=sys.stderr)
+                return 1
+
+        if opts.nsx is not None and opts.nsxc is not None:
+            nsx_bin = opts.nsx.resolve()
+            nsxc_bin = opts.nsxc.resolve()
+            if not nsx_bin.is_file() or not nsxc_bin.is_file():
+                print(f"Missing nsx/nsxc binaries: {nsx_bin}, {nsxc_bin}", file=sys.stderr)
+                return 1
+            firtool_bin = opts.firtool.resolve() if opts.firtool else None
+            verify_nsxc_and_nsx_driver(nsx_bin, nsxc_bin, firtool_bin, sandbox)
+            ran_any = True
+
+    if not ran_any:
+        print("No target binaries supplied to check_cli_opt_debug.py", file=sys.stderr)
+        return 1
+
+    print("check_cli_opt_debug: all E2E optimization & debug flag checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

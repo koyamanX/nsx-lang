@@ -72,6 +72,9 @@ void printHelp() {
       << "  --top NAME                   Top module name for --emit-core-ir/--emit-trace\n"
       << "  --target synth|sim           Compilation target mode (default: synth)\n"
       << "  --compat strict|nsl          Language compatibility mode (default: strict)\n"
+      << "  -O0, -O1, -O2                Optimization level (default: -O2)\n"
+      << "  --debug                      Enable debug mode (sets -O0 and emits .debug.json)\n"
+      << "  --emit-debug-map FILE        Emit debug symbol map JSON to FILE\n"
       << "  --emit-core-ir FILE          Emit finalized CoreIR JSON\n"
       << "  --emit-mlir FILE             Emit pre-lowering NSX MLIR\n"
       << "  --emit-hw-mlir FILE          Emit lowered CIRCT HW/Comb/Seq MLIR\n"
@@ -139,6 +142,8 @@ struct CliOptions {
   bool usedCustomClkRstNames = false;
   bool usedTargetFlag = false;
   bool usedCompatFlag = false;
+  bool usedOptOrDebugFlag = false;
+  bool hasExplicitDebugMapFlag = false;
   bool usedTopFlag = false;
   bool usedEmitFlag = false;
   std::string topName;
@@ -335,6 +340,17 @@ ArgAction parseGeneralOption(const std::string &arg, int argc, char **argv,
     opts.topName = v;
     return ArgAction::Handled;
   }
+  if (applyOptOrDebugFlag(arg, opts.config)) {
+    // @req CLI-2.0-012
+    opts.usedOptOrDebugFlag = true;
+    return ArgAction::Handled;
+  }
+  if (isInvalidOptimizationFlag(arg)) {
+    // @req CLI-3.0-002
+    std::cerr << "nsxc: invalid optimization level '" << arg
+              << "' (expected -O0, -O1, or -O2)\n";
+    return ArgAction::ExitError;
+  }
   return ArgAction::Unhandled;
 }
 
@@ -453,6 +469,33 @@ bool parseSemanticCursorQuery(const char *raw, SemanticCursorQuery &out) {
 
 ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
                                  int &index, CliOptions &opts) {
+  if (arg == "--emit-debug-map") {
+    // @req CLI-2.0-009
+    // @req CLI-2.0-012
+    opts.usedOptOrDebugFlag = true;
+    opts.hasExplicitDebugMapFlag = true;
+    ArgAction act = assignEmitPathOption(argc, argv, index, arg, opts,
+                                         opts.config.emitDebugMapPath);
+    if (act == ArgAction::Handled && opts.config.emitDebugMapPath.empty()) {
+      std::cerr << "nsxc: option '--emit-debug-map' requires a non-empty path\n";
+      return ArgAction::ExitError;
+    }
+    return act;
+  }
+  if (llvm::StringRef(arg).starts_with("--emit-debug-map=")) {
+    // @req CLI-2.0-009
+    // @req CLI-2.0-012
+    std::string val = std::string(llvm::StringRef(arg).substr(17));
+    if (val.empty()) {
+      std::cerr << "nsxc: option '--emit-debug-map' requires a non-empty path\n";
+      return ArgAction::ExitError;
+    }
+    opts.usedEmitFlag = true;
+    opts.usedOptOrDebugFlag = true;
+    opts.hasExplicitDebugMapFlag = true;
+    opts.config.emitDebugMapPath = std::move(val);
+    return ArgAction::Handled;
+  }
   if (arg == "--emit-core-ir") {
     // @req CLI-2.0-009
     return assignEmitPathOption(argc, argv, index, arg, opts,
@@ -602,6 +645,12 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     llvm::sys::path::replace_extension(outBuf, ".sv");
     opts.outputPath = std::string(outBuf);
   }
+  if (!skipSvSynthesis(opts) && !opts.preprocessOnly &&
+      !opts.hasExplicitDebugMapFlag && opts.config.debugMode) {
+    // @req CLI-2.0-012
+    opts.config.emitDebugMapPath =
+        defaultDebugMapPathForOutput(opts.outputPath);
+  }
   return true;
 }
 
@@ -630,6 +679,7 @@ FrontendCompileOptions makeDriverCompileOptions(const CliOptions &opts) {
   feOpts.usedCustomClkRstNames = opts.usedCustomClkRstNames;
   feOpts.usedTargetFlag = opts.usedTargetFlag;
   feOpts.usedCompatFlag = opts.usedCompatFlag;
+  feOpts.usedOptOrDebugFlag = opts.usedOptOrDebugFlag;
   feOpts.usedEmitFlag = opts.usedEmitFlag;
   return feOpts;
 }
@@ -740,6 +790,15 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
     return false;
   }
   return true;
+}
+
+bool emitDebugMapIfRequested(const CliOptions &opts,
+                             const CoreModule *selectedMod) {
+  // @req CLI-2.0-012
+  if (opts.config.emitDebugMapPath.empty() || !selectedMod)
+    return true;
+  return emitVerifyOutput(opts.config.emitDebugMapPath,
+                          coreModuleToDebugMapJson(*selectedMod));
 }
 
 bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
@@ -942,6 +1001,38 @@ bool emitSystemVerilogWithFirtool(const char *argv0, const CliOptions &opts,
   return true;
 }
 
+bool runOptimizedMlirCirctPipeline(const char *argv0, const CliOptions &opts,
+                                   const CoreProgram &prog,
+                                   std::vector<std::string> &reqIds,
+                                   std::string &svText) {
+  mlir::MLIRContext ctx;
+  auto modOp = generateAndLowerMLIR(opts, prog, ctx, reqIds);
+  if (!modOp)
+    return false;
+  return skipSvSynthesis(opts) ||
+         emitSystemVerilogWithFirtool(argv0, opts, *modOp, reqIds, svText);
+}
+
+bool runUnoptimizedDebugSvPipeline(const char *argv0, const CliOptions &opts,
+                                   const CoreProgram &prog,
+                                   std::vector<std::string> &reqIds,
+                                   std::string &svText) {
+  // @req CLI-2.0-012
+  // Dedicated -O0 / --debug dispatch entry point; delegates to the active SV
+  // emission pipeline until StructuredIR 1:1 emitters (#117-#119) land.
+  return runOptimizedMlirCirctPipeline(argv0, opts, prog, reqIds, svText);
+}
+
+bool dispatchBackendCodegen(const char *argv0, const CliOptions &opts,
+                            const CoreProgram &prog,
+                            std::vector<std::string> &reqIds,
+                            std::string &svText) {
+  // @req CLI-2.0-012
+  if (opts.config.optLevel == OptLevel::O0)
+    return runUnoptimizedDebugSvPipeline(argv0, opts, prog, reqIds, svText);
+  return runOptimizedMlirCirctPipeline(argv0, opts, prog, reqIds, svText);
+}
+
 bool emitFinalTraceIfRequested(const CliOptions &opts,
                                const DiagnosticEngine &diag,
                                const CoreModule *selectedMod,
@@ -1061,19 +1152,16 @@ int main(int argc, char **argv) {
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
   if (isCheckOnlyWithoutBackendEmissions(opts)) {
+    if (!emitDebugMapIfRequested(opts, selectedMod))
+      return 1;
     flushDiagnostics(diag, opts.diagJsonPath);
     return 0;
   }
 
-  // Generate MLIR and lower to CIRCT
-  mlir::MLIRContext ctx;
-  auto modOp = generateAndLowerMLIR(opts, prog, ctx, reqIds);
-  if (!modOp)
-    return 1;
-
   std::string svText;
-  if (!skipSvSynthesis(opts) &&
-      !emitSystemVerilogWithFirtool(argv[0], opts, *modOp, reqIds, svText))
+  if (!dispatchBackendCodegen(argv[0], opts, prog, reqIds, svText))
+    return 1;
+  if (!emitDebugMapIfRequested(opts, selectedMod))
     return 1;
 
   if (!emitFinalTraceIfRequested(opts, diag, selectedMod, svText, reqIds))

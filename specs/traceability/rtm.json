@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0",
   "summary": {
-    "total_ids": 869,
+    "total_ids": 870,
     "nsx_ids": 731,
     "ebnf_ids": 86,
-    "cli_ids": 52,
-    "with_compliance_cases": 827,
+    "cli_ids": 53,
+    "with_compliance_cases": 828,
     "with_quint": 425,
-    "with_compiler": 869,
+    "with_compiler": 870,
     "with_lean": 366,
     "with_traces": 0
   },
@@ -34,7 +34,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 391,
+          "line": 467,
           "via": "req-tag"
         }
       ],
@@ -69,7 +69,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 867,
+          "line": 926,
           "via": "req-tag"
         }
       ],
@@ -2043,7 +2043,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 460,
+          "line": 539,
           "via": "req-tag"
         },
         {
@@ -2099,7 +2099,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 392,
+          "line": 468,
           "via": "req-tag"
         }
       ],
@@ -19802,7 +19802,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 412,
+          "line": 428,
           "via": "req-tag"
         }
       ],
@@ -19921,7 +19921,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 398,
+          "line": 414,
           "via": "req-tag"
         }
       ],
@@ -20291,7 +20291,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 391,
+          "line": 407,
           "via": "req-tag"
         }
       ],
@@ -20970,7 +20970,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 461,
+          "line": 540,
           "via": "req-tag"
         }
       ],
@@ -21022,7 +21022,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 462,
+          "line": 541,
           "via": "req-tag"
         },
         {
@@ -21981,7 +21981,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 646,
+          "line": 696,
           "via": "req-tag"
         }
       ],
@@ -22016,7 +22016,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 647,
+          "line": 697,
           "via": "req-tag"
         }
       ],
@@ -22051,7 +22051,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 963,
+          "line": 1054,
           "via": "req-tag"
         }
       ],
@@ -22086,7 +22086,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 411,
+          "line": 487,
           "via": "req-tag"
         }
       ],
@@ -22121,7 +22121,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 414,
+          "line": 490,
           "via": "req-tag"
         }
       ],
@@ -22156,7 +22156,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 959,
+          "line": 1050,
           "via": "req-tag"
         }
       ],
@@ -22191,7 +22191,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 960,
+          "line": 1051,
           "via": "req-tag"
         }
       ],
@@ -22226,7 +22226,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 961,
+          "line": 1052,
           "via": "req-tag"
         }
       ],
@@ -22261,7 +22261,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 962,
+          "line": 1053,
           "via": "req-tag"
         }
       ],
@@ -22296,7 +22296,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 975,
+          "line": 1066,
           "via": "req-tag"
         }
       ],
@@ -26377,7 +26377,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 967,
+          "line": 1058,
           "via": "req-tag"
         }
       ],
@@ -26412,7 +26412,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 976,
+          "line": 1067,
           "via": "req-tag"
         }
       ],
@@ -26447,7 +26447,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 977,
+          "line": 1068,
           "via": "req-tag"
         }
       ],
@@ -30460,7 +30460,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 965,
+          "line": 1056,
           "via": "req-tag"
         }
       ],
@@ -30495,7 +30495,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 834,
+          "line": 893,
           "via": "req-tag"
         }
       ],
@@ -30530,7 +30530,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 968,
+          "line": 1059,
           "via": "req-tag"
         }
       ],
@@ -30565,7 +30565,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 969,
+          "line": 1060,
           "via": "req-tag"
         }
       ],
@@ -30600,7 +30600,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 971,
+          "line": 1062,
           "via": "req-tag"
         }
       ],
@@ -30635,7 +30635,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 966,
+          "line": 1057,
           "via": "req-tag"
         }
       ],
@@ -30670,7 +30670,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 973,
+          "line": 1064,
           "via": "req-tag"
         }
       ],
@@ -30705,7 +30705,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 970,
+          "line": 1061,
           "via": "req-tag"
         }
       ],
@@ -30740,7 +30740,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 972,
+          "line": 1063,
           "via": "req-tag"
         }
       ],
@@ -30771,7 +30771,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 180,
+          "line": 194,
           "via": "req-tag"
         }
       ],
@@ -30797,12 +30797,12 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1408,
+          "line": 1412,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 558,
+          "line": 572,
           "via": "req-tag"
         }
       ],
@@ -30828,7 +30828,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 314,
+          "line": 328,
           "via": "req-tag"
         }
       ],
@@ -30854,7 +30854,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 550,
+          "line": 564,
           "via": "req-tag"
         }
       ],
@@ -30870,10 +30870,11 @@
         "document": "specs/cli.md",
         "line": 22,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を用いて `nsxc --check` 相当の構文・意味検査を実行し"
+        "summary": "`[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインで `-O0`・`-O1`・`-O2`・`--debu"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::upward_manifest_and_relative_paths"
@@ -30881,7 +30882,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 874,
+          "line": 105,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 887,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 956,
           "via": "req-tag"
         }
       ],
@@ -30897,10 +30908,11 @@
         "document": "specs/cli.md",
         "line": 23,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定でコンパイルし、`target/<package.name>.sv` を生成しなければならない。"
+        "summary": "`[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` が指定された場合"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::manifest_options_and_equivalence",
@@ -30909,7 +30921,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 875,
+          "line": 106,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 888,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 957,
           "via": "req-tag"
         }
       ],
@@ -30936,17 +30958,17 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1385,
+          "line": 1389,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 759,
+          "line": 777,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1124,
+          "line": 1206,
           "via": "req-tag"
         }
       ],
@@ -30972,17 +30994,17 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1386,
+          "line": 1390,
           "via": "req-tag"
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1430,
+          "line": 1434,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 143,
+          "line": 157,
           "via": "req-tag"
         }
       ],
@@ -31007,12 +31029,12 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1409,
+          "line": 1413,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 384,
+          "line": 398,
           "via": "req-tag"
         }
       ],
@@ -31042,7 +31064,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1350,
+          "line": 1354,
           "via": "req-tag"
         }
       ],
@@ -31072,7 +31094,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1351,
+          "line": 1355,
           "via": "req-tag"
         }
       ],
@@ -31088,10 +31110,11 @@
         "document": "specs/cli.md",
         "line": 64,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された7項目の回路設定以外のオプション、未知のテーブル・未知のキー、重複するテーブル・キー、"
+        "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された9項目の回路設定以外のオプション、未知のテーブル・未知のキー、重複するテーブル・キー、"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::manifest_options_and_equivalence",
         "specs/tools/check_cli.py::nsxc_compat_nsl_mode"
@@ -31109,7 +31132,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1352,
+          "line": 1356,
           "via": "req-tag"
         }
       ],
@@ -31139,7 +31162,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1353,
+          "line": 1357,
           "via": "req-tag"
         }
       ],
@@ -31169,7 +31192,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1354,
+          "line": 1358,
           "via": "req-tag"
         }
       ],
@@ -31200,17 +31223,17 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1355,
+          "line": 1359,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 97,
+          "line": 110,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1136,
+          "line": 1218,
           "via": "req-tag"
         }
       ],
@@ -31241,12 +31264,12 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1356,
+          "line": 1360,
           "via": "req-tag"
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1410,
+          "line": 1414,
           "via": "req-tag"
         }
       ],
@@ -31276,7 +31299,7 @@
         },
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1357,
+          "line": 1361,
           "via": "req-tag"
         }
       ],
@@ -31302,22 +31325,22 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1431,
+          "line": 1435,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 113,
+          "line": 126,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 869,
+          "line": 951,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1130,
+          "line": 1212,
           "via": "req-tag"
         }
       ],
@@ -31348,7 +31371,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 490,
+          "line": 504,
           "via": "req-tag"
         }
       ],
@@ -31379,7 +31402,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 491,
+          "line": 505,
           "via": "req-tag"
         }
       ],
@@ -31405,7 +31428,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 385,
+          "line": 399,
           "via": "req-tag"
         }
       ],
@@ -31431,7 +31454,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 401,
+          "line": 415,
           "via": "req-tag"
         }
       ],
@@ -31456,7 +31479,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 553,
+          "line": 567,
           "via": "req-tag"
         }
       ],
@@ -31481,7 +31504,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 554,
+          "line": 568,
           "via": "req-tag"
         }
       ],
@@ -31507,7 +31530,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 419,
+          "line": 433,
           "via": "req-tag"
         }
       ],
@@ -31537,7 +31560,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 760,
+          "line": 778,
           "via": "req-tag"
         }
       ],
@@ -31567,7 +31590,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 761,
+          "line": 779,
           "via": "req-tag"
         }
       ],
@@ -31592,7 +31615,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 762,
+          "line": 780,
           "via": "req-tag"
         }
       ],
@@ -31617,7 +31640,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 763,
+          "line": 781,
           "via": "req-tag"
         }
       ],
@@ -31642,7 +31665,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 764,
+          "line": 782,
           "via": "req-tag"
         }
       ],
@@ -31667,22 +31690,22 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 584,
+          "line": 598,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 595,
+          "line": 609,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 603,
+          "line": 617,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 765,
+          "line": 783,
           "via": "req-tag"
         }
       ],
@@ -31707,7 +31730,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1111,
+          "line": 1193,
           "via": "req-tag"
         }
       ],
@@ -31732,7 +31755,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1042,
+          "line": 1124,
           "via": "req-tag"
         }
       ],
@@ -31767,12 +31790,12 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1063,
+          "line": 1145,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1154,
+          "line": 1236,
           "via": "req-tag"
         }
       ],
@@ -31797,12 +31820,12 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1043,
+          "line": 1125,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1150,
+          "line": 1232,
           "via": "req-tag"
         }
       ],
@@ -31827,7 +31850,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1186,
+          "line": 1268,
           "via": "req-tag"
         }
       ],
@@ -31852,37 +31875,37 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 923,
+          "line": 1005,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 935,
+          "line": 1017,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 948,
+          "line": 1030,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 959,
+          "line": 1041,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1044,
+          "line": 1126,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1053,
+          "line": 1135,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1209,
+          "line": 1291,
           "via": "req-tag"
         }
       ],
@@ -31896,7 +31919,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 184,
+        "line": 189,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、コマンドラインで指定された1個以上の入力ファイルを指定順に1つのコンパイル単位として処理し、通常のコンパイルでは対象モジュールを1個の SystemVerilog ファイルに出力しなければならない。"
       },
@@ -31907,7 +31930,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 390,
+          "line": 466,
           "via": "req-tag"
         }
       ],
@@ -31921,9 +31944,34 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 185,
+        "line": 190,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--output FILE` 指定時に出力先を `FILE` とし、入力が1個で `--output` 省略時は入力と同じディレクトリで拡張子を `.sv` に置き換えたパスを用い、複数入力から HD"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsxc_cli_options_and_outputs"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 309,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-2.0-003",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 191,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsxc --check` は、構文・意味検査のみを実行して HDL ファイルを生成せず、`--output` と併用された場合はエラーを報告しなければならない。"
       },
       "quint": [],
       "compliance_cases": [
@@ -31940,38 +31988,13 @@
       "traces": []
     },
     {
-      "id": "CLI-2.0-003",
-      "kind": "CLI",
-      "category": "C",
-      "phase": 5,
-      "spec": {
-        "document": "specs/cli.md",
-        "line": 186,
-        "tag": "SHALL",
-        "summary": "`[SHALL]` `nsxc --check` は、構文・意味検査のみを実行して HDL ファイルを生成せず、`--output` と併用された場合はエラーを報告しなければならない。"
-      },
-      "quint": [],
-      "compliance_cases": [
-        "specs/tools/check_cli.py::nsxc_cli_options_and_outputs"
-      ],
-      "compiler": [
-        {
-          "file": "tools/nsxc/main.cpp",
-          "line": 299,
-          "via": "req-tag"
-        }
-      ],
-      "lean": [],
-      "traces": []
-    },
-    {
       "id": "CLI-2.0-004",
       "kind": "CLI",
       "category": "C",
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 187,
+        "line": 192,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc -E` は、前処理のみを実行し、前処理済みソースを `--output` 指定先または標準出力へ出力しなければならない。"
       },
@@ -31982,7 +32005,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 344,
+          "line": 360,
           "via": "req-tag"
         }
       ],
@@ -31996,7 +32019,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 188,
+        "line": 193,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`-I DIR`、`-D NAME[=VALUE]`（`=VALUE` 省略時は `1`）、および `-U NAME` を各入力ファイルの前処理に適用しなければならない。"
       },
@@ -32007,17 +32030,17 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 349,
+          "line": 365,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 361,
+          "line": 377,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 373,
+          "line": 389,
           "via": "req-tag"
         }
       ],
@@ -32031,7 +32054,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 189,
+        "line": 194,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--top NAME` で対象トップモジュールを指定でき、省略時は最終モジュールを対象とし、指定した名前のモジュールが存在しない場合はエラーを報告しなければならない。"
       },
@@ -32042,7 +32065,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 330,
+          "line": 335,
           "via": "req-tag"
         }
       ],
@@ -32056,7 +32079,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 190,
+        "line": 195,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--target synth|sim`（既定値 `synth`）を受け付け、`synth` では `simulation` モジュールと表示・終了タスクを除外しつつ `_readmemb`/`_rea"
       },
@@ -32067,7 +32090,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 313,
+          "line": 318,
           "via": "req-tag"
         }
       ],
@@ -32081,7 +32104,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 191,
+        "line": 196,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--clock-edge rising|falling`（既定値 `rising`）、`--reset-polarity active-high|active-low`（既定値 `active-hig"
       },
@@ -32092,27 +32115,27 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 390,
+          "line": 406,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 397,
+          "line": 413,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 405,
+          "line": 421,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 411,
+          "line": 427,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 420,
+          "line": 436,
           "via": "req-tag"
         }
       ],
@@ -32126,48 +32149,59 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 192,
+        "line": 197,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--diagnostics-jso"
+        "summary": "`[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--emit-debug-map "
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs"
       ],
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 457,
+          "line": 473,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 462,
+          "line": 486,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 467,
+          "line": 500,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 472,
+          "line": 505,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 481,
+          "line": 510,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 499,
+          "line": 515,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 504,
+          "line": 524,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 542,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 547,
           "via": "req-tag"
         }
       ],
@@ -32181,7 +32215,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 193,
+        "line": 198,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--help` で使用法を、`--version` でバージョン情報を表示して終了コード `0` で終了しなければならない。"
       },
@@ -32192,12 +32226,12 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 288,
+          "line": 293,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 294,
+          "line": 299,
           "via": "req-tag"
         }
       ],
@@ -32211,7 +32245,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 194,
+        "line": 199,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--compat strict|nsl`（`--compat=strict` および `--compat=nsl` 形式も受理、既定値 `strict`）を受け付け、`strict` では本仕様の全制"
       },
@@ -32222,17 +32256,102 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 400,
+          "line": 476,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 319,
+          "line": 324,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 325,
+          "line": 330,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-2.0-012",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 200,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsxc` は、最適化レベル `-O0`・`-O1`・`-O2`（既定値 `-O2`）および `--debug`（デバッグ出力モードを有効化し最適化レベルを `-O0` に設定）を引数順の後勝ち規則で受け付け、`--e"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::cli_opt_level_and_debug_map"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Driver/Manifest.cpp",
+          "line": 1324,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/SourceDriver.cpp",
+          "line": 411,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/SourceDriver.cpp",
+          "line": 439,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/SourceDriver.cpp",
+          "line": 495,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 107,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 889,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 344,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 474,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 487,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 650,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 797,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 1020,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 1030,
           "via": "req-tag"
         }
       ],
@@ -32246,12 +32365,13 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 198,
+        "line": 204,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、診断メッセージを標準エラー出力に出力しなければならない。"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
@@ -32262,32 +32382,32 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 420,
+          "line": 434,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 754,
+          "line": 772,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 863,
+          "line": 945,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 870,
+          "line": 952,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1064,
+          "line": 1146,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 653,
+          "line": 703,
           "via": "req-tag"
         }
       ],
@@ -32301,12 +32421,13 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 199,
+        "line": 205,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、未知のオプション、引数値の欠落、または規定外のオプション値をエラーとして拒否しなければならない。"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::manifest_options_and_equivalence",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
@@ -32317,27 +32438,27 @@
       "compiler": [
         {
           "file": "lib/Driver/Manifest.cpp",
-          "line": 1324,
+          "line": 1325,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Driver/SourceDriver.cpp",
+          "line": 433,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 284,
+          "line": 298,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 295,
+          "line": 309,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 300,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsx/main.cpp",
-          "line": 320,
+          "line": 314,
           "via": "req-tag"
         },
         {
@@ -32347,62 +32468,82 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 342,
+          "line": 348,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 585,
+          "line": 356,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 596,
+          "line": 599,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 604,
+          "line": 610,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 855,
+          "line": 618,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 924,
+          "line": 895,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 936,
+          "line": 907,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 949,
+          "line": 916,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 960,
+          "line": 1006,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1034,
+          "line": 1018,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1054,
+          "line": 1031,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1042,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1116,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1136,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 575,
+          "line": 349,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 618,
           "via": "req-tag"
         }
       ],
@@ -32416,12 +32557,13 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 200,
+        "line": 206,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、および第1.4節の `nsx verify` の終了コード（"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
@@ -32431,17 +32573,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 181,
+          "line": 195,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 565,
+          "line": 579,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 289,
+          "line": 294,
           "via": "req-tag"
         }
       ],
@@ -32455,7 +32597,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 201,
+        "line": 207,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイルまたは整形の検査に失敗した場合、`nsx` と `nsxc` は既存の出力ファイルおよび対象ファイルを書き換えずに保持しなければならない。"
       },
@@ -32467,17 +32609,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 421,
+          "line": 435,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 876,
+          "line": 958,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1040,
+          "line": 1131,
           "via": "req-tag"
         }
       ],

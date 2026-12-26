@@ -56,6 +56,9 @@ void showStandaloneUsage() {
       << "  --format                     Format input source via NSXFormat\n"
       << "  -E                           Emit preprocessed source\n"
       << "  -I DIR / -D NAME[=V] / -U N  Preprocessor search/macro flags\n"
+      << "  -O0 / -O1 / -O2              Optimization level (default: -O2)\n"
+      << "  --debug                      Enable debug mode (implies -O0)\n"
+      << "  --emit-debug-map FILE        Write selected module debug map JSON ('-' stdout)\n"
       << "  --emit-core-ir FILE          Write selected module CoreIR JSON ('-' stdout)\n"
       << "  --emit-program-core-ir FILE  Write whole-program CoreIR JSON ('-' stdout)\n"
       << "  --emit-smt2 FILE             Write selected module QF_ABV SMT-LIB2 ('-' stdout)\n"
@@ -106,7 +109,8 @@ bool reportDiagnostics(const DiagnosticEngine &diag,
 bool isSettingKeyFlag(std::string_view key) {
   return key == "clock-edge" || key == "reset-polarity" ||
          key == "reset-mode" || key == "clock-name" || key == "reset-name" ||
-         key == "target" || key == "compat" || key == "top";
+         key == "target" || key == "compat" || key == "top" ||
+         key == "opt-level";
 }
 
 bool handleAttachedPreprocessorFlag(const std::string &arg,
@@ -144,6 +148,16 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
   }
   if (arg == "--output") {
     app.outputPath = val;
+    return true;
+  }
+  if (arg == "--emit-debug-map") {
+    if (val.empty()) {
+      std::cerr << "nsx-frontend-standalone: empty --emit-debug-map path\n";
+      return false;
+    }
+    app.fe.usedEmitFlag = true;
+    app.fe.usedOptOrDebugFlag = true;
+    app.fe.config.emitDebugMapPath = val;
     return true;
   }
   if (arg == "--emit-core-ir") {
@@ -209,15 +223,20 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
-      arg == "--emit-core-ir" || arg == "--emit-program-core-ir" ||
-      arg == "--emit-smt2" || arg == "--verify-json" || arg == "--wave" ||
-      arg == "--bound" || arg == "--diagnostics-json") {
+      arg == "--emit-debug-map" || arg == "--emit-core-ir" ||
+      arg == "--emit-program-core-ir" || arg == "--emit-smt2" ||
+      arg == "--verify-json" || arg == "--wave" || arg == "--bound" ||
+      arg == "--diagnostics-json") {
     return true;
   }
   return arg.rfind("--", 0) == 0 && isSettingKeyFlag(arg.substr(2));
 }
 
 bool handleFlagToggle(const std::string &arg, StandaloneAppConfig &app) {
+  if (applyOptOrDebugFlag(arg, app.fe.config)) {
+    app.fe.usedOptOrDebugFlag = true;
+    return true;
+  }
   if (arg == "--check") {
     app.fe.checkOnly = true;
     return true;
@@ -266,6 +285,13 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
       return false;
     }
     return true;
+  }
+  if (arg.rfind("--emit-debug-map=", 0) == 0)
+    return handleValuedFlag("--emit-debug-map", arg.substr(17), app);
+  if (isInvalidOptimizationFlag(arg)) {
+    std::cerr << "nsx-frontend-standalone: invalid optimization level '" << arg
+              << "' (expected -O0, -O1, or -O2)\n";
+    return false;
   }
   if (requiresNextArg(arg)) {
     if (index + 1 >= argc) {
@@ -426,6 +452,11 @@ int executeCompileMode(const StandaloneAppConfig &app) {
   if (res.selectedModule != nullptr &&
       !emitDestination(app.coreIrOutPath,
                        coreModuleToJson(*res.selectedModule))) {
+    return 1;
+  }
+  if (res.selectedModule != nullptr &&
+      !emitDestination(app.fe.config.emitDebugMapPath,
+                       coreModuleToDebugMapJson(*res.selectedModule))) {
     return 1;
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
