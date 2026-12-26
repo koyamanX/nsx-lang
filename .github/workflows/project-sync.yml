@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Sync NSX 1.0.0 Project
+
+on:
+  issues:
+    types:
+      - opened
+      - closed
+      - reopened
+      - edited
+      - labeled
+      - unlabeled
+      - milestoned
+      - demilestoned
+  pull_request:
+    branches: [develop, master]
+    types:
+      - opened
+      - closed
+      - reopened
+      - edited
+      - ready_for_review
+      - converted_to_draft
+  create:
+  delete:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: nsx-project-1-0-sync
+  cancel-in-progress: false
+
+jobs:
+  sync-project:
+    name: NSX 1.0.0 Project sync
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Synchronize issues, epics, and NSX 1.0.0 Project V2 board
+        shell: bash
+        env:
+          PROJECT_TOKEN: ${{ secrets.PROJECT_SYNC_TOKEN }}
+          FALLBACK_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+          NSX_PROJECT_NUMBER: "11"
+        run: |
+          set -euo pipefail
+          if [[ -n "${PROJECT_TOKEN}" ]]; then
+            export GH_TOKEN="${PROJECT_TOKEN}"
+            python3 scripts/sync_project.py
+            exit 0
+          fi
+
+          if [[ "${EVENT_NAME}" == "pull_request" && ( "${PR_IS_FORK}" == "true" || "${PR_MERGED}" != "true" ) ]]; then
+            echo "::notice::PROJECT_SYNC_TOKEN secret is not configured; skipping Project V2 status sync on PR event."
+            exit 0
+          fi
+
+          echo "::notice::PROJECT_SYNC_TOKEN secret is not configured; running issue/epic close sync with GITHUB_TOKEN."
+          export GH_TOKEN="${FALLBACK_TOKEN}"
+          python3 scripts/sync_project.py --skip-project-board
