@@ -1612,6 +1612,14 @@ resolveRhsTargetModule(const EquivCliRequest &req, const CoreModule &lhsMod,
 
 } // namespace
 
+std::vector<std::string>
+discoverEquivRhsIncludedFiles(const EquivCliRequest &req) {
+  std::vector<std::string> included;
+  nsx::driver::collectIncludedFilesBestEffort(req.rhsFiles, req.rhsFe.ppOpts,
+                                              included);
+  return included;
+}
+
 bool prepareEquivCliRhs(const EquivCliRequest &req, const CoreModule *lhsMod,
                         PreparedEquivCliRhs &preparedOut,
                         DiagnosticEngine &diag) {
@@ -1622,6 +1630,8 @@ bool prepareEquivCliRhs(const EquivCliRequest &req, const CoreModule *lhsMod,
     return false;
   }
   if (lhsMod == nullptr) {
+    nsx::driver::collectIncludedFilesBestEffort(
+        req.rhsFiles, req.rhsFe.ppOpts, preparedOut.rhsCompile.includedFiles);
     std::cerr << req.toolName
               << ": no LHS target module available for equivalence check\n";
     return false;
@@ -1631,6 +1641,8 @@ bool prepareEquivCliRhs(const EquivCliRequest &req, const CoreModule *lhsMod,
   std::string ioErr;
   if (!nsx::driver::compileFilesToCoreIR(req.rhsFiles, rhsOpts,
                                          preparedOut.rhsCompile, ioErr)) {
+    nsx::driver::collectIncludedFilesBestEffort(
+        req.rhsFiles, rhsOpts.ppOpts, preparedOut.rhsCompile.includedFiles);
     std::cerr << req.toolName << ": " << ioErr << "\n";
     return false;
   }

@@ -122,6 +122,13 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              std::vector<std::string> &reqIds,
                              PreprocessBundleOutput &out);
 
+/// Preprocesses readable `inputFiles` with a scratch diagnostic engine to
+/// collect all resolved `#include` header paths into `includedFilesOut`.
+void collectIncludedFilesBestEffort(
+    const std::vector<std::string> &inputFiles,
+    const nsx::fe::PreprocessorOptions &options,
+    std::vector<std::string> &includedFilesOut);
+
 /// Applies a single frontend configuration key/value pair to `opts`.
 bool applyFrontendSetting(std::string_view key, std::string_view value,
                           FrontendCompileOptions &opts, std::string &errOut);

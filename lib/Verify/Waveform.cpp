@@ -14,6 +14,9 @@
 #include <set>
 #include <sstream>
 #include <string>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -738,12 +741,17 @@ bool areSameFilesystemTarget(const std::string &pathA,
     return false;
   if (isDiscardDevicePath(pathA) || isDiscardDevicePath(pathB))
     return false;
-  std::filesystem::path pA(pathA);
-  std::filesystem::path pB(pathB);
+#ifndef _WIN32
+  struct stat stA {};
+  struct stat stB {};
+  if (::stat(pathA.c_str(), &stA) == 0 && ::stat(pathB.c_str(), &stB) == 0)
+    return stA.st_dev == stB.st_dev && stA.st_ino == stB.st_ino;
+#else
   std::error_code eqEc;
-  if (std::filesystem::equivalent(pA, pB, eqEc) && !eqEc)
+  if (std::filesystem::equivalent(pathA, pathB, eqEc) && !eqEc)
     return true;
-  return resolveOutputTargetPath(pA) == resolveOutputTargetPath(pB);
+#endif
+  return resolveOutputTargetPath(pathA) == resolveOutputTargetPath(pathB);
 }
 
 bool writeClaimsConflict(StdoutClaim a, StdoutClaim b) {
@@ -764,16 +772,13 @@ bool isDiscardDevicePath(const std::string &path) {
 #ifdef _WIN32
   return isWindowsNulDeviceName(path);
 #else
-  std::error_code devEc;
-  std::filesystem::path devNull("/dev/null");
-  if (!std::filesystem::exists(devNull, devEc) || devEc)
-    return false;
-  std::error_code candEc;
-  std::filesystem::path candidate(path);
-  if (!std::filesystem::exists(candidate, candEc) || candEc)
-    return false;
-  std::error_code eqEc;
-  return std::filesystem::equivalent(candidate, devNull, eqEc) && !eqEc;
+  struct stat stCand {};
+  struct stat stNull {};
+  if (::stat(path.c_str(), &stCand) == 0 &&
+      ::stat("/dev/null", &stNull) == 0) {
+    return stCand.st_dev == stNull.st_dev && stCand.st_ino == stNull.st_ino;
+  }
+  return false;
 #endif
 }
 

@@ -315,6 +315,23 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
   return ok;
 }
 
+void collectIncludedFilesBestEffort(
+    const std::vector<std::string> &inputFiles,
+    const PreprocessorOptions &options,
+    std::vector<std::string> &includedFilesOut) {
+  for (const auto &inFile : inputFiles) {
+    std::string text;
+    std::string ignoredErr;
+    if (!readTextFile(inFile, text, ignoredErr))
+      continue;
+    DiagnosticEngine scratchDiag;
+    std::vector<std::string> scratchReqs;
+    auto pp =
+        preprocessSource(inFile, text, options, scratchDiag, scratchReqs);
+    appendUniqueIncludedFiles(pp.includedFiles, &includedFilesOut);
+  }
+}
+
 namespace {
 
 bool applyEnumOrIdentSetting(std::string_view key, std::string_view value,

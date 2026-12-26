@@ -102,6 +102,9 @@ bool renderEquivWaveform(const EquivCheckResult &res, WaveformFormat fmt,
 std::string formatEquivSummaryLine(const char *toolPrefix,
                                    const EquivCheckResult &res);
 
+std::vector<std::string>
+discoverEquivRhsIncludedFiles(const EquivCliRequest &req);
+
 bool prepareEquivCliRhs(const EquivCliRequest &req,
                         const nsx::fe::CoreModule *lhsMod,
                         PreparedEquivCliRhs &preparedOut,

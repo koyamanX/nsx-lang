@@ -34,7 +34,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 437,
+          "line": 454,
           "via": "req-tag"
         }
       ],
@@ -69,7 +69,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1034,
+          "line": 1048,
           "via": "req-tag"
         }
       ],
@@ -2043,7 +2043,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 506,
+          "line": 523,
           "via": "req-tag"
         },
         {
@@ -2099,7 +2099,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 438,
+          "line": 455,
           "via": "req-tag"
         }
       ],
@@ -19802,7 +19802,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 433,
+          "line": 440,
           "via": "req-tag"
         }
       ],
@@ -19921,7 +19921,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 419,
+          "line": 426,
           "via": "req-tag"
         }
       ],
@@ -20291,7 +20291,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 412,
+          "line": 419,
           "via": "req-tag"
         }
       ],
@@ -20970,7 +20970,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 507,
+          "line": 524,
           "via": "req-tag"
         }
       ],
@@ -21022,7 +21022,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 508,
+          "line": 525,
           "via": "req-tag"
         },
         {
@@ -21981,7 +21981,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 782,
+          "line": 796,
           "via": "req-tag"
         }
       ],
@@ -22016,7 +22016,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 783,
+          "line": 797,
           "via": "req-tag"
         }
       ],
@@ -22051,7 +22051,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1130,
+          "line": 1144,
           "via": "req-tag"
         }
       ],
@@ -22086,7 +22086,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 457,
+          "line": 474,
           "via": "req-tag"
         }
       ],
@@ -22121,7 +22121,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 460,
+          "line": 477,
           "via": "req-tag"
         }
       ],
@@ -22156,7 +22156,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1126,
+          "line": 1140,
           "via": "req-tag"
         }
       ],
@@ -22191,7 +22191,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1127,
+          "line": 1141,
           "via": "req-tag"
         }
       ],
@@ -22226,7 +22226,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1128,
+          "line": 1142,
           "via": "req-tag"
         }
       ],
@@ -22261,7 +22261,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1129,
+          "line": 1143,
           "via": "req-tag"
         }
       ],
@@ -22296,7 +22296,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1142,
+          "line": 1156,
           "via": "req-tag"
         }
       ],
@@ -26377,7 +26377,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1134,
+          "line": 1148,
           "via": "req-tag"
         }
       ],
@@ -26412,7 +26412,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1143,
+          "line": 1157,
           "via": "req-tag"
         }
       ],
@@ -26447,7 +26447,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1144,
+          "line": 1158,
           "via": "req-tag"
         }
       ],
@@ -30470,7 +30470,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1132,
+          "line": 1146,
           "via": "req-tag"
         }
       ],
@@ -30505,7 +30505,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1001,
+          "line": 1015,
           "via": "req-tag"
         }
       ],
@@ -30540,7 +30540,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1135,
+          "line": 1149,
           "via": "req-tag"
         }
       ],
@@ -30575,7 +30575,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1136,
+          "line": 1150,
           "via": "req-tag"
         }
       ],
@@ -30610,7 +30610,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1138,
+          "line": 1152,
           "via": "req-tag"
         }
       ],
@@ -30645,7 +30645,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1133,
+          "line": 1147,
           "via": "req-tag"
         }
       ],
@@ -30680,7 +30680,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1140,
+          "line": 1154,
           "via": "req-tag"
         }
       ],
@@ -30715,7 +30715,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1137,
+          "line": 1151,
           "via": "req-tag"
         }
       ],
@@ -30750,7 +30750,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1139,
+          "line": 1153,
           "via": "req-tag"
         }
       ],
@@ -31767,12 +31767,12 @@
       "compiler": [
         {
           "file": "lib/Verify/Waveform.cpp",
-          "line": 557,
+          "line": 560,
           "via": "req-tag"
         },
         {
           "file": "lib/Verify/Waveform.cpp",
-          "line": 579,
+          "line": 582,
           "via": "req-tag"
         },
         {
@@ -31917,7 +31917,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 436,
+          "line": 453,
           "via": "req-tag"
         }
       ],
@@ -31942,7 +31942,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 325,
+          "line": 332,
           "via": "req-tag"
         }
       ],
@@ -31967,7 +31967,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 320,
+          "line": 327,
           "via": "req-tag"
         }
       ],
@@ -31992,7 +31992,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 365,
+          "line": 372,
           "via": "req-tag"
         }
       ],
@@ -32017,17 +32017,17 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 370,
+          "line": 377,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 382,
+          "line": 389,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 394,
+          "line": 401,
           "via": "req-tag"
         }
       ],
@@ -32052,7 +32052,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 351,
+          "line": 358,
           "via": "req-tag"
         }
       ],
@@ -32077,7 +32077,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 334,
+          "line": 341,
           "via": "req-tag"
         }
       ],
@@ -32102,27 +32102,27 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 411,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
           "line": 418,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 426,
+          "line": 425,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 432,
+          "line": 433,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 441,
+          "line": 439,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 448,
           "via": "req-tag"
         }
       ],
@@ -32147,37 +32147,37 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 478,
+          "line": 485,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 483,
+          "line": 490,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 488,
+          "line": 495,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 493,
+          "line": 500,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 502,
+          "line": 509,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 520,
+          "line": 527,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 525,
+          "line": 532,
           "via": "req-tag"
         }
       ],
@@ -32202,12 +32202,12 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 309,
+          "line": 316,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 315,
+          "line": 322,
           "via": "req-tag"
         }
       ],
@@ -32232,17 +32232,17 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 446,
+          "line": 463,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 340,
+          "line": 347,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 346,
+          "line": 353,
           "via": "req-tag"
         }
       ],
@@ -32297,7 +32297,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 789,
+          "line": 803,
           "via": "req-tag"
         }
       ],
@@ -32412,7 +32412,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 643,
+          "line": 650,
           "via": "req-tag"
         }
       ],
@@ -32451,7 +32451,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 310,
+          "line": 317,
           "via": "req-tag"
         }
       ],
@@ -32487,7 +32487,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1260,
+          "line": 1288,
           "via": "req-tag"
         }
       ],

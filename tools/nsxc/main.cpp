@@ -175,6 +175,13 @@ struct CliOptions {
            (!equivRhsTop.empty() || !equivJsonPath.empty() ||
             hasRhsCompatOverride);
   }
+  bool hasAnyEquivFlag() const {
+    return isEquivMode() || hasOrphanEquivFlag();
+  }
+  bool hasAnyVerifyFlag() const {
+    return explicitVerifyFlag || proveMode || !verifyJsonPath.empty() ||
+           !wavePath.empty();
+  }
   bool isSafetyVerifyMode() const {
     return explicitVerifyFlag ||
            (!isEquivMode() && (proveMode || !wavePath.empty()));
@@ -704,6 +711,13 @@ collectNsxcInputSources(const CliOptions &opts) {
 }
 
 bool validateAndFinalizeOptions(CliOptions &opts) {
+  if (opts.preprocessOnly &&
+      (opts.hasAnyEquivFlag() || opts.hasAnyVerifyFlag())) {
+    const char *kind = opts.hasAnyEquivFlag() ? "equivalence checking options"
+                                              : "verification options";
+    std::cerr << "nsxc: -E cannot be combined with " << kind << "\n";
+    return false;
+  }
   if (opts.hasOrphanEquivFlag()) {
     std::cerr << "nsxc: --equiv-rhs is required for equivalence checking\n";
     return false;
@@ -1211,6 +1225,20 @@ bool runFormalSteps(const CliOptions &opts, const CoreModule *selectedMod,
   return true;
 }
 
+int handleNsxcLhsError(const CliOptions &opts, const SemanticIndex &semIndex,
+                       const DiagnosticEngine &diag) {
+  if (opts.isEquivMode()) {
+    auto rhsInc =
+        nsx::verify::discoverEquivRhsIncludedFiles(makeNsxcEquivRequest(opts));
+    if (!verifyNsxcIncludedHeaders(opts, rhsInc, "--equiv-rhs included file") ||
+        !emitSemanticIndexIfRequested(opts, semIndex)) {
+      return 1;
+    }
+  }
+  flushDiagnostics(diag, opts.diagJsonPath);
+  return 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1258,12 +1286,8 @@ int main(int argc, char **argv) {
   CoreProgram prog = std::move(feRes.program);
 
   // @req CLI-3.0-004
-  if (diag.hasError) {
-    if (opts.isEquivMode() && !emitSemanticIndexIfRequested(opts, semIndex))
-      return 1;
-    flushDiagnostics(diag, opts.diagJsonPath);
-    return 1;
-  }
+  if (diag.hasError)
+    return handleNsxcLhsError(opts, semIndex, diag);
 
   const CoreModule *selectedMod = selectTargetCoreModule(prog, opts.topName);
   if (opts.usedTopFlag || selectedMod)

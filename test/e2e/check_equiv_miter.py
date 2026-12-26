@@ -1932,6 +1932,328 @@ def check_round4_headers_nul_discard_and_index(binary: Path, work: Path) -> None
     assert "".join("1" if c == "0" else "0" for c in pc_bits) == pci_bits
 
 
+def check_round5_lhs_err_rhs_headers_modes_and_pp(binary: Path, work: Path) -> None:
+    # 1. Protect RHS-only #include'd headers on an LHS syntax/semantic/0-module error
+    r5_inc_dir = work / "r5_inc_dir"
+    r5_inc_dir.mkdir(parents=True, exist_ok=True)
+    rhs_only_hdr = work / "r5_rhs_only_hdr.nsx"
+    rhs_nested_hdr = r5_inc_dir / "r5_rhs_nested_hdr.nsx"
+    rhs_only_text = '#include "r5_rhs_nested_hdr.nsx"\n#define R5_RHS_VAL (R5_NESTED_VAL)\n'
+    rhs_nested_text = "#define R5_NESTED_VAL (a ^ 4'h5)\n"
+    rhs_only_hdr.write_text(rhs_only_text, encoding="utf-8")
+    rhs_nested_hdr.write_text(rhs_nested_text, encoding="utf-8")
+
+    rhs_with_hdr = work / "r5_rhs_with_hdr.nsx"
+    rhs_with_hdr.write_text(
+        '#include "r5_rhs_only_hdr.nsx"\n'
+        "declare R5RhsMod { input a[4]; output y[4]; }\n"
+        "module R5RhsMod { y = R5_RHS_VAL; }\n",
+        encoding="utf-8",
+    )
+    rhs_broken_with_hdr = work / "r5_rhs_broken_with_hdr.nsx"
+    rhs_broken_with_hdr.write_text(
+        '#include "r5_rhs_only_hdr.nsx"\n'
+        "declare R5RhsBroken { input a[4]; output y[4]; }\n"
+        "module R5RhsBroken { y = rhs_unknown_symbol; }\n",
+        encoding="utf-8",
+    )
+
+    lhs_sema_err = work / "r5_lhs_sema_err.nsx"
+    lhs_sema_err.write_text(
+        "declare R5LhsSema { input a[4]; output y[4]; }\n"
+        "module R5LhsSema {\n"
+        "    wire keep_sym[4];\n"
+        "    keep_sym = a;\n"
+        "    y = lhs_unknown_symbol;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    lhs_syn_err = work / "r5_lhs_syn_err.nsx"
+    lhs_syn_err.write_text(
+        "declare R5LhsSyn { input a[4]; output y[4];\n",
+        encoding="utf-8",
+    )
+    lhs_empty = work / "r5_lhs_empty.nsx"
+    lhs_empty.write_text("// empty source unit\n", encoding="utf-8")
+
+    safe_diag = work / "r5_safe_diag.json"
+    lhs_err_reject_cases = [
+        [
+            "-I",
+            str(r5_inc_dir),
+            "--equiv-rhs",
+            str(rhs_with_hdr),
+            "--diagnostics-json",
+            str(rhs_only_hdr),
+            str(lhs_sema_err),
+        ],
+        [
+            "-I",
+            str(r5_inc_dir),
+            "--equiv-rhs",
+            str(rhs_with_hdr),
+            "--diagnostics-json",
+            str(rhs_nested_hdr),
+            str(lhs_syn_err),
+        ],
+        [
+            "-I",
+            str(r5_inc_dir),
+            "--equiv-rhs",
+            str(rhs_with_hdr),
+            "--diagnostics-json",
+            str(rhs_only_hdr),
+            str(lhs_empty),
+        ],
+    ]
+    if binary.stem == "nsxc":
+        lhs_err_reject_cases.extend(
+            [
+                [
+                    "-I",
+                    str(r5_inc_dir),
+                    "--equiv-rhs",
+                    str(rhs_with_hdr),
+                    "--emit-semantic-index",
+                    str(rhs_only_hdr),
+                    "--diagnostics-json",
+                    str(safe_diag),
+                    str(lhs_sema_err),
+                ],
+                [
+                    "-I",
+                    str(r5_inc_dir),
+                    "--equiv-rhs",
+                    str(rhs_with_hdr),
+                    "--emit-semantic-index",
+                    str(rhs_nested_hdr),
+                    str(lhs_syn_err),
+                ],
+            ]
+        )
+
+    for bad_case in lhs_err_reject_cases:
+        proc_bad = subprocess.run(
+            [str(binary), *bad_case],
+            capture_output=True,
+            text=True,
+        )
+        assert proc_bad.returncode != 0, f"Expected RHS header protection: {bad_case}"
+        assert rhs_only_hdr.read_text(encoding="utf-8") == rhs_only_text
+        assert rhs_nested_hdr.read_text(encoding="utf-8") == rhs_nested_text
+
+    # Non-colliding LHS error still emits clean LHS-only diagnostics (and recovered index in nsxc)
+    clean_lhs_diag = work / "r5_lhs_only_diag.json"
+    clean_lhs_idx = work / "r5_lhs_recovered_idx.json"
+    non_collide_argv = [
+        str(binary),
+        "-I",
+        str(r5_inc_dir),
+        "--equiv-rhs",
+        str(rhs_broken_with_hdr),
+        "--diagnostics-json",
+        str(clean_lhs_diag),
+    ]
+    if binary.stem == "nsxc":
+        non_collide_argv.extend(["--emit-semantic-index", str(clean_lhs_idx)])
+    non_collide_argv.append(str(lhs_sema_err))
+    proc_nc = subprocess.run(non_collide_argv, capture_output=True, text=True)
+    assert proc_nc.returncode != 0
+    nc_diags = json.loads(clean_lhs_diag.read_text(encoding="utf-8"))
+    assert any("lhs_unknown_symbol" in d.get("reason", "") for d in nc_diags)
+    assert not any("rhs_unknown_symbol" in d.get("reason", "") for d in nc_diags)
+    if binary.stem == "nsxc":
+        nc_idx = json.loads(clean_lhs_idx.read_text(encoding="utf-8"))
+        nc_syms = {s.get("name") for s in nc_idx.get("symbols", [])}
+        assert "R5LhsSema" in nc_syms and "keep_sym" in nc_syms
+
+    # 2. Reject incompatible -E and --format combinations with equivalence/verification options
+    valid_lhs = work / "r5_valid_lhs.nsx"
+    valid_rhs = work / "r5_valid_rhs.nsx"
+    valid_lhs.write_text(
+        "declare R5ValidA { input a[4]; output y[4]; }\n"
+        "module R5ValidA { y = a ^ 4'h5; }\n",
+        encoding="utf-8",
+    )
+    valid_rhs.write_text(
+        "declare R5ValidB { input a[4]; output y[4]; }\n"
+        "module R5ValidB { y = a; }\n",
+        encoding="utf-8",
+    )
+    existing_eq_rep = work / "r5_keep_equiv_report.json"
+    existing_eq_rep.write_text('{"sentinel":"keep_equiv"}\n', encoding="utf-8")
+
+    incompatible_modes = [
+        ["-E", "--equiv-rhs", str(valid_rhs), str(valid_lhs)],
+        ["-E", "--lec-rhs", str(valid_rhs), str(valid_lhs)],
+        ["-E", "--equiv-json", str(existing_eq_rep), str(valid_lhs)],
+        [
+            "-E",
+            "--equiv-rhs",
+            str(valid_rhs),
+            "--equiv-json",
+            str(existing_eq_rep),
+            str(valid_lhs),
+        ],
+        ["-E", "--verify", str(valid_lhs)],
+    ]
+    if binary.stem != "nsxc":
+        incompatible_modes.extend(
+            [
+                ["--format", "--equiv-rhs", str(valid_rhs), str(valid_lhs)],
+                ["--format", "--equiv-json", str(existing_eq_rep), str(valid_lhs)],
+                [
+                    "--format",
+                    "--equiv-rhs",
+                    str(valid_rhs),
+                    "--equiv-json",
+                    str(existing_eq_rep),
+                    str(valid_lhs),
+                ],
+                ["--format", "-E", str(valid_lhs)],
+                ["--format", "--verify", str(valid_lhs)],
+            ]
+        )
+
+    for bad_mode in incompatible_modes:
+        proc_mode = subprocess.run(
+            [str(binary), *bad_mode],
+            capture_output=True,
+            text=True,
+        )
+        assert proc_mode.returncode != 0, f"Expected mode rejection: {bad_mode}"
+        assert json.loads(existing_eq_rep.read_text(encoding="utf-8")) == {
+            "sentinel": "keep_equiv"
+        }
+
+    # 3. Standalone -E validates ONLY the selected writer against input files & headers
+    if binary.stem != "nsxc":
+        pp_hdr = work / "r5_pp_hdr.nsx"
+        pp_hdr_text = "#define R5_PP_CONST 4'hC\n"
+        pp_hdr.write_text(pp_hdr_text, encoding="utf-8")
+
+        pp_good = work / "r5_pp_good.nsx"
+        pp_good_text = (
+            '#include "r5_pp_hdr.nsx"\n'
+            "declare R5PpGood { output y[4]; }\n"
+            "module R5PpGood { y = R5_PP_CONST; }\n"
+        )
+        pp_good.write_text(pp_good_text, encoding="utf-8")
+
+        # Success path: unused --diagnostics-json aliasing input or header does not block -E
+        p_ok_stdout = subprocess.run(
+            [str(binary), "-E", "--diagnostics-json", str(pp_good), str(pp_good)],
+            capture_output=True,
+            text=True,
+        )
+        assert p_ok_stdout.returncode == 0, p_ok_stdout.stderr
+        assert "4'hC" in p_ok_stdout.stdout
+        assert pp_good.read_text(encoding="utf-8") == pp_good_text
+
+        pp_out_bundle = work / "r5_pp_bundle.txt"
+        p_ok_file = subprocess.run(
+            [
+                str(binary),
+                "-E",
+                "--output",
+                str(pp_out_bundle),
+                "--diagnostics-json",
+                str(pp_hdr),
+                str(pp_good),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_ok_file.returncode == 0, p_ok_file.stderr
+        assert "4'hC" in pp_out_bundle.read_text(encoding="utf-8")
+        assert pp_hdr.read_text(encoding="utf-8") == pp_hdr_text
+
+        # Error path: unused --output aliasing input or header does not block --diagnostics-json
+        pp_fail = work / "r5_pp_fail.nsx"
+        pp_fail_text = (
+            '#include "r5_pp_hdr.nsx"\n'
+            '#include "r5_pp_missing_header.nsx"\n'
+        )
+        pp_fail.write_text(pp_fail_text, encoding="utf-8")
+        pp_err_diag1 = work / "r5_pp_err_diag1.json"
+        p_fail_in = subprocess.run(
+            [
+                str(binary),
+                "-E",
+                "--output",
+                str(pp_fail),
+                "--diagnostics-json",
+                str(pp_err_diag1),
+                str(pp_fail),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_fail_in.returncode != 0
+        assert pp_fail.read_text(encoding="utf-8") == pp_fail_text
+        d1 = json.loads(pp_err_diag1.read_text(encoding="utf-8"))
+        assert any(item.get("code") == "E1011" for item in d1)
+
+        pp_err_diag2 = work / "r5_pp_err_diag2.json"
+        p_fail_hdr = subprocess.run(
+            [
+                str(binary),
+                "-E",
+                "--output",
+                str(pp_hdr),
+                "--diagnostics-json",
+                str(pp_err_diag2),
+                str(pp_fail),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_fail_hdr.returncode != 0
+        assert pp_hdr.read_text(encoding="utf-8") == pp_hdr_text
+        d2 = json.loads(pp_err_diag2.read_text(encoding="utf-8"))
+        assert any(item.get("code") == "E1011" for item in d2)
+
+        # Selected writer aliasing header on error path IS still rejected without modifying header
+        p_fail_collide = subprocess.run(
+            [
+                str(binary),
+                "-E",
+                "--diagnostics-json",
+                str(pp_hdr),
+                str(pp_fail),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_fail_collide.returncode != 0
+        assert pp_hdr.read_text(encoding="utf-8") == pp_hdr_text
+
+    # 4. Multiple symlinks to /dev/null do not collide as regular output files on POSIX
+    if os.name != "nt" and Path("/dev/null").exists():
+        null_ir = work / "r5_null_ir.json"
+        null_eq = work / "r5_null_eq.json"
+        os.symlink("/dev/null", null_ir)
+        os.symlink("/dev/null", null_eq)
+        p_null_links = subprocess.run(
+            [
+                str(binary),
+                "--emit-core-ir",
+                str(null_ir),
+                "--equiv-json",
+                str(null_eq),
+                "--diagnostics-json",
+                "/dev/null",
+                "--equiv-rhs",
+                str(valid_lhs),
+                str(valid_lhs),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_null_links.returncode == 0, p_null_links.stderr
+        assert null_ir.is_symlink() and null_eq.is_symlink()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--standalone", type=Path, default=None)
@@ -1966,6 +2288,7 @@ def main() -> None:
             check_round2_miter_and_path_regressions(binary, sub)
             check_round3_rhs_safety_clock_tristate_and_deep_mem(binary, sub)
             check_round4_headers_nul_discard_and_index(binary, sub)
+            check_round5_lhs_err_rhs_headers_modes_and_pp(binary, sub)
 
     print("check_equiv_miter: all CoreIR <-> CoreIR miter equivalence E2E tests passed")
 
