@@ -92,6 +92,7 @@ if [[ ! -f "${BUILD_DIR}/compile_commands.json" ]]; then
   echo "  source scripts/env.sh && cmake -S . -B ${BUILD_DIR} -G Ninja" >&2
   exit 1
 fi
+BUILD_DIR="$(cd "${BUILD_DIR}" && pwd)"
 
 if [[ -f "${BUILD_DIR}/CMakeCache.txt" && ! -f "${BUILD_DIR}/include/nsx/Dialect/NSX/NSX.h.inc" ]] && ! grep -Eiq '^NSX_STANDALONE_FRONTEND_ONLY:(BOOL|UNINITIALIZED)=(ON|TRUE|YES|Y|[1-9][0-9]*)$' "${BUILD_DIR}/CMakeCache.txt"; then
   cmake --build "${BUILD_DIR}" --target MLIRNSXIncGen

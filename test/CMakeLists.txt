@@ -8,6 +8,9 @@ if(EMSCRIPTEN)
               "${CMAKE_SOURCE_DIR}/test/standalone/wasm_smoke_test.mjs"
               "$<TARGET_FILE:nsx-wasm>"
     )
+    set_tests_properties(nsx_wasm_smoke_test PROPERTIES
+      ENVIRONMENT "NSX_EXPECTED_VERSION=${NSX_PACKAGE_VERSION}"
+    )
   endif()
   return()
 endif()

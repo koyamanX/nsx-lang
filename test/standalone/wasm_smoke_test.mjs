@@ -286,6 +286,7 @@ assert.ok(
     (p) => p.req_id === "NSX-3.2-018" && p.status === "SAT" && p.violation_cycle === 0,
   ),
 );
+assert.ok(badVerifyRes.vcd.includes(`NSX Verify ${expectedWasmVersion}`));
 assert.ok(badVerifyRes.vcd.includes("$timescale 1ns $end"));
 assert.ok(badVerifyRes.vcd.includes("$dumpvars"));
 assert.ok(badVerifyRes.vcd.includes("bxxxx "));

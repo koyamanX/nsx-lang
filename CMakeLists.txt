@@ -15,7 +15,7 @@ if(NOT _nsx_default_ver)
 endif()
 
 set(NSX_PACKAGE_VERSION "" CACHE STRING
-  "NSX package version string (defaults to VERSION file when empty)")
+  "NSX package version override (defaults to VERSION file when empty)")
 string(STRIP "${NSX_PACKAGE_VERSION}" _nsx_effective_ver)
 if(_nsx_effective_ver STREQUAL "")
   set(_nsx_effective_ver "${_nsx_default_ver}")
@@ -30,7 +30,8 @@ if(NOT _nsx_num_ver)
   string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _nsx_num_ver "${_nsx_default_ver}")
 endif()
 if(NOT _nsx_num_ver)
-  set(_nsx_num_ver "0.1.0")
+  message(FATAL_ERROR
+    "Could not extract numeric X.Y.Z version prefix from NSX_PACKAGE_VERSION='${NSX_PACKAGE_VERSION}' or VERSION='${_nsx_default_ver}'")
 endif()
 project(nsx-lang VERSION "${_nsx_num_ver}" LANGUAGES C CXX)
 
@@ -39,7 +40,29 @@ configure_file(
   "${CMAKE_CURRENT_BINARY_DIR}/include/nsx/Version.h.inc"
   @ONLY
 )
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/nsx/Version.h.inc.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/version-include/nsx/Version.h.inc"
+  @ONLY
+)
 add_compile_definitions(NSX_HAS_GENERATED_VERSION_INC=1)
+
+if(NSX_VERSION_CONFIGURE_TEST_ONLY)
+  set(CMAKE_CXX_STANDARD 17)
+  set(CMAKE_CXX_STANDARD_REQUIRED ON)
+  set(CMAKE_CXX_EXTENSIONS OFF)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+  foreach(_nsx_cfg IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${_nsx_cfg} "${CMAKE_BINARY_DIR}")
+  endforeach()
+  include_directories(
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_BINARY_DIR}/version-include"
+  )
+  include_directories(SYSTEM "${CMAKE_CURRENT_BINARY_DIR}/include")
+  add_executable(nsx-version-probe "${NSX_VERSION_PROBE_SOURCE}")
+  return()
+endif()
 
 include(GNUInstallDirs)
 
@@ -165,6 +188,7 @@ endif()
 
 include_directories(
   ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_BINARY_DIR}/version-include
 )
 include_directories(SYSTEM
   ${CMAKE_CURRENT_BINARY_DIR}/include

@@ -97,10 +97,21 @@ if [[ -f "${BUILD_DIR}/CMakeCache.txt" && ! -f "${BUILD_DIR}/include/nsx/Dialect
 fi
 
 EXTRA_CLANG_ARGS=("-Wno-unknown-warning-option")
-# When running a user-space extracted iwyu (.tools/iwyu) where /usr/lib/llvm-19 is not installed system-wide,
-# explicitly point clang at the extracted builtin include directory (or a system fallback).
-if [[ -d "${LOCAL_IWYU_ROOT}/usr/bin" ]] && [[ ! -f "/usr/lib/llvm-19/lib/clang/19/include/stddef.h" ]]; then
-  LOCAL_STDDEF="$(compgen -G "${LOCAL_IWYU_ROOT}/usr/lib/llvm-*/lib/clang/*/include/stddef.h" | head -n 1 || true)"
+# When running a user-space extracted iwyu (.tools/iwyu or .tools/usr-tools) where /usr/lib/llvm-19 is not installed
+# system-wide, explicitly point clang at the extracted builtin include directory (or a system fallback).
+IWYU_BIN_PATH="$(command -v include-what-you-use 2>/dev/null || true)"
+IWYU_ROOT_PREFIX=""
+if [[ -n "${IWYU_BIN_PATH}" ]]; then
+  IWYU_ROOT_PREFIX="$(cd "$(dirname "${IWYU_BIN_PATH}")/../.." 2>/dev/null && pwd || true)"
+fi
+if [[ -z "${IWYU_ROOT_PREFIX}" || "${IWYU_ROOT_PREFIX}" == "/" ]] && [[ -d "${LOCAL_IWYU_ROOT}/usr/bin" ]]; then
+  IWYU_ROOT_PREFIX="${LOCAL_IWYU_ROOT}"
+fi
+if [[ -n "${IWYU_ROOT_PREFIX}" && "${IWYU_ROOT_PREFIX}" != "/" ]] && [[ ! -f "/usr/lib/llvm-19/lib/clang/19/include/stddef.h" ]]; then
+  LOCAL_STDDEF="$(compgen -G "${IWYU_ROOT_PREFIX}/usr/lib/llvm-19/lib/clang/*/include/stddef.h" | head -n 1 || true)"
+  if [[ -z "${LOCAL_STDDEF}" ]]; then
+    LOCAL_STDDEF="$(compgen -G "${IWYU_ROOT_PREFIX}/usr/lib/llvm-*/lib/clang/*/include/stddef.h" | head -n 1 || true)"
+  fi
   if [[ -n "${LOCAL_STDDEF}" ]]; then
     EXTRA_CLANG_ARGS+=("-isystem" "$(dirname "${LOCAL_STDDEF}")")
   else

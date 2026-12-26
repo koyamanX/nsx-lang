@@ -7,6 +7,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEMVER_TOKEN_RE = re.compile(
-    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
+    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z._-]+)?$"
 )
 
 
@@ -27,51 +28,12 @@ def read_repo_version_file(repo_root: Path) -> str:
     assert len(lines) == 1, f"VERSION file must contain exactly one version line, got {lines!r}"
     ver = lines[0]
     assert SEMVER_TOKEN_RE.fullmatch(ver) is not None, (
-        f"VERSION '{ver}' must be a valid semantic version string"
+        f"VERSION '{ver}' must be a valid safe semantic version string"
     )
     return ver
 
 
-def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> None:
-    # 1. include/nsx/Version.h fallback literal must match VERSION
-    ver_hdr = (repo_root / "include" / "nsx" / "Version.h").read_text(encoding="utf-8")
-    m_hdr = re.search(r'#define\s+NSX_VERSION_STRING\s+"([^"]+)"', ver_hdr)
-    assert m_hdr is not None, "include/nsx/Version.h missing fallback NSX_VERSION_STRING"
-    assert m_hdr.group(1) == repo_ver, (
-        f"Version.h fallback ({m_hdr.group(1)!r}) != VERSION ({repo_ver!r})"
-    )
-
-    # 2. CMakeLists.txt must configure-depend on VERSION and derive default NSX_PACKAGE_VERSION
-    cmake_txt = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
-    assert '"${CMAKE_SOURCE_DIR}/VERSION"' in cmake_txt
-    assert "CMAKE_CONFIGURE_DEPENDS" in cmake_txt
-    assert 'set(NSX_PACKAGE_VERSION "" CACHE STRING' in cmake_txt
-    assert "Version.h.inc.in" in cmake_txt
-    assert "NSX_HAS_GENERATED_VERSION_INC=1" in cmake_txt
-    assert 'set(NSX_PACKAGE_VERSION "0.1.0"' not in cmake_txt, (
-        "CMakeLists.txt must not hardcode NSX_PACKAGE_VERSION default instead of VERSION"
-    )
-
-    # 3. cmake/NSXPackaging.cmake must bind CPack version and archive name to NSX_PACKAGE_VERSION
-    pkg_cmake = (repo_root / "cmake" / "NSXPackaging.cmake").read_text(encoding="utf-8")
-    assert 'set(CPACK_PACKAGE_VERSION "${NSX_PACKAGE_VERSION}")' in pkg_cmake
-    assert 'set(CPACK_PACKAGE_FILE_NAME "nsx-${NSX_PACKAGE_VERSION}-' in pkg_cmake
-
-    # 4. Dockerfile must default NSX_VERSION="" and resolve /src/VERSION when unset/empty
-    dockerfile = (repo_root / "Dockerfile").read_text(encoding="utf-8")
-    assert 'ARG NSX_VERSION=""' in dockerfile, "Dockerfile must define ARG NSX_VERSION=\"\""
-    assert "/src/VERSION" in dockerfile, "Dockerfile must read /src/VERSION fallback"
-    assert '-DNSX_PACKAGE_VERSION="${NSX_VER}"' in dockerfile
-
-    # 5. .github/workflows/package-and-release.yml must watch VERSION and execute fallback cleanly
-    wf_path = repo_root / ".github" / "workflows" / "package-and-release.yml"
-    wf_txt = wf_path.read_text(encoding="utf-8")
-    assert "- 'VERSION'" in wf_txt, "package-and-release.yml push.paths must watch VERSION"
-    assert '"VERSION"' in wf_txt, "package-and-release.yml EXACT_PATHS must include VERSION"
-    assert "default: ''" in wf_txt, "workflow_dispatch inputs.version default must be empty string"
-    assert 'Path("VERSION")' in wf_txt, "package-and-release.yml must read VERSION file"
-
-    # Extract and execute the actual Python `detect` script from package-and-release.yml
+def _extract_workflow_detect_script(wf_txt: str) -> str:
     wf_lines = wf_txt.splitlines()
     step_idx = next(
         (
@@ -101,8 +63,89 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
             break
     detect_script = "\n".join(script_lines)
     assert detect_script.strip(), "Extracted detect script is empty"
+    return detect_script
 
-    matrix = [
+
+def _assert_no_direct_version_interpolation_in_run_blocks(wf_txt: str) -> None:
+    lines = wf_txt.splitlines()
+    idx = 0
+    while idx < len(lines):
+        stripped = lines[idx].lstrip()
+        indent = len(lines[idx]) - len(stripped)
+        if stripped.startswith("run:"):
+            inline = stripped[len("run:") :].strip()
+            if inline and inline not in ("|", ">", "|-", ">-"):
+                assert "needs.changes.outputs.version" not in inline, (
+                    f"Direct version output interpolation in run line {idx + 1}: {lines[idx]}"
+                )
+                idx += 1
+                continue
+            idx += 1
+            while idx < len(lines):
+                sub = lines[idx]
+                if sub.strip() == "":
+                    idx += 1
+                    continue
+                sub_indent = len(sub) - len(sub.lstrip())
+                if sub_indent <= indent:
+                    break
+                assert "needs.changes.outputs.version" not in sub, (
+                    f"Direct version output interpolation in run block line {idx + 1}: {sub}"
+                )
+                idx += 1
+            continue
+        idx += 1
+
+
+def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> None:
+    # 1. include/nsx/Version.h must not hardcode a duplicate NSX_VERSION_STRING literal
+    ver_hdr = (repo_root / "include" / "nsx" / "Version.h").read_text(encoding="utf-8")
+    assert re.search(r"#define\s+NSX_VERSION_STRING\b", ver_hdr) is None, (
+        "include/nsx/Version.h must not hardcode a duplicate NSX_VERSION_STRING fallback literal"
+    )
+    assert '#include "nsx/Version.h.inc"' in ver_hdr
+    assert "#error" in ver_hdr
+
+    # 2. CMakeLists.txt must configure-depend on VERSION and keep cache default empty
+    cmake_txt = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert '"${CMAKE_SOURCE_DIR}/VERSION"' in cmake_txt
+    assert "CMAKE_CONFIGURE_DEPENDS" in cmake_txt
+    assert 'set(NSX_PACKAGE_VERSION "" CACHE STRING' in cmake_txt
+    assert "Version.h.inc.in" in cmake_txt
+    assert "NSX_HAS_GENERATED_VERSION_INC=1" in cmake_txt
+    assert re.search(r'set\((?:NSX_PACKAGE_VERSION|_nsx_num_ver)\s+"0\.1\.0"', cmake_txt) is None, (
+        "CMakeLists.txt must not hardcode 0.1.0 instead of deriving from VERSION"
+    )
+
+    # 3. test/CMakeLists.txt must pass NSX_EXPECTED_VERSION to nsx_wasm_smoke_test in Emscripten CTest
+    test_cmake_txt = (repo_root / "test" / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert 'ENVIRONMENT "NSX_EXPECTED_VERSION=${NSX_PACKAGE_VERSION}"' in test_cmake_txt, (
+        "test/CMakeLists.txt must pass NSX_EXPECTED_VERSION=${NSX_PACKAGE_VERSION} to nsx_wasm_smoke_test"
+    )
+
+    # 4. cmake/NSXPackaging.cmake must bind CPack version and archive name to NSX_PACKAGE_VERSION
+    pkg_cmake = (repo_root / "cmake" / "NSXPackaging.cmake").read_text(encoding="utf-8")
+    assert 'set(CPACK_PACKAGE_VERSION "${NSX_PACKAGE_VERSION}")' in pkg_cmake
+    assert 'set(CPACK_PACKAGE_FILE_NAME "nsx-${NSX_PACKAGE_VERSION}-' in pkg_cmake
+
+    # 5. Dockerfile must default NSX_VERSION="" and resolve /src/VERSION when unset/empty
+    dockerfile = (repo_root / "Dockerfile").read_text(encoding="utf-8")
+    assert 'ARG NSX_VERSION=""' in dockerfile, "Dockerfile must define ARG NSX_VERSION=\"\""
+    assert "/src/VERSION" in dockerfile, "Dockerfile must read /src/VERSION fallback"
+    assert '-DNSX_PACKAGE_VERSION="${NSX_VER}"' in dockerfile
+
+    # 6. .github/workflows/package-and-release.yml must watch VERSION, pass version via env, and validate format
+    wf_path = repo_root / ".github" / "workflows" / "package-and-release.yml"
+    wf_txt = wf_path.read_text(encoding="utf-8")
+    assert "- 'VERSION'" in wf_txt, "package-and-release.yml push.paths must watch VERSION"
+    assert '"VERSION"' in wf_txt, "package-and-release.yml EXACT_PATHS must include VERSION"
+    assert "default: ''" in wf_txt, "workflow_dispatch inputs.version default must be empty string"
+    assert 'Path("VERSION")' in wf_txt, "package-and-release.yml must read VERSION file"
+    assert "NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}" in wf_txt
+    _assert_no_direct_version_interpolation_in_run_blocks(wf_txt)
+
+    detect_script = _extract_workflow_detect_script(wf_txt)
+    valid_matrix = [
         ({"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"}, repo_ver),
         (
             {
@@ -124,9 +167,35 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
         ),
         ({"EVENT_NAME": "push", "REF_TYPE": "tag", "REF_NAME": "v2.3.0"}, "2.3.0"),
     ]
+    invalid_matrix = [
+        {
+            "EVENT_NAME": "workflow_dispatch",
+            "REF_TYPE": "branch",
+            "REF_NAME": "develop",
+            "INPUT_VERSION": "1.2.3; echo injected",
+        },
+        {
+            "EVENT_NAME": "workflow_dispatch",
+            "REF_TYPE": "branch",
+            "REF_NAME": "develop",
+            "INPUT_VERSION": "1.2.3$(id)",
+        },
+        {
+            "EVENT_NAME": "workflow_dispatch",
+            "REF_TYPE": "branch",
+            "REF_NAME": "develop",
+            "INPUT_VERSION": "1.2",
+        },
+        {
+            "EVENT_NAME": "push",
+            "REF_TYPE": "tag",
+            "REF_NAME": 'v1.0.0"bad',
+        },
+    ]
+
     with tempfile.TemporaryDirectory(prefix="nsx_ver_wf_") as td:
         tmp_dir = Path(td)
-        for idx, (extra_env, expected_out_ver) in enumerate(matrix):
+        for idx, (extra_env, expected_out_ver) in enumerate(valid_matrix):
             out_file = tmp_dir / f"gh_out_{idx}.txt"
             env = os.environ.copy()
             for k in ("EVENT_NAME", "PR_NUMBER", "REF_TYPE", "REF_NAME", "INPUT_VERSION"):
@@ -150,6 +219,170 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 f"Workflow detect {extra_env} produced {kv.get('version')!r}, "
                 f"expected {expected_out_ver!r}"
             )
+
+        for idx, bad_env in enumerate(invalid_matrix):
+            out_file = tmp_dir / f"gh_bad_{idx}.txt"
+            env = os.environ.copy()
+            for k in ("EVENT_NAME", "PR_NUMBER", "REF_TYPE", "REF_NAME", "INPUT_VERSION"):
+                env.pop(k, None)
+            env.update(bad_env)
+            env["GITHUB_OUTPUT"] = str(out_file)
+            proc = subprocess.run(
+                [sys.executable, "-c", detect_script],
+                cwd=repo_root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            assert proc.returncode != 0, f"Expected workflow detect to reject {bad_env}"
+            assert "Invalid package version string:" in proc.stderr, (
+                f"Expected invalid version error on {bad_env}, got: {proc.stderr!r}"
+            )
+            assert not out_file.exists(), f"Malformed version must not emit GITHUB_OUTPUT: {bad_env}"
+
+        # Also verify malformed VERSION file itself is rejected by detect
+        bad_repo = tmp_dir / "bad_repo"
+        bad_repo.mkdir()
+        (bad_repo / "VERSION").write_text("0.1.0; id\n", encoding="utf-8", newline="\n")
+        bad_repo_out = tmp_dir / "gh_bad_repo.txt"
+        env = os.environ.copy()
+        for k in ("EVENT_NAME", "PR_NUMBER", "REF_TYPE", "REF_NAME", "INPUT_VERSION"):
+            env.pop(k, None)
+        env.update({"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"})
+        env["GITHUB_OUTPUT"] = str(bad_repo_out)
+        proc = subprocess.run(
+            [sys.executable, "-c", detect_script],
+            cwd=bad_repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode != 0 and "Invalid package version string:" in proc.stderr, (
+            f"Expected malformed VERSION file rejection, got rc={proc.returncode} stderr={proc.stderr!r}"
+        )
+
+
+def _read_cmake_cache_toolchain_args(build_dir: Path) -> list[str]:
+    cache_file = build_dir / "CMakeCache.txt"
+    if not cache_file.is_file():
+        return ["-G", "Ninja"] if shutil.which("ninja") else []
+    entries: dict[str, str] = {}
+    for ln in cache_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not ln or ln.startswith(("#", "//")) or "=" not in ln:
+            continue
+        lhs, val = ln.split("=", 1)
+        key = lhs.split(":", 1)[0]
+        entries[key] = val
+
+    args: list[str] = []
+    gen = entries.get("CMAKE_GENERATOR", "")
+    if gen:
+        args.extend(["-G", gen])
+    elif shutil.which("ninja"):
+        args.extend(["-G", "Ninja"])
+    for key in ("CMAKE_MAKE_PROGRAM", "CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER"):
+        val = entries.get(key, "")
+        if val:
+            args.append(f"-D{key}={val}")
+    return args
+
+
+def verify_version_bump_and_override_e2e(
+    repo_root: Path,
+    parent_build_dir: Path,
+    initial_ver: str,
+) -> None:
+    cmake_exe = shutil.which("cmake")
+    assert cmake_exe is not None, "cmake executable not found in PATH"
+    tc_args = _read_cmake_cache_toolchain_args(parent_build_dir)
+
+    with tempfile.TemporaryDirectory(prefix="nsx_ver_bump_") as td:
+        root = Path(td)
+        src = root / "src"
+        bld = root / "build"
+        (src / "include" / "nsx").mkdir(parents=True)
+        shutil.copy2(repo_root / "CMakeLists.txt", src / "CMakeLists.txt")
+        shutil.copy2(repo_root / "VERSION", src / "VERSION")
+        shutil.copy2(
+            repo_root / "include" / "nsx" / "Version.h",
+            src / "include" / "nsx" / "Version.h",
+        )
+        shutil.copy2(
+            repo_root / "include" / "nsx" / "Version.h.inc.in",
+            src / "include" / "nsx" / "Version.h.inc.in",
+        )
+        probe_cpp = src / "probe.cpp"
+        probe_cpp.write_text(
+            '#include "nsx/Version.h"\n'
+            "#include <iostream>\n"
+            "int main() {\n"
+            '  std::cout << "nsx-version-probe " << nsx::getNsxVersionString() << "\\n";\n'
+            "  return 0;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        cfg_cmd = [
+            cmake_exe,
+            "-S",
+            str(src),
+            "-B",
+            str(bld),
+            *tc_args,
+            "-DNSX_VERSION_CONFIGURE_TEST_ONLY=ON",
+            f"-DNSX_VERSION_PROBE_SOURCE={probe_cpp}",
+        ]
+        cfg_res = subprocess.run(cfg_cmd, capture_output=True, text=True)
+        assert cfg_res.returncode == 0, f"Probe CMake configure failed:\n{cfg_res.stderr}"
+
+        bld_res = subprocess.run([cmake_exe, "--build", str(bld)], capture_output=True, text=True)
+        assert bld_res.returncode == 0, f"Probe CMake build failed:\n{bld_res.stderr}"
+
+        exe_name = "nsx-version-probe.exe" if os.name == "nt" else "nsx-version-probe"
+        probe_exe = bld / exe_name
+        assert query_binary_version("nsx-version-probe", probe_exe) == initial_ver
+
+        cache_txt = (bld / "CMakeCache.txt").read_text(encoding="utf-8")
+        assert "NSX_PACKAGE_VERSION:STRING=\n" in cache_txt, (
+            "Default CMakeCache.txt entry for NSX_PACKAGE_VERSION must remain empty"
+        )
+
+        # Bump ONLY VERSION on the reused build directory (no Version.h edit, no manual reconfigure)
+        bumped_ver = "0.2.0" if initial_ver != "0.2.0" else "0.3.0"
+        (src / "VERSION").write_text(f"{bumped_ver}\n", encoding="utf-8", newline="\n")
+        assert read_repo_version_file(src) == bumped_ver
+
+        rebuild_res = subprocess.run([cmake_exe, "--build", str(bld)], capture_output=True, text=True)
+        assert rebuild_res.returncode == 0, (
+            f"Probe rebuild after VERSION-only bump failed:\n{rebuild_res.stderr}"
+        )
+        assert query_binary_version("nsx-version-probe", probe_exe) == bumped_ver
+        gen_inc = (bld / "include" / "nsx" / "Version.h.inc").read_text(encoding="utf-8")
+        assert f'#define NSX_VERSION_STRING "{bumped_ver}"' in gen_inc
+
+        # Explicit -DNSX_PACKAGE_VERSION=1.2.3-rc.1 override on the same build directory
+        override_ver = "1.2.3-rc.1"
+        ov_cfg = subprocess.run(
+            [cmake_exe, str(bld), f"-DNSX_PACKAGE_VERSION={override_ver}"],
+            capture_output=True,
+            text=True,
+        )
+        assert ov_cfg.returncode == 0, f"Override configure failed:\n{ov_cfg.stderr}"
+        ov_bld = subprocess.run([cmake_exe, "--build", str(bld)], capture_output=True, text=True)
+        assert ov_bld.returncode == 0, f"Override build failed:\n{ov_bld.stderr}"
+        assert query_binary_version("nsx-version-probe", probe_exe) == override_ver
+
+        # Clearing -DNSX_PACKAGE_VERSION= restores the bumped VERSION file value
+        clr_cfg = subprocess.run(
+            [cmake_exe, str(bld), "-DNSX_PACKAGE_VERSION="],
+            capture_output=True,
+            text=True,
+        )
+        assert clr_cfg.returncode == 0, f"Clear override configure failed:\n{clr_cfg.stderr}"
+        clr_bld = subprocess.run([cmake_exe, "--build", str(bld)], capture_output=True, text=True)
+        assert clr_bld.returncode == 0, f"Clear override build failed:\n{clr_bld.stderr}"
+        assert query_binary_version("nsx-version-probe", probe_exe) == bumped_ver
 
 
 def query_binary_version(tool_label: str, exe_path: Path) -> str:
@@ -176,16 +409,16 @@ def query_binary_version(tool_label: str, exe_path: Path) -> str:
 def verify_build_artifacts_and_vcd(
     tested_bins: dict[str, Path],
     expected_ver: str,
-) -> None:
+) -> Path:
     first_exe = next(iter(tested_bins.values()))
     build_dir = first_exe.resolve().parent
 
     gen_inc = build_dir / "include" / "nsx" / "Version.h.inc"
-    if gen_inc.is_file():
-        inc_txt = gen_inc.read_text(encoding="utf-8")
-        assert f'#define NSX_VERSION_STRING "{expected_ver}"' in inc_txt, (
-            f"Generated {gen_inc} did not match {expected_ver!r}: {inc_txt!r}"
-        )
+    assert gen_inc.is_file(), f"Expected generated Version.h.inc in build directory: {gen_inc}"
+    inc_txt = gen_inc.read_text(encoding="utf-8")
+    assert f'#define NSX_VERSION_STRING "{expected_ver}"' in inc_txt, (
+        f"Generated {gen_inc} did not match {expected_ver!r}: {inc_txt!r}"
+    )
 
     cpack_cfg = build_dir / "CPackConfig.cmake"
     if cpack_cfg.is_file():
@@ -234,6 +467,7 @@ def verify_build_artifacts_and_vcd(
         assert expected_vcd_ver in vcd_txt, (
             f"Expected VCD version block {expected_vcd_ver!r} in generated VCD"
         )
+    return build_dir
 
 
 def main() -> int:
@@ -275,7 +509,8 @@ def main() -> int:
         observed[label] = ver
 
     assert len(set(observed.values())) == 1, f"Mismatched binary versions: {observed}"
-    verify_build_artifacts_and_vcd(tested_bins, expected_ver)
+    build_dir = verify_build_artifacts_and_vcd(tested_bins, expected_ver)
+    verify_version_bump_and_override_e2e(REPO_ROOT, build_dir, repo_ver)
 
     summary = ", ".join(f"{k}={v}" for k, v in observed.items())
     print(f"[version-sync-e2e] OK ({summary})")

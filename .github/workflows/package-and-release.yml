@@ -69,6 +69,7 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import re
           import subprocess
 
           EXACT_PATHS = {
@@ -108,17 +109,24 @@ jobs:
                   print(f"::warning::Failed to detect PR changed files ({exc}); running packaging jobs.")
                   should_run = True
 
-          default_version = Path("VERSION").read_text(encoding="utf-8").splitlines()[0].strip()
-          if not default_version:
+          SAFE_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z._-]+)?$")
+          version_lines = [
+              ln.strip()
+              for ln in Path("VERSION").read_text(encoding="utf-8").splitlines()
+              if ln.strip()
+          ]
+          if not version_lines:
               raise SystemExit("VERSION file is empty")
-          version = default_version
+          version = version_lines[0]
           if os.environ.get("REF_TYPE") == "tag":
-              ref = os.environ["REF_NAME"]
+              ref = os.environ["REF_NAME"].strip()
               version = ref[1:] if ref.startswith("v") else ref
           elif os.environ.get("EVENT_NAME") == "workflow_dispatch":
               v = os.environ.get("INPUT_VERSION", "").strip()
               if v:
                   version = v[1:] if v.startswith("v") else v
+          if not SAFE_VERSION_RE.fullmatch(version):
+              raise SystemExit(f"Invalid package version string: {version!r}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"run={'true' if should_run else 'false'}\n")
@@ -163,6 +171,8 @@ jobs:
           tar -xzf /tmp/firrtl-bin.tar.gz -C .tools/firrtl-bin
           rm -f /tmp/firrtl-bin.tar.gz
       - name: Build and run CTest
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           export PATH="$PWD/.tools/firrtl-bin/${{ env.CIRCT_TAG }}/bin:$PWD/.tools/circt/${{ env.CIRCT_TAG }}/bin:$PATH"
           cmake -S . -B build -G Ninja \
@@ -170,7 +180,7 @@ jobs:
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_PREFIX_PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}" \
-            -DNSX_PACKAGE_VERSION="${{ needs.changes.outputs.version }}" \
+            -DNSX_PACKAGE_VERSION="${NSX_PKG_VERSION}" \
             -DNSX_EMBED_BUILD_PATHS=OFF \
             -DNSX_BUNDLE_FIRTOOL=ON \
             -DNSX_BUNDLE_FIRTOOL_PATH="$PWD/.tools/firrtl-bin/${{ env.CIRCT_TAG }}/bin/firtool"
@@ -272,12 +282,14 @@ jobs:
           tar -xzf /tmp/circt-static.tar.gz -C .tools/circt
           rm -f /tmp/circt-static.tar.gz
       - name: Build and run CTest
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           export PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}/bin:$PATH"
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}" \
-            -DNSX_PACKAGE_VERSION="${{ needs.changes.outputs.version }}" \
+            -DNSX_PACKAGE_VERSION="${NSX_PKG_VERSION}" \
             -DNSX_EMBED_BUILD_PATHS=OFF \
             -DNSX_BUNDLE_FIRTOOL=ON
           cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
@@ -385,6 +397,8 @@ jobs:
           Remove-Item $zipPath -Force
       - name: Build and run CTest
         shell: bash
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           set -euo pipefail
           export PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}/bin:$PATH"
@@ -393,7 +407,7 @@ jobs:
             -DCMAKE_C_COMPILER=cl \
             -DCMAKE_CXX_COMPILER=cl \
             -DCMAKE_PREFIX_PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}" \
-            -DNSX_PACKAGE_VERSION="${{ needs.changes.outputs.version }}" \
+            -DNSX_PACKAGE_VERSION="${NSX_PKG_VERSION}" \
             -DNSX_EMBED_BUILD_PATHS=OFF \
             -DNSX_BUNDLE_FIRTOOL=ON
           cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
@@ -497,8 +511,10 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       - name: Compute lowercase GHCR image name
         id: meta
+        env:
+          REPO_NAME: ${{ github.repository }}
         run: |
-          IMAGE=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE=$(printf '%s' "ghcr.io/${REPO_NAME}" | tr '[:upper:]' '[:lower:]')
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
       - name: Build OCI container image
         uses: docker/build-push-action@v7
@@ -511,12 +527,13 @@ jobs:
           cache-from: type=gha,scope=nsx-docker
           cache-to: type=gha,mode=max,scope=nsx-docker
       - name: Smoke test Docker image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
-          IMAGE="${{ steps.meta.outputs.image }}"
-          VERSION="${{ needs.changes.outputs.version }}"
-          test "$(docker run --rm "${IMAGE}:${VERSION}" nsx --version | tr -d '\r')" = "nsx ${VERSION}"
-          test "$(docker run --rm "${IMAGE}:${VERSION}" nsxc --version | tr -d '\r')" = "nsxc ${VERSION}"
-          docker run --rm "${IMAGE}:${VERSION}" bash -ec '
+          test "$(docker run --rm "${IMAGE}:${NSX_PKG_VERSION}" nsx --version | tr -d '\r')" = "nsx ${NSX_PKG_VERSION}"
+          test "$(docker run --rm "${IMAGE}:${NSX_PKG_VERSION}" nsxc --version | tr -d '\r')" = "nsxc ${NSX_PKG_VERSION}"
+          docker run --rm "${IMAGE}:${NSX_PKG_VERSION}" bash -ec '
             set -euo pipefail
             test -f /usr/local/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
             cd /workspace
@@ -533,19 +550,23 @@ jobs:
           path: /tmp/NSLSamples-${{ env.NSLSAMPLES_COMMIT }}
           key: nslsamples-linux-${{ env.NSLSAMPLES_COMMIT }}
       - name: Verify Docker image on NSLSamples (build + simulation)
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
-          IMAGE="${{ steps.meta.outputs.image }}"
-          VERSION="${{ needs.changes.outputs.version }}"
           ./scripts/test_package_nslsamples.sh \
-            --docker-image "${IMAGE}:${VERSION}" \
+            --docker-image "${IMAGE}:${NSX_PKG_VERSION}" \
             --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
             --mode full \
             --simulator verilator
       - name: Export OCI image tar for gated release publish
         if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           mkdir -p /tmp/nsx-oci-export
-          docker save "${{ steps.meta.outputs.image }}:${{ needs.changes.outputs.version }}" \
+          docker save "${IMAGE}:${NSX_PKG_VERSION}" \
             -o /tmp/nsx-oci-export/nsx-oci-image.tar
       - name: Upload OCI image artifact for gated release publish
         if: startsWith(github.ref, 'refs/tags/v')
@@ -665,12 +686,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push OCI image to GHCR
+        env:
+          REPO_NAME: ${{ github.repository }}
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
-          IMAGE=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          VERSION="${{ needs.changes.outputs.version }}"
-          docker push "${IMAGE}:${VERSION}"
-          if [[ "$VERSION" != *-* ]]; then
-            docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"
+          IMAGE=$(printf '%s' "ghcr.io/${REPO_NAME}" | tr '[:upper:]' '[:lower:]')
+          docker push "${IMAGE}:${NSX_PKG_VERSION}"
+          if [[ "${NSX_PKG_VERSION}" != *-* ]]; then
+            docker tag "${IMAGE}:${NSX_PKG_VERSION}" "${IMAGE}:latest"
             docker push "${IMAGE}:latest"
           fi
 
@@ -707,11 +730,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.changes.outputs.version }}
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           set -euo pipefail
           prerelease_flag=()
-          if [[ "$VERSION" == *-* ]]; then
+          if [[ "${NSX_PKG_VERSION}" == *-* ]]; then
             prerelease_flag+=(--prerelease)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then

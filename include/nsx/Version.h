@@ -2,17 +2,17 @@
 #ifndef NSX_VERSION_H
 #define NSX_VERSION_H
 
-#if defined(NSX_HAS_GENERATED_VERSION_INC)
+#ifdef NSX_HAS_GENERATED_VERSION_INC
 #include "nsx/Version.h.inc"
 #endif
 
 #ifndef NSX_VERSION_STRING
-#define NSX_VERSION_STRING "0.1.0"
+#error "NSX_VERSION_STRING must be provided by generated nsx/Version.h.inc or compile definition"
 #endif
 
 namespace nsx {
 
-inline constexpr const char *getNsxVersionString() noexcept {
+constexpr const char *getNsxVersionString() noexcept {
   return NSX_VERSION_STRING;
 }
 
