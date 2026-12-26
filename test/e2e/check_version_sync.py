@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import ast
+from collections.abc import Callable
 import os
 from pathlib import Path
 import re
@@ -64,6 +66,28 @@ def _extract_workflow_detect_script(wf_txt: str) -> str:
     detect_script = "\n".join(script_lines)
     assert detect_script.strip(), "Extracted detect script is empty"
     return detect_script
+
+
+def _extract_workflow_docker_tag_encoder(detect_script: str) -> Callable[[str], str]:
+    tree = ast.parse(detect_script, filename="package-and-release.yml")
+    fn_node = next(
+        (
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "encode_docker_tag"
+        ),
+        None,
+    )
+    assert fn_node is not None, (
+        "package-and-release.yml detect step must define encode_docker_tag(ver)"
+    )
+    mod = ast.Module(body=[fn_node], type_ignores=[])
+    ast.fix_missing_locations(mod)
+    ns: dict[str, object] = {}
+    exec(compile(mod, filename="package-and-release.yml", mode="exec"), ns)
+    encoder = ns.get("encode_docker_tag")
+    assert callable(encoder), "encode_docker_tag must be callable"
+    return encoder  # type: ignore[return-value]
 
 
 def _assert_no_direct_version_interpolation_in_run_blocks(wf_txt: str) -> None:
@@ -158,7 +182,28 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
     _assert_no_direct_version_interpolation_in_run_blocks(wf_txt)
 
     detect_script = _extract_workflow_detect_script(wf_txt)
-    repo_docker_tag = repo_ver.replace("+", "-")
+    wf_encode_docker_tag = _extract_workflow_docker_tag_encoder(detect_script)
+    collision_inputs = (
+        "1.2.3+build.4",
+        "1.2.3-build.4",
+        "1.2.3_pbuild.4",
+        "1.2.3_ubuild.4",
+    )
+    collision_docker_tags = [wf_encode_docker_tag(v) for v in collision_inputs]
+    assert collision_docker_tags == [
+        "1.2.3_pbuild.4",
+        "1.2.3-build.4",
+        "1.2.3_upbuild.4",
+        "1.2.3_uubuild.4",
+    ], f"Unexpected Docker tag encoding for collision inputs: {collision_docker_tags!r}"
+    assert len(set(collision_docker_tags)) == 4, (
+        f"Expected 4 distinct docker_tag outputs for {collision_inputs!r}, "
+        f"got {collision_docker_tags!r}"
+    )
+
+    repo_docker_tag = repo_ver.replace("_", "_u").replace("+", "_p")
+    assert wf_encode_docker_tag(repo_ver) == repo_docker_tag
+    max_valid_plus_suffix = "a" * 121
     valid_matrix = [
         (
             {"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"},
@@ -203,6 +248,16 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": "v1.2.3+build.4",
             },
             "1.2.3+build.4",
+            "1.2.3_pbuild.4",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "v1.2.3-build.4",
+            },
+            "1.2.3-build.4",
             "1.2.3-build.4",
         ),
         (
@@ -210,10 +265,60 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "EVENT_NAME": "workflow_dispatch",
                 "REF_TYPE": "branch",
                 "REF_NAME": "develop",
-                "INPUT_VERSION": "1.2.3.4-rc.1+build-5",
+                "INPUT_VERSION": "1.2.3-rc+build.4",
             },
-            "1.2.3.4-rc.1+build-5",
-            "1.2.3.4-rc.1-build-5",
+            "1.2.3-rc+build.4",
+            "1.2.3-rc_pbuild.4",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3-rc-build.4",
+            },
+            "1.2.3-rc-build.4",
+            "1.2.3-rc-build.4",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3-rc_pbuild.4",
+            },
+            "1.2.3-rc_pbuild.4",
+            "1.2.3-rc_upbuild.4",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3-rc_ubuild.4",
+            },
+            "1.2.3-rc_ubuild.4",
+            "1.2.3-rc_uubuild.4",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3.4-rc_1+build-5",
+            },
+            "1.2.3.4-rc_1+build-5",
+            "1.2.3.4-rc_u1_pbuild-5",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": f"1.2.3+{max_valid_plus_suffix}",
+            },
+            f"1.2.3+{max_valid_plus_suffix}",
+            f"1.2.3_p{max_valid_plus_suffix}",
         ),
         (
             {"EVENT_NAME": "push", "REF_TYPE": "tag", "REF_NAME": "v2.3.0"},
@@ -256,7 +361,13 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
             "EVENT_NAME": "workflow_dispatch",
             "REF_TYPE": "branch",
             "REF_NAME": "develop",
-            "INPUT_VERSION": "1.2.3+" + ("a" * 125),
+            "INPUT_VERSION": "1.2.3+" + ("a" * 122),
+        },
+        {
+            "EVENT_NAME": "workflow_dispatch",
+            "REF_TYPE": "branch",
+            "REF_NAME": "develop",
+            "INPUT_VERSION": "1.2.3-rc_" + ("_" * 60),
         },
         {
             "EVENT_NAME": "push",
@@ -267,6 +378,7 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
 
     with tempfile.TemporaryDirectory(prefix="nsx_ver_wf_") as td:
         tmp_dir = Path(td)
+        observed_ver_to_tag: dict[str, str] = {}
         for idx, (extra_env, expected_out_ver, expected_docker_tag) in enumerate(valid_matrix):
             out_file = tmp_dir / f"gh_out_{idx}.txt"
             env = os.environ.copy()
@@ -295,6 +407,11 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 f"Workflow detect {extra_env} produced docker_tag={kv.get('docker_tag')!r}, "
                 f"expected {expected_docker_tag!r}"
             )
+            observed_ver_to_tag[expected_out_ver] = kv["docker_tag"]
+
+        assert len(observed_ver_to_tag) == len(set(observed_ver_to_tag.values())), (
+            f"Distinct package versions produced colliding docker_tag values: {observed_ver_to_tag!r}"
+        )
 
         for idx, bad_env in enumerate(invalid_matrix):
             out_file = tmp_dir / f"gh_bad_{idx}.txt"

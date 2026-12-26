@@ -114,6 +114,10 @@ jobs:
               r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z._-]+)?(?:\+[0-9A-Za-z._-]+)?$"
           )
           DOCKER_TAG_RE = re.compile(r"^[0-9A-Za-z_][0-9A-Za-z_.-]{0,127}$")
+
+          def encode_docker_tag(ver: str) -> str:
+              return ver.replace("_", "_u").replace("+", "_p")
+
           version_lines = [
               ln.strip()
               for ln in Path("VERSION").read_text(encoding="utf-8").splitlines()
@@ -131,7 +135,7 @@ jobs:
                   version = v[1:] if v.startswith("v") else v
           if not SAFE_VERSION_RE.fullmatch(version):
               raise SystemExit(f"Invalid package version string: {version!r}")
-          docker_tag = version.replace("+", "-")
+          docker_tag = encode_docker_tag(version)
           if len(docker_tag) > 128 or not DOCKER_TAG_RE.fullmatch(docker_tag):
               raise SystemExit(f"Invalid package version string (Docker tag): {version!r}")
 
