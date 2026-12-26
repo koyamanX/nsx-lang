@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SEMVER_TOKEN_RE = re.compile(
     r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z._-]+)?(?:\+[0-9A-Za-z._-]+)?$"
 )
+DOCKER_TAG_RE = re.compile(r"^[0-9A-Za-z_][0-9A-Za-z_.-]{0,127}$")
 
 
 def read_repo_version_file(repo_root: Path) -> str:
@@ -158,7 +159,7 @@ def _extract_workflow_docker_validate_script(wf_txt: str, job_id: str) -> str:
 
 
 _RUN_STEP_LINE_RE = re.compile(
-    r"^(?P<prefix>[ \t]*(?:-[ \t]+)?)run:(?:[ \t]*(?P<inline>.*))?$"
+    r"""^(?P<prefix>[ \t]*(?:-[ \t]+)?)(?:run|"run"|'run')\s*:(?:[ \t]*(?P<inline>.*))?$"""
 )
 _YAML_BLOCK_HEADER_RE = re.compile(
     r"^[|>](?:[+-]?[1-9]|[1-9][+-]?|[+-])?(?:[ \t]+#.*)?$"
@@ -218,6 +219,14 @@ def _verify_run_interpolation_guard_self_tests() -> None:
         "          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}\n"
         "          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}\n"
         "          INPUT_VERSION: ${{ inputs.version }}\n"
+        "      - \"run\": echo \"${NSX_PKG_VERSION}\"\n"
+        "        env:\n"
+        "          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}\n"
+        "      - name: Safe single-quoted block run\n"
+        "        'run': |\n"
+        "          echo \"${NSX_DOCKER_TAG}\"\n"
+        "        env:\n"
+        "          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}\n"
     )
     _assert_no_direct_version_interpolation_in_run_blocks(safe_snippet)
 
@@ -230,6 +239,14 @@ def _verify_run_interpolation_guard_self_tests() -> None:
             f"      - run: |\n          echo \"ok\"\n          echo \"{expr}\"\n",
             f"      - run: |\n         echo \"{expr}\"\n",
             f"      - run: echo \"ok\" &&\n          echo \"{expr}\"\n",
+            f"      - name: Inline double-quoted run\n        \"run\": echo \"{expr}\"\n",
+            f"      - name: Block double-quoted run\n        \"run\" : |\n          echo \"{expr}\"\n",
+            f"      - name: Inline single-quoted run\n        'run': echo \"{expr}\"\n",
+            f"      - name: Block single-quoted run\n        'run': |\n          echo \"{expr}\"\n",
+            f"      - \"run\": echo \"{expr}\"\n",
+            f"      - \"run\": |\n          echo \"{expr}\"\n",
+            f"      - 'run': echo \"{expr}\"\n",
+            f"      - 'run': |\n          echo \"ok\"\n          echo \"{expr}\"\n",
         )
         for bad_yaml in bad_snippets:
             caught = False
@@ -336,19 +353,27 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
     )
     assert "latest" not in collision_docker_tags
 
-    repo_docker_tag = (
-        repo_ver
-        if "+" not in repo_ver
-        else "meta-" + repo_ver.replace("_", "_u").replace("+", "_p")
-    )
-    assert wf_encode_docker_tag(repo_ver) == repo_docker_tag
+    def _classify_repo_docker_tag(ver: str) -> tuple[str, bool]:
+        expected_tag = (
+            ver
+            if "+" not in ver
+            else "meta-" + ver.replace("_", "_u").replace("+", "_p")
+        )
+        assert wf_encode_docker_tag(ver) == expected_tag
+        is_docker_valid = (
+            len(expected_tag) <= 128
+            and DOCKER_TAG_RE.fullmatch(expected_tag) is not None
+        )
+        return expected_tag, is_docker_valid
+
+    expected_repo_docker_tag, repo_docker_valid = _classify_repo_docker_tag(repo_ver)
     max_valid_plus_suffix = "a" * 116
     underscore_heavy_prerelease = "1.2.3-rc_" + ("_" * 60)
-    valid_matrix = [
+    repo_default_matrix = [
         (
             {"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"},
             repo_ver,
-            repo_docker_tag,
+            expected_repo_docker_tag,
         ),
         (
             {
@@ -358,8 +383,10 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": "",
             },
             repo_ver,
-            repo_docker_tag,
+            expected_repo_docker_tag,
         ),
+    ]
+    valid_matrix = [
         (
             {
                 "EVENT_NAME": "workflow_dispatch",
@@ -609,28 +636,57 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                     f"got rc={val_proc.returncode} stderr={val_proc.stderr!r}"
                 )
 
+    def _assert_detect_and_docker_case(
+        cwd_path: Path,
+        out_file: Path,
+        extra_env: dict[str, str],
+        expected_out_ver: str,
+        expected_docker_tag: str,
+        *,
+        expect_valid: bool,
+    ) -> str:
+        proc = _run_detect(cwd_path, out_file, extra_env)
+        assert proc.returncode == 0, f"Workflow detect failed on {extra_env}: {proc.stderr}"
+        kv = dict(
+            ln.split("=", 1)
+            for ln in out_file.read_text(encoding="utf-8").splitlines()
+            if "=" in ln
+        )
+        assert kv.get("version") == expected_out_ver, (
+            f"Workflow detect {extra_env} produced version={kv.get('version')!r}, "
+            f"expected {expected_out_ver!r}"
+        )
+        assert kv.get("docker_tag") == expected_docker_tag, (
+            f"Workflow detect {extra_env} produced docker_tag={kv.get('docker_tag')!r}, "
+            f"expected {expected_docker_tag!r}"
+        )
+        _assert_docker_tag_validation(kv["docker_tag"], expect_valid=expect_valid)
+        return kv["docker_tag"]
+
     with tempfile.TemporaryDirectory(prefix="nsx_ver_wf_") as td:
         tmp_dir = Path(td)
         observed_ver_to_tag: dict[str, str] = {}
+        for idx, (extra_env, expected_out_ver, expected_docker_tag) in enumerate(
+            repo_default_matrix
+        ):
+            observed_ver_to_tag[expected_out_ver] = _assert_detect_and_docker_case(
+                repo_root,
+                tmp_dir / f"gh_repo_out_{idx}.txt",
+                extra_env,
+                expected_out_ver,
+                expected_docker_tag,
+                expect_valid=repo_docker_valid,
+            )
+
         for idx, (extra_env, expected_out_ver, expected_docker_tag) in enumerate(valid_matrix):
-            out_file = tmp_dir / f"gh_out_{idx}.txt"
-            proc = _run_detect(repo_root, out_file, extra_env)
-            assert proc.returncode == 0, f"Workflow detect failed on {extra_env}: {proc.stderr}"
-            kv = dict(
-                ln.split("=", 1)
-                for ln in out_file.read_text(encoding="utf-8").splitlines()
-                if "=" in ln
+            observed_ver_to_tag[expected_out_ver] = _assert_detect_and_docker_case(
+                repo_root,
+                tmp_dir / f"gh_out_{idx}.txt",
+                extra_env,
+                expected_out_ver,
+                expected_docker_tag,
+                expect_valid=True,
             )
-            assert kv.get("version") == expected_out_ver, (
-                f"Workflow detect {extra_env} produced version={kv.get('version')!r}, "
-                f"expected {expected_out_ver!r}"
-            )
-            assert kv.get("docker_tag") == expected_docker_tag, (
-                f"Workflow detect {extra_env} produced docker_tag={kv.get('docker_tag')!r}, "
-                f"expected {expected_docker_tag!r}"
-            )
-            observed_ver_to_tag[expected_out_ver] = kv["docker_tag"]
-            _assert_docker_tag_validation(kv["docker_tag"], expect_valid=True)
 
         assert len(observed_ver_to_tag) == len(set(observed_ver_to_tag.values())), (
             f"Distinct package versions produced colliding docker_tag values: {observed_ver_to_tag!r}"
@@ -639,20 +695,82 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
         for idx, (extra_env, expected_out_ver, expected_docker_tag) in enumerate(
             overlong_docker_only_matrix
         ):
-            out_file = tmp_dir / f"gh_overlong_{idx}.txt"
-            proc = _run_detect(repo_root, out_file, extra_env)
-            assert proc.returncode == 0, (
-                f"Shared changes job must allow valid SAFE_VERSION_RE {extra_env} "
-                f"for native packaging jobs, got: {proc.stderr}"
+            _assert_detect_and_docker_case(
+                repo_root,
+                tmp_dir / f"gh_overlong_{idx}.txt",
+                extra_env,
+                expected_out_ver,
+                expected_docker_tag,
+                expect_valid=False,
             )
-            kv = dict(
-                ln.split("=", 1)
-                for ln in out_file.read_text(encoding="utf-8").splitlines()
-                if "=" in ln
+
+        # Verify a checked-out VERSION that passes SAFE_VERSION_RE but encodes to a
+        # 129-char Docker tag: branch and empty-dispatch detect succeed while Docker
+        # validation rejects the oversized tag, and short manual override / release
+        # tag runs pass both detect and Docker validation.
+        overlong_repo = tmp_dir / "overlong_repo"
+        overlong_repo.mkdir()
+        overlong_repo_ver = "1.2.3+" + ("a" * 117)
+        (overlong_repo / "VERSION").write_text(
+            f"{overlong_repo_ver}\n", encoding="utf-8", newline="\n"
+        )
+        assert read_repo_version_file(overlong_repo) == overlong_repo_ver
+        overlong_repo_tag, overlong_repo_docker_valid = _classify_repo_docker_tag(
+            overlong_repo_ver
+        )
+        assert overlong_repo_tag == "meta-1.2.3_p" + ("a" * 117)
+        assert len(overlong_repo_tag) == 129
+        assert not overlong_repo_docker_valid
+        overlong_repo_cases = (
+            (
+                {"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"},
+                overlong_repo_ver,
+                overlong_repo_tag,
+                overlong_repo_docker_valid,
+            ),
+            (
+                {
+                    "EVENT_NAME": "workflow_dispatch",
+                    "REF_TYPE": "branch",
+                    "REF_NAME": "develop",
+                    "INPUT_VERSION": "",
+                },
+                overlong_repo_ver,
+                overlong_repo_tag,
+                overlong_repo_docker_valid,
+            ),
+            (
+                {
+                    "EVENT_NAME": "workflow_dispatch",
+                    "REF_TYPE": "branch",
+                    "REF_NAME": "develop",
+                    "INPUT_VERSION": "1.2.4",
+                },
+                "1.2.4",
+                "1.2.4",
+                True,
+            ),
+            (
+                {"EVENT_NAME": "push", "REF_TYPE": "tag", "REF_NAME": "v1.2.4"},
+                "1.2.4",
+                "1.2.4",
+                True,
+            ),
+        )
+        for idx, (
+            extra_env,
+            expected_out_ver,
+            expected_docker_tag,
+            expect_docker_ok,
+        ) in enumerate(overlong_repo_cases):
+            _assert_detect_and_docker_case(
+                overlong_repo,
+                tmp_dir / f"gh_overlong_repo_{idx}.txt",
+                extra_env,
+                expected_out_ver,
+                expected_docker_tag,
+                expect_valid=expect_docker_ok,
             )
-            assert kv.get("version") == expected_out_ver
-            assert kv.get("docker_tag") == expected_docker_tag
-            _assert_docker_tag_validation(kv["docker_tag"], expect_valid=False)
 
         for bad_docker_tag in ("", "-1.2.3", ".1.2.3", "1.2.3+build.4", "a" * 129):
             _assert_docker_tag_validation(bad_docker_tag, expect_valid=False)
@@ -671,17 +789,10 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
         bad_repo.mkdir()
         (bad_repo / "VERSION").write_text("0.1.0; id\n", encoding="utf-8", newline="\n")
         bad_repo_out = tmp_dir / "gh_bad_repo.txt"
-        env = os.environ.copy()
-        for k in ("EVENT_NAME", "PR_NUMBER", "REF_TYPE", "REF_NAME", "INPUT_VERSION"):
-            env.pop(k, None)
-        env.update({"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"})
-        env["GITHUB_OUTPUT"] = str(bad_repo_out)
-        proc = subprocess.run(
-            [sys.executable, "-c", detect_script],
-            cwd=bad_repo,
-            env=env,
-            capture_output=True,
-            text=True,
+        proc = _run_detect(
+            bad_repo,
+            bad_repo_out,
+            {"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"},
         )
         assert proc.returncode != 0 and "Invalid package version string:" in proc.stderr, (
             f"Expected malformed VERSION file rejection, got rc={proc.returncode} stderr={proc.stderr!r}"
