@@ -20,7 +20,13 @@ const loadedFactory = require(wasmJsPath);
 const createNsxFrontendModule = loadedFactory.default ?? loadedFactory;
 const nsx = await createNsxFrontendModule();
 
-assert.equal(nsx.version(), "0.1.0");
+const defaultRepoVersion = fs
+  .readFileSync(path.join(repoRoot, "VERSION"), "utf8")
+  .split(/\r?\n/)[0]
+  .trim();
+const expectedWasmVersion =
+  (process.env.NSX_EXPECTED_VERSION ?? "").trim() || defaultRepoVersion;
+assert.equal(nsx.version(), expectedWasmVersion);
 
 // 1. In-memory parse, width inference (>64-bit literals, parameter overrides,
 //    FSM synthesis, IEEE-754 real constant folding), and CoreIR JSON output.
@@ -280,6 +286,8 @@ assert.ok(
     (p) => p.req_id === "NSX-3.2-018" && p.status === "SAT" && p.violation_cycle === 0,
   ),
 );
+const expectedVcdBlock = `$version\n   NSX Verify ${expectedWasmVersion}\n$end\n`;
+assert.ok(badVerifyRes.vcd.includes(expectedVcdBlock));
 assert.ok(badVerifyRes.vcd.includes("$timescale 1ns $end"));
 assert.ok(badVerifyRes.vcd.includes("$dumpvars"));
 assert.ok(badVerifyRes.vcd.includes("bxxxx "));

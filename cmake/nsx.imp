@@ -3,7 +3,8 @@
   # NSX / LLVM / MLIR / CIRCT mapping rules for include-what-you-use (iwyu).
   # Regexes match both quoted ("...") and system angle-bracket (<...>) forms.
 
-  # Map TableGen-generated .h.inc / .cpp.inc files to their public headers.
+  # Map CMake-generated Version.h.inc and TableGen-generated .h.inc / .cpp.inc files to their public headers.
+  { "include": [ "@[<\"]nsx/Version\\.h\\.inc[>\"]", "private", "\"nsx/Version.h\"", "public" ] },
   { "include": [ "@[<\"]nsx/Dialect/NSX/NSXDialect\\.(h|cpp)\\.inc[>\"]", "private", "\"nsx/Dialect/NSX/NSXDialect.h\"", "public" ] },
   { "include": [ "@[<\"]nsx/Dialect/NSX/NSXTypes\\.(h|cpp)\\.inc[>\"]", "private", "\"nsx/Dialect/NSX/NSXOps.h\"", "public" ] },
   { "include": [ "@[<\"]nsx/Dialect/NSX/NSX\\.(h|cpp)\\.inc[>\"]", "private", "\"nsx/Dialect/NSX/NSXOps.h\"", "public" ] },

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM ubuntu:24.04 AS builder
 
-ARG NSX_VERSION=0.1.0
+ARG NSX_VERSION=""
 ARG CIRCT_TAG=firtool-1.164.0
 ARG CIRCT_STATIC_SHA256=bfc4ac67ade0a5fab88b73d20ecf98374a78efb21784e5737b721af5c43f32ea
 ARG FIRRTL_BIN_SHA256=f6a59900c75cadb790880492f7328e569ca0dec56bda72bd2ca48613ac23162a
@@ -37,12 +37,14 @@ RUN curl -fsSL -o /tmp/circt-static.tar.gz \
 WORKDIR /src
 COPY . .
 
-RUN cmake -S /src -B /src/build -G Ninja \
+RUN NSX_VER="${NSX_VERSION:-$(head -n 1 /src/VERSION | tr -d '[:space:]')}" \
+  && test -n "${NSX_VER}" \
+  && cmake -S /src -B /src/build -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=clang \
     -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_PREFIX_PATH="/opt/circt-sdk/${CIRCT_TAG}" \
-    -DNSX_PACKAGE_VERSION="${NSX_VERSION}" \
+    -DNSX_PACKAGE_VERSION="${NSX_VER}" \
     -DNSX_EMBED_BUILD_PATHS=OFF \
     -DNSX_BUNDLE_FIRTOOL=ON \
     -DNSX_BUNDLE_FIRTOOL_PATH="/opt/firtool-bin/${CIRCT_TAG}/bin/firtool" \

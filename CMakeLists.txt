@@ -1,14 +1,76 @@
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.20)
-set(NSX_PACKAGE_VERSION "0.1.0" CACHE STRING "NSX package version string")
-if(NOT NSX_PACKAGE_VERSION)
-  set(NSX_PACKAGE_VERSION "0.1.0")
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_SOURCE_DIR}/VERSION"
+)
+file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" _nsx_version_lines LIMIT_COUNT 1)
+if(NOT _nsx_version_lines)
+  message(FATAL_ERROR "VERSION file is missing or empty: ${CMAKE_SOURCE_DIR}/VERSION")
 endif()
-string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _nsx_num_ver "${NSX_PACKAGE_VERSION}")
+list(GET _nsx_version_lines 0 _nsx_default_ver)
+string(STRIP "${_nsx_default_ver}" _nsx_default_ver)
+if(NOT _nsx_default_ver)
+  message(FATAL_ERROR "VERSION file contains only whitespace: ${CMAKE_SOURCE_DIR}/VERSION")
+endif()
+
+set(NSX_PACKAGE_VERSION "" CACHE STRING
+  "NSX package version override (defaults to VERSION file when empty)")
+string(STRIP "${NSX_PACKAGE_VERSION}" _nsx_effective_ver)
+if(_nsx_effective_ver STREQUAL "")
+  set(_nsx_effective_ver "${_nsx_default_ver}")
+endif()
+if(_nsx_effective_ver MATCHES "[\r\n\"\\\\]")
+  message(FATAL_ERROR "Invalid characters in NSX_PACKAGE_VERSION: '${_nsx_effective_ver}'")
+endif()
+set(NSX_PACKAGE_VERSION "${_nsx_effective_ver}")
+
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?" _nsx_num_ver "${NSX_PACKAGE_VERSION}")
 if(NOT _nsx_num_ver)
-  set(_nsx_num_ver "0.1.0")
+  string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?" _nsx_num_ver "${_nsx_default_ver}")
+endif()
+if(NOT _nsx_num_ver)
+  message(FATAL_ERROR
+    "Could not extract numeric X.Y.Z[.W] version prefix from NSX_PACKAGE_VERSION='${NSX_PACKAGE_VERSION}' or VERSION='${_nsx_default_ver}'")
 endif()
 project(nsx-lang VERSION "${_nsx_num_ver}" LANGUAGES C CXX)
+
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/nsx/Version.h.inc.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/include/nsx/Version.h.inc"
+  @ONLY
+)
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/nsx/Version.h.inc.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/version-include/nsx/Version.h.inc"
+  @ONLY
+)
+add_compile_definitions(NSX_HAS_GENERATED_VERSION_INC=1)
+
+if(NSX_VERSION_CONFIGURE_TEST_ONLY)
+  set(CMAKE_CXX_STANDARD 17)
+  set(CMAKE_CXX_STANDARD_REQUIRED ON)
+  set(CMAKE_CXX_EXTENSIONS OFF)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+  foreach(_nsx_cfg IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${_nsx_cfg} "${CMAKE_BINARY_DIR}")
+  endforeach()
+  include_directories(
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_BINARY_DIR}/version-include"
+  )
+  include_directories(SYSTEM "${CMAKE_CURRENT_BINARY_DIR}/include")
+  file(TO_CMAKE_PATH "${NSX_VERSION_PROBE_SOURCE}" _nsx_probe_src)
+  add_executable(nsx-version-probe "${_nsx_probe_src}")
+  set_target_properties(nsx-version-probe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}"
+  )
+  return()
+endif()
 
 include(GNUInstallDirs)
 
@@ -134,6 +196,10 @@ endif()
 
 include_directories(
   ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_BINARY_DIR}/version-include
+)
+include_directories(SYSTEM
+  ${CMAKE_CURRENT_BINARY_DIR}/include
 )
 
 include("${CMAKE_SOURCE_DIR}/cmake/Bitwuzla.cmake")

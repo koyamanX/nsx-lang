@@ -12,6 +12,7 @@
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
+#include "nsx/Version.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -864,7 +865,8 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (app.showVersion) {
-    std::cout << "nsx-frontend-standalone 0.1.0\n";
+    std::cout << "nsx-frontend-standalone " << nsx::getNsxVersionString()
+              << "\n";
     return 0;
   }
   if (app.formatMode)
