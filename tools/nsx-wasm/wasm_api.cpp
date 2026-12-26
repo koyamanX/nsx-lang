@@ -5,6 +5,8 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Lint/Lint.h"
+#include "nsx/Sim/SimEngine.h"
+#include "nsx/Sim/SimWaveform.h"
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
@@ -52,6 +54,20 @@ struct WasmVerifyResult {
   bool passed = false;
   std::string selectedModule;
   std::string overallStatus;
+  std::string reportJson;
+  std::string vcd;
+  std::string waveformJson;
+  std::string diagnosticsJson = "[]";
+  std::string errorMessage;
+};
+
+struct WasmSimResult {
+  bool ok = false;
+  bool passed = false;
+  std::string selectedModule;
+  std::string stopReason;
+  unsigned cyclesExecuted = 0;
+  std::string stdoutText;
   std::string reportJson;
   std::string vcd;
   std::string waveformJson;
@@ -476,6 +492,65 @@ WasmVerifyResult wasmVerifySource(const std::string &filename,
   return out;
 }
 
+constexpr unsigned kMaxWasmSimCycles = 100000U;
+constexpr size_t kMaxWasmSimStimulusBytes = 1024U * 1024U;
+
+WasmSimResult wasmSimulateSource(const std::string &filename,
+                                 const std::string &source, unsigned maxCycles,
+                                 const std::string &stimulusScript,
+                                 const std::string &optionsJson) {
+  WasmSimResult out;
+  if (maxCycles > kMaxWasmSimCycles) {
+    out.errorMessage = "maxCycles " + std::to_string(maxCycles) +
+                       " exceeds maximum " + std::to_string(kMaxWasmSimCycles);
+    return out;
+  }
+  if (stimulusScript.size() > kMaxWasmSimStimulusBytes) {
+    out.errorMessage = "stimulusScript size exceeds maximum " +
+                       std::to_string(kMaxWasmSimStimulusBytes) + " bytes";
+    return out;
+  }
+  FrontendCompileOptions opts;
+  if (!parseWasmCompileOptions(optionsJson, opts, out.errorMessage))
+    return out;
+  if (!opts.usedTargetFlag)
+    opts.config.target = CompileTarget::Sim;
+  opts.checkOnly = true;
+  const std::string name = filename.empty() ? "input.nsx" : filename;
+  FrontendCompileResult feRes = compileSourceToCoreIR(name, source, opts);
+  out.diagnosticsJson = diagnosticsToJson(feRes.diag.diags);
+  if (feRes.diag.hasError || feRes.selectedModule == nullptr) {
+    if (!feRes.diag.hasError)
+      out.errorMessage = "no top module selected";
+    return out;
+  }
+
+  nsx::sim::SimCliInvocation inv;
+  inv.maxCycles = maxCycles;
+  inv.hasStimulus = !stimulusScript.empty();
+  inv.stimulusText = stimulusScript;
+  inv.wavePath = "trace.vcd";
+  inv.waveFmt = nsx::sim::SimWaveFormat::Vcd;
+  inv.reportJsonPath = "report.json";
+  nsx::sim::SimCliOutputs simOut;
+  if (!nsx::sim::executeSimSession(*feRes.selectedModule, inv, simOut,
+                                   out.errorMessage)) {
+    return out;
+  }
+
+  out.ok = true;
+  out.passed = simOut.result.passed();
+  out.selectedModule = feRes.selectedModule->name;
+  out.stopReason = nsx::sim::simStopReasonToString(simOut.result.stopReason);
+  out.cyclesExecuted = static_cast<unsigned>(simOut.result.cyclesExecuted);
+  out.stdoutText = simOut.result.stdoutText;
+  out.reportJson = simOut.reportJsonPayload;
+  out.vcd = simOut.wavePayload;
+  out.waveformJson =
+      nsx::sim::renderSimWaveformJson(*feRes.selectedModule, simOut.result);
+  return out;
+}
+
 bool materializeVirtualFiles(
     const fs::path &root,
     const std::vector<std::pair<std::string, std::string>> &files,
@@ -586,6 +661,19 @@ EMSCRIPTEN_BINDINGS(nsx_frontend) {
       .field("diagnosticsJson", &WasmVerifyResult::diagnosticsJson)
       .field("errorMessage", &WasmVerifyResult::errorMessage);
 
+  emscripten::value_object<WasmSimResult>("SimResult")
+      .field("ok", &WasmSimResult::ok)
+      .field("passed", &WasmSimResult::passed)
+      .field("selectedModule", &WasmSimResult::selectedModule)
+      .field("stopReason", &WasmSimResult::stopReason)
+      .field("cyclesExecuted", &WasmSimResult::cyclesExecuted)
+      .field("stdoutText", &WasmSimResult::stdoutText)
+      .field("reportJson", &WasmSimResult::reportJson)
+      .field("vcd", &WasmSimResult::vcd)
+      .field("waveformJson", &WasmSimResult::waveformJson)
+      .field("diagnosticsJson", &WasmSimResult::diagnosticsJson)
+      .field("errorMessage", &WasmSimResult::errorMessage);
+
   emscripten::function("version", &wasmVersion);
   emscripten::function("formatSource", &wasmFormatSource);
   emscripten::function("compileSource", &wasmCompileSource);
@@ -594,4 +682,5 @@ EMSCRIPTEN_BINDINGS(nsx_frontend) {
   emscripten::function("lintWorkspace", &wasmLintWorkspace);
   emscripten::function("emitSmt2Source", &wasmEmitSmt2Source);
   emscripten::function("verifySource", &wasmVerifySource);
+  emscripten::function("simulateSource", &wasmSimulateSource);
 }

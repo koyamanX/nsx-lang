@@ -967,6 +967,7 @@ void ModuleElaborator::registerMemDecl(const DeclItemAST &d, unsigned scopeId) {
     entry.clockSignal = scopes_[scopeId].clockSignal;
     entry.resetSignal = scopes_[scopeId].resetSignal;
     entry.hasReset = scopes_[scopeId].hasReset;
+    entry.hasSimReset = scopes_[scopeId].hasReset;
     entry.regHasInit = m.hasInit;
     if (m.hasInit && !memPoisoned)
       populateMemInitializers(m, scopeId, depth, wordW, entry);

@@ -11,6 +11,7 @@ target_link_libraries(nsx
   NSXFormat
   NSXLint
   NSXFrontend
+  NSXSim
   NSXVerify
   LLVMSupport
 )
