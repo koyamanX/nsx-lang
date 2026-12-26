@@ -40,6 +40,7 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/e2e/check_version_sync.py"
             --expected-version "${NSX_PACKAGE_VERSION}"
+            --build-dir "${CMAKE_BINARY_DIR}"
             --standalone $<TARGET_FILE:nsx-frontend-standalone>
             --require-standalone
   )
@@ -89,6 +90,7 @@ add_test(
   COMMAND "${Python3_EXECUTABLE}"
           "${CMAKE_SOURCE_DIR}/test/e2e/check_version_sync.py"
           --expected-version "${NSX_PACKAGE_VERSION}"
+          --build-dir "${CMAKE_BINARY_DIR}"
           --nsx $<TARGET_FILE:nsx>
           --nsxc $<TARGET_FILE:nsxc>
           --standalone "$<TARGET_FILE_DIR:nsx>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"

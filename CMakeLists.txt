@@ -25,13 +25,13 @@ if(_nsx_effective_ver MATCHES "[\r\n\"\\\\]")
 endif()
 set(NSX_PACKAGE_VERSION "${_nsx_effective_ver}")
 
-string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _nsx_num_ver "${NSX_PACKAGE_VERSION}")
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?" _nsx_num_ver "${NSX_PACKAGE_VERSION}")
 if(NOT _nsx_num_ver)
-  string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _nsx_num_ver "${_nsx_default_ver}")
+  string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?" _nsx_num_ver "${_nsx_default_ver}")
 endif()
 if(NOT _nsx_num_ver)
   message(FATAL_ERROR
-    "Could not extract numeric X.Y.Z version prefix from NSX_PACKAGE_VERSION='${NSX_PACKAGE_VERSION}' or VERSION='${_nsx_default_ver}'")
+    "Could not extract numeric X.Y.Z[.W] version prefix from NSX_PACKAGE_VERSION='${NSX_PACKAGE_VERSION}' or VERSION='${_nsx_default_ver}'")
 endif()
 project(nsx-lang VERSION "${_nsx_num_ver}" LANGUAGES C CXX)
 
@@ -60,7 +60,15 @@ if(NSX_VERSION_CONFIGURE_TEST_ONLY)
     "${CMAKE_CURRENT_BINARY_DIR}/version-include"
   )
   include_directories(SYSTEM "${CMAKE_CURRENT_BINARY_DIR}/include")
-  add_executable(nsx-version-probe "${NSX_VERSION_PROBE_SOURCE}")
+  file(TO_CMAKE_PATH "${NSX_VERSION_PROBE_SOURCE}" _nsx_probe_src)
+  add_executable(nsx-version-probe "${_nsx_probe_src}")
+  set_target_properties(nsx-version-probe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}"
+  )
   return()
 endif()
 

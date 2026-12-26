@@ -15,7 +15,7 @@ import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEMVER_TOKEN_RE = re.compile(
-    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z._-]+)?$"
+    r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z._-]+)?(?:\+[0-9A-Za-z._-]+)?$"
 )
 
 
@@ -67,6 +67,10 @@ def _extract_workflow_detect_script(wf_txt: str) -> str:
 
 
 def _assert_no_direct_version_interpolation_in_run_blocks(wf_txt: str) -> None:
+    forbidden_tokens = (
+        "needs.changes.outputs.version",
+        "needs.changes.outputs.docker_tag",
+    )
     lines = wf_txt.splitlines()
     idx = 0
     while idx < len(lines):
@@ -75,9 +79,10 @@ def _assert_no_direct_version_interpolation_in_run_blocks(wf_txt: str) -> None:
         if stripped.startswith("run:"):
             inline = stripped[len("run:") :].strip()
             if inline and inline not in ("|", ">", "|-", ">-"):
-                assert "needs.changes.outputs.version" not in inline, (
-                    f"Direct version output interpolation in run line {idx + 1}: {lines[idx]}"
-                )
+                for tok in forbidden_tokens:
+                    assert tok not in inline, (
+                        f"Direct version output interpolation ({tok}) in run line {idx + 1}: {lines[idx]}"
+                    )
                 idx += 1
                 continue
             idx += 1
@@ -89,9 +94,10 @@ def _assert_no_direct_version_interpolation_in_run_blocks(wf_txt: str) -> None:
                 sub_indent = len(sub) - len(sub.lstrip())
                 if sub_indent <= indent:
                     break
-                assert "needs.changes.outputs.version" not in sub, (
-                    f"Direct version output interpolation in run block line {idx + 1}: {sub}"
-                )
+                for tok in forbidden_tokens:
+                    assert tok not in sub, (
+                        f"Direct version output interpolation ({tok}) in run block line {idx + 1}: {sub}"
+                    )
                 idx += 1
             continue
         idx += 1
@@ -142,11 +148,23 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
     assert "default: ''" in wf_txt, "workflow_dispatch inputs.version default must be empty string"
     assert 'Path("VERSION")' in wf_txt, "package-and-release.yml must read VERSION file"
     assert "NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}" in wf_txt
+    assert "docker_tag: ${{ steps.detect.outputs.docker_tag }}" in wf_txt
+    assert "NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}" in wf_txt
+    assert "tags: ${{ steps.meta.outputs.image }}:${{ needs.changes.outputs.docker_tag }}" in wf_txt
+    assert "tags: ${{ steps.meta.outputs.image }}:${{ needs.changes.outputs.version }}" not in wf_txt
+    assert wf_txt.count("${NSX_PKG_VERSION%%+*}") >= 2, (
+        "package-and-release.yml must strip +build metadata before prerelease hyphen checks"
+    )
     _assert_no_direct_version_interpolation_in_run_blocks(wf_txt)
 
     detect_script = _extract_workflow_detect_script(wf_txt)
+    repo_docker_tag = repo_ver.replace("+", "-")
     valid_matrix = [
-        ({"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"}, repo_ver),
+        (
+            {"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"},
+            repo_ver,
+            repo_docker_tag,
+        ),
         (
             {
                 "EVENT_NAME": "workflow_dispatch",
@@ -155,6 +173,7 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": "",
             },
             repo_ver,
+            repo_docker_tag,
         ),
         (
             {
@@ -164,8 +183,43 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": "v1.4.2-rc.1",
             },
             "1.4.2-rc.1",
+            "1.4.2-rc.1",
         ),
-        ({"EVENT_NAME": "push", "REF_TYPE": "tag", "REF_NAME": "v2.3.0"}, "2.3.0"),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3.4",
+            },
+            "1.2.3.4",
+            "1.2.3.4",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "v1.2.3+build.4",
+            },
+            "1.2.3+build.4",
+            "1.2.3-build.4",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3.4-rc.1+build-5",
+            },
+            "1.2.3.4-rc.1+build-5",
+            "1.2.3.4-rc.1-build-5",
+        ),
+        (
+            {"EVENT_NAME": "push", "REF_TYPE": "tag", "REF_NAME": "v2.3.0"},
+            "2.3.0",
+            "2.3.0",
+        ),
     ]
     invalid_matrix = [
         {
@@ -187,6 +241,24 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
             "INPUT_VERSION": "1.2",
         },
         {
+            "EVENT_NAME": "workflow_dispatch",
+            "REF_TYPE": "branch",
+            "REF_NAME": "develop",
+            "INPUT_VERSION": "1.2.3.4.5",
+        },
+        {
+            "EVENT_NAME": "workflow_dispatch",
+            "REF_TYPE": "branch",
+            "REF_NAME": "develop",
+            "INPUT_VERSION": "1.2.3+",
+        },
+        {
+            "EVENT_NAME": "workflow_dispatch",
+            "REF_TYPE": "branch",
+            "REF_NAME": "develop",
+            "INPUT_VERSION": "1.2.3+" + ("a" * 125),
+        },
+        {
             "EVENT_NAME": "push",
             "REF_TYPE": "tag",
             "REF_NAME": 'v1.0.0"bad',
@@ -195,7 +267,7 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
 
     with tempfile.TemporaryDirectory(prefix="nsx_ver_wf_") as td:
         tmp_dir = Path(td)
-        for idx, (extra_env, expected_out_ver) in enumerate(valid_matrix):
+        for idx, (extra_env, expected_out_ver, expected_docker_tag) in enumerate(valid_matrix):
             out_file = tmp_dir / f"gh_out_{idx}.txt"
             env = os.environ.copy()
             for k in ("EVENT_NAME", "PR_NUMBER", "REF_TYPE", "REF_NAME", "INPUT_VERSION"):
@@ -216,8 +288,12 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 if "=" in ln
             )
             assert kv.get("version") == expected_out_ver, (
-                f"Workflow detect {extra_env} produced {kv.get('version')!r}, "
+                f"Workflow detect {extra_env} produced version={kv.get('version')!r}, "
                 f"expected {expected_out_ver!r}"
+            )
+            assert kv.get("docker_tag") == expected_docker_tag, (
+                f"Workflow detect {extra_env} produced docker_tag={kv.get('docker_tag')!r}, "
+                f"expected {expected_docker_tag!r}"
             )
 
         for idx, bad_env in enumerate(invalid_matrix):
@@ -235,7 +311,7 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 text=True,
             )
             assert proc.returncode != 0, f"Expected workflow detect to reject {bad_env}"
-            assert "Invalid package version string:" in proc.stderr, (
+            assert "Invalid package version string" in proc.stderr, (
                 f"Expected invalid version error on {bad_env}, got: {proc.stderr!r}"
             )
             assert not out_file.exists(), f"Malformed version must not emit GITHUB_OUTPUT: {bad_env}"
@@ -331,7 +407,7 @@ def verify_version_bump_and_override_e2e(
             str(bld),
             *tc_args,
             "-DNSX_VERSION_CONFIGURE_TEST_ONLY=ON",
-            f"-DNSX_VERSION_PROBE_SOURCE={probe_cpp}",
+            f"-DNSX_VERSION_PROBE_SOURCE={probe_cpp.as_posix()}",
         ]
         cfg_res = subprocess.run(cfg_cmd, capture_output=True, text=True)
         assert cfg_res.returncode == 0, f"Probe CMake configure failed:\n{cfg_res.stderr}"
@@ -361,17 +437,33 @@ def verify_version_bump_and_override_e2e(
         gen_inc = (bld / "include" / "nsx" / "Version.h.inc").read_text(encoding="utf-8")
         assert f'#define NSX_VERSION_STRING "{bumped_ver}"' in gen_inc
 
-        # Explicit -DNSX_PACKAGE_VERSION=1.2.3-rc.1 override on the same build directory
-        override_ver = "1.2.3-rc.1"
-        ov_cfg = subprocess.run(
-            [cmake_exe, str(bld), f"-DNSX_PACKAGE_VERSION={override_ver}"],
-            capture_output=True,
-            text=True,
-        )
-        assert ov_cfg.returncode == 0, f"Override configure failed:\n{ov_cfg.stderr}"
-        ov_bld = subprocess.run([cmake_exe, "--build", str(bld)], capture_output=True, text=True)
-        assert ov_bld.returncode == 0, f"Override build failed:\n{ov_bld.stderr}"
-        assert query_binary_version("nsx-version-probe", probe_exe) == override_ver
+        # Explicit overrides covering prerelease, 4-part numeric X.Y.Z.W, and +build metadata
+        for override_ver, expected_cmake_proj_ver in (
+            ("1.2.3-rc.1", "1.2.3"),
+            ("1.2.3.4", "1.2.3.4"),
+            ("1.2.3+build.4", "1.2.3"),
+        ):
+            ov_cfg = subprocess.run(
+                [cmake_exe, str(bld), f"-DNSX_PACKAGE_VERSION={override_ver}"],
+                capture_output=True,
+                text=True,
+            )
+            assert ov_cfg.returncode == 0, (
+                f"Override configure ({override_ver}) failed:\n{ov_cfg.stderr}"
+            )
+            ov_bld = subprocess.run(
+                [cmake_exe, "--build", str(bld)],
+                capture_output=True,
+                text=True,
+            )
+            assert ov_bld.returncode == 0, (
+                f"Override build ({override_ver}) failed:\n{ov_bld.stderr}"
+            )
+            assert query_binary_version("nsx-version-probe", probe_exe) == override_ver
+            ov_cache = (bld / "CMakeCache.txt").read_text(encoding="utf-8")
+            assert f"CMAKE_PROJECT_VERSION:STATIC={expected_cmake_proj_ver}\n" in ov_cache, (
+                f"Expected CMAKE_PROJECT_VERSION={expected_cmake_proj_ver} for {override_ver}"
+            )
 
         # Clearing -DNSX_PACKAGE_VERSION= restores the bumped VERSION file value
         clr_cfg = subprocess.run(
@@ -383,6 +475,14 @@ def verify_version_bump_and_override_e2e(
         clr_bld = subprocess.run([cmake_exe, "--build", str(bld)], capture_output=True, text=True)
         assert clr_bld.returncode == 0, f"Clear override build failed:\n{clr_bld.stderr}"
         assert query_binary_version("nsx-version-probe", probe_exe) == bumped_ver
+
+        # Multi-config layout check (<build>/Release/<exe>): both explicit --build-dir and parent.parent fallback
+        multi_cfg_dir = bld / "Release"
+        multi_cfg_dir.mkdir(exist_ok=True)
+        multi_cfg_exe = multi_cfg_dir / exe_name
+        shutil.copy2(probe_exe, multi_cfg_exe)
+        assert resolve_build_dir({"nsx-version-probe": multi_cfg_exe}, bld) == bld.resolve()
+        assert resolve_build_dir({"nsx-version-probe": multi_cfg_exe}, None) == bld.resolve()
 
 
 def query_binary_version(tool_label: str, exe_path: Path) -> str:
@@ -406,12 +506,27 @@ def query_binary_version(tool_label: str, exe_path: Path) -> str:
     return m.group(1)
 
 
+def resolve_build_dir(
+    tested_bins: dict[str, Path],
+    explicit_build_dir: Path | None,
+) -> Path:
+    if explicit_build_dir is not None:
+        return explicit_build_dir.resolve()
+    first_exe = next(iter(tested_bins.values()))
+    cand = first_exe.resolve().parent
+    if not (cand / "include" / "nsx" / "Version.h.inc").is_file() and (
+        cand.parent / "include" / "nsx" / "Version.h.inc"
+    ).is_file():
+        return cand.parent
+    return cand
+
+
 def verify_build_artifacts_and_vcd(
     tested_bins: dict[str, Path],
     expected_ver: str,
+    explicit_build_dir: Path | None = None,
 ) -> Path:
-    first_exe = next(iter(tested_bins.values()))
-    build_dir = first_exe.resolve().parent
+    build_dir = resolve_build_dir(tested_bins, explicit_build_dir)
 
     gen_inc = build_dir / "include" / "nsx" / "Version.h.inc"
     assert gen_inc.is_file(), f"Expected generated Version.h.inc in build directory: {gen_inc}"
@@ -473,6 +588,7 @@ def verify_build_artifacts_and_vcd(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--expected-version", default=None)
+    ap.add_argument("--build-dir", type=Path, default=None)
     ap.add_argument("--nsx", type=Path, default=None)
     ap.add_argument("--nsxc", type=Path, default=None)
     ap.add_argument("--standalone", type=Path, default=None)
@@ -509,7 +625,7 @@ def main() -> int:
         observed[label] = ver
 
     assert len(set(observed.values())) == 1, f"Mismatched binary versions: {observed}"
-    build_dir = verify_build_artifacts_and_vcd(tested_bins, expected_ver)
+    build_dir = verify_build_artifacts_and_vcd(tested_bins, expected_ver, args.build_dir)
     verify_version_bump_and_override_e2e(REPO_ROOT, build_dir, repo_ver)
 
     summary = ", ".join(f"{k}={v}" for k, v in observed.items())

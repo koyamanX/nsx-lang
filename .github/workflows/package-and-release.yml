@@ -53,6 +53,7 @@ jobs:
     outputs:
       run: ${{ steps.detect.outputs.run }}
       version: ${{ steps.detect.outputs.version }}
+      docker_tag: ${{ steps.detect.outputs.docker_tag }}
     steps:
       - uses: actions/checkout@v6
       - name: Detect relevant changes and package version
@@ -109,7 +110,10 @@ jobs:
                   print(f"::warning::Failed to detect PR changed files ({exc}); running packaging jobs.")
                   should_run = True
 
-          SAFE_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z._-]+)?$")
+          SAFE_VERSION_RE = re.compile(
+              r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z._-]+)?(?:\+[0-9A-Za-z._-]+)?$"
+          )
+          DOCKER_TAG_RE = re.compile(r"^[0-9A-Za-z_][0-9A-Za-z_.-]{0,127}$")
           version_lines = [
               ln.strip()
               for ln in Path("VERSION").read_text(encoding="utf-8").splitlines()
@@ -127,10 +131,14 @@ jobs:
                   version = v[1:] if v.startswith("v") else v
           if not SAFE_VERSION_RE.fullmatch(version):
               raise SystemExit(f"Invalid package version string: {version!r}")
+          docker_tag = version.replace("+", "-")
+          if len(docker_tag) > 128 or not DOCKER_TAG_RE.fullmatch(docker_tag):
+              raise SystemExit(f"Invalid package version string (Docker tag): {version!r}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"run={'true' if should_run else 'false'}\n")
               fh.write(f"version={version}\n")
+              fh.write(f"docker_tag={docker_tag}\n")
 
   package-linux-x86_64:
     name: Package Linux x86_64 (.tar.gz / .deb / .rpm)
@@ -521,7 +529,7 @@ jobs:
         with:
           context: .
           load: true
-          tags: ${{ steps.meta.outputs.image }}:${{ needs.changes.outputs.version }}
+          tags: ${{ steps.meta.outputs.image }}:${{ needs.changes.outputs.docker_tag }}
           build-args: |
             NSX_VERSION=${{ needs.changes.outputs.version }}
           cache-from: type=gha,scope=nsx-docker
@@ -530,10 +538,11 @@ jobs:
         env:
           IMAGE: ${{ steps.meta.outputs.image }}
           NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
         run: |
-          test "$(docker run --rm "${IMAGE}:${NSX_PKG_VERSION}" nsx --version | tr -d '\r')" = "nsx ${NSX_PKG_VERSION}"
-          test "$(docker run --rm "${IMAGE}:${NSX_PKG_VERSION}" nsxc --version | tr -d '\r')" = "nsxc ${NSX_PKG_VERSION}"
-          docker run --rm "${IMAGE}:${NSX_PKG_VERSION}" bash -ec '
+          test "$(docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsx --version | tr -d '\r')" = "nsx ${NSX_PKG_VERSION}"
+          test "$(docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsxc --version | tr -d '\r')" = "nsxc ${NSX_PKG_VERSION}"
+          docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" bash -ec '
             set -euo pipefail
             test -f /usr/local/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
             cd /workspace
@@ -552,10 +561,10 @@ jobs:
       - name: Verify Docker image on NSLSamples (build + simulation)
         env:
           IMAGE: ${{ steps.meta.outputs.image }}
-          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
         run: |
           ./scripts/test_package_nslsamples.sh \
-            --docker-image "${IMAGE}:${NSX_PKG_VERSION}" \
+            --docker-image "${IMAGE}:${NSX_DOCKER_TAG}" \
             --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
             --mode full \
             --simulator verilator
@@ -563,10 +572,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           IMAGE: ${{ steps.meta.outputs.image }}
-          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
         run: |
           mkdir -p /tmp/nsx-oci-export
-          docker save "${IMAGE}:${NSX_PKG_VERSION}" \
+          docker save "${IMAGE}:${NSX_DOCKER_TAG}" \
             -o /tmp/nsx-oci-export/nsx-oci-image.tar
       - name: Upload OCI image artifact for gated release publish
         if: startsWith(github.ref, 'refs/tags/v')
@@ -689,11 +698,13 @@ jobs:
         env:
           REPO_NAME: ${{ github.repository }}
           NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
         run: |
           IMAGE=$(printf '%s' "ghcr.io/${REPO_NAME}" | tr '[:upper:]' '[:lower:]')
-          docker push "${IMAGE}:${NSX_PKG_VERSION}"
-          if [[ "${NSX_PKG_VERSION}" != *-* ]]; then
-            docker tag "${IMAGE}:${NSX_PKG_VERSION}" "${IMAGE}:latest"
+          docker push "${IMAGE}:${NSX_DOCKER_TAG}"
+          nsx_ver_no_meta="${NSX_PKG_VERSION%%+*}"
+          if [[ "${nsx_ver_no_meta}" != *-* ]]; then
+            docker tag "${IMAGE}:${NSX_DOCKER_TAG}" "${IMAGE}:latest"
             docker push "${IMAGE}:latest"
           fi
 
@@ -734,7 +745,8 @@ jobs:
         run: |
           set -euo pipefail
           prerelease_flag=()
-          if [[ "${NSX_PKG_VERSION}" == *-* ]]; then
+          nsx_ver_no_meta="${NSX_PKG_VERSION%%+*}"
+          if [[ "${nsx_ver_no_meta}" == *-* ]]; then
             prerelease_flag+=(--prerelease)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
