@@ -16,6 +16,7 @@
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
+#include "nsx/Version.h"
 
 #include "mlir/IR/AsmState.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -339,7 +340,7 @@ ArgAction parseGeneralOption(const std::string &arg, int argc, char **argv,
   }
   if (arg == "--version") {
     // @req CLI-2.0-010
-    std::cout << "nsxc 0.1.0\n";
+    std::cout << "nsxc " << nsx::getNsxVersionString() << "\n";
     return ArgAction::ExitZero;
   }
   if (arg == "--check") {

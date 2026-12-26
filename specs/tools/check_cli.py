@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -17,6 +18,17 @@ CASES_DIR = REPO_ROOT / "specs" / "compliance" / "cases"
 
 def _run(cmd, cwd=None, env=None):
     return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def _expected_cli_version() -> str:
+    override = os.environ.get("NSX_EXPECTED_VERSION", "").strip()
+    if override:
+        return override
+    ver_file = REPO_ROOT / "VERSION"
+    assert ver_file.is_file(), f"Missing repository VERSION file: {ver_file}"
+    ver = ver_file.read_text(encoding="utf-8").splitlines()[0].strip()
+    assert ver, "VERSION file must not be empty"
+    return ver
 
 
 def test_nsx_new_and_build(nsx: Path, nsxc: Path) -> None:
@@ -337,11 +349,29 @@ def test_nsxc_cli_options_and_outputs(nsx: Path, nsxc: Path) -> None:
             newline="\n",
         )
 
-        # --help & --version -> exit 0
-        assert _run([str(nsxc), "--help"]).returncode == 0
-        assert _run([str(nsxc), "--version"]).returncode == 0
-        assert _run([str(nsx), "--help"]).returncode == 0
-        assert _run([str(nsx), "--version"]).returncode == 0
+        # --help & --version -> exit 0, exact single-line version format, and version sync
+        expected_ver = _expected_cli_version()
+        nsxc_help = _run([str(nsxc), "--help"])
+        assert nsxc_help.returncode == 0 and nsxc_help.stderr == "" and "Usage: nsxc" in nsxc_help.stdout
+        nsx_help = _run([str(nsx), "--help"])
+        assert nsx_help.returncode == 0 and nsx_help.stderr == "" and "Usage: nsx" in nsx_help.stdout
+
+        nsxc_ver = _run([str(nsxc), "--version"])
+        assert nsxc_ver.returncode == 0 and nsxc_ver.stderr == "", nsxc_ver.stderr
+        m_nsxc = re.fullmatch(r"nsxc (\S+)\n", nsxc_ver.stdout)
+        assert m_nsxc is not None, f"unexpected nsxc --version output: {nsxc_ver.stdout!r}"
+
+        nsx_ver = _run([str(nsx), "--version"])
+        assert nsx_ver.returncode == 0 and nsx_ver.stderr == "", nsx_ver.stderr
+        m_nsx = re.fullmatch(r"nsx (\S+)\n", nsx_ver.stdout)
+        assert m_nsx is not None, f"unexpected nsx --version output: {nsx_ver.stdout!r}"
+
+        assert m_nsx.group(1) == m_nsxc.group(1), (
+            f"nsx ({m_nsx.group(1)!r}) and nsxc ({m_nsxc.group(1)!r}) reported different versions"
+        )
+        assert m_nsx.group(1) == expected_ver, (
+            f"CLI version {m_nsx.group(1)!r} != expected version {expected_ver!r}"
+        )
 
         # Unknown flag / missing value -> non-zero + stderr
         unk = _run([str(nsxc), "--no-such-flag", str(a_nsl)])
@@ -1476,8 +1506,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsx", type=Path, default=REPO_ROOT / "build" / "nsx")
     parser.add_argument("--nsxc", type=Path, default=REPO_ROOT / "build" / "nsxc")
+    parser.add_argument("--expected-version", default=None)
     parser.add_argument("--list-cases", action="store_true")
     args = parser.parse_args()
+
+    if args.expected_version:
+        os.environ["NSX_EXPECTED_VERSION"] = args.expected_version.strip()
 
     if args.list_cases:
         for cid, reqs, _ in CLI_CASES:

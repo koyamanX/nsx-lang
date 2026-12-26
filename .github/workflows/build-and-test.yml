@@ -17,6 +17,7 @@ on:
       - '.jscpd.json'
       - '.gitmodules'
       - 'CMakeLists.txt'
+      - 'VERSION'
       - '.github/workflows/build-and-test.yml'
   pull_request:
   workflow_dispatch:
@@ -50,10 +51,10 @@ jobs:
           import os
           import subprocess
 
-          CORE_EXACT = {"CMakeLists.txt", ".jscpd.json", ".github/workflows/build-and-test.yml"}
+          CORE_EXACT = {"CMakeLists.txt", "VERSION", ".jscpd.json", ".github/workflows/build-and-test.yml"}
           CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/")
 
-          CPP_EXACT = {"CMakeLists.txt", ".clang-tidy", ".jscpd.json", ".github/workflows/build-and-test.yml"}
+          CPP_EXACT = {"CMakeLists.txt", "VERSION", ".clang-tidy", ".jscpd.json", ".github/workflows/build-and-test.yml"}
           CPP_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/tools/", "scripts/", "cmake/")
 
           SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "third_party"}

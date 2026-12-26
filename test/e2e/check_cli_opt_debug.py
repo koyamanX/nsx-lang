@@ -1110,8 +1110,13 @@ def verify_auto_map_unrelated_file_protection(
     assert long_map_obj["module"] == long_mod_name
     assert long_map_obj["debug"] is True
 
-    # Near-NAME_MAX (251-byte derived .debug.json basename from 240-'a' .sv) stages & replaces without ENAMETOOLONG
-    near_max_stem = "a" * 240
+    # Near-limit derived .debug.json basename (251 bytes under POSIX NAME_MAX=255, or ~245 total chars
+    # under Windows MAX_PATH=260) stages & replaces via short temp name without ENAMETOOLONG / MAX_PATH failure
+    if os.name == "nt":
+        near_stem_len = max(40, 245 - len(str(long_dir)) - len(".debug.json") - 1)
+    else:
+        near_stem_len = 240
+    near_max_stem = "a" * near_stem_len
     near_max_sv = long_dir / f"{near_max_stem}.sv"
     near_max_map = long_dir / f"{near_max_stem}.debug.json"
     for near_opt in ("-O0", "-O1"):
@@ -1119,7 +1124,7 @@ def verify_auto_map_unrelated_file_protection(
             [*nsxc_ft, "--debug", near_opt, "--output", str(near_max_sv), str(design)],
             env=env,
         )
-        assert r_near.returncode == 0, f"251-byte auto-map failed ({near_opt}): {r_near.stderr}"
+        assert r_near.returncode == 0, f"Near-limit auto-map failed ({near_opt}): {r_near.stderr}"
         check_debug_map_payload(
             json.loads(near_max_map.read_text(encoding="utf-8")),
             expected_opt=near_opt[1:],
