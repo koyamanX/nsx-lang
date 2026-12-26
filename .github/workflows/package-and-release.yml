@@ -16,6 +16,7 @@ on:
       - 'scripts/run_nslsamples_suite.py'
       - 'scripts/test_package_nslsamples.sh'
       - 'CMakeLists.txt'
+      - 'VERSION'
       - 'Dockerfile'
       - '.dockerignore'
       - '.gitattributes'
@@ -24,9 +25,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Package version string (default: 0.1.0)'
+        description: 'Package version override (defaults to VERSION file when empty)'
         required: false
-        default: '0.1.0'
+        default: ''
         type: string
 
 permissions:
@@ -53,6 +54,7 @@ jobs:
       run: ${{ steps.detect.outputs.run }}
       version: ${{ steps.detect.outputs.version }}
     steps:
+      - uses: actions/checkout@v6
       - name: Detect relevant changes and package version
         id: detect
         shell: python
@@ -66,10 +68,12 @@ jobs:
         run: |
           import json
           import os
+          from pathlib import Path
           import subprocess
 
           EXACT_PATHS = {
               "CMakeLists.txt",
+              "VERSION",
               "Dockerfile",
               ".dockerignore",
               ".gitattributes",
@@ -104,7 +108,10 @@ jobs:
                   print(f"::warning::Failed to detect PR changed files ({exc}); running packaging jobs.")
                   should_run = True
 
-          version = "0.1.0"
+          default_version = Path("VERSION").read_text(encoding="utf-8").splitlines()[0].strip()
+          if not default_version:
+              raise SystemExit("VERSION file is empty")
+          version = default_version
           if os.environ.get("REF_TYPE") == "tag":
               ref = os.environ["REF_NAME"]
               version = ref[1:] if ref.startswith("v") else ref
@@ -507,7 +514,8 @@ jobs:
         run: |
           IMAGE="${{ steps.meta.outputs.image }}"
           VERSION="${{ needs.changes.outputs.version }}"
-          docker run --rm "${IMAGE}:${VERSION}" nsx --version
+          test "$(docker run --rm "${IMAGE}:${VERSION}" nsx --version | tr -d '\r')" = "nsx ${VERSION}"
+          test "$(docker run --rm "${IMAGE}:${VERSION}" nsxc --version | tr -d '\r')" = "nsxc ${VERSION}"
           docker run --rm "${IMAGE}:${VERSION}" bash -ec '
             set -euo pipefail
             test -f /usr/local/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md

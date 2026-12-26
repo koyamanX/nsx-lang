@@ -7,6 +7,7 @@
 #include "nsx/Lint/Lint.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
+#include "nsx/Version.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
@@ -1255,7 +1256,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (cmd == "--version") {
-    std::cout << "nsx 0.1.0\n";
+    std::cout << "nsx " << nsx::getNsxVersionString() << "\n";
     return 0;
   }
 

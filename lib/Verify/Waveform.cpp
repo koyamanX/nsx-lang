@@ -4,6 +4,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Verify/Verifier.h"
+#include "nsx/Version.h"
 
 #include <algorithm>
 #include <cctype>
@@ -376,7 +377,7 @@ void writeVcdDefinitions(std::ostringstream &os,
                          const PropertyVerificationResult &prop,
                          const std::vector<VcdChannel> &channels) {
   os << "$date\n   NSX Formal Verification Counterexample\n$end\n"
-     << "$version\n   NSX Verify 0.1.0\n$end\n"
+     << "$version\n   NSX Verify " << nsx::getNsxVersionString() << "\n$end\n"
      << "$comment\n   Module: " << res.moduleName << " | Violated: "
      << prop.reqId << " [" << prop.diagCode << "] at cycle "
      << prop.violationCycle << "\n$end\n"

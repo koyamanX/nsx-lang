@@ -33,6 +33,14 @@ add_test(
 
 if(NSX_STANDALONE_FRONTEND_ONLY)
   add_test(
+    NAME nsx_version_sync_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_version_sync.py"
+            --expected-version "${NSX_PACKAGE_VERSION}"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+            --require-standalone
+  )
+  add_test(
     NAME nsx_standalone_e2e
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/standalone/e2e_standalone_frontend.py"
@@ -72,6 +80,16 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
   )
   return()
 endif()
+
+add_test(
+  NAME nsx_version_sync_e2e
+  COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_SOURCE_DIR}/test/e2e/check_version_sync.py"
+          --expected-version "${NSX_PACKAGE_VERSION}"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          --standalone "$<TARGET_FILE_DIR:nsx>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+)
 
 add_test(
   NAME nsx_standalone_e2e
@@ -215,6 +233,7 @@ if(NSX_FIRTOOL_EXE)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/specs/tools/check_cli.py"
             --nsx $<TARGET_FILE:nsx>
             --nsxc $<TARGET_FILE:nsxc>
+            --expected-version "${NSX_PACKAGE_VERSION}"
   )
   add_test(
     NAME nsx_error_recovery_semantic_index_sv_e2e

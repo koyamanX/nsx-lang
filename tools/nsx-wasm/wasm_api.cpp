@@ -8,6 +8,7 @@
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
+#include "nsx/Version.h"
 
 #include <emscripten/bind.h>
 
@@ -364,7 +365,7 @@ struct ScopedVirtualDir {
   }
 };
 
-std::string wasmVersion() { return "0.1.0"; }
+std::string wasmVersion() { return nsx::getNsxVersionString(); }
 
 std::string wasmFormatSource(const std::string &source) {
   return formatNsxSource(source);

@@ -7,6 +7,7 @@ on:
     paths:
       - 'README.md'
       - 'CMakeLists.txt'
+      - 'VERSION'
       - 'cmake/**'
       - 'scripts/env.sh'
       - 'scripts/check_readme_local_build.py'
@@ -56,6 +57,7 @@ jobs:
           BUILD_EXACT = {
               "README.md",
               "CMakeLists.txt",
+              "VERSION",
               "scripts/env.sh",
               "scripts/check_readme_local_build.py",
               "specs/compliance/cases/syntax/statements/main-book-Acc.nsx",
