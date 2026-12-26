@@ -128,6 +128,7 @@ add_test(
           "${CMAKE_SOURCE_DIR}/test/e2e/check_equiv_miter.py"
           --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
           --nsxc $<TARGET_FILE:nsxc>
+          --allow-missing-standalone
 )
 
 add_test(

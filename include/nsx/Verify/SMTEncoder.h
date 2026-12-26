@@ -186,6 +186,12 @@ private:
   void unrollSingleCycle(unsigned cycle);
   void bindCycleInputs(unsigned cycle);
   void bindCycleExternOutputs(unsigned cycle);
+  void applyCycleAsyncResets(unsigned cycle);
+  bool checkExprStateFree(const nsx::fe::CoreExpr &expr);
+  bool checkWireStateFree(const std::string &wireName);
+  void evalPrereqStateFreeWires(const nsx::fe::CoreExpr &expr, unsigned cycle);
+  bool ensureStateFreeWireEvaluated(const std::string &wireName,
+                                    unsigned cycle);
   void evaluateCycleWires(unsigned cycle);
   void evaluateCycleOutputs(unsigned cycle);
   void advanceRegisters(unsigned cycle);
@@ -229,6 +235,16 @@ private:
                                             unsigned cycle);
   TriStateDriver encodeTriStateDriver(const nsx::fe::CoreExpr &drv,
                                       unsigned cycle);
+  struct PostEdgePinCtx {
+    bitwuzla::Bitwuzla &srcSolver;
+    SMTEncoder &dstEnc;
+    bitwuzla::Bitwuzla &dstSolver;
+  };
+
+  void pinSingleMemoryCycle(const std::string &memName, unsigned cycle,
+                            unsigned addrW,
+                            const std::unordered_set<std::string> &addrBins,
+                            const PostEdgePinCtx &ctx) const;
   void pinPostEdgeMemories(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
                            SMTEncoder &dstEnc,
                            bitwuzla::Bitwuzla &dstSolver) const;
@@ -271,6 +287,9 @@ private:
 
   std::unordered_set<std::string> resetPortNames_;
   std::unordered_set<std::string> inoutPortNames_;
+  std::unordered_map<std::string, const nsx::fe::CoreWire *> wireMeta_;
+  std::unordered_map<std::string, int> wireStateFreeState_;
+  std::unordered_set<std::string> evalVisitingWires_;
   std::unordered_map<std::string, MemMeta> memMeta_;
   std::vector<std::unordered_map<std::string, DualTerm>> signalEnv_;
   std::vector<std::unordered_map<std::string, DualTerm>> inoutExtOeEnv_;

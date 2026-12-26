@@ -3,6 +3,7 @@
 """End-to-end binary tests for CoreIR <-> CoreIR miter equivalence checking (#167)."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -654,8 +655,9 @@ def check_port_mismatches_and_cli(binary: Path, work: Path) -> None:
 
 
 def check_reset_clock_mem_and_cli_regressions(binary: Path, work: Path) -> None:
-    # 1. Shared symbolic mid-run reset: matches at cycle 0 & after cycle-0 write,
-    #    diverges ONLY at cycle 2 when p_reset is asserted at cycle 1!
+    # 1. Shared symbolic mid-run reset:
+    #    - Under sync reset, matches through cycle 1 and diverges at cycle 2 when p_reset=1 at cycle 1.
+    #    - Under default async reset, matches at cycle 0 and diverges at cycle 1 when p_reset=1 at cycle 1.
     rst_lhs = work / "mid_rst_lhs.nsx"
     rst_rhs = work / "mid_rst_rhs.nsx"
     rst_lhs.write_text(
@@ -687,12 +689,25 @@ module MidRstMem {
         encoding="utf-8",
     )
     p_r1, rep_r1, _, _ = invoke_equiv(
-        binary, [rst_lhs], [rst_rhs], work, "mid_rst_b1", bound=1
+        binary,
+        [rst_lhs],
+        [rst_rhs],
+        work,
+        "mid_rst_sync_b1",
+        bound=1,
+        extra_flags=["--reset-mode", "sync"],
     )
     assert p_r1.returncode == 0 and rep_r1["status"] == "EQUIVALENT"
 
     p_r2, rep_r2, _, rst_vcd = invoke_equiv(
-        binary, [rst_lhs], [rst_rhs], work, "mid_rst_b2", bound=3, wave_ext=".vcd"
+        binary,
+        [rst_lhs],
+        [rst_rhs],
+        work,
+        "mid_rst_sync_b2",
+        bound=3,
+        wave_ext=".vcd",
+        extra_flags=["--reset-mode", "sync"],
     )
     assert p_r2.returncode != 0 and rep_r2["status"] == "NOT_EQUIVALENT"
     assert rep_r2["violation_cycle"] == 2
@@ -703,6 +718,17 @@ module MidRstMem {
     rv_vars, rv_tl = parse_scoped_vcd(rst_vcd.read_text(encoding="utf-8"))
     assert vcd_value_at(rv_tl, rv_vars["miter.p_reset"][2], 0) == "0"
     assert vcd_value_at(rv_tl, rv_vars["miter.p_reset"][2], 10) == "1"
+
+    p_ra0, rep_ra0, _, _ = invoke_equiv(
+        binary, [rst_lhs], [rst_rhs], work, "mid_rst_async_b0", bound=0
+    )
+    assert p_ra0.returncode == 0 and rep_ra0["status"] == "EQUIVALENT"
+
+    p_ra1, rep_ra1, _, _ = invoke_equiv(
+        binary, [rst_lhs], [rst_rhs], work, "mid_rst_async_b2", bound=2
+    )
+    assert p_ra1.returncode != 0 and rep_ra1["status"] == "NOT_EQUIVALENT"
+    assert rep_ra1["violation_cycle"] == 1
 
     # 2. Derived child clock rejected as INCONCLUSIVE (V6100), while direct m_clock forwarding passes
     drv_clk = work / "derived_clk.nsx"
@@ -952,24 +978,210 @@ module BothOob {
     )
 
 
+def check_round2_miter_and_path_regressions(binary: Path, work: Path) -> None:
+    # 1. Clock-dependent combinational outputs vs constant, self-clock, and sequential clock-as-data
+    clk_out = work / "clk_out.nsx"
+    const1_out = work / "const1_out.nsx"
+    const1_iface = work / "const1_iface.nsx"
+    clk_seq_data = work / "clk_seq_data.nsx"
+    clk_out.write_text(
+        "declare ClkOut { output q; }\nmodule ClkOut { q = m_clock; }\n",
+        encoding="utf-8",
+    )
+    const1_out.write_text(
+        "declare Const1Out { output q; }\nmodule Const1Out { q = 1'b1; }\n",
+        encoding="utf-8",
+    )
+    const1_iface.write_text(
+        "declare Const1Iface interface { output q; }\n"
+        "module Const1Iface { q = 1'b1; }\n",
+        encoding="utf-8",
+    )
+    clk_seq_data.write_text(
+        "declare ClkSeq { output q; }\n"
+        "module ClkSeq { reg r = 1'b0; r := m_clock; q = r; }\n",
+        encoding="utf-8",
+    )
+
+    p_cbad, rep_cbad, _, _ = invoke_equiv(
+        binary, [clk_out], [const1_out], work, "clk_vs_one", bound=2, prove=True
+    )
+    assert p_cbad.returncode != 0 and rep_cbad["status"] == "NOT_EQUIVALENT"
+    assert rep_cbad["violation_cycle"] == 0
+    cbad_sigs = {s["name"]: s for s in rep_cbad["signals"]}
+    assert cbad_sigs["m_clock"]["values_bin"] == ["0"]
+
+    p_cif, rep_cif, _, _ = invoke_equiv(
+        binary, [clk_out], [const1_iface], work, "clk_vs_iface_one", bound=2, prove=True
+    )
+    assert p_cif.returncode != 0 and rep_cif["status"] == "NOT_EQUIVALENT"
+
+    p_cok, rep_cok, _, _ = invoke_equiv(
+        binary, [clk_out], [clk_out], work, "clk_vs_clk", bound=2, prove=True
+    )
+    assert p_cok.returncode == 0 and rep_cok["status"] == "PROVED"
+
+    p_cseq, rep_cseq, diags_cseq, _ = invoke_equiv(
+        binary, [clk_seq_data], [clk_seq_data], work, "clk_seq_inc", bound=2
+    )
+    assert p_cseq.returncode != 0 and rep_cseq["status"] == "INCONCLUSIVE"
+    assert any(d["code"] == "V6100" for d in diags_cseq)
+
+    # 2. Asynchronous reset immediate current-cycle effect vs synchronous next-cycle-only reset
+    async_lhs = work / "async_rst_lhs.nsx"
+    async_rhs = work / "async_rst_rhs.nsx"
+    async_lhs.write_text(
+        "declare AsyncLhs { output q; }\n"
+        "module AsyncLhs { reg r = 1'b0; r := 1'b1; q = r; }\n",
+        encoding="utf-8",
+    )
+    async_rhs.write_text(
+        "declare AsyncRhs { output q; }\n"
+        "module AsyncRhs { reg r = 1'b0; r := 1'b1; q = if (p_reset) 1'b0 else r; }\n",
+        encoding="utf-8",
+    )
+    p_ar, rep_ar, _, _ = invoke_equiv(
+        binary, [async_lhs], [async_rhs], work, "async_rst_prv", bound=4, prove=True
+    )
+    assert p_ar.returncode == 0 and rep_ar["status"] == "PROVED"
+
+    p_sr, rep_sr, _, _ = invoke_equiv(
+        binary,
+        [async_lhs],
+        [async_rhs],
+        work,
+        "sync_rst_diff",
+        bound=4,
+        extra_flags=["--reset-mode", "sync"],
+    )
+    assert p_sr.returncode != 0 and rep_sr["status"] == "NOT_EQUIVALENT"
+    assert rep_sr["violation_cycle"] == 1
+
+    # 3. Declaration-only external child instance -> INCONCLUSIVE (V6100), not false NOT_EQUIVALENT
+    ext_top = work / "extern_child_top.nsx"
+    ext_top.write_text(
+        "declare ExtChild { input d[4]; output q[4]; }\n"
+        "declare ExtTop { input d[4]; output q[4]; }\n"
+        "module ExtTop { ExtChild u; u.d = d; q = u.q; }\n",
+        encoding="utf-8",
+    )
+    p_ext, rep_ext, diags_ext, _ = invoke_equiv(
+        binary, [ext_top], [ext_top], work, "extern_inc", bound=2
+    )
+    assert p_ext.returncode != 0 and rep_ext["status"] == "INCONCLUSIVE"
+    assert any(
+        d["code"] == "V6100" and "external module instance" in d["reason"]
+        for d in diags_ext
+    )
+
+    # 4. Register-write conflict choice at earlier cycle preserved in post-edge observer
+    conf_lhs = work / "reg_conf_hold_lhs.nsx"
+    conf_rhs = work / "reg_conf_hold_rhs.nsx"
+    conf_lhs.write_text(
+        """\
+declare RegConfHoldLhs interface {
+    input m_clock;
+    output y;
+}
+module RegConfHoldLhs {
+    reg loaded = 1'b0;
+    reg zero = 1'b0;
+    reg held = 1'b0;
+    if (!loaded) {
+        held := 1'b0;
+        loaded := 1'b1;
+    }
+    if (!zero && !loaded) held := 1'b1;
+    y = held;
+}
+""",
+        encoding="utf-8",
+    )
+    conf_rhs.write_text(
+        "declare RegConfHoldRhs interface { input m_clock; output y; }\n"
+        "module RegConfHoldRhs { y = 1'b0; }\n",
+        encoding="utf-8",
+    )
+    p_ch, rep_ch, _, ch_vcd = invoke_equiv(
+        binary, [conf_lhs], [conf_rhs], work, "reg_conf_post", bound=3, wave_ext=".vcd"
+    )
+    assert p_ch.returncode != 0 and rep_ch["violation_cycle"] == 1
+    ch_flat = {s["name"]: s for s in rep_ch["signals"]}
+    assert ch_flat["lhs.held"]["values_bin"][1] == "1"
+    assert ch_flat["lhs.held"]["post_edge_bin"] == "1"
+    assert ch_vcd is not None and ch_vcd.is_file()
+    ch_vars, ch_tl = parse_scoped_vcd(ch_vcd.read_text(encoding="utf-8"))
+    assert vcd_value_at(ch_tl, ch_vars["miter.lhs.held"][2], 20) == "1"
+
+    # 5. Filesystem aliases (hard links & dangling symlinks) and cross-flag / stdout collisions
+    hard_a = work / "hard_alias_a.json"
+    hard_b = work / "hard_alias_b.json"
+    hard_a.write_text('{"sentinel":"hard"}\n', encoding="utf-8")
+    os.link(hard_a, hard_b)
+
+    dangling_target = work / "missing_alias_target.json"
+    dangling_link = work / "dangling_alias_link.json"
+
+    keep_diag = work / "shared_diag_equiv.json"
+    keep_diag.write_text('{"sentinel":"diag"}\n', encoding="utf-8")
+    keep_ir = work / "shared_core_ir.json"
+    keep_ir.write_text('{"sentinel":"ir"}\n', encoding="utf-8")
+
+    rejected_invocations = [
+        ["--equiv-json", str(hard_a), "--wave", str(hard_b)],
+        ["--equiv-json", str(keep_diag), "--diagnostics-json", str(keep_diag)],
+        ["--emit-core-ir", str(keep_ir), "--wave", str(keep_ir)],
+        ["--emit-core-ir", str(keep_ir), "--equiv-json", str(keep_ir)],
+        ["--equiv-json", "-", "--verify-json", "-"],
+        ["--equiv-json", "-", "--diagnostics-json", "-"],
+    ]
+    if os.name != "nt":
+        os.symlink(dangling_target.name, dangling_link)
+        rejected_invocations.append(["--equiv-json", str(dangling_link), "--wave", str(dangling_target)])
+    if binary.stem == "nsxc":
+        rejected_invocations.append(["--output", str(keep_ir), "--wave", str(keep_ir)])
+
+    for bad_flags in rejected_invocations:
+        p_rej = subprocess.run(
+            [str(binary), "--equiv-rhs", str(clk_out), *bad_flags, str(clk_out)],
+            capture_output=True,
+            text=True,
+        )
+        assert p_rej.returncode != 0, f"Expected failure for {bad_flags}"
+
+    assert json.loads(hard_a.read_text(encoding="utf-8")) == {"sentinel": "hard"}
+    assert not dangling_target.exists()
+    assert json.loads(keep_diag.read_text(encoding="utf-8")) == {"sentinel": "diag"}
+    assert json.loads(keep_ir.read_text(encoding="utf-8")) == {"sentinel": "ir"}
+
+    # Single stdout '--equiv-json -' remains valid and emits a single JSON document
+    p_stdout = subprocess.run(
+        [str(binary), "--equiv-rhs", str(clk_out), "--equiv-json", "-", str(clk_out)],
+        capture_output=True,
+        text=True,
+    )
+    assert p_stdout.returncode == 0, p_stdout.stderr
+    assert json.loads(p_stdout.stdout)["status"] == "EQUIVALENT"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--standalone", type=Path, default=None)
     parser.add_argument("--nsxc", type=Path, default=None)
+    parser.add_argument("--allow-missing-standalone", action="store_true")
     args = parser.parse_args()
 
+    binaries: list[Path] = []
+    if args.standalone is not None:
+        if not args.allow_missing_standalone:
+            assert (
+                args.standalone.is_file()
+            ), f"Missing standalone binary: {args.standalone}"
+        if args.standalone.is_file():
+            binaries.append(args.standalone.resolve())
     if args.nsxc is not None:
         assert args.nsxc.is_file(), f"Missing nsxc binary: {args.nsxc}"
-    elif args.standalone is not None:
-        assert (
-            args.standalone.is_file()
-        ), f"Missing standalone binary: {args.standalone}"
-
-    binaries = [
-        p.resolve()
-        for p in (args.standalone, args.nsxc)
-        if p is not None and p.is_file()
-    ]
+        binaries.append(args.nsxc.resolve())
     assert binaries, "No equivalence checker binaries found to test"
 
     with tempfile.TemporaryDirectory(prefix="nsx_equiv_miter_") as td:
@@ -983,6 +1195,7 @@ def main() -> None:
             check_delayed_multicycle_bug(binary, sub)
             check_port_mismatches_and_cli(binary, sub)
             check_reset_clock_mem_and_cli_regressions(binary, sub)
+            check_round2_miter_and_path_regressions(binary, sub)
 
     print("check_equiv_miter: all CoreIR <-> CoreIR miter equivalence E2E tests passed")
 

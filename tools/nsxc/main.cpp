@@ -654,6 +654,30 @@ bool skipSvSynthesis(const CliOptions &opts) {
           !opts.hasOutputFlag);
 }
 
+std::vector<nsx::verify::OutputDestinationEntry>
+collectActiveNsxcOutputs(const CliOptions &opts) {
+  if (opts.preprocessOnly) {
+    return {
+        {opts.hasOutputFlag ? "--output" : "-E",
+         opts.hasOutputFlag ? opts.outputPath : std::string("-")},
+        {"--diagnostics-json", opts.diagJsonPath},
+    };
+  }
+  return {
+      {"--output", skipSvSynthesis(opts) ? std::string() : opts.outputPath},
+      {"--emit-core-ir", opts.emitCoreIRPath},
+      {"--emit-mlir", opts.emitMLIRPath},
+      {"--emit-hw-mlir", opts.emitHWMLIRPath},
+      {"--emit-trace", opts.emitTracePath},
+      {"--emit-smt2", opts.emitSmt2Path},
+      {"--emit-semantic-index", opts.emitSemanticIndexPath},
+      {"--verify-json", opts.verifyJsonPath},
+      {"--equiv-json", opts.equivJsonPath},
+      {"--wave", opts.wavePath},
+      {"--diagnostics-json", opts.diagJsonPath},
+  };
+}
+
 bool validateAndFinalizeOptions(CliOptions &opts) {
   if (opts.hasOrphanEquivFlag()) {
     std::cerr << "nsxc: --equiv-rhs is required for equivalence checking\n";
@@ -662,15 +686,6 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
   if (opts.isEquivMode() && opts.explicitVerifyFlag && !opts.wavePath.empty()) {
     std::cerr << "nsxc: --wave cannot be combined with both --equiv-rhs and "
                  "--verify\n";
-    return false;
-  }
-  if (nsx::verify::areSameOutputFilePath(opts.equivJsonPath, opts.wavePath) ||
-      nsx::verify::areSameOutputFilePath(opts.verifyJsonPath, opts.wavePath) ||
-      nsx::verify::areSameOutputFilePath(opts.equivJsonPath,
-                                         opts.verifyJsonPath)) {
-    std::cerr
-        << "nsxc: verification/equivalence JSON and --wave output paths must "
-           "be distinct\n";
     return false;
   }
   if (opts.inputFiles.empty()) {
@@ -689,6 +704,12 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     llvm::SmallString<128> outBuf(opts.inputFiles[0]);
     llvm::sys::path::replace_extension(outBuf, ".sv");
     opts.outputPath = std::string(outBuf);
+  }
+  std::string outErr;
+  if (!nsx::verify::validateDistinctOutputDestinations(
+          collectActiveNsxcOutputs(opts), outErr)) {
+    std::cerr << "nsxc: " << outErr << "\n";
+    return false;
   }
   return true;
 }

@@ -60,6 +60,16 @@ bool removeStaleWaveformFile(const std::string &path, std::string &errOut);
 /// and resolve to the same filesystem destination.
 bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB);
 
+struct OutputDestinationEntry {
+  std::string label;
+  std::string path;
+};
+
+/// Validates that no two active output destinations write to stdout (`"-"`)
+/// or alias the same filesystem object.
+bool validateDistinctOutputDestinations(
+    const std::vector<OutputDestinationEntry> &entries, std::string &errOut);
+
 /// Formats a one-line verification status summary (`SAFE_BOUNDED`/`PROVED`/etc.).
 std::string formatVerificationSummaryLine(const char *toolPrefix,
                                           const ModuleVerificationResult &res);

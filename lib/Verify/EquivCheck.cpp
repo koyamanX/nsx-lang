@@ -59,6 +59,14 @@ bool isInfraPort(const CoreModule &mod, const CorePort &p) {
   return isClockInfraPort(mod, p) || isResetInfraPort(mod, p);
 }
 
+const CorePort *findClockInfraPort(const CoreModule &mod) {
+  for (const auto &p : mod.ports) {
+    if (isClockInfraPort(mod, p) && p.width == 1U)
+      return &p;
+  }
+  return nullptr;
+}
+
 const CorePort *findResetInfraPort(const CoreModule &mod) {
   for (const auto &p : mod.ports) {
     if (isResetInfraPort(mod, p) && p.width == 1U)
@@ -104,15 +112,176 @@ bool resolvesToDefaultModuleClock(
   return false;
 }
 
-bool checkModuleSingleClockDomain(const CoreModule &mod,
-                                  DiagnosticEngine &diag) {
+struct SignalDependencyGraph {
   std::unordered_map<std::string, const CoreWire *> wireMap;
-  wireMap.reserve(mod.wires.size());
-  for (const auto &w : mod.wires)
-    wireMap[w.name] = &w;
+  std::unordered_map<std::string, int> inputDepMemo;
+  std::unordered_map<std::string, int> stateDepMemo;
+
+  explicit SignalDependencyGraph(const CoreModule &mod) {
+    wireMap.reserve(mod.wires.size());
+    for (const auto &w : mod.wires)
+      wireMap[w.name] = &w;
+  }
+
+  bool exprDependsOnInput(const CoreExpr &expr, const std::string &inputName) {
+    if (expr.kind == CoreExpr::Kind::Input)
+      return expr.name == inputName;
+    if (expr.kind == CoreExpr::Kind::Wire &&
+        wireDependsOnInput(expr.name, inputName)) {
+      return true;
+    }
+    return std::any_of(expr.args.begin(), expr.args.end(),
+                       [&](const std::shared_ptr<CoreExpr> &ch) {
+                         return ch && exprDependsOnInput(*ch, inputName);
+                       });
+  }
+
+  bool wireDependsOnInput(const std::string &wireName,
+                          const std::string &inputName) {
+    auto it = inputDepMemo.find(wireName);
+    if (it != inputDepMemo.end())
+      return it->second == 2;
+    auto wIt = wireMap.find(wireName);
+    if (wIt == wireMap.end())
+      return false;
+    inputDepMemo[wireName] = 0;
+    bool hit = guardedListDependsOnInput(wIt->second->drives, inputName);
+    inputDepMemo[wireName] = hit ? 2 : 1;
+    return hit;
+  }
+
+  bool guardedListDependsOnInput(const std::vector<CoreGuardedValue> &list,
+                                 const std::string &inputName) {
+    return std::any_of(
+        list.begin(), list.end(), [&](const CoreGuardedValue &gv) {
+          return (gv.guard && exprDependsOnInput(*gv.guard, inputName)) ||
+                 (gv.value && exprDependsOnInput(*gv.value, inputName));
+        });
+  }
+
+  bool exprDependsOnState(const CoreExpr &expr) {
+    if (expr.kind == CoreExpr::Kind::Reg ||
+        expr.kind == CoreExpr::Kind::MemRead) {
+      return true;
+    }
+    if (expr.kind == CoreExpr::Kind::Wire && wireDependsOnState(expr.name))
+      return true;
+    return std::any_of(expr.args.begin(), expr.args.end(),
+                       [&](const std::shared_ptr<CoreExpr> &ch) {
+                         return ch && exprDependsOnState(*ch);
+                       });
+  }
+
+  bool wireDependsOnState(const std::string &wireName) {
+    auto it = stateDepMemo.find(wireName);
+    if (it != stateDepMemo.end())
+      return it->second != 1;
+    auto wIt = wireMap.find(wireName);
+    if (wIt == wireMap.end())
+      return false;
+    stateDepMemo[wireName] = 0;
+    bool stateful = false;
+    for (const auto &drv : wIt->second->drives) {
+      if ((drv.guard && exprDependsOnState(*drv.guard)) ||
+          (drv.value && exprDependsOnState(*drv.value))) {
+        stateful = true;
+        break;
+      }
+    }
+    stateDepMemo[wireName] = stateful ? 2 : 1;
+    return stateful;
+  }
+};
+
+bool checkClockNotReadInSeqState(const CoreModule &mod,
+                                 SignalDependencyGraph &deps,
+                                 DiagnosticEngine &diag) {
+  const CorePort *clkPort = findClockInfraPort(mod);
+  if (clkPort == nullptr)
+    return true;
+  const std::string &clkName = clkPort->name;
+  auto sigReadsClk = [&](const std::string &sig) {
+    const std::string &eff = sig.empty() ? mod.config.resetName : sig;
+    return eff == clkName || deps.wireDependsOnInput(eff, clkName);
+  };
 
   for (const auto &r : mod.registers) {
-    if (!resolvesToDefaultModuleClock(mod, r.clockSignal, wireMap)) {
+    if (deps.guardedListDependsOnInput(r.writes, clkName) ||
+        deps.guardedListDependsOnInput(r.rawFsmTransitions, clkName) ||
+        (r.hasReset && sigReadsClk(r.resetSignal))) {
+      diag.warning("V6100", "verify", r.loc,
+                   "clock signal '" + formatVerifyDisplayName(clkName) +
+                       "' used as data in sequential update of '" +
+                       formatVerifyDisplayName(r.name, r.displayName) +
+                       "' is not modeled by single-edge equivalence miter");
+      return false;
+    }
+  }
+  for (const auto &m : mod.memories) {
+    bool memHit = m.hasReset && sigReadsClk(m.resetSignal);
+    for (const auto &wr : m.writes) {
+      if ((wr.guard && deps.exprDependsOnInput(*wr.guard, clkName)) ||
+          (wr.addr && deps.exprDependsOnInput(*wr.addr, clkName)) ||
+          (wr.data && deps.exprDependsOnInput(*wr.data, clkName))) {
+        memHit = true;
+        break;
+      }
+    }
+    if (memHit) {
+      diag.warning("V6100", "verify", m.loc,
+                   "clock signal '" + formatVerifyDisplayName(clkName) +
+                       "' used as data in sequential update of memory '" +
+                       formatVerifyDisplayName(m.name) +
+                       "' is not modeled by single-edge equivalence miter");
+      return false;
+    }
+  }
+  return true;
+}
+
+bool checkModuleResetModelable(const CoreModule &mod,
+                               SignalDependencyGraph &deps,
+                               DiagnosticEngine &diag) {
+  for (const auto &r : mod.registers) {
+    if (!r.hasInit || !r.hasReset)
+      continue;
+    if (r.initHasZ) {
+      diag.warning("V6100", "verify", r.loc,
+                   "high-impedance reset value on register '" +
+                       formatVerifyDisplayName(r.name, r.displayName) +
+                       "' is not modeled in equivalence miter");
+      return false;
+    }
+    if (mod.config.resetMode != ResetMode::Async)
+      continue;
+    const std::string &rstName =
+        r.resetSignal.empty() ? mod.config.resetName : r.resetSignal;
+    if (deps.wireMap.count(rstName) > 0U && deps.wireDependsOnState(rstName)) {
+      diag.warning("V6100", "verify", r.loc,
+                   "state-derived asynchronous reset '" +
+                       formatVerifyDisplayName(rstName) +
+                       "' is not modeled by cycle-based equivalence miter");
+      return false;
+    }
+  }
+  return true;
+}
+
+bool checkModuleSingleClockDomain(const CoreModule &mod,
+                                  DiagnosticEngine &diag) {
+  if (!mod.externalInstances.empty()) {
+    const auto &ext = mod.externalInstances.front();
+    const std::string &inst =
+        ext.instName.empty() ? ext.moduleName : ext.instName;
+    diag.warning("V6100", "verify", ext.loc,
+                 "external module instance '" + formatVerifyDisplayName(inst) +
+                     "' has unmodeled behavior in equivalence miter");
+    return false;
+  }
+
+  SignalDependencyGraph deps(mod);
+  for (const auto &r : mod.registers) {
+    if (!resolvesToDefaultModuleClock(mod, r.clockSignal, deps.wireMap)) {
       diag.warning("V6100", "verify", r.loc,
                    "derived/multi-clock domain '" +
                        formatVerifyDisplayName(r.clockSignal) +
@@ -121,7 +290,7 @@ bool checkModuleSingleClockDomain(const CoreModule &mod,
     }
   }
   for (const auto &m : mod.memories) {
-    if (!resolvesToDefaultModuleClock(mod, m.clockSignal, wireMap)) {
+    if (!resolvesToDefaultModuleClock(mod, m.clockSignal, deps.wireMap)) {
       diag.warning("V6100", "verify", m.loc,
                    "derived/multi-clock domain '" +
                        formatVerifyDisplayName(m.clockSignal) +
@@ -129,7 +298,8 @@ bool checkModuleSingleClockDomain(const CoreModule &mod,
       return false;
     }
   }
-  return true;
+  return checkClockNotReadInSeqState(mod, deps, diag) &&
+         checkModuleResetModelable(mod, deps, diag);
 }
 
 struct MiterInterface {
@@ -255,22 +425,19 @@ struct MiterSession {
   MiterSession() : lhsEnc(tm), rhsEnc(tm) {}
 };
 
-void pinInfraClockPort(const CoreModule &mod, SMTEncoder &enc,
-                       unsigned numCycles,
-                       std::vector<bitwuzla::Term> &outConstraints) {
-  auto &tm = enc.termManager();
-  const std::string activeBit =
-      (mod.config.clockEdge == ClockEdge::Rising) ? "1" : "0";
-  for (const auto &p : mod.ports) {
-    if (!isClockInfraPort(mod, p) || p.width != 1U)
-      continue;
-    bitwuzla::Term lit = enc.makeConstBits(1U, activeBit).term;
-    for (unsigned c = 0; c < numCycles; ++c) {
-      if (enc.hasSignal(c, p.name)) {
-        outConstraints.push_back(
-            tm.mk_term(bitwuzla::Kind::EQUAL,
-                       {enc.getSignalTerm(c, p.name), lit}));
-      }
+void addSharedClockConstraints(const CoreModule &lhsMod,
+                               const CoreModule &rhsMod, unsigned numCycles,
+                               MiterSession &ms) {
+  const CorePort *lhsClk = findClockInfraPort(lhsMod);
+  const CorePort *rhsClk = findClockInfraPort(rhsMod);
+  if (lhsClk == nullptr || rhsClk == nullptr)
+    return;
+  for (unsigned c = 0; c < numCycles; ++c) {
+    if (ms.lhsEnc.hasSignal(c, lhsClk->name) &&
+        ms.rhsEnc.hasSignal(c, rhsClk->name)) {
+      ms.miterConstraints.push_back(ms.tm.mk_term(
+          bitwuzla::Kind::EQUAL, {ms.lhsEnc.getSignalTerm(c, lhsClk->name),
+                                  ms.rhsEnc.getSignalTerm(c, rhsClk->name)}));
     }
   }
 }
@@ -371,8 +538,7 @@ void buildMiterSession(const MiterPairContext &ctx, unsigned bound,
                              ms.rhsEnc.constraints().begin(),
                              ms.rhsEnc.constraints().end());
 
-  pinInfraClockPort(ctx.lhsMod, ms.lhsEnc, nCyc, ms.miterConstraints);
-  pinInfraClockPort(ctx.rhsMod, ms.rhsEnc, nCyc, ms.miterConstraints);
+  addSharedClockConstraints(ctx.lhsMod, ctx.rhsMod, nCyc, ms);
   addSharedResetConstraints(ctx.lhsMod, ctx.rhsMod, nCyc, ms);
 
   ms.cycleInouts.resize(nCyc);
@@ -661,8 +827,18 @@ EquivCounterexample extractEquivCounterexample(const MiterPairContext &ctx,
                                                unsigned badCycle) {
   EquivCounterexample cex;
   cex.numCycles = badCycle + 1U;
-  cex.clockName = ctx.lhsMod.config.clockName;
-  cex.clockRisingEdge = (ctx.lhsMod.config.clockEdge == ClockEdge::Rising);
+  const CorePort *lhsClk = findClockInfraPort(ctx.lhsMod);
+  const CorePort *rhsClk = findClockInfraPort(ctx.rhsMod);
+  if (lhsClk != nullptr) {
+    cex.clockName = lhsClk->name;
+    cex.clockRisingEdge = (ctx.lhsMod.config.clockEdge == ClockEdge::Rising);
+  } else if (rhsClk != nullptr) {
+    cex.clockName = rhsClk->name;
+    cex.clockRisingEdge = (ctx.rhsMod.config.clockEdge == ClockEdge::Rising);
+  } else {
+    cex.clockName = ctx.lhsMod.config.clockName;
+    cex.clockRisingEdge = (ctx.lhsMod.config.clockEdge == ClockEdge::Rising);
+  }
   const CorePort *lhsRst = findResetInfraPort(ctx.lhsMod);
   const CorePort *rhsRst = findResetInfraPort(ctx.rhsMod);
   if (lhsRst != nullptr) {
@@ -684,8 +860,17 @@ EquivCounterexample extractEquivCounterexample(const MiterPairContext &ctx,
   clkSig.displayName = cex.clockName;
   clkSig.kind = "clock";
   clkSig.width = 1U;
-  clkSig.cycleBinValues.assign(cex.numCycles, cex.clockRisingEdge ? "1" : "0");
-  clkSig.cycleHexValues.assign(cex.numCycles, cex.clockRisingEdge ? "1" : "0");
+  if (lhsClk != nullptr) {
+    extractEncoderSignalTrace(ms.lhsEnc, solver, badCycle, lhsClk->name,
+                              clkSig);
+  } else if (rhsClk != nullptr) {
+    extractEncoderSignalTrace(ms.rhsEnc, solver, badCycle, rhsClk->name,
+                              clkSig);
+  } else {
+    std::string clkAct = cex.clockRisingEdge ? "1" : "0";
+    clkSig.cycleBinValues.assign(cex.numCycles, clkAct);
+    clkSig.cycleHexValues.assign(cex.numCycles, clkAct);
+  }
   cex.sharedInputs.push_back(std::move(clkSig));
 
   CounterexampleSignalTrace rstSig;
@@ -1171,6 +1356,15 @@ EquivCheckResult checkCoreModuleEquivalence(const CoreModule &lhsMod,
   DiagnosticEngine clkDiag;
   bool lhsClkOk = checkModuleSingleClockDomain(lhsMod, clkDiag);
   bool rhsClkOk = checkModuleSingleClockDomain(rhsMod, clkDiag);
+  if (lhsClkOk && rhsClkOk && moduleHasState(lhsMod) &&
+      moduleHasState(rhsMod) &&
+      lhsMod.config.clockEdge != rhsMod.config.clockEdge) {
+    clkDiag.warning(
+        "V6100", "verify", pickDivergenceDiagLoc(rhsMod, {}),
+        "mismatched active clock edges between stateful modules are not "
+        "modeled by single-edge equivalence miter");
+    rhsClkOk = false;
+  }
   if (!lhsClkOk || !rhsClkOk) {
     res.status = EquivStatus::Inconclusive;
     res.diagnostics = std::move(clkDiag.diags);

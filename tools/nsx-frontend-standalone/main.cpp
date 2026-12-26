@@ -347,6 +347,28 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
   return true;
 }
 
+std::vector<nsx::verify::OutputDestinationEntry>
+collectActiveStandaloneOutputs(const StandaloneAppConfig &app) {
+  if (app.formatMode)
+    return {};
+  if (app.preprocessMode) {
+    return {
+        {app.outputPath.empty() ? "-E" : "--output",
+         app.outputPath.empty() ? std::string("-") : app.outputPath},
+        {"--diagnostics-json", app.diagJsonOutPath},
+    };
+  }
+  return {
+      {"--emit-core-ir", app.coreIrOutPath},
+      {"--emit-program-core-ir", app.programIrOutPath},
+      {"--emit-smt2", app.smt2OutPath},
+      {"--verify-json", app.verifyJsonOutPath},
+      {"--equiv-json", app.equivJsonOutPath},
+      {"--wave", app.waveOutPath},
+      {"--diagnostics-json", app.diagJsonOutPath},
+  };
+}
+
 bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
   for (int i = 1; i < argc; ++i) {
     std::string_view sv = argv[i];
@@ -371,14 +393,10 @@ bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
                  "--equiv-rhs and --verify\n";
     return false;
   }
-  if (nsx::verify::areSameOutputFilePath(app.equivJsonOutPath,
-                                         app.waveOutPath) ||
-      nsx::verify::areSameOutputFilePath(app.verifyJsonOutPath,
-                                         app.waveOutPath) ||
-      nsx::verify::areSameOutputFilePath(app.equivJsonOutPath,
-                                         app.verifyJsonOutPath)) {
-    std::cerr << "nsx-frontend-standalone: verification/equivalence JSON and "
-                 "--wave output paths must be distinct\n";
+  std::string outErr;
+  if (!nsx::verify::validateDistinctOutputDestinations(
+          collectActiveStandaloneOutputs(app), outErr)) {
+    std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
     return false;
   }
   if (app.files.empty()) {

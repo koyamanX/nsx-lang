@@ -177,6 +177,9 @@ void SMTEncoder::resetState() {
   nextUid_ = 0;
   resetPortNames_.clear();
   inoutPortNames_.clear();
+  wireMeta_.clear();
+  wireStateFreeState_.clear();
+  evalVisitingWires_.clear();
   memMeta_.clear();
   signalEnv_.clear();
   inoutExtOeEnv_.clear();
@@ -227,6 +230,8 @@ void SMTEncoder::prepareModuleMetadata() {
   }
   for (const auto &io : mod_->inouts)
     inoutPortNames_.insert(io.name);
+  for (const auto &w : mod_->wires)
+    wireMeta_[w.name] = &w;
   for (const auto &m : mod_->memories) {
     MemMeta meta;
     meta.mem = &m;
@@ -274,6 +279,7 @@ void SMTEncoder::initCycleZeroState() {
 void SMTEncoder::unrollSingleCycle(unsigned cycle) {
   bindCycleInputs(cycle);
   bindCycleExternOutputs(cycle);
+  applyCycleAsyncResets(cycle);
   evaluateCycleWires(cycle);
   evaluateCycleOutputs(cycle);
   advanceRegisters(cycle);
@@ -319,8 +325,97 @@ void SMTEncoder::bindCycleExternOutputs(unsigned cycle) {
   }
 }
 
+bool SMTEncoder::checkExprStateFree(const CoreExpr &expr) {
+  if (expr.kind == CoreExpr::Kind::Reg || expr.kind == CoreExpr::Kind::MemRead)
+    return false;
+  if (expr.kind == CoreExpr::Kind::Wire && !checkWireStateFree(expr.name))
+    return false;
+  return std::all_of(expr.args.begin(), expr.args.end(),
+                     [&](const std::shared_ptr<CoreExpr> &ch) {
+                       return !ch || checkExprStateFree(*ch);
+                     });
+}
+
+bool SMTEncoder::checkWireStateFree(const std::string &wireName) {
+  auto stIt = wireStateFreeState_.find(wireName);
+  if (stIt != wireStateFreeState_.end())
+    return stIt->second == 1;
+  auto wIt = wireMeta_.find(wireName);
+  if (wIt == wireMeta_.end())
+    return false;
+  wireStateFreeState_[wireName] = 0;
+  bool ok = true;
+  for (const auto &drv : wIt->second->drives) {
+    if ((drv.guard && !checkExprStateFree(*drv.guard)) ||
+        (drv.value && !checkExprStateFree(*drv.value))) {
+      ok = false;
+      break;
+    }
+  }
+  wireStateFreeState_[wireName] = ok ? 1 : 2;
+  return ok;
+}
+
+void SMTEncoder::evalPrereqStateFreeWires(const CoreExpr &expr,
+                                          unsigned cycle) {
+  if (expr.kind == CoreExpr::Kind::Wire)
+    (void)ensureStateFreeWireEvaluated(expr.name, cycle);
+  for (const auto &ch : expr.args) {
+    if (ch)
+      evalPrereqStateFreeWires(*ch, cycle);
+  }
+}
+
+bool SMTEncoder::ensureStateFreeWireEvaluated(const std::string &wireName,
+                                              unsigned cycle) {
+  if (hasSignal(cycle, wireName))
+    return true;
+  if (!checkWireStateFree(wireName))
+    return false;
+  if (!evalVisitingWires_.insert(wireName).second)
+    return false;
+  const CoreWire &w = *wireMeta_.at(wireName);
+  for (const auto &drv : w.drives) {
+    if (drv.guard)
+      evalPrereqStateFreeWires(*drv.guard, cycle);
+    if (drv.value)
+      evalPrereqStateFreeWires(*drv.value, cycle);
+  }
+  evalVisitingWires_.erase(wireName);
+  DualTerm val = encodeGuardedList(w.drives, w.width, cycle);
+  std::string sym = "c" + std::to_string(cycle) + "_wire_" + w.name;
+  signalEnv_[cycle][w.name] = bindDefBv(sym, val);
+  return true;
+}
+
+void SMTEncoder::applyCycleAsyncResets(unsigned cycle) {
+  if (mod_->config.resetMode != ResetMode::Async)
+    return;
+  for (const auto &r : mod_->registers) {
+    if (!r.hasInit || !r.hasReset)
+      continue;
+    const std::string &rstName =
+        r.resetSignal.empty() ? mod_->config.resetName : r.resetSignal;
+    if (opts_.constrainResetInactive && resetPortNames_.count(rstName) > 0U)
+      continue;
+    if (!hasSignal(cycle, rstName) &&
+        !ensureStateFreeWireEvaluated(rstName, cycle)) {
+      continue;
+    }
+    DualBool rstActive = getResetActive(cycle, rstName);
+    DualTerm rstVal = encodeConstBits(
+        {r.width, r.initHexVal, r.initZMaskHex, r.initHasZ, "0", false}, cycle);
+    DualTerm effVal =
+        makeIteBv(rstActive, rstVal, signalEnv_[cycle].at(r.name));
+    std::string sym = "c" + std::to_string(cycle) + "_reg_eff_" + r.name;
+    signalEnv_[cycle][r.name] = bindDefBv(sym, effVal);
+  }
+}
+
 void SMTEncoder::evaluateCycleWires(unsigned cycle) {
   for (const auto &w : mod_->wires) {
+    if (hasSignal(cycle, w.name))
+      continue;
     DualTerm val = encodeGuardedList(w.drives, w.width, cycle);
     std::string sym = "c" + std::to_string(cycle) + "_wire_" + w.name;
     signalEnv_[cycle][w.name] = bindDefBv(sym, val);
@@ -1436,13 +1531,38 @@ void SMTEncoder::appendStateEqualityTerms(
   }
 }
 
+void SMTEncoder::pinSingleMemoryCycle(
+    const std::string &memName, unsigned cycle, unsigned addrW,
+    const std::unordered_set<std::string> &addrBins,
+    const PostEdgePinCtx &ctx) const {
+  if (!hasMemory(cycle, memName) || !ctx.dstEnc.hasMemory(cycle, memName))
+    return;
+  auto &dstTm = ctx.dstEnc.termManager();
+  bitwuzla::Term srcArr = getMemoryTerm(cycle, memName);
+  bitwuzla::Term dstArr = ctx.dstEnc.getMemoryTerm(cycle, memName);
+  auto srcAddrSort = tm_.mk_bv_sort(addrW);
+  auto dstAddrSort = dstTm.mk_bv_sort(addrW);
+  for (const auto &idxBits : addrBins) {
+    bitwuzla::Term sIdx = tm_.mk_bv_value(srcAddrSort, idxBits, 2);
+    bitwuzla::Term sSel =
+        tm_.mk_term(bitwuzla::Kind::ARRAY_SELECT, {srcArr, sIdx});
+    std::string wordBits = ctx.srcSolver.get_value(sSel).value<std::string>(2);
+    bitwuzla::Term dIdx = dstTm.mk_bv_value(dstAddrSort, idxBits, 2);
+    bitwuzla::Term dSel =
+        dstTm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {dstArr, dIdx});
+    ctx.dstSolver.assert_formula(
+        dstTm.mk_term(bitwuzla::Kind::EQUAL,
+                      {dSel, dstTm.mk_bv_value(dSel.sort(), wordBits, 2)}));
+  }
+}
+
 void SMTEncoder::pinPostEdgeMemories(unsigned badCycle,
                                      bitwuzla::Bitwuzla &srcSolver,
                                      SMTEncoder &dstEnc,
                                      bitwuzla::Bitwuzla &dstSolver) const {
   if (mod_ == nullptr)
     return;
-  auto &dstTm = dstEnc.termManager();
+  PostEdgePinCtx ctx{srcSolver, dstEnc, dstSolver};
   for (const auto &m : mod_->memories) {
     if (!hasMemory(0U, m.name) || !dstEnc.hasMemory(0U, m.name))
       continue;
@@ -1459,22 +1579,9 @@ void SMTEncoder::pinPostEdgeMemories(unsigned badCycle,
         addrBins.insert(fitBinaryWidth(rawBits, addrW));
       }
     }
-    bitwuzla::Term srcArr = getMemoryTerm(0U, m.name);
-    bitwuzla::Term dstArr = dstEnc.getMemoryTerm(0U, m.name);
-    auto srcAddrSort = tm_.mk_bv_sort(addrW);
-    auto dstAddrSort = dstTm.mk_bv_sort(addrW);
-    for (const auto &idxBits : addrBins) {
-      bitwuzla::Term sIdx = tm_.mk_bv_value(srcAddrSort, idxBits, 2);
-      bitwuzla::Term sSel =
-          tm_.mk_term(bitwuzla::Kind::ARRAY_SELECT, {srcArr, sIdx});
-      std::string wordBits = srcSolver.get_value(sSel).value<std::string>(2);
-      bitwuzla::Term dIdx = dstTm.mk_bv_value(dstAddrSort, idxBits, 2);
-      bitwuzla::Term dSel =
-          dstTm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {dstArr, dIdx});
-      dstSolver.assert_formula(dstTm.mk_term(
-          bitwuzla::Kind::EQUAL,
-          {dSel, dstTm.mk_bv_value(dSel.sort(), wordBits, 2)}));
-    }
+    pinSingleMemoryCycle(m.name, 0U, addrW, addrBins, ctx);
+    if (badCycle > 0U)
+      pinSingleMemoryCycle(m.name, badCycle, addrW, addrBins, ctx);
   }
 }
 
@@ -1513,8 +1620,10 @@ void SMTEncoder::pinPostEdgeObserver(unsigned badCycle,
         pinSig(std::min(c, badCycle), c, kv.second);
     }
   }
-  for (const auto &r : mod_->registers)
-    pinSig(0U, 0U, r.name);
+  for (const auto &r : mod_->registers) {
+    for (unsigned c = 0; c <= badCycle; ++c)
+      pinSig(c, c, r.name);
+  }
   pinPostEdgeMemories(badCycle, srcSolver, dstEnc, dstSolver);
 }
 

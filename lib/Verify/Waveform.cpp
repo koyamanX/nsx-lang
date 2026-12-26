@@ -641,21 +641,118 @@ bool removeStaleWaveformFile(const std::string &path, std::string &errOut) {
   return true;
 }
 
+namespace {
+
+bool expandFirstSymlinkComponent(const std::filesystem::path &cur,
+                                 std::filesystem::path &nextOut) {
+  std::filesystem::path acc;
+  for (auto it = cur.begin(); it != cur.end(); ++it) {
+    if (*it == ".")
+      continue;
+    if (*it == "..") {
+      if (acc.has_relative_path())
+        acc = acc.parent_path();
+      continue;
+    }
+    acc /= *it;
+    std::error_code symEc;
+    auto st = std::filesystem::symlink_status(acc, symEc);
+    if (symEc || !std::filesystem::is_symlink(st))
+      continue;
+    std::filesystem::path target = std::filesystem::read_symlink(acc, symEc);
+    if (symEc)
+      return false;
+    std::filesystem::path base =
+        target.is_absolute() ? target : (acc.parent_path() / target);
+    for (++it; it != cur.end(); ++it)
+      base /= *it;
+    nextOut = std::move(base);
+    return true;
+  }
+  return false;
+}
+
+std::filesystem::path
+pickCanonicalCyclePath(const std::vector<std::filesystem::path> &seen,
+                       size_t cycleStart) {
+  std::filesystem::path best = seen[cycleStart].lexically_normal();
+  for (size_t i = cycleStart + 1U; i < seen.size(); ++i) {
+    std::filesystem::path cand = seen[i].lexically_normal();
+    if (cand < best)
+      best = std::move(cand);
+  }
+  return best;
+}
+
+std::filesystem::path
+resolveOutputTargetPath(const std::filesystem::path &raw) {
+  constexpr unsigned kMaxSymlinkHops = 40U;
+  std::error_code absEc;
+  std::filesystem::path cur = std::filesystem::absolute(raw, absEc);
+  if (absEc)
+    cur = raw;
+
+  std::vector<std::filesystem::path> seen;
+  seen.reserve(8U);
+  seen.push_back(cur);
+  for (unsigned hop = 0; hop < kMaxSymlinkHops; ++hop) {
+    std::filesystem::path next;
+    if (!expandFirstSymlinkComponent(cur, next))
+      break;
+    std::error_code nextAbsEc;
+    std::filesystem::path absNext = std::filesystem::absolute(next, nextAbsEc);
+    cur = nextAbsEc ? next : absNext;
+    auto it = std::find(seen.begin(), seen.end(), cur);
+    if (it != seen.end()) {
+      auto idx = static_cast<size_t>(it - seen.begin());
+      return pickCanonicalCyclePath(seen, idx);
+    }
+    seen.push_back(cur);
+  }
+
+  std::filesystem::path norm = cur.lexically_normal();
+  std::error_code wcEc;
+  std::filesystem::path wc = std::filesystem::weakly_canonical(norm, wcEc);
+  return wcEc ? norm : wc.lexically_normal();
+}
+
+} // namespace
+
 bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB) {
   if (pathA.empty() || pathB.empty() || pathA == "-" || pathB == "-")
     return false;
-  std::error_code ecA;
-  std::error_code ecB;
-  std::filesystem::path canA =
-      std::filesystem::weakly_canonical(std::filesystem::path(pathA), ecA);
-  std::filesystem::path canB =
-      std::filesystem::weakly_canonical(std::filesystem::path(pathB), ecB);
-  if (!ecA && !ecB)
-    return canA == canB;
-  return std::filesystem::absolute(std::filesystem::path(pathA), ecA)
-             .lexically_normal() ==
-         std::filesystem::absolute(std::filesystem::path(pathB), ecB)
-             .lexically_normal();
+  std::filesystem::path pA(pathA);
+  std::filesystem::path pB(pathB);
+  std::error_code eqEc;
+  if (std::filesystem::equivalent(pA, pB, eqEc) && !eqEc)
+    return true;
+  return resolveOutputTargetPath(pA) == resolveOutputTargetPath(pB);
+}
+
+bool validateDistinctOutputDestinations(
+    const std::vector<OutputDestinationEntry> &entries, std::string &errOut) {
+  std::vector<const OutputDestinationEntry *> active;
+  active.reserve(entries.size());
+  for (const auto &e : entries) {
+    if (!e.path.empty())
+      active.push_back(&e);
+  }
+  for (size_t i = 0; i < active.size(); ++i) {
+    for (size_t j = i + 1U; j < active.size(); ++j) {
+      if (active[i]->path == "-" && active[j]->path == "-") {
+        errOut = active[i]->label + " and " + active[j]->label +
+                 " cannot both write to stdout ('-')";
+        return false;
+      }
+      if (areSameOutputFilePath(active[i]->path, active[j]->path)) {
+        errOut = active[i]->label + " and " + active[j]->label +
+                 " must not point to the same output file '" +
+                 active[j]->path + "'";
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 std::string formatVerificationSummaryLine(const char *toolPrefix,
