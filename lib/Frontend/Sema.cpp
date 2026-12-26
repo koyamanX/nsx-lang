@@ -514,6 +514,7 @@ void ModuleElaborator::emitCoreMemories(CoreModule &out) {
     cm.clockSignal = sym.clockSignal;
     cm.resetSignal = sym.resetSignal;
     cm.hasReset = sym.hasReset;
+    cm.hasSimReset = sym.hasSimReset;
     cm.initHexVals = sym.memInitHex;
     cm.initZMaskHexVals = sym.memInitZMaskHex;
     cm.initHasZVals = sym.memInitHasZ;
@@ -637,6 +638,7 @@ void ModuleElaborator::emitCoreSimTasks(CoreModule &out) {
     cst.kind = rst.kind;
     cst.hasFormat = rst.hasFormat;
     cst.formatStr = rst.formatStr;
+    cst.clockSignal = scopes_[rst.scopeId].clockSignal;
     cst.guard = buildGuardExpr(rst.conds, rst.loc);
     cst.loc = rst.loc;
     for (size_t i = 0; i < rst.argAsts.size(); ++i) {
@@ -731,19 +733,35 @@ void ModuleElaborator::remapOutputShadowInModule(CoreModule &out) {
   }
 }
 
-std::shared_ptr<CoreExpr> ModuleElaborator::ensureSimTimeReg(const SourceLoc &loc) {
-  if (simTimeRegFq_.empty()) {
-    simTimeRegFq_ = allocCtrlReg("__sim_time", loc, 0,
-                                 {64, "0", /*hasInit=*/false, true});
+std::shared_ptr<CoreExpr>
+ModuleElaborator::ensureSimTimeReg(unsigned scopeId, const SourceLoc &loc) {
+  const std::string &rawScopeClk =
+      (scopeId < scopes_.size()) ? scopes_[scopeId].clockSignal : std::string();
+  const std::string &rawTopClk =
+      !scopes_.empty() ? scopes_[0].clockSignal : std::string();
+  const std::string resolvedClk =
+      rawScopeClk.empty() ? config_.clockName : rawScopeClk;
+  const std::string defaultClk =
+      rawTopClk.empty() ? config_.clockName : rawTopClk;
+
+  auto &regFq = simTimeRegByClock_[resolvedClk];
+  if (regFq.empty()) {
+    const bool isDefaultClk = (resolvedClk == defaultClk);
+    const std::string dispName =
+        isDefaultClk ? std::string("__sim_time")
+                     : (std::string("__sim_time$") + resolvedClk);
+    const unsigned regScopeId = isDefaultClk ? 0U : scopeId;
+    regFq = allocCtrlReg(dispName, loc, regScopeId,
+                         {64, "0", /*hasInit=*/false, true});
     auto addNode = std::make_shared<CoreExpr>();
     addNode->kind = CoreExpr::Kind::Add;
     addNode->width = 64;
     addNode->loc = loc;
-    addNode->args = {makeRegRef(simTimeRegFq_, loc, 64),
+    addNode->args = {makeRegRef(regFq, loc, 64),
                      makeConst(64, FeAPInt(256, 1), loc)};
-    addUncondCtrlRegWrite(simTimeRegFq_, std::move(addNode), loc);
+    addUncondCtrlRegWrite(regFq, std::move(addNode), loc);
   }
-  return makeRegRef(simTimeRegFq_, loc, 64);
+  return makeRegRef(regFq, loc, 64);
 }
 
 std::shared_ptr<CoreExpr> ModuleElaborator::ensureSimRandomReg(const SourceLoc &loc) {
@@ -1050,7 +1068,7 @@ ModuleElaborator::lowerCallExpr(const ExprAST *e, unsigned scopeId,
   }
   if (e->callee && e->callee->kind == ExprAST::Kind::Ident &&
       e->callee->name == "_time")
-    return makeResize(ensureSimTimeReg(e->loc), reqW, false, e->loc);
+    return makeResize(ensureSimTimeReg(scopeId, e->loc), reqW, false, e->loc);
   auto fqOpt = resolveCalleeFq(e, scopeId, /*emitDiag=*/false);
   if (!fqOpt || !syms_.count(*fqOpt))
     return makeConst(reqW, FeAPInt(256, 0), e->loc);
@@ -1424,7 +1442,7 @@ ModuleElaborator::lowerExpr(const ExprAST *e, unsigned scopeId, unsigned reqW) {
   switch (e->kind) {
   case ExprAST::Kind::Ident:
     if (e->name == "_time")
-      return makeResize(ensureSimTimeReg(e->loc), reqW, false, e->loc);
+      return makeResize(ensureSimTimeReg(scopeId, e->loc), reqW, false, e->loc);
     if (e->name == "_random")
       return makeResize(ensureSimRandomReg(e->loc), reqW, false, e->loc);
     return makeScalarRefExpr(resolveIdentReadFq(scopeId, e->name), reqW,

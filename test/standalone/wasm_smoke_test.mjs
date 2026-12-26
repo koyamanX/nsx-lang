@@ -388,4 +388,81 @@ assert.equal(compileFailVerify.ok, false);
 assert.equal(compileFailVerify.passed, false);
 assert.ok(JSON.parse(compileFailVerify.diagnosticsJson).length >= 1);
 
+// 10. CoreIR-native 4-state cycle simulator (NSXSim) in Wasm.
+const wasmSimSrc = `
+declare WasmSimTb simulation {
+  output q[4];
+}
+module WasmSimTb {
+  reg cnt[4] = 4'd2;
+  q = cnt;
+  _init {
+    seq {
+      { cnt := cnt + 4'd3; _display("c0=%0d", cnt); }
+      { _display("c1=%0d", cnt); _finish("WASM_SIM_OK"); }
+    }
+  }
+}
+`;
+const simWasmRes = nsx.simulateSource("sim_tb.nsx", wasmSimSrc, 20, "", "{}");
+assert.equal(simWasmRes.ok, true, simWasmRes.errorMessage);
+assert.equal(simWasmRes.passed, true);
+assert.equal(simWasmRes.stopReason, "finish");
+assert.ok(simWasmRes.stdoutText.includes("c0=2"));
+assert.ok(simWasmRes.stdoutText.includes("c1=5"));
+assert.ok(simWasmRes.stdoutText.includes("WASM_SIM_OK"));
+assert.ok(simWasmRes.vcd.includes("$scope module WasmSimTb $end"));
+assert.equal(JSON.parse(simWasmRes.waveformJson).schema_version, "1.0");
+const badWasmSimCycles = nsx.simulateSource("sim_tb.nsx", wasmSimSrc, 200000, "", "{}");
+assert.equal(badWasmSimCycles.ok, false);
+assert.ok(badWasmSimCycles.errorMessage.includes("exceeds maximum"));
+
+const wasmRound2Src = `
+declare WasmRound2 {
+  input en;
+  input a[4];
+  input sh[2];
+  input v[16];
+  output q_reg[4], q_shl[4], q_shr[4];
+}
+module WasmRound2 {
+  reg r[4];
+  if (en) r := a;
+  q_reg = r;
+  q_shl = a << sh;
+  q_shr = a >> sh;
+  _monitor("mc=%c", v);
+}
+`;
+const wasmRound2Stim = [
+  "drive en=0 a=4'b00x1 sh=2'd1 v=16'h0041",
+  "drive m_clock=0",
+  "drive m_clock=1",
+  "sample q_reg q_shl",
+  "drive a=4'b0z10 v=16'h0141",
+  "sample q_shr",
+  "reset_on",
+  "drive en=1 a=4'd9 m_clock=0",
+  "drive m_clock=1",
+  "sample q_reg",
+  "drive m_clock=0",
+  "drive m_clock=1",
+].join("\n");
+const wasmRound2Res = nsx.simulateSource(
+  "round2.nsx",
+  wasmRound2Src,
+  2,
+  wasmRound2Stim,
+  JSON.stringify({ resetMode: "sync" }),
+);
+assert.equal(wasmRound2Res.ok, true, wasmRound2Res.errorMessage);
+assert.equal(wasmRound2Res.stopReason, "max_cycles");
+assert.equal(wasmRound2Res.cyclesExecuted, 2);
+assert.equal(wasmRound2Res.stdoutText, "mc=A\nmc=A\n");
+const wasmR2Rep = JSON.parse(wasmRound2Res.reportJson);
+assert.equal(wasmR2Rep.scripted_samples[0].q_reg.bin, "xxxx");
+assert.equal(wasmR2Rep.scripted_samples[0].q_shl.bin, "0x10");
+assert.equal(wasmR2Rep.scripted_samples[1].q_shr.bin, "00z1");
+assert.equal(wasmR2Rep.scripted_samples[2].q_reg.uint, 9);
+
 console.log("nsx-wasm Node.js smoke tests: all checks passed");

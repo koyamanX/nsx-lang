@@ -809,17 +809,17 @@ bool validateDistinctOutputDestinations(
     for (size_t j = i + 1U; j < active.size(); ++j) {
       if (writeClaimsConflict(active[i]->stdoutClaim,
                               active[j]->stdoutClaim)) {
-        errOut = active[i]->label + " and " + active[j]->label +
-                 " cannot both write to stdout ('-')";
+        errOut = "conflicting output destination '-' between " +
+                 active[i]->label + " and " + active[j]->label +
+                 " (cannot both write to stdout)";
         return false;
       }
       if (active[i]->stdoutClaim == StdoutClaim::None &&
           active[j]->stdoutClaim == StdoutClaim::None &&
           writeClaimsConflict(active[i]->fileClaim, active[j]->fileClaim) &&
           areSameFilesystemTarget(active[i]->path, active[j]->path)) {
-        errOut = active[i]->label + " and " + active[j]->label +
-                 " must not point to the same output file '" +
-                 active[j]->path + "'";
+        errOut = "conflicting output destination '" + active[j]->path +
+                 "' between " + active[i]->label + " and " + active[j]->label;
         return false;
       }
     }
