@@ -113,10 +113,11 @@ jobs:
           SAFE_VERSION_RE = re.compile(
               r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z._-]+)?(?:\+[0-9A-Za-z._-]+)?$"
           )
-          DOCKER_TAG_RE = re.compile(r"^[0-9A-Za-z_][0-9A-Za-z_.-]{0,127}$")
 
           def encode_docker_tag(ver: str) -> str:
-              return ver.replace("_", "_u").replace("+", "_p")
+              if "+" not in ver:
+                  return ver
+              return "meta-" + ver.replace("_", "_u").replace("+", "_p")
 
           version_lines = [
               ln.strip()
@@ -136,8 +137,6 @@ jobs:
           if not SAFE_VERSION_RE.fullmatch(version):
               raise SystemExit(f"Invalid package version string: {version!r}")
           docker_tag = encode_docker_tag(version)
-          if len(docker_tag) > 128 or not DOCKER_TAG_RE.fullmatch(docker_tag):
-              raise SystemExit(f"Invalid package version string (Docker tag): {version!r}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"run={'true' if should_run else 'false'}\n")
@@ -519,6 +518,20 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Validate Docker tag
+        shell: python
+        env:
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
+        run: |
+          import os
+          import re
+
+          DOCKER_TAG_RE = re.compile(r"^[0-9A-Za-z_][0-9A-Za-z_.-]{0,127}$")
+          docker_tag = os.environ.get("NSX_DOCKER_TAG", "")
+          if len(docker_tag) > 128 or not DOCKER_TAG_RE.fullmatch(docker_tag):
+              raise SystemExit(
+                  f"Invalid Docker tag (must match OCI tag format and <= 128 chars): {docker_tag!r}"
+              )
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4
       - name: Compute lowercase GHCR image name
@@ -685,6 +698,20 @@ jobs:
       contents: read
       packages: write
     steps:
+      - name: Validate Docker tag
+        shell: python
+        env:
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
+        run: |
+          import os
+          import re
+
+          DOCKER_TAG_RE = re.compile(r"^[0-9A-Za-z_][0-9A-Za-z_.-]{0,127}$")
+          docker_tag = os.environ.get("NSX_DOCKER_TAG", "")
+          if len(docker_tag) > 128 or not DOCKER_TAG_RE.fullmatch(docker_tag):
+              raise SystemExit(
+                  f"Invalid Docker tag (must match OCI tag format and <= 128 chars): {docker_tag!r}"
+              )
       - name: Download tested OCI image artifact
         uses: actions/download-artifact@v8
         with:

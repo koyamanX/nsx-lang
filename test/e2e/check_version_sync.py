@@ -90,41 +90,157 @@ def _extract_workflow_docker_tag_encoder(detect_script: str) -> Callable[[str], 
     return encoder  # type: ignore[return-value]
 
 
-def _assert_no_direct_version_interpolation_in_run_blocks(wf_txt: str) -> None:
-    forbidden_tokens = (
-        "needs.changes.outputs.version",
-        "needs.changes.outputs.docker_tag",
+def _extract_workflow_docker_validate_script(wf_txt: str, job_id: str) -> str:
+    wf_lines = wf_txt.splitlines()
+    job_idx = next(
+        (i for i, ln in enumerate(wf_lines) if ln == f"  {job_id}:"),
+        -1,
     )
+    assert job_idx >= 0, f"Could not locate job '{job_id}' in package-and-release.yml"
+    job_lines: list[str] = []
+    for ln in wf_lines[job_idx + 1 :]:
+        if ln == "" or ln.startswith("    "):
+            job_lines.append(ln)
+        else:
+            break
+    steps_idx = next(
+        (i for i, ln in enumerate(job_lines) if ln == "    steps:"),
+        -1,
+    )
+    assert steps_idx >= 0, f"Could not locate steps: in job '{job_id}'"
+    first_step_idx = next(
+        (
+            i
+            for i in range(steps_idx + 1, len(job_lines))
+            if job_lines[i].startswith("      - ")
+        ),
+        -1,
+    )
+    assert first_step_idx >= 0, f"Job '{job_id}' has no steps"
+    assert job_lines[first_step_idx] == "      - name: Validate Docker tag", (
+        f"First step of '{job_id}' must be 'Validate Docker tag', "
+        f"got: {job_lines[first_step_idx]!r}"
+    )
+    step_lines: list[str] = []
+    for ln in job_lines[first_step_idx + 1 :]:
+        if ln.startswith("      - "):
+            break
+        step_lines.append(ln)
+    assert "        shell: python" in step_lines, (
+        f"'{job_id}' Validate Docker tag step must use 'shell: python'"
+    )
+    assert (
+        "          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}"
+        in step_lines
+    ), (
+        f"'{job_id}' Validate Docker tag step must pass NSX_DOCKER_TAG via env"
+    )
+    run_idx = next(
+        (i for i, ln in enumerate(step_lines) if ln == "        run: |"),
+        -1,
+    )
+    assert run_idx >= 0, (
+        f"Could not locate 'run: |' in '{job_id}' Validate Docker tag step"
+    )
+    script_lines: list[str] = []
+    for ln in step_lines[run_idx + 1 :]:
+        if ln == "":
+            script_lines.append("")
+        elif ln.startswith("          "):
+            script_lines.append(ln[10:])
+        else:
+            break
+    validate_script = "\n".join(script_lines)
+    assert validate_script.strip(), (
+        f"Extracted Validate Docker tag script in '{job_id}' is empty"
+    )
+    return validate_script
+
+
+_RUN_STEP_LINE_RE = re.compile(
+    r"^(?P<prefix>[ \t]*(?:-[ \t]+)?)run:(?:[ \t]*(?P<inline>.*))?$"
+)
+_YAML_BLOCK_HEADER_RE = re.compile(
+    r"^[|>](?:[+-]?[1-9]|[1-9][+-]?|[+-])?(?:[ \t]+#.*)?$"
+)
+_FORBIDDEN_RUN_INTERPOLATION_TOKENS = (
+    "needs.changes.outputs.version",
+    "needs.changes.outputs.docker_tag",
+    "inputs.version",
+)
+
+
+def _assert_no_direct_version_interpolation_in_run_blocks(wf_txt: str) -> None:
     lines = wf_txt.splitlines()
     idx = 0
     while idx < len(lines):
-        stripped = lines[idx].lstrip()
-        indent = len(lines[idx]) - len(stripped)
-        if stripped.startswith("run:"):
-            inline = stripped[len("run:") :].strip()
-            if inline and inline not in ("|", ">", "|-", ">-"):
-                for tok in forbidden_tokens:
-                    assert tok not in inline, (
-                        f"Direct version output interpolation ({tok}) in run line {idx + 1}: {lines[idx]}"
-                    )
+        m = _RUN_STEP_LINE_RE.match(lines[idx])
+        if m is None:
+            idx += 1
+            continue
+        key_indent = len(m.group("prefix"))
+        inline = (m.group("inline") or "").strip()
+        if inline and _YAML_BLOCK_HEADER_RE.fullmatch(inline) is None:
+            for tok in _FORBIDDEN_RUN_INTERPOLATION_TOKENS:
+                assert tok not in inline, (
+                    f"Direct version output interpolation ({tok}) in run line {idx + 1}: {lines[idx]}"
+                )
+        idx += 1
+        while idx < len(lines):
+            sub = lines[idx]
+            if sub.strip() == "":
                 idx += 1
                 continue
+            sub_indent = len(sub) - len(sub.lstrip(" \t"))
+            if sub_indent <= key_indent:
+                break
+            for tok in _FORBIDDEN_RUN_INTERPOLATION_TOKENS:
+                assert tok not in sub, (
+                    f"Direct version output interpolation ({tok}) in run block line {idx + 1}: {sub}"
+                )
             idx += 1
-            while idx < len(lines):
-                sub = lines[idx]
-                if sub.strip() == "":
-                    idx += 1
-                    continue
-                sub_indent = len(sub) - len(sub.lstrip())
-                if sub_indent <= indent:
-                    break
-                for tok in forbidden_tokens:
-                    assert tok not in sub, (
-                        f"Direct version output interpolation ({tok}) in run block line {idx + 1}: {sub}"
-                    )
-                idx += 1
-            continue
-        idx += 1
+
+
+def _verify_run_interpolation_guard_self_tests() -> None:
+    safe_snippet = (
+        "jobs:\n"
+        "  demo:\n"
+        "    steps:\n"
+        "      - run: echo \"${NSX_PKG_VERSION} ${NSX_DOCKER_TAG} ${INPUT_VERSION}\"\n"
+        "        env:\n"
+        "          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}\n"
+        "          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}\n"
+        "          INPUT_VERSION: ${{ inputs.version }}\n"
+        "      - run: |\n"
+        "          echo \"${NSX_PKG_VERSION}\"\n"
+        "          echo \"${NSX_DOCKER_TAG}\"\n"
+        "        env:\n"
+        "          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}\n"
+        "          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}\n"
+        "          INPUT_VERSION: ${{ inputs.version }}\n"
+    )
+    _assert_no_direct_version_interpolation_in_run_blocks(safe_snippet)
+
+    for tok in _FORBIDDEN_RUN_INTERPOLATION_TOKENS:
+        expr = "${{ " + tok + " }}"
+        bad_snippets = (
+            f"      - name: Inline plain run\n        run: echo \"{expr}\"\n",
+            f"      - name: Block plain run\n        run: |\n          echo \"{expr}\"\n",
+            f"      - run: echo \"{expr}\"\n",
+            f"      - run: |\n          echo \"ok\"\n          echo \"{expr}\"\n",
+            f"      - run: |\n         echo \"{expr}\"\n",
+            f"      - run: echo \"ok\" &&\n          echo \"{expr}\"\n",
+        )
+        for bad_yaml in bad_snippets:
+            caught = False
+            try:
+                _assert_no_direct_version_interpolation_in_run_blocks(bad_yaml)
+            except AssertionError as exc:
+                assert tok in str(exc), f"Expected {tok!r} in guard error, got: {exc}"
+                caught = True
+            assert caught, (
+                f"Expected interpolation guard to reject {tok!r} in YAML snippet:\n{bad_yaml}"
+            )
 
 
 def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> None:
@@ -179,31 +295,55 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
     assert wf_txt.count("${NSX_PKG_VERSION%%+*}") >= 2, (
         "package-and-release.yml must strip +build metadata before prerelease hyphen checks"
     )
+    _verify_run_interpolation_guard_self_tests()
     _assert_no_direct_version_interpolation_in_run_blocks(wf_txt)
 
     detect_script = _extract_workflow_detect_script(wf_txt)
     wf_encode_docker_tag = _extract_workflow_docker_tag_encoder(detect_script)
+    docker_validate_scripts = {
+        job_id: _extract_workflow_docker_validate_script(wf_txt, job_id)
+        for job_id in ("package-docker", "publish-docker")
+    }
+
     collision_inputs = (
+        "1.2.3-rc_1",
+        "1.2.3-rc_u1",
+        "1.2.3-rc_p1",
+        "1.2.3-rc-1",
         "1.2.3+build.4",
         "1.2.3-build.4",
-        "1.2.3_pbuild.4",
-        "1.2.3_ubuild.4",
+        "1.2.3-rc+1",
+        "1.2.3-rc_1+build.4",
+        "1.2.3-rc_u1+build.4",
+        "1.2.3-rc+1_pbuild.4",
     )
     collision_docker_tags = [wf_encode_docker_tag(v) for v in collision_inputs]
     assert collision_docker_tags == [
-        "1.2.3_pbuild.4",
+        "1.2.3-rc_1",
+        "1.2.3-rc_u1",
+        "1.2.3-rc_p1",
+        "1.2.3-rc-1",
+        "meta-1.2.3_pbuild.4",
         "1.2.3-build.4",
-        "1.2.3_upbuild.4",
-        "1.2.3_uubuild.4",
+        "meta-1.2.3-rc_p1",
+        "meta-1.2.3-rc_u1_pbuild.4",
+        "meta-1.2.3-rc_uu1_pbuild.4",
+        "meta-1.2.3-rc_p1_upbuild.4",
     ], f"Unexpected Docker tag encoding for collision inputs: {collision_docker_tags!r}"
-    assert len(set(collision_docker_tags)) == 4, (
-        f"Expected 4 distinct docker_tag outputs for {collision_inputs!r}, "
+    assert len(set(collision_docker_tags)) == len(collision_inputs), (
+        f"Expected {len(collision_inputs)} distinct docker_tag outputs for {collision_inputs!r}, "
         f"got {collision_docker_tags!r}"
     )
+    assert "latest" not in collision_docker_tags
 
-    repo_docker_tag = repo_ver.replace("_", "_u").replace("+", "_p")
+    repo_docker_tag = (
+        repo_ver
+        if "+" not in repo_ver
+        else "meta-" + repo_ver.replace("_", "_u").replace("+", "_p")
+    )
     assert wf_encode_docker_tag(repo_ver) == repo_docker_tag
-    max_valid_plus_suffix = "a" * 121
+    max_valid_plus_suffix = "a" * 116
+    underscore_heavy_prerelease = "1.2.3-rc_" + ("_" * 60)
     valid_matrix = [
         (
             {"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "develop"},
@@ -248,7 +388,7 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": "v1.2.3+build.4",
             },
             "1.2.3+build.4",
-            "1.2.3_pbuild.4",
+            "meta-1.2.3_pbuild.4",
         ),
         (
             {
@@ -268,7 +408,7 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": "1.2.3-rc+build.4",
             },
             "1.2.3-rc+build.4",
-            "1.2.3-rc_pbuild.4",
+            "meta-1.2.3-rc_pbuild.4",
         ),
         (
             {
@@ -285,10 +425,30 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "EVENT_NAME": "workflow_dispatch",
                 "REF_TYPE": "branch",
                 "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3-rc_1",
+            },
+            "1.2.3-rc_1",
+            "1.2.3-rc_1",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3-rc_u1",
+            },
+            "1.2.3-rc_u1",
+            "1.2.3-rc_u1",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
                 "INPUT_VERSION": "1.2.3-rc_pbuild.4",
             },
             "1.2.3-rc_pbuild.4",
-            "1.2.3-rc_upbuild.4",
+            "1.2.3-rc_pbuild.4",
         ),
         (
             {
@@ -298,7 +458,7 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": "1.2.3-rc_ubuild.4",
             },
             "1.2.3-rc_ubuild.4",
-            "1.2.3-rc_uubuild.4",
+            "1.2.3-rc_ubuild.4",
         ),
         (
             {
@@ -308,7 +468,27 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": "1.2.3.4-rc_1+build-5",
             },
             "1.2.3.4-rc_1+build-5",
-            "1.2.3.4-rc_u1_pbuild-5",
+            "meta-1.2.3.4-rc_u1_pbuild-5",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3.4-rc_u1+build-5",
+            },
+            "1.2.3.4-rc_u1+build-5",
+            "meta-1.2.3.4-rc_uu1_pbuild-5",
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": underscore_heavy_prerelease,
+            },
+            underscore_heavy_prerelease,
+            underscore_heavy_prerelease,
         ),
         (
             {
@@ -318,12 +498,37 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 "INPUT_VERSION": f"1.2.3+{max_valid_plus_suffix}",
             },
             f"1.2.3+{max_valid_plus_suffix}",
-            f"1.2.3_p{max_valid_plus_suffix}",
+            f"meta-1.2.3_p{max_valid_plus_suffix}",
         ),
         (
             {"EVENT_NAME": "push", "REF_TYPE": "tag", "REF_NAME": "v2.3.0"},
             "2.3.0",
             "2.3.0",
+        ),
+    ]
+    # Valid SAFE_VERSION_RE versions whose Docker tag exceeds 128 chars must pass
+    # the shared changes job (so native Linux/macOS/Windows jobs proceed) and fail
+    # only in the Docker jobs' Validate Docker tag step.
+    overlong_docker_only_matrix = [
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3+" + ("a" * 117),
+            },
+            "1.2.3+" + ("a" * 117),
+            "meta-1.2.3_p" + ("a" * 117),
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "REF_TYPE": "branch",
+                "REF_NAME": "develop",
+                "INPUT_VERSION": "1.2.3-rc." + ("a" * 120),
+            },
+            "1.2.3-rc." + ("a" * 120),
+            "1.2.3-rc." + ("a" * 120),
         ),
     ]
     invalid_matrix = [
@@ -358,41 +563,58 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
             "INPUT_VERSION": "1.2.3+",
         },
         {
-            "EVENT_NAME": "workflow_dispatch",
-            "REF_TYPE": "branch",
-            "REF_NAME": "develop",
-            "INPUT_VERSION": "1.2.3+" + ("a" * 122),
-        },
-        {
-            "EVENT_NAME": "workflow_dispatch",
-            "REF_TYPE": "branch",
-            "REF_NAME": "develop",
-            "INPUT_VERSION": "1.2.3-rc_" + ("_" * 60),
-        },
-        {
             "EVENT_NAME": "push",
             "REF_TYPE": "tag",
             "REF_NAME": 'v1.0.0"bad',
         },
     ]
 
+    def _run_detect(
+        cwd_path: Path,
+        out_path: Path,
+        extra_env: dict[str, str],
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        for k in ("EVENT_NAME", "PR_NUMBER", "REF_TYPE", "REF_NAME", "INPUT_VERSION"):
+            env.pop(k, None)
+        env.update(extra_env)
+        env["GITHUB_OUTPUT"] = str(out_path)
+        return subprocess.run(
+            [sys.executable, "-c", detect_script],
+            cwd=cwd_path,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    def _assert_docker_tag_validation(tag: str, *, expect_valid: bool) -> None:
+        for job_id, val_script in docker_validate_scripts.items():
+            val_env = os.environ.copy()
+            val_env["NSX_DOCKER_TAG"] = tag
+            val_proc = subprocess.run(
+                [sys.executable, "-c", val_script],
+                cwd=repo_root,
+                env=val_env,
+                capture_output=True,
+                text=True,
+            )
+            if expect_valid:
+                assert val_proc.returncode == 0, (
+                    f"{job_id} Validate Docker tag rejected valid tag "
+                    f"{tag!r}: {val_proc.stderr}"
+                )
+            else:
+                assert val_proc.returncode != 0 and "Invalid Docker tag" in val_proc.stderr, (
+                    f"Expected {job_id} Validate Docker tag to reject {tag!r}, "
+                    f"got rc={val_proc.returncode} stderr={val_proc.stderr!r}"
+                )
+
     with tempfile.TemporaryDirectory(prefix="nsx_ver_wf_") as td:
         tmp_dir = Path(td)
         observed_ver_to_tag: dict[str, str] = {}
         for idx, (extra_env, expected_out_ver, expected_docker_tag) in enumerate(valid_matrix):
             out_file = tmp_dir / f"gh_out_{idx}.txt"
-            env = os.environ.copy()
-            for k in ("EVENT_NAME", "PR_NUMBER", "REF_TYPE", "REF_NAME", "INPUT_VERSION"):
-                env.pop(k, None)
-            env.update(extra_env)
-            env["GITHUB_OUTPUT"] = str(out_file)
-            proc = subprocess.run(
-                [sys.executable, "-c", detect_script],
-                cwd=repo_root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            proc = _run_detect(repo_root, out_file, extra_env)
             assert proc.returncode == 0, f"Workflow detect failed on {extra_env}: {proc.stderr}"
             kv = dict(
                 ln.split("=", 1)
@@ -408,25 +630,36 @@ def verify_source_and_packaging_definitions(repo_root: Path, repo_ver: str) -> N
                 f"expected {expected_docker_tag!r}"
             )
             observed_ver_to_tag[expected_out_ver] = kv["docker_tag"]
+            _assert_docker_tag_validation(kv["docker_tag"], expect_valid=True)
 
         assert len(observed_ver_to_tag) == len(set(observed_ver_to_tag.values())), (
             f"Distinct package versions produced colliding docker_tag values: {observed_ver_to_tag!r}"
         )
 
+        for idx, (extra_env, expected_out_ver, expected_docker_tag) in enumerate(
+            overlong_docker_only_matrix
+        ):
+            out_file = tmp_dir / f"gh_overlong_{idx}.txt"
+            proc = _run_detect(repo_root, out_file, extra_env)
+            assert proc.returncode == 0, (
+                f"Shared changes job must allow valid SAFE_VERSION_RE {extra_env} "
+                f"for native packaging jobs, got: {proc.stderr}"
+            )
+            kv = dict(
+                ln.split("=", 1)
+                for ln in out_file.read_text(encoding="utf-8").splitlines()
+                if "=" in ln
+            )
+            assert kv.get("version") == expected_out_ver
+            assert kv.get("docker_tag") == expected_docker_tag
+            _assert_docker_tag_validation(kv["docker_tag"], expect_valid=False)
+
+        for bad_docker_tag in ("", "-1.2.3", ".1.2.3", "1.2.3+build.4", "a" * 129):
+            _assert_docker_tag_validation(bad_docker_tag, expect_valid=False)
+
         for idx, bad_env in enumerate(invalid_matrix):
             out_file = tmp_dir / f"gh_bad_{idx}.txt"
-            env = os.environ.copy()
-            for k in ("EVENT_NAME", "PR_NUMBER", "REF_TYPE", "REF_NAME", "INPUT_VERSION"):
-                env.pop(k, None)
-            env.update(bad_env)
-            env["GITHUB_OUTPUT"] = str(out_file)
-            proc = subprocess.run(
-                [sys.executable, "-c", detect_script],
-                cwd=repo_root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            proc = _run_detect(repo_root, out_file, bad_env)
             assert proc.returncode != 0, f"Expected workflow detect to reject {bad_env}"
             assert "Invalid package version string" in proc.stderr, (
                 f"Expected invalid version error on {bad_env}, got: {proc.stderr!r}"
