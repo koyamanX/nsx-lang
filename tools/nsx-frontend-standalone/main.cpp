@@ -366,6 +366,21 @@ bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
                  "equivalence checking\n";
     return false;
   }
+  if (app.isEquivMode() && app.explicitVerifyFlag && !app.waveOutPath.empty()) {
+    std::cerr << "nsx-frontend-standalone: --wave cannot be combined with both "
+                 "--equiv-rhs and --verify\n";
+    return false;
+  }
+  if (nsx::verify::areSameOutputFilePath(app.equivJsonOutPath,
+                                         app.waveOutPath) ||
+      nsx::verify::areSameOutputFilePath(app.verifyJsonOutPath,
+                                         app.waveOutPath) ||
+      nsx::verify::areSameOutputFilePath(app.equivJsonOutPath,
+                                         app.verifyJsonOutPath)) {
+    std::cerr << "nsx-frontend-standalone: verification/equivalence JSON and "
+                 "--wave output paths must be distinct\n";
+    return false;
+  }
   if (app.files.empty()) {
     std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
     return false;
@@ -479,8 +494,9 @@ bool emitStandaloneSmt2(const StandaloneAppConfig &app,
   return emitDestination(app.smt2OutPath, smt2Text);
 }
 
-int executeStandaloneEquiv(const StandaloneAppConfig &app,
-                           FrontendCompileResult &res) {
+nsx::verify::EquivCliOutcome
+runStandaloneEquivStep(const StandaloneAppConfig &app,
+                       FrontendCompileResult &res) {
   nsx::verify::EquivCliRequest req;
   req.toolName = "nsx-frontend-standalone";
   req.rhsFe = app.fe;
@@ -495,15 +511,7 @@ int executeStandaloneEquiv(const StandaloneAppConfig &app,
   req.wavePath = app.waveOutPath;
   req.waveFmt = app.waveFmt;
   req.equivOpts = {app.smtBound, app.proveMode};
-
-  auto outcome =
-      nsx::verify::runEquivCliFlow(req, res.selectedModule, res.diag);
-  if (!emitStandaloneSmt2(app, res.selectedModule))
-    return 1;
-  bool diagOk = reportDiagnostics(res.diag, app.diagJsonOutPath);
-  if (!diagOk || !outcome.ok)
-    return 1;
-  return (app.denyWarnings && hasWarningDiag(res.diag)) ? 1 : 0;
+  return nsx::verify::runEquivCliFlow(req, res.selectedModule, res.diag);
 }
 
 int executeCompileMode(const StandaloneAppConfig &app) {
@@ -526,10 +534,23 @@ int executeCompileMode(const StandaloneAppConfig &app) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
-  if (app.isEquivMode())
-    return executeStandaloneEquiv(app, res);
-  if (app.isSafetyVerifyMode())
-    return executeStandaloneVerify(app, res);
+  bool equivOk = true;
+  if (app.isEquivMode()) {
+    auto eqOut = runStandaloneEquivStep(app, res);
+    if (eqOut.hadFatalError) {
+      (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+      return 1;
+    }
+    equivOk = eqOut.ok;
+  }
+  if (app.isSafetyVerifyMode()) {
+    int vRc = executeStandaloneVerify(app, res);
+    return (vRc == 0 && equivOk) ? 0 : 1;
+  }
+  if (!equivOk) {
+    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+    return 1;
+  }
   if (!emitStandaloneSmt2(app, res.selectedModule))
     return 1;
   if (!reportDiagnostics(res.diag, app.diagJsonOutPath))

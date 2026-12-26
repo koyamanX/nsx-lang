@@ -75,6 +75,14 @@ std::string uint64ToExactBinary(unsigned width, uint64_t val) {
   return out;
 }
 
+std::string fitBinaryWidth(const std::string &bits, unsigned targetW) {
+  if (bits.size() == targetW)
+    return bits;
+  if (bits.size() > targetW)
+    return bits.substr(bits.size() - targetW);
+  return std::string(targetW - bits.size(), '0') + bits;
+}
+
 std::string formatSmtBvLiteralFromBin(const std::string &binStr) {
   if (binStr.empty())
     return "#b0";
@@ -917,6 +925,101 @@ DualTerm SMTEncoder::encodeMemReadExpr(const CoreExpr &expr, unsigned cycle) {
   return resizeBv(sel, expr.width, false);
 }
 
+DualTerm SMTEncoder::makeOnesBits(unsigned width) {
+  unsigned w = std::max(1U, width);
+  return {tm_.mk_bv_ones(tm_.mk_bv_sort(w)),
+          formatSmtBvLiteralFromBin(std::string(w, '1')), w};
+}
+
+SMTEncoder::TriStateDriver
+SMTEncoder::encodeConcatTriStateDriver(const CoreExpr &drv, unsigned cycle) {
+  unsigned w = std::max(1U, drv.width);
+  if (drv.args.empty())
+    return {makeConstBits(w, "0"), makeOnesBits(w)};
+  std::vector<DualTerm> vals;
+  std::vector<DualTerm> drivens;
+  vals.reserve(drv.args.size());
+  drivens.reserve(drv.args.size());
+  for (const auto &a : drv.args) {
+    TriStateDriver sub = encodeTriStateDriver(*a, cycle);
+    vals.push_back(std::move(sub.val));
+    drivens.push_back(std::move(sub.driven));
+  }
+  DualTerm cVal = concatBvs(vals);
+  DualTerm cDrv = concatBvs(drivens);
+  if (w > cDrv.width) {
+    cVal = resizeBv(cVal, w, false);
+    cDrv = concatBvs({makeOnesBits(w - cDrv.width), cDrv});
+  } else if (w < cDrv.width) {
+    cVal = resizeBv(cVal, w, false);
+    cDrv = resizeBv(cDrv, w, false);
+  }
+  return {cVal, cDrv};
+}
+
+SMTEncoder::TriStateDriver
+SMTEncoder::encodeSliceTriStateDriver(const CoreExpr &drv, unsigned cycle) {
+  unsigned w = std::max(1U, drv.width);
+  TriStateDriver sub = encodeTriStateDriver(*drv.args[0], cycle);
+  unsigned subW = std::min(sub.val.width, sub.driven.width);
+  DualTerm sVal;
+  DualTerm sDrv;
+  if (drv.msbIdx >= drv.lsbIdx && drv.msbIdx < subW) {
+    sVal = extractBv(sub.val, drv.msbIdx, drv.lsbIdx);
+    sDrv = extractBv(sub.driven, drv.msbIdx, drv.lsbIdx);
+  } else {
+    std::vector<DualTerm> valBits;
+    std::vector<DualTerm> drvBits;
+    auto pushBit = [&](unsigned idx) {
+      if (idx < subW) {
+        valBits.push_back(extractBv(sub.val, idx, idx));
+        drvBits.push_back(extractBv(sub.driven, idx, idx));
+      } else {
+        valBits.push_back(allocSymbolicBv("c" + std::to_string(cycle) +
+                                              "_oobslice_" +
+                                              std::to_string(nextUid_++),
+                                          1U));
+        drvBits.push_back(makeConstBits(1U, "1"));
+      }
+    };
+    if (drv.msbIdx >= drv.lsbIdx) {
+      for (unsigned idx = drv.msbIdx;; --idx) {
+        pushBit(idx);
+        if (idx == drv.lsbIdx)
+          break;
+      }
+    } else {
+      for (unsigned idx = drv.msbIdx; idx <= drv.lsbIdx; ++idx)
+        pushBit(idx);
+    }
+    sVal = concatBvs(valBits);
+    sDrv = concatBvs(drvBits);
+  }
+  if (w > sDrv.width) {
+    sVal = resizeBv(sVal, w, false);
+    sDrv = concatBvs({makeOnesBits(w - sDrv.width), sDrv});
+  } else if (w < sDrv.width) {
+    sVal = resizeBv(sVal, w, false);
+    sDrv = resizeBv(sDrv, w, false);
+  }
+  return {sVal, sDrv};
+}
+
+SMTEncoder::TriStateDriver
+SMTEncoder::encodeResizeTriStateDriver(const CoreExpr &drv, unsigned cycle) {
+  unsigned w = std::max(1U, drv.width);
+  TriStateDriver sub = encodeTriStateDriver(*drv.args[0], cycle);
+  DualTerm val = resizeBv(sub.val, w, drv.isSigned);
+  DualTerm driven;
+  if (w <= sub.driven.width)
+    driven = resizeBv(sub.driven, w, false);
+  else if (drv.isSigned)
+    driven = resizeBv(sub.driven, w, true);
+  else
+    driven = concatBvs({makeOnesBits(w - sub.driven.width), sub.driven});
+  return {val, driven};
+}
+
 SMTEncoder::TriStateDriver
 SMTEncoder::encodeTriStateDriver(const CoreExpr &drv, unsigned cycle) {
   unsigned w = std::max(1U, drv.width);
@@ -935,6 +1038,12 @@ SMTEncoder::encodeTriStateDriver(const CoreExpr &drv, unsigned cycle) {
                   formatSmtBvLiteralFromBin(drvBin), w};
     return {val, mask};
   }
+  if (drv.kind == CoreExpr::Kind::Concat)
+    return encodeConcatTriStateDriver(drv, cycle);
+  if (drv.kind == CoreExpr::Kind::Slice && !drv.args.empty())
+    return encodeSliceTriStateDriver(drv, cycle);
+  if (drv.kind == CoreExpr::Kind::Resize && !drv.args.empty())
+    return encodeResizeTriStateDriver(drv, cycle);
   if (drv.kind == CoreExpr::Kind::Mux) {
     DualBool cBool =
         bv1ToBool(resizeBv(encodeExprDual(*drv.args[0], cycle), 1U, false));
@@ -961,11 +1070,7 @@ SMTEncoder::encodeTriStateDriver(const CoreExpr &drv, unsigned cycle) {
     }
     return {val, resizeBv(it->second, w, false)};
   }
-  DualTerm val = resizeBv(encodeExprDual(drv, cycle), w, false);
-  std::string onesBin(w, '1');
-  DualTerm ones{tm_.mk_bv_ones(tm_.mk_bv_sort(w)),
-                formatSmtBvLiteralFromBin(onesBin), w};
-  return {val, ones};
+  return {resizeBv(encodeExprDual(drv, cycle), w, false), makeOnesBits(w)};
 }
 
 DualTerm SMTEncoder::encodeResolveExpr(const CoreExpr &expr, unsigned cycle) {
@@ -1329,6 +1434,88 @@ void SMTEncoder::appendStateEqualityTerms(
         tm_.mk_term(bitwuzla::Kind::EQUAL,
                     {getMemoryTerm(c1, m.name), getMemoryTerm(c2, m.name)}));
   }
+}
+
+void SMTEncoder::pinPostEdgeMemories(unsigned badCycle,
+                                     bitwuzla::Bitwuzla &srcSolver,
+                                     SMTEncoder &dstEnc,
+                                     bitwuzla::Bitwuzla &dstSolver) const {
+  if (mod_ == nullptr)
+    return;
+  auto &dstTm = dstEnc.termManager();
+  for (const auto &m : mod_->memories) {
+    if (!hasMemory(0U, m.name) || !dstEnc.hasMemory(0U, m.name))
+      continue;
+    unsigned addrW = getMemoryAddrWidth(m.name);
+    std::unordered_set<std::string> addrBins;
+    unsigned cap = std::min<unsigned>(m.depth, 4096U);
+    addrBins.reserve(cap + 8U);
+    for (unsigned idx = 0; idx < cap; ++idx)
+      addrBins.insert(uint64ToExactBinary(addrW, idx));
+    for (const auto &chk : memAccessChecks_) {
+      if (chk.cycle <= badCycle && chk.memName == m.name) {
+        std::string rawBits =
+            srcSolver.get_value(chk.addr.term).value<std::string>(2);
+        addrBins.insert(fitBinaryWidth(rawBits, addrW));
+      }
+    }
+    bitwuzla::Term srcArr = getMemoryTerm(0U, m.name);
+    bitwuzla::Term dstArr = dstEnc.getMemoryTerm(0U, m.name);
+    auto srcAddrSort = tm_.mk_bv_sort(addrW);
+    auto dstAddrSort = dstTm.mk_bv_sort(addrW);
+    for (const auto &idxBits : addrBins) {
+      bitwuzla::Term sIdx = tm_.mk_bv_value(srcAddrSort, idxBits, 2);
+      bitwuzla::Term sSel =
+          tm_.mk_term(bitwuzla::Kind::ARRAY_SELECT, {srcArr, sIdx});
+      std::string wordBits = srcSolver.get_value(sSel).value<std::string>(2);
+      bitwuzla::Term dIdx = dstTm.mk_bv_value(dstAddrSort, idxBits, 2);
+      bitwuzla::Term dSel =
+          dstTm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {dstArr, dIdx});
+      dstSolver.assert_formula(dstTm.mk_term(
+          bitwuzla::Kind::EQUAL,
+          {dSel, dstTm.mk_bv_value(dSel.sort(), wordBits, 2)}));
+    }
+  }
+}
+
+void SMTEncoder::pinPostEdgeObserver(unsigned badCycle,
+                                     bitwuzla::Bitwuzla &srcSolver,
+                                     SMTEncoder &dstEnc,
+                                     bitwuzla::Bitwuzla &dstSolver) const {
+  if (mod_ == nullptr)
+    return;
+  auto &dstTm = dstEnc.termManager();
+  const unsigned obsCycle = badCycle + 1U;
+  auto pinTerm = [&](const bitwuzla::Term &st, const bitwuzla::Term &dt) {
+    std::string bits = srcSolver.get_value(st).value<std::string>(2);
+    dstSolver.assert_formula(dstTm.mk_term(
+        bitwuzla::Kind::EQUAL, {dt, dstTm.mk_bv_value(dt.sort(), bits, 2)}));
+  };
+  auto pinSig = [&](unsigned sc, unsigned dc, const std::string &nm) {
+    if (hasSignal(sc, nm) && dstEnc.hasSignal(dc, nm))
+      pinTerm(getSignalTerm(sc, nm), dstEnc.getSignalTerm(dc, nm));
+  };
+  for (const auto &p : mod_->ports) {
+    if (p.dir == CorePort::Dir::Output)
+      continue;
+    for (unsigned c = 0; c <= obsCycle; ++c) {
+      unsigned sc = std::min(c, badCycle);
+      pinSig(sc, c, p.name);
+      if (hasInoutExtOe(sc, p.name) && dstEnc.hasInoutExtOe(c, p.name)) {
+        pinTerm(getInoutExtOeTerm(sc, p.name),
+                dstEnc.getInoutExtOeTerm(c, p.name));
+      }
+    }
+  }
+  for (const auto &ext : mod_->externalInstances) {
+    for (const auto &kv : ext.outputWires) {
+      for (unsigned c = 0; c <= obsCycle; ++c)
+        pinSig(std::min(c, badCycle), c, kv.second);
+    }
+  }
+  for (const auto &r : mod_->registers)
+    pinSig(0U, 0U, r.name);
+  pinPostEdgeMemories(badCycle, srcSolver, dstEnc, dstSolver);
 }
 
 DualBool SMTEncoder::getResetActive(unsigned cycle,

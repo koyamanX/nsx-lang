@@ -186,12 +186,72 @@ module CombRefactored {
     assert p_io_ok.returncode == 0, p_io_ok.stderr
     assert rep_io_ok["status"] == "PROVED"
 
-    p_io_bad, rep_io_bad, _, _ = invoke_equiv(
-        binary, [io_lhs], [io_rhs_bad], work, "io_bad", bound=2
+    p_io_bad, rep_io_bad, _, io_bad_vcd = invoke_equiv(
+        binary, [io_lhs], [io_rhs_bad], work, "io_bad", bound=2, wave_ext=".vcd"
     )
     assert p_io_bad.returncode != 0
     assert rep_io_bad["status"] == "NOT_EQUIVALENT"
     assert any(d["name"] == "bus" for d in rep_io_bad["diverged_outputs"])
+    io_flat = {s["name"]: s for s in rep_io_bad["signals"]}
+    assert io_flat["lhs.bus"]["values_bin"][0] == "zzzz"
+    assert io_flat["lhs.bus"]["values_bin"][0] != io_flat["rhs.bus"]["values_bin"][0]
+    assert io_bad_vcd is not None and io_bad_vcd.is_file()
+    io_vars, io_tl = parse_scoped_vcd(io_bad_vcd.read_text(encoding="utf-8"))
+    assert vcd_value_at(io_tl, io_vars["miter.lhs.bus"][2], 0) == "zzzz"
+    assert vcd_value_at(io_tl, io_vars["miter.rhs.bus"][2], 0) != "zzzz"
+
+    # Tri-state Z-mask propagation across Concat, Slice, and Resize
+    tri_concat_lhs = work / "tri_concat_lhs.nsx"
+    tri_concat_rhs = work / "tri_concat_rhs.nsx"
+    tri_concat_lhs.write_text(
+        """\
+declare TriConcatA {
+    input a[2], en;
+    output obs[4];
+    inout bus[4], wide_bus[4];
+}
+module TriConcatA {
+    bus = {2'bzz, a};
+    if (en) wide_bus = {1'bz, 2'bz1, a, 1'bz}[4:1];
+    else wide_bus = 2'bz1;
+    obs = bus ^ wide_bus;
+}
+""",
+        encoding="utf-8",
+    )
+    tri_concat_rhs.write_text(
+        """\
+declare TriConcatB {
+    input a[2], en;
+    output obs[4];
+    inout bus[4], wide_bus[4];
+}
+module TriConcatB {
+    bus = {1'bz, 1'bz, a[1], a[0]};
+    if (en) wide_bus = {2'bz1, a};
+    else wide_bus = {2'b00, 2'bz1};
+    obs = wide_bus ^ bus;
+}
+""",
+        encoding="utf-8",
+    )
+    p_tc_self, rep_tc_self, _, _ = invoke_equiv(
+        binary, [tri_concat_lhs], [tri_concat_lhs], work, "tri_concat_self", bound=2
+    )
+    assert p_tc_self.returncode == 0, p_tc_self.stderr
+    assert rep_tc_self["status"] == "EQUIVALENT"
+
+    p_tc_prv, rep_tc_prv, _, _ = invoke_equiv(
+        binary,
+        [tri_concat_lhs],
+        [tri_concat_rhs],
+        work,
+        "tri_concat_prove",
+        bound=2,
+        prove=True,
+    )
+    assert p_tc_prv.returncode == 0, p_tc_prv.stderr
+    assert rep_tc_prv["status"] == "PROVED"
 
 
 def check_sequential_and_nsl_refactoring(binary: Path, work: Path) -> None:
@@ -593,17 +653,324 @@ def check_port_mismatches_and_cli(binary: Path, work: Path) -> None:
     assert orphan_err.returncode != 0 and "--equiv-rhs" in orphan_err.stderr
 
 
+def check_reset_clock_mem_and_cli_regressions(binary: Path, work: Path) -> None:
+    # 1. Shared symbolic mid-run reset: matches at cycle 0 & after cycle-0 write,
+    #    diverges ONLY at cycle 2 when p_reset is asserted at cycle 1!
+    rst_lhs = work / "mid_rst_lhs.nsx"
+    rst_rhs = work / "mid_rst_rhs.nsx"
+    rst_lhs.write_text(
+        """\
+declare MidRstReg {
+    input we, din[8];
+    output dout[8];
+}
+module MidRstReg {
+    reg r[8] = 8'h00;
+    if (we) r := din;
+    dout = r;
+}
+""",
+        encoding="utf-8",
+    )
+    rst_rhs.write_text(
+        """\
+declare MidRstMem {
+    input we, din[8];
+    output dout[8];
+}
+module MidRstMem {
+    mem slot[1][8] = {8'h00};
+    if (we) slot[1'b0] := din;
+    dout = slot[1'b0];
+}
+""",
+        encoding="utf-8",
+    )
+    p_r1, rep_r1, _, _ = invoke_equiv(
+        binary, [rst_lhs], [rst_rhs], work, "mid_rst_b1", bound=1
+    )
+    assert p_r1.returncode == 0 and rep_r1["status"] == "EQUIVALENT"
+
+    p_r2, rep_r2, _, rst_vcd = invoke_equiv(
+        binary, [rst_lhs], [rst_rhs], work, "mid_rst_b2", bound=3, wave_ext=".vcd"
+    )
+    assert p_r2.returncode != 0 and rep_r2["status"] == "NOT_EQUIVALENT"
+    assert rep_r2["violation_cycle"] == 2
+    r_flat = {s["name"]: s for s in rep_r2["signals"]}
+    assert r_flat["p_reset"]["values_bin"][:2] == ["0", "1"]
+    assert r_flat["we"]["values_bin"][0] == "1"
+    assert rst_vcd is not None and rst_vcd.is_file()
+    rv_vars, rv_tl = parse_scoped_vcd(rst_vcd.read_text(encoding="utf-8"))
+    assert vcd_value_at(rv_tl, rv_vars["miter.p_reset"][2], 0) == "0"
+    assert vcd_value_at(rv_tl, rv_vars["miter.p_reset"][2], 10) == "1"
+
+    # 2. Derived child clock rejected as INCONCLUSIVE (V6100), while direct m_clock forwarding passes
+    drv_clk = work / "derived_clk.nsx"
+    fwd_clk = work / "forwarded_clk.nsx"
+    child_hdr = """\
+declare ChildHeld interface {
+    input m_clock, p_reset, d[8];
+    output q[8];
+}
+module ChildHeld {
+    reg held[8] = 8'h00;
+    held := d;
+    q = held;
+}
+"""
+    drv_clk.write_text(
+        child_hdr
+        + """\
+declare DerivedTop {
+    input d[8];
+    output q[8];
+}
+module DerivedTop {
+    reg div = 1'b0;
+    ChildHeld u;
+    div := ~div;
+    u.m_clock = div;
+    u.p_reset = p_reset;
+    u.d = d;
+    q = u.q;
+}
+""",
+        encoding="utf-8",
+    )
+    fwd_clk.write_text(
+        child_hdr
+        + """\
+declare ForwardedTop {
+    input d[8];
+    output q[8];
+}
+module ForwardedTop {
+    ChildHeld u;
+    u.m_clock = m_clock;
+    u.p_reset = p_reset;
+    u.d = d;
+    q = u.q;
+}
+""",
+        encoding="utf-8",
+    )
+    p_dc, rep_dc, diags_dc, _ = invoke_equiv(
+        binary, [drv_clk], [drv_clk], work, "derived_clk_inc", bound=3
+    )
+    assert p_dc.returncode != 0
+    assert rep_dc["status"] == "INCONCLUSIVE" and rep_dc["passed"] is False
+    assert any(
+        d["code"] == "V6100" and "derived/multi-clock domain" in d["reason"]
+        for d in diags_dc
+    )
+
+    p_fc, rep_fc, _, _ = invoke_equiv(
+        binary, [fwd_clk], [fwd_clk], work, "forwarded_clk_prv", bound=3, prove=True
+    )
+    assert p_fc.returncode == 0 and rep_fc["status"] == "PROVED"
+
+    # 3. Uninitialized memory load-then-hold post-edge continuity
+    mem_lhs = work / "mem_post_lhs.nsx"
+    mem_rhs = work / "mem_post_rhs.nsx"
+    mem_lhs.write_text(
+        """\
+declare MemHoldLhs interface {
+    input m_clock;
+    output y[8];
+}
+module MemHoldLhs {
+    mem lut[2][8];
+    reg loaded = 1'b0;
+    reg held[8] = 8'h00;
+    if (!loaded) {
+        held := lut[1'b0];
+        loaded := 1'b1;
+    }
+    y = held;
+}
+""",
+        encoding="utf-8",
+    )
+    mem_rhs.write_text(
+        """\
+declare MemHoldRhs interface {
+    input m_clock;
+    output y[8];
+}
+module MemHoldRhs {
+    reg loaded = 1'b0;
+    reg held[8] = 8'h00;
+    if (!loaded) {
+        held := 8'h00;
+        loaded := 1'b1;
+    }
+    y = held;
+}
+""",
+        encoding="utf-8",
+    )
+    p_mp, rep_mp, _, mp_vcd = invoke_equiv(
+        binary, [mem_lhs], [mem_rhs], work, "mem_post_hold", bound=3, wave_ext=".vcd"
+    )
+    assert p_mp.returncode != 0 and rep_mp["violation_cycle"] == 1
+    mp_flat = {s["name"]: s for s in rep_mp["signals"]}
+    held_c1 = mp_flat["lhs.held"]["values_bin"][1]
+    assert held_c1 != "00000000"
+    assert mp_flat["lhs.held"]["post_edge_bin"] == held_c1
+    assert mp_vcd is not None and mp_vcd.is_file()
+    mp_vars, mp_tl = parse_scoped_vcd(mp_vcd.read_text(encoding="utf-8"))
+    assert vcd_value_at(mp_tl, mp_vars["miter.lhs.held"][2], 20) == held_c1
+
+    # 4. User port named 'miter_diff' avoids collision in VCD & JSON
+    md_lhs = work / "md_port_lhs.nsx"
+    md_rhs = work / "md_port_rhs.nsx"
+    md_lhs.write_text(
+        "declare MdA { input miter_diff, x; output y; }\n"
+        "module MdA { y = miter_diff ^ x; }\n",
+        encoding="utf-8",
+    )
+    md_rhs.write_text(
+        "declare MdB { input miter_diff, x; output y; }\n"
+        "module MdB { y = miter_diff & x; }\n",
+        encoding="utf-8",
+    )
+    p_md, rep_md, _, md_vcd = invoke_equiv(
+        binary, [md_lhs], [md_rhs], work, "md_collision", bound=2, wave_ext=".vcd"
+    )
+    assert p_md.returncode != 0
+    md_by_name = {s["name"]: s for s in rep_md["signals"]}
+    assert len(md_by_name) == len(rep_md["signals"])
+    assert md_by_name["miter_diff"]["kind"] == "input"
+    assert md_by_name["miter_diff_1"]["kind"] == "miter"
+    assert md_vcd is not None and md_vcd.is_file()
+    md_vars, md_tl = parse_scoped_vcd(md_vcd.read_text(encoding="utf-8"))
+    assert "miter.miter_diff" in md_vars and "miter.miter_diff_1" in md_vars
+    assert vcd_value_at(md_tl, md_vars["miter.miter_diff_1"][2], 0) == "1"
+
+    # 5. Default RHS target module selection matches LHS module name before trailing modules
+    def_lhs = work / "default_sel_lhs.nsx"
+    def_rhs = work / "default_sel_rhs.nsx"
+    def_lhs.write_text(
+        "declare SharedTop { input a[4]; output y[4]; }\n"
+        "module SharedTop { y = a + 4'd1; }\n",
+        encoding="utf-8",
+    )
+    def_rhs.write_text(
+        "declare SharedTop { input a[4]; output y[4]; }\n"
+        "module SharedTop { y = 4'd1 + a; }\n"
+        "declare TrailingUnrelated { input u, v; output w; }\n"
+        "module TrailingUnrelated { w = u & v; }\n",
+        encoding="utf-8",
+    )
+    p_ds, rep_ds, _, _ = invoke_equiv(
+        binary, [def_lhs], [def_rhs], work, "default_rhs_match", bound=2, prove=True
+    )
+    assert p_ds.returncode == 0, p_ds.stderr
+    assert rep_ds["rhs_module"] == "SharedTop" and rep_ds["status"] == "PROVED"
+
+    # 6. Overlapping --equiv-json and --wave path is rejected without deleting existing file
+    overlap_path = work / "overlap_report.json"
+    overlap_path.write_text('{"keep":true}\n', encoding="utf-8")
+    p_ov = subprocess.run(
+        [
+            str(binary),
+            "--equiv-rhs",
+            str(def_lhs),
+            "--equiv-json",
+            str(overlap_path),
+            "--wave",
+            str(work / "." / "overlap_report.json"),
+            str(def_lhs),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert p_ov.returncode != 0
+    assert overlap_path.is_file()
+    assert json.loads(overlap_path.read_text(encoding="utf-8")) == {"keep": True}
+
+    # 7. Combining --equiv-rhs with explicit --verify / --verify-json runs BOTH checks
+    both_oob = work / "both_equiv_verify_oob.nsx"
+    both_oob.write_text(
+        """\
+declare BothOob {
+    input idx[2];
+    output y[4];
+}
+module BothOob {
+    mem rom[3][4] = {4'h1, 4'h2, 4'h3};
+    if (idx < 2'd3) y = rom[idx];
+    else y = rom[idx] & 4'd0;
+}
+""",
+        encoding="utf-8",
+    )
+    eq_both = work / "both.equiv.json"
+    ver_both = work / "both.verify.json"
+    p_both = subprocess.run(
+        [
+            str(binary),
+            "--equiv-rhs",
+            str(both_oob),
+            "--equiv-json",
+            str(eq_both),
+            "--verify-json",
+            str(ver_both),
+            str(both_oob),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert p_both.returncode != 0
+    assert eq_both.is_file() and ver_both.is_file()
+    assert json.loads(eq_both.read_text(encoding="utf-8"))["status"] == "EQUIVALENT"
+    assert (
+        json.loads(ver_both.read_text(encoding="utf-8"))["overall_status"]
+        == "VIOLATED"
+    )
+
+    eq_clean = work / "both_ok.equiv.json"
+    ver_clean = work / "both_ok.verify.json"
+    p_both_ok = subprocess.run(
+        [
+            str(binary),
+            "--equiv-rhs",
+            str(def_lhs),
+            "--equiv-json",
+            str(eq_clean),
+            "--verify-json",
+            str(ver_clean),
+            str(def_lhs),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert p_both_ok.returncode == 0, p_both_ok.stderr
+    assert json.loads(eq_clean.read_text(encoding="utf-8"))["status"] == "EQUIVALENT"
+    assert (
+        json.loads(ver_clean.read_text(encoding="utf-8"))["overall_status"] == "SAFE"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--standalone", type=Path, required=True)
+    parser.add_argument("--standalone", type=Path, default=None)
     parser.add_argument("--nsxc", type=Path, default=None)
     args = parser.parse_args()
 
-    assert args.standalone.is_file(), f"Missing standalone binary: {args.standalone}"
-    binaries = [args.standalone]
     if args.nsxc is not None:
         assert args.nsxc.is_file(), f"Missing nsxc binary: {args.nsxc}"
-        binaries.append(args.nsxc)
+    elif args.standalone is not None:
+        assert (
+            args.standalone.is_file()
+        ), f"Missing standalone binary: {args.standalone}"
+
+    binaries = [
+        p.resolve()
+        for p in (args.standalone, args.nsxc)
+        if p is not None and p.is_file()
+    ]
+    assert binaries, "No equivalence checker binaries found to test"
 
     with tempfile.TemporaryDirectory(prefix="nsx_equiv_miter_") as td:
         root = Path(td)
@@ -615,6 +982,7 @@ def main() -> None:
             check_combinational_bug_waveforms(binary, sub)
             check_delayed_multicycle_bug(binary, sub)
             check_port_mismatches_and_cli(binary, sub)
+            check_reset_clock_mem_and_cli_regressions(binary, sub)
 
     print("check_equiv_miter: all CoreIR <-> CoreIR miter equivalence E2E tests passed")
 

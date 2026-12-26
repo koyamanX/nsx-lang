@@ -659,6 +659,20 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     std::cerr << "nsxc: --equiv-rhs is required for equivalence checking\n";
     return false;
   }
+  if (opts.isEquivMode() && opts.explicitVerifyFlag && !opts.wavePath.empty()) {
+    std::cerr << "nsxc: --wave cannot be combined with both --equiv-rhs and "
+                 "--verify\n";
+    return false;
+  }
+  if (nsx::verify::areSameOutputFilePath(opts.equivJsonPath, opts.wavePath) ||
+      nsx::verify::areSameOutputFilePath(opts.verifyJsonPath, opts.wavePath) ||
+      nsx::verify::areSameOutputFilePath(opts.equivJsonPath,
+                                         opts.verifyJsonPath)) {
+    std::cerr
+        << "nsxc: verification/equivalence JSON and --wave output paths must "
+           "be distinct\n";
+    return false;
+  }
   if (opts.inputFiles.empty()) {
     std::cerr << "nsxc: no input files\n";
     return false;
@@ -816,8 +830,9 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
   return true;
 }
 
-bool runEquivStep(const CliOptions &opts, const CoreModule *selectedMod,
-                  DiagnosticEngine &diag) {
+nsx::verify::EquivCliOutcome runEquivStep(const CliOptions &opts,
+                                          const CoreModule *selectedMod,
+                                          DiagnosticEngine &diag) {
   nsx::verify::EquivCliRequest req;
   req.toolName = "nsxc";
   req.rhsFe = makeDriverCompileOptions(opts);
@@ -832,7 +847,7 @@ bool runEquivStep(const CliOptions &opts, const CoreModule *selectedMod,
   req.wavePath = opts.wavePath;
   req.waveFmt = opts.waveFmt;
   req.equivOpts = {opts.smtBound, opts.proveMode};
-  return nsx::verify::runEquivCliFlow(req, selectedMod, diag).ok;
+  return nsx::verify::runEquivCliFlow(req, selectedMod, diag);
 }
 
 bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
@@ -1083,6 +1098,30 @@ bool emitFinalTraceIfRequested(const CliOptions &opts,
   return true;
 }
 
+bool runFormalSteps(const CliOptions &opts, const CoreModule *selectedMod,
+                    DiagnosticEngine &diag) {
+  bool equivOk = true;
+  if (opts.isEquivMode()) {
+    auto eqOut = runEquivStep(opts, selectedMod, diag);
+    if (eqOut.hadFatalError) {
+      flushDiagnostics(diag, opts.diagJsonPath);
+      return false;
+    }
+    equivOk = eqOut.ok;
+  }
+  bool verifyOk = true;
+  if (opts.isSafetyVerifyMode()) {
+    verifyOk = runVerifyStep(opts, selectedMod, diag);
+  } else if (equivOk && !emitSmt2IfRequested(opts, selectedMod)) {
+    return false;
+  }
+  if (!equivOk || !verifyOk) {
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return false;
+  }
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1142,18 +1181,8 @@ int main(int argc, char **argv) {
 
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
-  if (opts.isEquivMode() && !runEquivStep(opts, selectedMod, diag)) {
-    flushDiagnostics(diag, opts.diagJsonPath);
+  if (!runFormalSteps(opts, selectedMod, diag))
     return 1;
-  }
-  if (opts.isSafetyVerifyMode()) {
-    if (!runVerifyStep(opts, selectedMod, diag)) {
-      flushDiagnostics(diag, opts.diagJsonPath);
-      return 1;
-    }
-  } else if (!emitSmt2IfRequested(opts, selectedMod)) {
-    return 1;
-  }
 
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");

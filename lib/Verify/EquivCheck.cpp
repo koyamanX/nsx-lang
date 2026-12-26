@@ -13,10 +13,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem> // IWYU pragma: keep
 #include <functional> // IWYU pragma: keep
 #include <ios>        // IWYU pragma: keep
 #include <iostream>
-#include <ostream>
+#include <memory>     // IWYU pragma: keep
+#include <ostream>    // IWYU pragma: keep
 #include <set>
 #include <sstream>
 #include <string>
@@ -55,6 +57,79 @@ bool isResetInfraPort(const CoreModule &mod, const CorePort &p) {
 
 bool isInfraPort(const CoreModule &mod, const CorePort &p) {
   return isClockInfraPort(mod, p) || isResetInfraPort(mod, p);
+}
+
+const CorePort *findResetInfraPort(const CoreModule &mod) {
+  for (const auto &p : mod.ports) {
+    if (isResetInfraPort(mod, p) && p.width == 1U)
+      return &p;
+  }
+  return nullptr;
+}
+
+bool isConstTrueGuard(const CoreExpr &g) {
+  return g.kind == CoreExpr::Kind::Const && !g.hasZ && !g.hasX &&
+         g.hexVal == "1";
+}
+
+bool hasTopInfraClockPort(const CoreModule &mod) {
+  return std::any_of(mod.ports.begin(), mod.ports.end(),
+                     [&](const CorePort &p) {
+                       return isClockInfraPort(mod, p) &&
+                              p.name == mod.config.clockName;
+                     });
+}
+
+bool resolvesToDefaultModuleClock(
+    const CoreModule &mod, const std::string &clockSig,
+    const std::unordered_map<std::string, const CoreWire *> &wireMap) {
+  if (clockSig.empty() || clockSig == mod.config.clockName)
+    return true;
+  if (!hasTopInfraClockPort(mod))
+    return false;
+  std::string cur = clockSig;
+  for (unsigned depth = 0; depth < 16U; ++depth) {
+    auto it = wireMap.find(cur);
+    if (it == wireMap.end() || it->second->drives.size() != 1U)
+      return false;
+    const auto &drv = it->second->drives.front();
+    if (!drv.guard || !drv.value || !isConstTrueGuard(*drv.guard))
+      return false;
+    if (drv.value->kind == CoreExpr::Kind::Input)
+      return drv.value->name == mod.config.clockName;
+    if (drv.value->kind != CoreExpr::Kind::Wire)
+      return false;
+    cur = drv.value->name;
+  }
+  return false;
+}
+
+bool checkModuleSingleClockDomain(const CoreModule &mod,
+                                  DiagnosticEngine &diag) {
+  std::unordered_map<std::string, const CoreWire *> wireMap;
+  wireMap.reserve(mod.wires.size());
+  for (const auto &w : mod.wires)
+    wireMap[w.name] = &w;
+
+  for (const auto &r : mod.registers) {
+    if (!resolvesToDefaultModuleClock(mod, r.clockSignal, wireMap)) {
+      diag.warning("V6100", "verify", r.loc,
+                   "derived/multi-clock domain '" +
+                       formatVerifyDisplayName(r.clockSignal) +
+                       "' is not modeled by single-clock equivalence miter");
+      return false;
+    }
+  }
+  for (const auto &m : mod.memories) {
+    if (!resolvesToDefaultModuleClock(mod, m.clockSignal, wireMap)) {
+      diag.warning("V6100", "verify", m.loc,
+                   "derived/multi-clock domain '" +
+                       formatVerifyDisplayName(m.clockSignal) +
+                       "' is not modeled by single-clock equivalence miter");
+      return false;
+    }
+  }
+  return true;
 }
 
 struct MiterInterface {
@@ -200,6 +275,21 @@ void pinInfraClockPort(const CoreModule &mod, SMTEncoder &enc,
   }
 }
 
+void addSharedResetConstraints(const CoreModule &lhsMod,
+                               const CoreModule &rhsMod, unsigned numCycles,
+                               MiterSession &ms) {
+  const CorePort *lhsRst = findResetInfraPort(lhsMod);
+  const CorePort *rhsRst = findResetInfraPort(rhsMod);
+  if (lhsRst == nullptr || rhsRst == nullptr)
+    return;
+  for (unsigned c = 0; c < numCycles; ++c) {
+    DualBool lAct = ms.lhsEnc.getResetActive(c, lhsRst->name);
+    DualBool rAct = ms.rhsEnc.getResetActive(c, rhsRst->name);
+    ms.miterConstraints.push_back(
+        ms.tm.mk_term(bitwuzla::Kind::EQUAL, {lAct.term, rAct.term}));
+  }
+}
+
 void addSharedInputConstraints(const MiterInterface &iface, unsigned numCycles,
                                MiterSession &ms) {
   for (unsigned c = 0; c < numCycles; ++c) {
@@ -265,7 +355,7 @@ void buildMiterSession(const MiterPairContext &ctx, unsigned bound,
   SMTUnrollOptions lOpts;
   lOpts.bound = bound;
   lOpts.initialMode = initMode;
-  lOpts.constrainResetInactive = true;
+  lOpts.constrainResetInactive = false;
   lOpts.symbolPrefix = "lhs_";
   ms.lhsEnc.unrollModule(ctx.lhsMod, lOpts);
 
@@ -283,6 +373,7 @@ void buildMiterSession(const MiterPairContext &ctx, unsigned bound,
 
   pinInfraClockPort(ctx.lhsMod, ms.lhsEnc, nCyc, ms.miterConstraints);
   pinInfraClockPort(ctx.rhsMod, ms.rhsEnc, nCyc, ms.miterConstraints);
+  addSharedResetConstraints(ctx.lhsMod, ctx.rhsMod, nCyc, ms);
 
   ms.cycleInouts.resize(nCyc);
   ms.cycleBadTerms.reserve(nCyc);
@@ -404,10 +495,56 @@ void extractEncoderSignalTrace(
   }
 }
 
-void appendSideSignals(const CoreModule &mod, const SMTEncoder &enc,
-                       bitwuzla::Bitwuzla &solver, unsigned badCycle,
-                       const std::string &prefix,
+struct MiterModelView {
+  const MiterSession &ms;
+  bitwuzla::Bitwuzla &solver;
+  unsigned cycle = 0;
+};
+
+const MiterInoutCycleTerms *
+findCycleInoutTerms(const MiterSession &ms, unsigned cycle,
+                    const std::string &portName) {
+  if (cycle >= ms.cycleInouts.size())
+    return nullptr;
+  for (const auto &entry : ms.cycleInouts[cycle]) {
+    if (entry.name == portName)
+      return &entry;
+  }
+  return nullptr;
+}
+
+std::string evalSideInoutTriStateBits(const MiterModelView &view,
+                                      const std::string &portName, bool isLhs,
+                                      unsigned width) {
+  const auto *io = findCycleInoutTerms(view.ms, view.cycle, portName);
+  if (io == nullptr)
+    return std::string(std::max(1U, width), 'z');
+  const SMTInoutMasks &masks = isLhs ? io->lhsMasks : io->rhsMasks;
+  std::string onesBin =
+      view.solver.get_value(masks.onesMask).value<std::string>(2);
+  std::string zerosBin =
+      view.solver.get_value(masks.zerosMask).value<std::string>(2);
+  return formatTriStateMaskBits(onesBin, zerosBin);
+}
+
+void extractSideInoutTrace(const MiterModelView &view,
+                           const std::string &portName, bool isLhs,
+                           CounterexampleSignalTrace &sig) {
+  sig.cycleBinValues.reserve(view.cycle + 1U);
+  sig.cycleHexValues.reserve(view.cycle + 1U);
+  for (unsigned c = 0; c <= view.cycle; ++c) {
+    std::string bits = evalSideInoutTriStateBits({view.ms, view.solver, c},
+                                                 portName, isLhs, sig.width);
+    sig.cycleBinValues.push_back(bits);
+    sig.cycleHexValues.push_back(triStateToHexOrRaw(bits));
+  }
+}
+
+void appendSideSignals(const CoreModule &mod, const MiterModelView &view,
+                       bool isLhs,
                        std::vector<CounterexampleSignalTrace> &dest) {
+  const SMTEncoder &enc = isLhs ? view.ms.lhsEnc : view.ms.rhsEnc;
+  const std::string prefix = isLhs ? "lhs." : "rhs.";
   for (const auto &p : mod.ports) {
     if (p.dir != CorePort::Dir::Output && p.dir != CorePort::Dir::Inout)
       continue;
@@ -416,7 +553,11 @@ void appendSideSignals(const CoreModule &mod, const SMTEncoder &enc,
     st.displayName = prefix + formatVerifyDisplayName(p.name);
     st.kind = (p.dir == CorePort::Dir::Output) ? "output" : "inout";
     st.width = p.width;
-    extractEncoderSignalTrace(enc, solver, badCycle, p.name, st);
+    if (p.dir == CorePort::Dir::Inout) {
+      extractSideInoutTrace(view, p.name, isLhs, st);
+    } else {
+      extractEncoderSignalTrace(enc, view.solver, view.cycle, p.name, st);
+    }
     dest.push_back(std::move(st));
   }
   for (const auto &w : mod.wires) {
@@ -430,7 +571,7 @@ void appendSideSignals(const CoreModule &mod, const SMTEncoder &enc,
     st.displayName = prefix + formatVerifyDisplayName(w.name);
     st.kind = "wire";
     st.width = w.width;
-    extractEncoderSignalTrace(enc, solver, badCycle, w.name, st);
+    extractEncoderSignalTrace(enc, view.solver, view.cycle, w.name, st);
     dest.push_back(std::move(st));
   }
   for (const auto &r : mod.registers) {
@@ -439,55 +580,29 @@ void appendSideSignals(const CoreModule &mod, const SMTEncoder &enc,
     st.displayName = prefix + formatVerifyDisplayName(r.name, r.displayName);
     st.kind = r.isFsmState ? "fsm" : "reg";
     st.width = r.width;
-    extractEncoderSignalTrace(enc, solver, badCycle, r.name, st,
+    extractEncoderSignalTrace(enc, view.solver, view.cycle, r.name, st,
                               r.isFsmState ? &r.fsmStateNames : nullptr);
     dest.push_back(std::move(st));
   }
 }
 
-void pinPostEdgeSide(const CoreModule &mod, const SMTEncoder &srcEnc,
-                     bitwuzla::Bitwuzla &srcSolver, unsigned badCycle,
-                     SMTEncoder &dstEnc, bitwuzla::Bitwuzla &dstSolver) {
-  auto &dstTm = dstEnc.termManager();
-  const unsigned obsCycle = badCycle + 1U;
-  for (const auto &p : mod.ports) {
-    if (p.dir == CorePort::Dir::Output)
-      continue;
-    for (unsigned c = 0; c <= obsCycle; ++c) {
-      unsigned sc = std::min(c, badCycle);
-      if (!srcEnc.hasSignal(sc, p.name) || !dstEnc.hasSignal(c, p.name))
-        continue;
-      bitwuzla::Term dt = dstEnc.getSignalTerm(c, p.name);
-      std::string bits = srcSolver.get_value(srcEnc.getSignalTerm(sc, p.name))
-                             .value<std::string>(2);
-      dstSolver.assert_formula(dstTm.mk_term(
-          bitwuzla::Kind::EQUAL, {dt, dstTm.mk_bv_value(dt.sort(), bits, 2)}));
-    }
-  }
-  for (const auto &r : mod.registers) {
-    if (!srcEnc.hasSignal(0U, r.name) || !dstEnc.hasSignal(0U, r.name))
-      continue;
-    bitwuzla::Term dt = dstEnc.getSignalTerm(0U, r.name);
-    std::string bits = srcSolver.get_value(srcEnc.getSignalTerm(0U, r.name))
-                           .value<std::string>(2);
-    dstSolver.assert_formula(dstTm.mk_term(
-        bitwuzla::Kind::EQUAL, {dt, dstTm.mk_bv_value(dt.sort(), bits, 2)}));
-  }
-}
-
-void fillSidePostEdgeValues(const CoreModule &mod, const SMTEncoder &obsEnc,
-                            bitwuzla::Bitwuzla &obsSolver, unsigned obsCycle,
-                            const std::string &prefix,
+void fillSidePostEdgeValues(const CoreModule &mod, const MiterModelView &obs,
+                            bool isLhs,
                             std::vector<CounterexampleSignalTrace> &sigs) {
+  const SMTEncoder &obsEnc = isLhs ? obs.ms.lhsEnc : obs.ms.rhsEnc;
+  const std::string prefix = isLhs ? "lhs." : "rhs.";
   std::unordered_map<std::string, const CoreReg *> regMap;
   for (const auto &r : mod.registers)
     regMap[r.name] = &r;
 
   for (auto &sig : sigs) {
     std::string raw = sig.name.substr(prefix.size());
-    if (obsEnc.hasSignal(obsCycle, raw)) {
+    if (sig.kind == "inout") {
       sig.postEdgeBinValue =
-          obsSolver.get_value(obsEnc.getSignalTerm(obsCycle, raw))
+          evalSideInoutTriStateBits(obs, raw, isLhs, sig.width);
+    } else if (obsEnc.hasSignal(obs.cycle, raw)) {
+      sig.postEdgeBinValue =
+          obs.solver.get_value(obsEnc.getSignalTerm(obs.cycle, raw))
               .value<std::string>(2);
     } else if (!sig.cycleBinValues.empty()) {
       sig.postEdgeBinValue = sig.cycleBinValues.back();
@@ -521,10 +636,10 @@ void populateEquivPostEdge(const MiterPairContext &ctx,
   for (const auto &c : obsMs.miterConstraints)
     obsSolver.assert_formula(c);
 
-  pinPostEdgeSide(ctx.lhsMod, srcMs.lhsEnc, srcSolver, badCycle, obsMs.lhsEnc,
-                  obsSolver);
-  pinPostEdgeSide(ctx.rhsMod, srcMs.rhsEnc, srcSolver, badCycle, obsMs.rhsEnc,
-                  obsSolver);
+  srcMs.lhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.lhsEnc,
+                                   obsSolver);
+  srcMs.rhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.rhsEnc,
+                                   obsSolver);
   if (obsSolver.check_sat() != bitwuzla::Result::SAT)
     return;
 
@@ -533,10 +648,9 @@ void populateEquivPostEdge(const MiterPairContext &ctx,
     if (inSig.kind != "clock" && !inSig.cycleBinValues.empty())
       inSig.postEdgeBinValue = inSig.cycleBinValues.back();
   }
-  fillSidePostEdgeValues(ctx.lhsMod, obsMs.lhsEnc, obsSolver, obsCycle, "lhs.",
-                         cex.lhsSignals);
-  fillSidePostEdgeValues(ctx.rhsMod, obsMs.rhsEnc, obsSolver, obsCycle, "rhs.",
-                         cex.rhsSignals);
+  MiterModelView obsView{obsMs, obsSolver, obsCycle};
+  fillSidePostEdgeValues(ctx.lhsMod, obsView, true, cex.lhsSignals);
+  fillSidePostEdgeValues(ctx.rhsMod, obsView, false, cex.rhsSignals);
   cex.postEdgeMiterDiff =
       obsSolver.get_value(obsMs.cycleBadTerms[obsCycle]).is_true() ? "1" : "0";
 }
@@ -548,10 +662,22 @@ EquivCounterexample extractEquivCounterexample(const MiterPairContext &ctx,
   EquivCounterexample cex;
   cex.numCycles = badCycle + 1U;
   cex.clockName = ctx.lhsMod.config.clockName;
-  cex.resetName = ctx.lhsMod.config.resetName;
   cex.clockRisingEdge = (ctx.lhsMod.config.clockEdge == ClockEdge::Rising);
-  cex.resetActiveHigh =
-      (ctx.lhsMod.config.resetPolarity == ResetPolarity::ActiveHigh);
+  const CorePort *lhsRst = findResetInfraPort(ctx.lhsMod);
+  const CorePort *rhsRst = findResetInfraPort(ctx.rhsMod);
+  if (lhsRst != nullptr) {
+    cex.resetName = lhsRst->name;
+    cex.resetActiveHigh =
+        (ctx.lhsMod.config.resetPolarity == ResetPolarity::ActiveHigh);
+  } else if (rhsRst != nullptr) {
+    cex.resetName = rhsRst->name;
+    cex.resetActiveHigh =
+        (ctx.rhsMod.config.resetPolarity == ResetPolarity::ActiveHigh);
+  } else {
+    cex.resetName = ctx.lhsMod.config.resetName;
+    cex.resetActiveHigh =
+        (ctx.lhsMod.config.resetPolarity == ResetPolarity::ActiveHigh);
+  }
 
   CounterexampleSignalTrace clkSig;
   clkSig.name = cex.clockName;
@@ -567,9 +693,17 @@ EquivCounterexample extractEquivCounterexample(const MiterPairContext &ctx,
   rstSig.displayName = cex.resetName;
   rstSig.kind = "reset";
   rstSig.width = 1U;
-  std::string rstInactive = cex.resetActiveHigh ? "0" : "1";
-  rstSig.cycleBinValues.assign(cex.numCycles, rstInactive);
-  rstSig.cycleHexValues.assign(cex.numCycles, rstInactive);
+  if (lhsRst != nullptr) {
+    extractEncoderSignalTrace(ms.lhsEnc, solver, badCycle, lhsRst->name,
+                              rstSig);
+  } else if (rhsRst != nullptr) {
+    extractEncoderSignalTrace(ms.rhsEnc, solver, badCycle, rhsRst->name,
+                              rstSig);
+  } else {
+    std::string rstInactive = cex.resetActiveHigh ? "0" : "1";
+    rstSig.cycleBinValues.assign(cex.numCycles, rstInactive);
+    rstSig.cycleHexValues.assign(cex.numCycles, rstInactive);
+  }
   cex.sharedInputs.push_back(std::move(rstSig));
 
   for (const auto *p : ctx.iface.sharedInputs) {
@@ -585,10 +719,9 @@ EquivCounterexample extractEquivCounterexample(const MiterPairContext &ctx,
   cex.miterDiffBits.assign(cex.numCycles, "0");
   cex.miterDiffBits[badCycle] = "1";
 
-  appendSideSignals(ctx.lhsMod, ms.lhsEnc, solver, badCycle, "lhs.",
-                    cex.lhsSignals);
-  appendSideSignals(ctx.rhsMod, ms.rhsEnc, solver, badCycle, "rhs.",
-                    cex.rhsSignals);
+  MiterModelView modelView{ms, solver, badCycle};
+  appendSideSignals(ctx.lhsMod, modelView, true, cex.lhsSignals);
+  appendSideSignals(ctx.rhsMod, modelView, false, cex.rhsSignals);
   populateEquivPostEdge(ctx, ms, solver, badCycle, cex);
   return cex;
 }
@@ -825,48 +958,94 @@ std::string stripSidePrefix(const std::string &s, const std::string &prefix) {
   return s;
 }
 
+std::string chooseMiterDiffSignalName(const EquivCounterexample &cex) {
+  std::unordered_set<std::string> reserved;
+  auto reserveGroup = [&](const std::vector<CounterexampleSignalTrace> &grp) {
+    for (const auto &s : grp) {
+      if (!s.name.empty()) {
+        reserved.insert(s.name);
+        reserved.insert(sanitizeVcdIdentifier(s.name));
+      }
+      if (!s.displayName.empty()) {
+        reserved.insert(s.displayName);
+        reserved.insert(sanitizeVcdIdentifier(s.displayName));
+      }
+    }
+  };
+  reserveGroup(cex.sharedInputs);
+  reserveGroup(cex.lhsSignals);
+  reserveGroup(cex.rhsSignals);
+  std::string base = "miter_diff";
+  if (reserved.count(base) == 0U)
+    return base;
+  for (unsigned suffix = 1U;; ++suffix) {
+    std::string cand = base + "_" + std::to_string(suffix);
+    if (reserved.count(cand) == 0U)
+      return cand;
+  }
+}
+
+std::string pickPostEdgeBinValue(const CounterexampleSignalTrace &sig,
+                                 unsigned width) {
+  if (!sig.postEdgeBinValue.empty())
+    return sig.postEdgeBinValue;
+  if (!sig.cycleBinValues.empty())
+    return sig.cycleBinValues.back();
+  return std::string(width, '0');
+}
+
+VcdSignalItem buildMainVcdItem(const CounterexampleSignalTrace &sig,
+                               const std::string &stripPrefix,
+                               bool addPostEdge, ScopedVcdBuilder &b,
+                               std::set<std::string> &used) {
+  std::string rawDisp = sig.displayName.empty() ? sig.name : sig.displayName;
+  std::string baseDisp = stripSidePrefix(rawDisp, stripPrefix);
+  VcdSignalItem item;
+  item.id = makeVcdIdentifierCode(b.nextId++);
+  item.vcdType = (sig.kind == "reg" || sig.kind == "fsm") ? "reg" : "wire";
+  item.name = allocScopeUniqueVcdName(baseDisp, used);
+  item.width = std::max(1U, sig.width);
+  item.isClock = (sig.kind == "clock");
+  item.cycleValues = sig.cycleBinValues;
+  if (addPostEdge && !item.isClock)
+    item.cycleValues.push_back(pickPostEdgeBinValue(sig, item.width));
+  return item;
+}
+
+void appendFsmStateVcdItem(const CounterexampleSignalTrace &sig,
+                           const std::string &mainName, bool addPostEdge,
+                           ScopedVcdBuilder &b, std::set<std::string> &used,
+                           std::vector<size_t> &indices) {
+  if (sig.kind != "fsm" || sig.fsmStateNames.empty())
+    return;
+  VcdSignalItem stItem;
+  stItem.id = makeVcdIdentifierCode(b.nextId++);
+  stItem.vcdType = "string";
+  stItem.name = allocScopeUniqueVcdName(mainName + "_state", used);
+  stItem.width = 1U;
+  stItem.isString = true;
+  stItem.cycleValues = sig.fsmStateNames;
+  if (addPostEdge) {
+    const std::string &postSt = !sig.postEdgeFsmState.empty()
+                                    ? sig.postEdgeFsmState
+                                    : sig.fsmStateNames.back();
+    stItem.cycleValues.push_back(postSt);
+  }
+  indices.push_back(b.allItems.size());
+  b.allItems.push_back(std::move(stItem));
+}
+
 void appendTraceListToScope(const std::vector<CounterexampleSignalTrace> &sigs,
                             const std::string &stripPrefix, bool addPostEdge,
-                            ScopedVcdBuilder &b, std::vector<size_t> &indices) {
-  std::set<std::string> used;
+                            ScopedVcdBuilder &b, std::vector<size_t> &indices,
+                            std::set<std::string> &used) {
   for (const auto &sig : sigs) {
-    std::string baseDisp =
-        stripSidePrefix(sig.displayName.empty() ? sig.name : sig.displayName,
-                        stripPrefix);
-    VcdSignalItem item;
-    item.id = makeVcdIdentifierCode(b.nextId++);
-    item.vcdType = (sig.kind == "reg" || sig.kind == "fsm") ? "reg" : "wire";
-    item.name = allocScopeUniqueVcdName(baseDisp, used);
-    item.width = std::max(1U, sig.width);
-    item.isClock = (sig.kind == "clock");
-    item.cycleValues = sig.cycleBinValues;
-    if (addPostEdge && !item.isClock) {
-      item.cycleValues.push_back(
-          !sig.postEdgeBinValue.empty()
-              ? sig.postEdgeBinValue
-              : (sig.cycleBinValues.empty() ? std::string(item.width, '0')
-                                            : sig.cycleBinValues.back()));
-    }
+    VcdSignalItem item =
+        buildMainVcdItem(sig, stripPrefix, addPostEdge, b, used);
     std::string mainName = item.name;
     indices.push_back(b.allItems.size());
     b.allItems.push_back(std::move(item));
-
-    if (sig.kind == "fsm" && !sig.fsmStateNames.empty()) {
-      VcdSignalItem stItem;
-      stItem.id = makeVcdIdentifierCode(b.nextId++);
-      stItem.vcdType = "string";
-      stItem.name = allocScopeUniqueVcdName(mainName + "_state", used);
-      stItem.width = 1U;
-      stItem.isString = true;
-      stItem.cycleValues = sig.fsmStateNames;
-      if (addPostEdge) {
-        stItem.cycleValues.push_back(!sig.postEdgeFsmState.empty()
-                                         ? sig.postEdgeFsmState
-                                         : sig.fsmStateNames.back());
-      }
-      indices.push_back(b.allItems.size());
-      b.allItems.push_back(std::move(stItem));
-    }
+    appendFsmStateVcdItem(sig, mainName, addPostEdge, b, used, indices);
   }
 }
 
@@ -914,9 +1093,10 @@ void writeCombinedFlatSignalsJson(std::ostream &os,
   };
   emitGroup(cex.sharedInputs);
 
+  const std::string diffName = chooseMiterDiffSignalName(cex);
   CounterexampleSignalTrace diffSig;
-  diffSig.name = "miter_diff";
-  diffSig.displayName = "miter_diff";
+  diffSig.name = diffName;
+  diffSig.displayName = diffName;
   diffSig.kind = "miter";
   diffSig.width = 1U;
   diffSig.cycleBinValues = cex.miterDiffBits;
@@ -988,6 +1168,15 @@ EquivCheckResult checkCoreModuleEquivalence(const CoreModule &lhsMod,
     return res;
   }
 
+  DiagnosticEngine clkDiag;
+  bool lhsClkOk = checkModuleSingleClockDomain(lhsMod, clkDiag);
+  bool rhsClkOk = checkModuleSingleClockDomain(rhsMod, clkDiag);
+  if (!lhsClkOk || !rhsClkOk) {
+    res.status = EquivStatus::Inconclusive;
+    res.diagnostics = std::move(clkDiag.diags);
+    return res;
+  }
+
   MiterPairContext ctx{lhsMod, rhsMod, iface};
   MiterSession bmcMs;
   buildMiterSession(ctx, opts.bound, InitialStateMode::ResetInit, bmcMs);
@@ -1043,13 +1232,16 @@ std::string renderEquivCounterexampleVcd(const EquivCheckResult &res) {
 
   const auto &cex = res.cex;
   const bool addPost = cex.hasPostEdge;
+  const std::string diffName = chooseMiterDiffSignalName(cex);
   ScopedVcdBuilder b;
-  appendTraceListToScope(cex.sharedInputs, "", addPost, b, b.sharedIndices);
+  std::set<std::string> sharedUsed;
+  appendTraceListToScope(cex.sharedInputs, "", addPost, b, b.sharedIndices,
+                         sharedUsed);
 
   VcdSignalItem diffItem;
   diffItem.id = makeVcdIdentifierCode(b.nextId++);
   diffItem.vcdType = "wire";
-  diffItem.name = "miter_diff";
+  diffItem.name = allocScopeUniqueVcdName(diffName, sharedUsed);
   diffItem.width = 1U;
   diffItem.cycleValues = cex.miterDiffBits;
   if (addPost) {
@@ -1060,8 +1252,12 @@ std::string renderEquivCounterexampleVcd(const EquivCheckResult &res) {
   b.sharedIndices.push_back(b.allItems.size());
   b.allItems.push_back(std::move(diffItem));
 
-  appendTraceListToScope(cex.lhsSignals, "lhs.", addPost, b, b.lhsIndices);
-  appendTraceListToScope(cex.rhsSignals, "rhs.", addPost, b, b.rhsIndices);
+  std::set<std::string> lhsUsed;
+  std::set<std::string> rhsUsed;
+  appendTraceListToScope(cex.lhsSignals, "lhs.", addPost, b, b.lhsIndices,
+                         lhsUsed);
+  appendTraceListToScope(cex.rhsSignals, "rhs.", addPost, b, b.rhsIndices,
+                         rhsUsed);
 
   std::ostringstream os;
   os << "$date\n   NSX Equivalence Miter Counterexample\n$end\n"
@@ -1164,10 +1360,41 @@ std::string formatEquivSummaryLine(const char *toolPrefix,
   return os.str();
 }
 
+namespace {
+
+const CoreModule *
+resolveRhsTargetModule(const EquivCliRequest &req, const CoreModule &lhsMod,
+                       const nsx::driver::FrontendCompileResult &rhsRes) {
+  if (!req.rhsFe.topName.empty())
+    return rhsRes.selectedModule;
+  if (!req.lhsTopFallback.empty()) {
+    const CoreModule *byTop =
+        nsx::driver::selectTargetCoreModule(rhsRes.program, req.lhsTopFallback);
+    if (byTop != nullptr)
+      return byTop;
+  }
+  if (!lhsMod.name.empty()) {
+    const CoreModule *byLhsName =
+        nsx::driver::selectTargetCoreModule(rhsRes.program, lhsMod.name);
+    if (byLhsName != nullptr)
+      return byLhsName;
+  }
+  return nsx::driver::selectTargetCoreModule(rhsRes.program, "");
+}
+
+} // namespace
+
 EquivCliOutcome runEquivCliFlow(const EquivCliRequest &req,
                                 const CoreModule *lhsMod,
                                 DiagnosticEngine &diag) {
   EquivCliOutcome out;
+  if (areSameOutputFilePath(req.equivJsonPath, req.wavePath)) {
+    std::cerr << req.toolName
+              << ": --equiv-json and --wave must not point to the same file '"
+              << req.wavePath << "'\n";
+    out.hadFatalError = true;
+    return out;
+  }
   if (lhsMod == nullptr) {
     std::cerr << req.toolName
               << ": no LHS target module available for equivalence check\n";
@@ -1176,7 +1403,6 @@ EquivCliOutcome runEquivCliFlow(const EquivCliRequest &req,
   }
 
   nsx::driver::FrontendCompileOptions rhsOpts = req.rhsFe;
-  rhsOpts.checkOnly = true;
   nsx::driver::FrontendCompileResult rhsRes;
   std::string ioErr;
   if (!nsx::driver::compileFilesToCoreIR(req.rhsFiles, rhsOpts, rhsRes,
@@ -1193,13 +1419,7 @@ EquivCliOutcome runEquivCliFlow(const EquivCliRequest &req,
     return out;
   }
 
-  const CoreModule *rhsMod = rhsRes.selectedModule;
-  if (rhsOpts.topName.empty() && !req.lhsTopFallback.empty()) {
-    const CoreModule *byLhsTop =
-        nsx::driver::selectTargetCoreModule(rhsRes.program, req.lhsTopFallback);
-    if (byLhsTop != nullptr)
-      rhsMod = byLhsTop;
-  }
+  const CoreModule *rhsMod = resolveRhsTargetModule(req, *lhsMod, rhsRes);
   if (rhsMod == nullptr) {
     std::cerr << req.toolName
               << ": no RHS target module available for equivalence check\n";

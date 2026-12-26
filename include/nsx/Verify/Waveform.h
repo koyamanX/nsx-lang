@@ -56,6 +56,10 @@ bool renderCounterexampleWaveform(const ModuleVerificationResult &res,
 /// Removes a pre-existing stale `--wave` file when verification has no violation.
 bool removeStaleWaveformFile(const std::string &path, std::string &errOut);
 
+/// Returns true when `pathA` and `pathB` are non-empty file paths (not `"-"`),
+/// and resolve to the same filesystem destination.
+bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB);
+
 /// Formats a one-line verification status summary (`SAFE_BOUNDED`/`PROVED`/etc.).
 std::string formatVerificationSummaryLine(const char *toolPrefix,
                                           const ModuleVerificationResult &res);

@@ -10,7 +10,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <map>
-#include <ostream>
+#include <ostream> // IWYU pragma: keep
 #include <set>
 #include <sstream>
 #include <string>
@@ -639,6 +639,23 @@ bool removeStaleWaveformFile(const std::string &path, std::string &errOut) {
     return false;
   }
   return true;
+}
+
+bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB) {
+  if (pathA.empty() || pathB.empty() || pathA == "-" || pathB == "-")
+    return false;
+  std::error_code ecA;
+  std::error_code ecB;
+  std::filesystem::path canA =
+      std::filesystem::weakly_canonical(std::filesystem::path(pathA), ecA);
+  std::filesystem::path canB =
+      std::filesystem::weakly_canonical(std::filesystem::path(pathB), ecB);
+  if (!ecA && !ecB)
+    return canA == canB;
+  return std::filesystem::absolute(std::filesystem::path(pathA), ecA)
+             .lexically_normal() ==
+         std::filesystem::absolute(std::filesystem::path(pathB), ecB)
+             .lexically_normal();
 }
 
 std::string formatVerificationSummaryLine(const char *toolPrefix,

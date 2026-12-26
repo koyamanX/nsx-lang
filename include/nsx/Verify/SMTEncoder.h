@@ -115,6 +115,9 @@ public:
                                          unsigned cycle);
   void appendStateEqualityTerms(unsigned c1, unsigned c2,
                                 std::vector<bitwuzla::Term> &eqsOut) const;
+  void pinPostEdgeObserver(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
+                           SMTEncoder &dstEnc,
+                           bitwuzla::Bitwuzla &dstSolver) const;
 
   DualBool getResetActive(unsigned cycle, const std::string &resetSignal);
   DualBool getResetInactive(unsigned cycle, const std::string &resetSignal);
@@ -217,8 +220,18 @@ private:
   DualTerm encodeMuxExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeMemReadExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeResolveExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
+  DualTerm makeOnesBits(unsigned width);
+  TriStateDriver encodeConcatTriStateDriver(const nsx::fe::CoreExpr &drv,
+                                            unsigned cycle);
+  TriStateDriver encodeSliceTriStateDriver(const nsx::fe::CoreExpr &drv,
+                                           unsigned cycle);
+  TriStateDriver encodeResizeTriStateDriver(const nsx::fe::CoreExpr &drv,
+                                            unsigned cycle);
   TriStateDriver encodeTriStateDriver(const nsx::fe::CoreExpr &drv,
                                       unsigned cycle);
+  void pinPostEdgeMemories(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
+                           SMTEncoder &dstEnc,
+                           bitwuzla::Bitwuzla &dstSolver) const;
 
   struct MemAccessSite {
     const MemMeta *meta = nullptr;

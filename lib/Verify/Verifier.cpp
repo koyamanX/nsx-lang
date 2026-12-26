@@ -475,15 +475,6 @@ void extractSignalValues(const SMTEncoder &enc, bitwuzla::Bitwuzla &solver,
   }
 }
 
-std::string uint64ToExactBin(unsigned width, uint64_t val) {
-  std::string out(width, '0');
-  for (unsigned b = 0; b < width && b < 64U; ++b) {
-    if (((val >> b) & uint64_t{1}) != 0U)
-      out[width - 1U - b] = '1';
-  }
-  return out;
-}
-
 bool isSynchronousViolationKind(const EncodedProperty &ep) {
   if (ep.kind == SafetyPropertyKind::RegWriteConflict ||
       ep.kind == SafetyPropertyKind::FsmTransitionConflict ||
@@ -513,80 +504,6 @@ struct ObsSolverBundle {
       solver.assert_formula(c);
   }
 };
-
-void pinObsSignalCycle(const SMTEncoder &srcEnc, bitwuzla::Bitwuzla &srcSolver,
-                       unsigned srcCyc, ObsSolverBundle &obs, unsigned dstCyc,
-                       const std::string &name) {
-  if (!srcEnc.hasSignal(srcCyc, name) || !obs.enc.hasSignal(dstCyc, name))
-    return;
-  bitwuzla::Term dstTerm = obs.enc.getSignalTerm(dstCyc, name);
-  std::string bits =
-      srcSolver.get_value(srcEnc.getSignalTerm(srcCyc, name)).value<std::string>(2);
-  bitwuzla::Term lit = obs.tm.mk_bv_value(dstTerm.sort(), bits, 2);
-  obs.solver.assert_formula(
-      obs.tm.mk_term(bitwuzla::Kind::EQUAL, {dstTerm, lit}));
-}
-
-void pinObsInitialMemories(const CoreModule &mod, SMTEncoder &srcEnc,
-                           bitwuzla::Bitwuzla &srcSolver, unsigned badCycle,
-                           ObsSolverBundle &obs) {
-  auto &srcTm = srcEnc.termManager();
-  for (const auto &m : mod.memories) {
-    if (!srcEnc.hasMemory(0U, m.name) || !obs.enc.hasMemory(0U, m.name))
-      continue;
-    unsigned addrW = srcEnc.getMemoryAddrWidth(m.name);
-    std::unordered_set<uint64_t> addrs;
-    unsigned cap = std::min<unsigned>(m.depth, 64U);
-    for (unsigned idx = 0; idx < cap; ++idx)
-      addrs.insert(idx);
-    for (const auto &chk : srcEnc.memAccessChecks()) {
-      if (chk.cycle <= badCycle && chk.memName == m.name) {
-        addrs.insert(binToUint64Value(
-            srcSolver.get_value(chk.addr.term).value<std::string>(2)));
-      }
-    }
-    bitwuzla::Term srcArr = srcEnc.getMemoryTerm(0U, m.name);
-    bitwuzla::Term dstArr = obs.enc.getMemoryTerm(0U, m.name);
-    for (uint64_t idx : addrs) {
-      std::string idxBits = uint64ToExactBin(addrW, idx);
-      bitwuzla::Term sIdx =
-          srcTm.mk_bv_value(srcTm.mk_bv_sort(addrW), idxBits, 2);
-      bitwuzla::Term sSel =
-          srcTm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {srcArr, sIdx});
-      std::string wordBits = srcSolver.get_value(sSel).value<std::string>(2);
-      bitwuzla::Term dIdx =
-          obs.tm.mk_bv_value(obs.tm.mk_bv_sort(addrW), idxBits, 2);
-      bitwuzla::Term dSel =
-          obs.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {dstArr, dIdx});
-      bitwuzla::Term dWord = obs.tm.mk_bv_value(dSel.sort(), wordBits, 2);
-      obs.solver.assert_formula(
-          obs.tm.mk_term(bitwuzla::Kind::EQUAL, {dSel, dWord}));
-    }
-  }
-}
-
-void pinObservationModel(const CoreModule &mod, SMTEncoder &srcEnc,
-                         bitwuzla::Bitwuzla &srcSolver, unsigned badCycle,
-                         ObsSolverBundle &obs) {
-  const unsigned obsCycle = badCycle + 1U;
-  for (const auto &p : mod.ports) {
-    if (p.dir == CorePort::Dir::Output)
-      continue;
-    for (unsigned c = 0; c <= obsCycle; ++c)
-      pinObsSignalCycle(srcEnc, srcSolver, std::min(c, badCycle), obs, c, p.name);
-  }
-  for (const auto &ext : mod.externalInstances) {
-    for (const auto &kv : ext.outputWires) {
-      for (unsigned c = 0; c <= obsCycle; ++c) {
-        pinObsSignalCycle(srcEnc, srcSolver, std::min(c, badCycle), obs, c,
-                          kv.second);
-      }
-    }
-  }
-  for (const auto &r : mod.registers)
-    pinObsSignalCycle(srcEnc, srcSolver, 0U, obs, 0U, r.name);
-  pinObsInitialMemories(mod, srcEnc, srcSolver, badCycle, obs);
-}
 
 struct PostEdge3ValEvaluator {
   ObsSolverBundle &obs;
@@ -843,7 +760,7 @@ void assignPostEdgeTraceSignals(const CoreModule &mod,
   }
 }
 
-void populatePostEdgeObservation(const CoreModule &mod, SMTEncoder &enc,
+void populatePostEdgeObservation(const CoreModule &mod, const SMTEncoder &enc,
                                  bitwuzla::Bitwuzla &solver,
                                  const EncodedProperty &ep, unsigned badCycle,
                                  CounterexampleTrace &trace) {
@@ -853,7 +770,7 @@ void populatePostEdgeObservation(const CoreModule &mod, SMTEncoder &enc,
   bitwuzla::Options bOpts;
   bOpts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
   ObsSolverBundle obs(mod, obsCycle, bOpts);
-  pinObservationModel(mod, enc, solver, badCycle, obs);
+  enc.pinPostEdgeObserver(badCycle, solver, obs.enc, obs.solver);
   if (obs.solver.check_sat() != bitwuzla::Result::SAT)
     return;
 
@@ -908,7 +825,7 @@ void extractCounterexampleMemWrites(const SMTEncoder &enc,
 }
 
 CounterexampleTrace extractCounterexample(const CoreModule &mod,
-                                          SMTEncoder &enc,
+                                          const SMTEncoder &enc,
                                           bitwuzla::Bitwuzla &solver,
                                           const EncodedProperty &ep,
                                           unsigned badCycle) {
