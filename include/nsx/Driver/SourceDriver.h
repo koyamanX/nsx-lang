@@ -59,25 +59,31 @@ bool writeTextFile(const std::filesystem::path &path, const std::string &content
                    std::string &errOut);
 
 /// Resolves `p` for file-alias checks without requiring `p` to exist on disk.
+/// Sets `resolvedOk` to false if symlink expansion exceeds the hop bound or
+/// encounters an OS error.
+std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p,
+                                               bool &resolvedOk);
 std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p);
 
 /// Returns true when `a` and `b` refer to the same non-null-sink file path.
 bool pathsAliasSameFile(const std::filesystem::path &a,
                         const std::filesystem::path &b);
 
-/// Verifies that `debugMapPath` (when non-empty and not stdout `"-"`) does not
-/// alias any input or active file destination in `candidates`.
+/// Verifies that `debugMapPath` (when non-empty and not stdout `"-"`) is
+/// resolvable and does not alias any input or active destination in `candidates`.
 bool checkDebugMapNoPathCollisions(
     const std::string &debugMapPath,
     const std::vector<ArtifactPathEntry> &candidates, std::string &errOut);
 
 /// Validates an auto-derived `<output>.debug.json` path before codegen,
-/// refusing symlinks, non-regular files, and multi-linked files.
+/// refusing symlinks, non-regular files, multi-linked files, and pre-existing
+/// files that do not carry an NSX debug-map JSON header.
 bool checkAutoDerivedDebugMapDestination(const std::filesystem::path &mapPath,
                                          std::string &errOut);
 
 /// Publishes `content` to an auto-derived `<output>.debug.json` path without
-/// following symlinks (`O_NOFOLLOW`) or truncating hard-linked files.
+/// following symlinks, truncating hard-linked files, or overwriting non-debug-map
+/// files, validating the opened handle before truncation.
 bool writeAutoDerivedDebugMapFile(const std::filesystem::path &mapPath,
                                   const std::string &content,
                                   std::string &errOut);

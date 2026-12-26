@@ -22,7 +22,15 @@
 #include <utility>
 #include <vector>
 
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -90,6 +98,8 @@ bool writeTextFile(const std::filesystem::path &path, const std::string &content
 
 namespace {
 
+constexpr int kMaxAliasSymlinkHops = 40;
+
 bool isNullSinkPath(const std::filesystem::path &raw) {
   if (raw.empty())
     return false;
@@ -107,7 +117,29 @@ bool isNullSinkPath(const std::filesystem::path &raw) {
 #else
   if (raw == "/dev/null")
     return true;
-  return resolvePathForAliasCheck(raw) == std::filesystem::path("/dev/null");
+  struct stat stP {};
+  struct stat stNull {};
+  if (::stat(raw.c_str(), &stP) == 0 && ::stat("/dev/null", &stNull) == 0)
+    return stP.st_dev == stNull.st_dev && stP.st_ino == stNull.st_ino;
+  return false;
+#endif
+}
+
+bool sameExistingDiskObject(const std::filesystem::path &a,
+                            const std::filesystem::path &b) {
+#ifndef _WIN32
+  struct stat stA {};
+  struct stat stB {};
+  if (::stat(a.c_str(), &stA) == 0 && ::stat(b.c_str(), &stB) == 0)
+    return stA.st_dev == stB.st_dev && stA.st_ino == stB.st_ino;
+  return false;
+#else
+  std::error_code ecA;
+  std::error_code ecB;
+  if (!std::filesystem::exists(a, ecA) || !std::filesystem::exists(b, ecB))
+    return false;
+  std::error_code ecEq;
+  return std::filesystem::equivalent(a, b, ecEq) && !ecEq;
 #endif
 }
 
@@ -122,6 +154,46 @@ std::string formatAutoMapRefusal(std::string_view reason,
   if (suggestExplicitFlag)
     msg += " (pass --emit-debug-map explicitly to write there)";
   return msg;
+}
+
+bool consumeViewPrefix(std::string_view &sv, std::string_view prefix) {
+  if (sv.size() < prefix.size() || sv.substr(0, prefix.size()) != prefix)
+    return false;
+  sv.remove_prefix(prefix.size());
+  return true;
+}
+
+bool hasNsxDebugMapHeader(std::string_view head) {
+  if (!consumeViewPrefix(head, "{\"schema_version\":\"1.0\",\"module\":\""))
+    return false;
+  size_t pos = 0;
+  bool foundEndQuote = false;
+  while (pos < head.size()) {
+    if (head[pos] == '\\') {
+      pos += 2;
+      continue;
+    }
+    if (head[pos] == '"') {
+      ++pos;
+      foundEndQuote = true;
+      break;
+    }
+    ++pos;
+  }
+  if (!foundEndQuote)
+    return false;
+  head.remove_prefix(pos);
+  if (!consumeViewPrefix(head, ",\"opt_level\":\"O") || head.empty())
+    return false;
+  const char level = head.front();
+  if (level != '0' && level != '1' && level != '2')
+    return false;
+  head.remove_prefix(1);
+  if (!consumeViewPrefix(head, "\",\"debug\":"))
+    return false;
+  if (!consumeViewPrefix(head, "true") && !consumeViewPrefix(head, "false"))
+    return false;
+  return consumeViewPrefix(head, ",\"instances\":[");
 }
 
 bool hasRelativeParentSymlink(const std::filesystem::path &mapPath) {
@@ -141,7 +213,224 @@ bool hasRelativeParentSymlink(const std::filesystem::path &mapPath) {
   return false;
 }
 
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+bool isInvalidAutoMapFilename(const std::filesystem::path &fname) {
+  return fname.empty() || fname == "." || fname == "..";
+}
+
+#ifdef _WIN32
+struct ScopedWinHandle {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  explicit ScopedWinHandle(HANDLE raw = INVALID_HANDLE_VALUE) : h(raw) {}
+  ScopedWinHandle(const ScopedWinHandle &) = delete;
+  ScopedWinHandle &operator=(const ScopedWinHandle &) = delete;
+  ScopedWinHandle(ScopedWinHandle &&other) noexcept : h(other.h) {
+    other.h = INVALID_HANDLE_VALUE;
+  }
+  ScopedWinHandle &operator=(ScopedWinHandle &&other) noexcept {
+    if (this != &other) {
+      if (h != INVALID_HANDLE_VALUE)
+        (void)::CloseHandle(h);
+      h = other.h;
+      other.h = INVALID_HANDLE_VALUE;
+    }
+    return *this;
+  }
+  ~ScopedWinHandle() {
+    if (h != INVALID_HANDLE_VALUE)
+      (void)::CloseHandle(h);
+  }
+};
+
+bool pinRelativeParentDirsWin32(const std::filesystem::path &mapPath,
+                                std::vector<ScopedWinHandle> &pinnedOut,
+                                std::string &errOut) {
+  if (!mapPath.is_relative())
+    return true;
+  std::filesystem::path acc;
+  for (const auto &part : mapPath.parent_path()) {
+    if (part.empty() || part == ".")
+      continue;
+    acc /= part;
+    ScopedWinHandle dirH(::CreateFileW(
+        acc.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (dirH.h == INVALID_HANDLE_VALUE) {
+      errOut = "cannot open directory for '" + mapPath.string() + "'";
+      return false;
+    }
+    BY_HANDLE_FILE_INFORMATION dInfo{};
+    if (!::GetFileInformationByHandle(dirH.h, &dInfo)) {
+      errOut = "cannot inspect directory for '" + mapPath.string() + "'";
+      return false;
+    }
+    if (part != ".." &&
+        (dInfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+      errOut = formatAutoMapRefusal("symlink", mapPath, true);
+      return false;
+    }
+    if ((dInfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+      errOut = "cannot open directory for '" + mapPath.string() + "'";
+      return false;
+    }
+    pinnedOut.push_back(std::move(dirH));
+  }
+  return true;
+}
+
+bool validateOpenedAutoMapHandleWin32(HANDLE h,
+                                      const std::filesystem::path &mapPath,
+                                      std::string &errOut) {
+  if (::GetFileType(h) != FILE_TYPE_DISK) {
+    errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    return false;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!::GetFileInformationByHandle(h, &info)) {
+    errOut = "cannot stat file '" + mapPath.string() + "'";
+    return false;
+  }
+  if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    return false;
+  }
+  if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    return false;
+  }
+  if (info.nNumberOfLinks > 1) {
+    errOut = formatAutoMapRefusal("multi-linked file", mapPath, true);
+    return false;
+  }
+  if (info.nNumberOfLinks < 1) {
+    errOut = "refusing to write unlinked file '" + mapPath.string() + "'";
+    return false;
+  }
+  return true;
+}
+
+bool verifyExistingAutoMapSignatureWin32(HANDLE h,
+                                         const std::filesystem::path &mapPath,
+                                         std::string &errOut) {
+  std::array<char, 4096> buf{};
+  size_t total = 0;
+  while (total < buf.size()) {
+    DWORD got = 0;
+    const auto want = static_cast<DWORD>(buf.size() - total);
+    if (!::ReadFile(h, buf.data() + total, want, &got, nullptr)) {
+      errOut = "failed reading existing file: " + mapPath.string();
+      return false;
+    }
+    if (got == 0)
+      break;
+    total += static_cast<size_t>(got);
+  }
+  if (!hasNsxDebugMapHeader(std::string_view(buf.data(), total))) {
+    errOut = formatAutoMapRefusal("existing non-debug-map file", mapPath, true);
+    return false;
+  }
+  return true;
+}
+
+bool checkExistingAutoMapFile(const std::filesystem::path &mapPath,
+                              std::string &errOut) {
+  if (isInvalidAutoMapFilename(mapPath.filename())) {
+    errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    return false;
+  }
+  std::vector<ScopedWinHandle> pinnedDirs;
+  if (!pinRelativeParentDirsWin32(mapPath, pinnedDirs, errOut))
+    return false;
+  ScopedWinHandle fileH(::CreateFileW(
+      mapPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+      nullptr, OPEN_EXISTING,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (fileH.h == INVALID_HANDLE_VALUE) {
+    DWORD attrs = ::GetFileAttributesW(mapPath.c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES &&
+        (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+      errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    } else {
+      errOut =
+          formatAutoMapRefusal("existing non-debug-map file", mapPath, true);
+    }
+    return false;
+  }
+  if (!validateOpenedAutoMapHandleWin32(fileH.h, mapPath, errOut))
+    return false;
+  return verifyExistingAutoMapSignatureWin32(fileH.h, mapPath, errOut);
+}
+
+bool writeAllToWin32Handle(HANDLE h, const std::string &content,
+                           const std::filesystem::path &mapPath,
+                           std::string &errOut) {
+  LARGE_INTEGER zero{};
+  if (!::SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) ||
+      !::SetEndOfFile(h)) {
+    errOut = "failed truncating file: " + mapPath.string();
+    return false;
+  }
+  size_t offset = 0;
+  constexpr size_t kMaxChunk = 1U << 20;
+  while (offset < content.size()) {
+    const size_t rem = content.size() - offset;
+    const auto chunk = static_cast<DWORD>(std::min(rem, kMaxChunk));
+    DWORD wrote = 0;
+    if (!::WriteFile(h, content.data() + offset, chunk, &wrote, nullptr)) {
+      errOut = "failed writing file: " + mapPath.string();
+      return false;
+    }
+    offset += static_cast<size_t>(wrote);
+  }
+  return true;
+}
+
+bool writeAutoDerivedDebugMapFileImpl(const std::filesystem::path &mapPath,
+                                      const std::string &content,
+                                      std::string &errOut) {
+  if (isInvalidAutoMapFilename(mapPath.filename())) {
+    errOut = "cannot open file for writing: " + mapPath.string();
+    return false;
+  }
+  std::vector<ScopedWinHandle> pinnedDirs;
+  if (!pinRelativeParentDirsWin32(mapPath, pinnedDirs, errOut))
+    return false;
+  ::SetLastError(0);
+  ScopedWinHandle fileH(::CreateFileW(
+      mapPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+      nullptr));
+  const DWORD openErr = ::GetLastError();
+  if (fileH.h == INVALID_HANDLE_VALUE) {
+    DWORD attrs = ::GetFileAttributesW(mapPath.c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES &&
+        (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+      errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    } else if (attrs != INVALID_FILE_ATTRIBUTES &&
+               (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+      errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    } else {
+      errOut = "cannot open file for writing: " + mapPath.string();
+    }
+    return false;
+  }
+  if (!validateOpenedAutoMapHandleWin32(fileH.h, mapPath, errOut))
+    return false;
+  if (openErr == ERROR_ALREADY_EXISTS &&
+      !verifyExistingAutoMapSignatureWin32(fileH.h, mapPath, errOut)) {
+    return false;
+  }
+  return writeAllToWin32Handle(fileH.h, content, mapPath, errOut);
+}
+#else
+#if defined(O_PATH)
+constexpr int kDirTraverseAccessFlag = O_PATH;
+#elif defined(O_SEARCH)
+constexpr int kDirTraverseAccessFlag = O_SEARCH;
+#else
+constexpr int kDirTraverseAccessFlag = O_RDONLY;
+#endif
+
 struct ScopedPosixFd {
   int fd = -1;
   explicit ScopedPosixFd(int rawFd = -1) : fd(rawFd) {}
@@ -166,6 +455,20 @@ bool isNoFollowSymlinkErrno(int errNum) {
   return errNum == ELOOP || errNum == EMLINK;
 }
 
+bool isNonRegularOpenErrno(int errNum) {
+#ifdef EOPNOTSUPP
+  if (errNum == EOPNOTSUPP)
+    return true;
+#endif
+  return errNum == EISDIR || errNum == ENXIO;
+}
+
+bool isPosixSymlinkAt(int dirFd, const char *name) {
+  struct stat st {};
+  return ::fstatat(dirFd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+         S_ISLNK(st.st_mode);
+}
+
 std::string posixErrnoMessage(int errNum) {
   return std::error_code(errNum, std::generic_category()).message();
 }
@@ -174,7 +477,8 @@ int openAutoMapParentDirPosix(const std::filesystem::path &mapPath,
                               std::string &errOut) {
   if (mapPath.is_absolute()) {
     std::filesystem::path parent = mapPath.parent_path();
-    int fd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int fd =
+        ::open(parent.c_str(), kDirTraverseAccessFlag | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) {
       int saved = errno;
       errOut = "cannot open directory for '" + mapPath.string() +
@@ -182,7 +486,8 @@ int openAutoMapParentDirPosix(const std::filesystem::path &mapPath,
     }
     return fd;
   }
-  ScopedPosixFd cur(::open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  ScopedPosixFd cur(
+      ::open(".", kDirTraverseAccessFlag | O_DIRECTORY | O_CLOEXEC));
   if (cur.fd < 0) {
     int saved = errno;
     errOut = "cannot open working directory for '" + mapPath.string() +
@@ -194,10 +499,12 @@ int openAutoMapParentDirPosix(const std::filesystem::path &mapPath,
     if (comp.empty() || comp == ".")
       continue;
     int next = ::openat(cur.fd, comp.c_str(),
-                        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                        kDirTraverseAccessFlag | O_DIRECTORY | O_NOFOLLOW |
+                            O_CLOEXEC);
     if (next < 0) {
       int saved = errno;
-      if (isNoFollowSymlinkErrno(saved)) {
+      if (isNoFollowSymlinkErrno(saved) ||
+          (saved == ENOTDIR && isPosixSymlinkAt(cur.fd, comp.c_str()))) {
         errOut = formatAutoMapRefusal("symlink", mapPath, true);
       } else {
         errOut = "cannot open directory for '" + mapPath.string() +
@@ -235,20 +542,114 @@ bool validateOpenedAutoMapFdPosix(int fd, const std::filesystem::path &mapPath,
   return true;
 }
 
-bool writeAllToPosixFd(int fd, const std::string &content,
-                       const std::filesystem::path &mapPath,
-                       std::string &errOut) {
+void clearPosixNonBlock(int fd) {
   int fl = ::fcntl(fd, F_GETFL);
   if (fl >= 0 && (fl & O_NONBLOCK) != 0)
     (void)::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+}
+
+bool verifyExistingAutoMapSignaturePosix(int fd,
+                                         const std::filesystem::path &mapPath,
+                                         std::string &errOut) {
+  std::array<char, 4096> buf{};
+  size_t total = 0;
+  while (total < buf.size()) {
+    ssize_t n = ::read(fd, buf.data() + total, buf.size() - total);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      errOut = "failed reading existing file: " + mapPath.string();
+      return false;
+    }
+    if (n == 0)
+      break;
+    total += static_cast<size_t>(n);
+  }
+  if (!hasNsxDebugMapHeader(std::string_view(buf.data(), total))) {
+    errOut = formatAutoMapRefusal("existing non-debug-map file", mapPath, true);
+    return false;
+  }
+  return true;
+}
+
+bool checkExistingAutoMapFile(const std::filesystem::path &mapPath,
+                              std::string &errOut) {
+  std::filesystem::path fname = mapPath.filename();
+  if (isInvalidAutoMapFilename(fname)) {
+    errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    return false;
+  }
+  ScopedPosixFd dirFd(openAutoMapParentDirPosix(mapPath, errOut));
+  if (dirFd.fd < 0)
+    return false;
+  std::string base = fname.string();
+  const int flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
+  ScopedPosixFd fd(::openat(dirFd.fd, base.c_str(), flags));
+  if (fd.fd < 0) {
+    int saved = errno;
+    if (isNoFollowSymlinkErrno(saved)) {
+      errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    } else {
+      errOut =
+          formatAutoMapRefusal("existing non-debug-map file", mapPath, true);
+    }
+    return false;
+  }
+  if (!validateOpenedAutoMapFdPosix(fd.fd, mapPath, errOut))
+    return false;
+  clearPosixNonBlock(fd.fd);
+  return verifyExistingAutoMapSignaturePosix(fd.fd, mapPath, errOut);
+}
+
+int openAndValidateAutoMapFdPosix(int dirFd, const char *base,
+                                  const std::filesystem::path &mapPath,
+                                  std::string &errOut) {
+  const int createFlags =
+      O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
+  const int existFlags = O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
+  bool existed = false;
+  ScopedPosixFd fileFd;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    existed = false;
+    fileFd.fd = ::openat(dirFd, base, createFlags, 0666);
+    if (fileFd.fd >= 0 || errno != EEXIST)
+      break;
+    existed = true;
+    fileFd.fd = ::openat(dirFd, base, existFlags);
+    if (fileFd.fd >= 0 || errno != ENOENT)
+      break;
+  }
+  if (fileFd.fd < 0) {
+    int saved = errno;
+    if (isNoFollowSymlinkErrno(saved))
+      errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    else if (isNonRegularOpenErrno(saved))
+      errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    else
+      errOut = "cannot open file for writing: " + mapPath.string();
+    return -1;
+  }
+  if (!validateOpenedAutoMapFdPosix(fileFd.fd, mapPath, errOut))
+    return -1;
+  clearPosixNonBlock(fileFd.fd);
+  if (existed &&
+      !verifyExistingAutoMapSignaturePosix(fileFd.fd, mapPath, errOut)) {
+    return -1;
+  }
+  return fileFd.release();
+}
+
+bool writeAllToPosixFd(int fd, const std::string &content,
+                       const std::filesystem::path &mapPath,
+                       std::string &errOut) {
   if (::ftruncate(fd, 0) != 0) {
     errOut = "failed truncating file: " + mapPath.string();
     return false;
   }
   size_t offset = 0;
   while (offset < content.size()) {
-    ssize_t n =
-        ::write(fd, content.data() + offset, content.size() - offset);
+    ssize_t n = ::pwrite(fd, content.data() + offset, content.size() - offset,
+                         static_cast<off_t>(offset));
     if (n < 0) {
       if (errno == EINTR)
         continue;
@@ -259,31 +660,78 @@ bool writeAllToPosixFd(int fd, const std::string &content,
   }
   return true;
 }
+
+bool writeAutoDerivedDebugMapFileImpl(const std::filesystem::path &mapPath,
+                                      const std::string &content,
+                                      std::string &errOut) {
+  std::filesystem::path fname = mapPath.filename();
+  if (isInvalidAutoMapFilename(fname)) {
+    errOut = "cannot open file for writing: " + mapPath.string();
+    return false;
+  }
+  ScopedPosixFd dirFd(openAutoMapParentDirPosix(mapPath, errOut));
+  if (dirFd.fd < 0)
+    return false;
+  std::string base = fname.string();
+  ScopedPosixFd fileFd(
+      openAndValidateAutoMapFdPosix(dirFd.fd, base.c_str(), mapPath, errOut));
+  if (fileFd.fd < 0)
+    return false;
+  if (!writeAllToPosixFd(fileFd.fd, content, mapPath, errOut))
+    return false;
+  if (::close(fileFd.release()) != 0) {
+    errOut = "failed writing file: " + mapPath.string();
+    return false;
+  }
+  return true;
+}
 #endif
 
 } // namespace
 
-std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p) {
+std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p,
+                                               bool &resolvedOk) {
+  resolvedOk = false;
+  if (p.empty())
+    return {};
   std::error_code ec;
-  for (int depth = 0; depth < 16; ++depth) {
-    if (p.is_relative())
+  for (int depth = 0; depth <= kMaxAliasSymlinkHops; ++depth) {
+    if (p.is_relative()) {
       p = std::filesystem::absolute(p, ec);
+      if (ec)
+        return {};
+    }
     std::filesystem::path wc = std::filesystem::weakly_canonical(p, ec);
-    if (!ec && !wc.empty())
+    if (ec)
+      return {};
+    if (!wc.empty())
       p = std::move(wc);
     else
       p = p.lexically_normal();
-    if (!std::filesystem::is_symlink(std::filesystem::symlink_status(p, ec)))
-      break;
+
+    std::filesystem::file_status st = std::filesystem::symlink_status(p, ec);
+    if (ec && st.type() != std::filesystem::file_type::not_found)
+      return {};
+    if (!std::filesystem::is_symlink(st)) {
+      resolvedOk = true;
+      return p.lexically_normal();
+    }
+    if (depth == kMaxAliasSymlinkHops)
+      return {};
     std::filesystem::path target = std::filesystem::read_symlink(p, ec);
     if (ec)
-      break;
+      return {};
     if (target.is_absolute())
       p = std::move(target);
     else
       p = p.parent_path() / target;
   }
-  return p.lexically_normal();
+  return {};
+}
+
+std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p) {
+  bool ok = false;
+  return resolvePathForAliasCheck(std::move(p), ok);
 }
 
 bool pathsAliasSameFile(const std::filesystem::path &a,
@@ -292,14 +740,15 @@ bool pathsAliasSameFile(const std::filesystem::path &a,
     return false;
   if (isNullSinkPath(a) || isNullSinkPath(b))
     return false;
-  std::error_code ecA;
-  std::error_code ecB;
-  if (std::filesystem::exists(a, ecA) && std::filesystem::exists(b, ecB)) {
-    std::error_code ecEq;
-    if (std::filesystem::equivalent(a, b, ecEq) && !ecEq)
-      return true;
-  }
-  return resolvePathForAliasCheck(a) == resolvePathForAliasCheck(b);
+  if (sameExistingDiskObject(a, b))
+    return true;
+  bool okA = false;
+  bool okB = false;
+  std::filesystem::path ra = resolvePathForAliasCheck(a, okA);
+  std::filesystem::path rb = resolvePathForAliasCheck(b, okB);
+  if (!okA || !okB)
+    return true;
+  return ra == rb;
 }
 
 bool checkDebugMapNoPathCollisions(
@@ -310,10 +759,34 @@ bool checkDebugMapNoPathCollisions(
   const std::filesystem::path mapFsPath(debugMapPath);
   if (isNullSinkPath(mapFsPath))
     return true;
+  bool mapResolved = false;
+  const std::filesystem::path resolvedMap =
+      resolvePathForAliasCheck(mapFsPath, mapResolved);
+  if (!mapResolved) {
+    errOut = "cannot resolve debug map path '" + debugMapPath +
+             "' (symlink chain too deep or unresolvable)";
+    return false;
+  }
   for (const auto &cand : candidates) {
     if (cand.path.empty())
       continue;
-    if (pathsAliasSameFile(mapFsPath, cand.path)) {
+    const std::filesystem::path candFsPath(cand.path);
+    if (isNullSinkPath(candFsPath))
+      continue;
+    if (sameExistingDiskObject(mapFsPath, candFsPath)) {
+      errOut = "debug map path '" + debugMapPath + "' must not alias " +
+               cand.label + " '" + cand.path + "'";
+      return false;
+    }
+    bool candResolved = false;
+    const std::filesystem::path resolvedCand =
+        resolvePathForAliasCheck(candFsPath, candResolved);
+    if (!candResolved) {
+      errOut = "cannot verify debug map path '" + debugMapPath +
+               "' against unresolvable " + cand.label + " '" + cand.path + "'";
+      return false;
+    }
+    if (resolvedMap == resolvedCand) {
       errOut = "debug map path '" + debugMapPath + "' must not alias " +
                cand.label + " '" + cand.path + "'";
       return false;
@@ -347,6 +820,7 @@ bool checkAutoDerivedDebugMapDestination(const std::filesystem::path &mapPath,
       errOut = formatAutoMapRefusal("multi-linked file", mapPath, true);
       return false;
     }
+    return checkExistingAutoMapFile(mapPath, errOut);
   }
   return true;
 }
@@ -354,43 +828,7 @@ bool checkAutoDerivedDebugMapDestination(const std::filesystem::path &mapPath,
 bool writeAutoDerivedDebugMapFile(const std::filesystem::path &mapPath,
                                   const std::string &content,
                                   std::string &errOut) {
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-  std::filesystem::path fname = mapPath.filename();
-  if (fname.empty() || fname == "." || fname == "..") {
-    errOut = "cannot open file for writing: " + mapPath.string();
-    return false;
-  }
-  ScopedPosixFd dirFd(openAutoMapParentDirPosix(mapPath, errOut));
-  if (dirFd.fd < 0)
-    return false;
-  std::string base = fname.string();
-  const int openFlags =
-      O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
-  ScopedPosixFd fileFd(::openat(dirFd.fd, base.c_str(), openFlags, 0666));
-  if (fileFd.fd < 0) {
-    int saved = errno;
-    if (isNoFollowSymlinkErrno(saved))
-      errOut = formatAutoMapRefusal("symlink", mapPath, true);
-    else if (saved == EISDIR || saved == ENXIO)
-      errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
-    else
-      errOut = "cannot open file for writing: " + mapPath.string();
-    return false;
-  }
-  if (!validateOpenedAutoMapFdPosix(fileFd.fd, mapPath, errOut) ||
-      !writeAllToPosixFd(fileFd.fd, content, mapPath, errOut)) {
-    return false;
-  }
-  if (::close(fileFd.release()) != 0) {
-    errOut = "failed writing file: " + mapPath.string();
-    return false;
-  }
-  return true;
-#else
-  if (!checkAutoDerivedDebugMapDestination(mapPath, errOut))
-    return false;
-  return writeTextFile(mapPath, content, errOut);
-#endif
+  return writeAutoDerivedDebugMapFileImpl(mapPath, content, errOut);
 }
 
 bool isValidNsxIdentifier(const std::string &s) {

@@ -224,21 +224,24 @@ def verify_common_debug_map_collisions(
     )
     assert existing_wave.read_text(encoding="utf-8") == '{"keep":true}\n'
 
-    # POSIX /dev/null sink is exempt, while literal 'NUL' on POSIX is a normal file
+    # POSIX /dev/null sink (direct and symlinked) is exempt; literal 'NUL' is a normal file
     if os.name != "nt":
-        null_res = invoke_binary(
-            [
-                str(tool_bin),
-                "--check",
-                "--emit-core-ir",
-                "/dev/null",
-                "--emit-debug-map",
-                "/dev/null",
-                str(src_victim),
-            ],
-            env=env,
-        )
-        assert null_res.returncode == 0, null_res.stderr
+        null_link = col_dir / "dev_null_alias.json"
+        null_link.symlink_to("/dev/null")
+        for null_dest in ("/dev/null", str(null_link)):
+            null_res = invoke_binary(
+                [
+                    str(tool_bin),
+                    "--check",
+                    "--emit-core-ir",
+                    "/dev/null",
+                    "--emit-debug-map",
+                    null_dest,
+                    str(src_victim),
+                ],
+                env=env,
+            )
+            assert null_res.returncode == 0, null_res.stderr
         assert_rejected(
             [
                 str(tool_bin),
@@ -254,6 +257,74 @@ def verify_common_debug_map_collisions(
             stderr_substr="must not alias --emit-core-ir output",
         )
         assert not (col_dir / "NUL").exists()
+
+        # Symlink chains: <=40 hops resolve for alias detection; >40 hops are rejected upfront
+        deep_dir = col_dir / "symlink_chains"
+        deep_dir.mkdir()
+        mid_target = deep_dir / "mid_20_target.json"
+        mid_cur = mid_target
+        for hop in range(20):
+            nxt = deep_dir / f"mid_hop_{hop}.json"
+            nxt.symlink_to(mid_cur.name)
+            mid_cur = nxt
+        assert_rejected(
+            [
+                str(tool_bin),
+                "--check",
+                "--diagnostics-json",
+                str(mid_target),
+                "--emit-debug-map",
+                str(mid_cur),
+                str(src_victim),
+            ],
+            env=env,
+            stderr_substr="must not alias --diagnostics-json output",
+        )
+        assert not mid_target.exists()
+        r_mid_ok = invoke_binary(
+            [str(tool_bin), "--check", "--debug", "--emit-debug-map", str(mid_cur), str(src_victim)],
+            env=env,
+        )
+        assert r_mid_ok.returncode == 0, r_mid_ok.stderr
+        check_debug_map_payload(
+            json.loads(mid_target.read_text(encoding="utf-8")),
+            expected_opt="O0",
+            expected_debug=True,
+        )
+
+        deep_target = deep_dir / "deep_45_target.json"
+        deep_cur = deep_target
+        for hop in range(45):
+            nxt = deep_dir / f"deep_hop_{hop}.json"
+            nxt.symlink_to(deep_cur.name)
+            deep_cur = nxt
+        assert_rejected(
+            [
+                str(tool_bin),
+                "--check",
+                "--diagnostics-json",
+                str(deep_target),
+                "--emit-debug-map",
+                str(deep_cur),
+                str(src_victim),
+            ],
+            env=env,
+            stderr_substr="cannot resolve debug map path",
+        )
+        assert_rejected(
+            [
+                str(tool_bin),
+                "--check",
+                "--diagnostics-json",
+                str(deep_cur),
+                "--emit-debug-map",
+                str(deep_target),
+                str(src_victim),
+            ],
+            env=env,
+            stderr_substr="unresolvable --diagnostics-json output",
+        )
+        assert not deep_target.exists()
 
 
 def assert_true(cond: bool, detail: object = None) -> None:
@@ -792,7 +863,13 @@ def verify_nsxc_and_nsx_sv_synthesis(
         expected_debug=True,
     )
 
-    # POSIX symlink checks: '..' resolution, auto-map symlink refusal, and alias guards
+    # Pre-existing unrelated regular files at auto-derived <out>.debug.json / target/<pkg>.debug.json
+    verify_auto_map_unrelated_file_protection(nsx, nsxc_ft, design, proj, sandbox, env)
+
+    # Failed debug-map emission in nsxc backend path must still flush --emit-trace & --diagnostics-json
+    verify_nsxc_backend_trace_and_diag_on_map_failure(nsxc_ft, design, sandbox, env)
+
+    # POSIX symlink & permission checks: '..' resolution, 0300 dirs, auto-map symlink refusal, alias guards
     if os.name != "nt":
         real_a = sandbox / "real_a"
         (real_a / "sub").mkdir(parents=True)
@@ -810,7 +887,222 @@ def verify_nsxc_and_nsx_sv_synthesis(
             expected_opt="O0",
             expected_debug=True,
         )
+        verify_posix_write_search_only_output_dir(nsxc_ft, design, sandbox, env)
         verify_posix_debug_map_symlink_safety(nsx, nsxc_ft, design, proj, sandbox, env)
+
+
+def verify_auto_map_unrelated_file_protection(
+    nsx: Path,
+    nsxc_ft: list[str],
+    design: Path,
+    proj: Path,
+    sandbox: Path,
+    env: dict[str, str],
+) -> None:
+    prot_dir = sandbox / "unrelated_guard"
+    prot_dir.mkdir()
+    core_sample_path = prot_dir / "sample_core.json"
+    r_core = invoke_binary(
+        [nsxc_ft[0], "--check", "--emit-core-ir", str(core_sample_path), str(design)],
+        env=env,
+    )
+    assert r_core.returncode == 0, r_core.stderr
+    core_sample_txt = core_sample_path.read_text(encoding="utf-8")
+
+    for idx_case, unrelated_body in enumerate(
+        (
+            '{"unrelated":"keep_me"}\n',
+            core_sample_txt,
+            "",
+        )
+    ):
+        sv_dest = prot_dir / f"case_{idx_case}.sv"
+        map_dest = prot_dir / f"case_{idx_case}.debug.json"
+        map_dest.write_text(unrelated_body, encoding="utf-8")
+        assert_rejected(
+            [*nsxc_ft, "--debug", "--output", str(sv_dest), str(design)],
+            env=env,
+            stderr_substr="refusing to overwrite existing non-debug-map file",
+        )
+        assert map_dest.read_text(encoding="utf-8") == unrelated_body
+        assert not sv_dest.exists()
+
+    # Explicit --emit-debug-map overwrites unrelated file; subsequent auto-derived --debug updates it
+    ow_sv = prot_dir / "case_0.sv"
+    ow_map = prot_dir / "case_0.debug.json"
+    r_explicit = invoke_binary(
+        [*nsxc_ft, "--debug", "--output", str(ow_sv), "--emit-debug-map", str(ow_map), str(design)],
+        env=env,
+    )
+    assert r_explicit.returncode == 0, r_explicit.stderr
+    check_debug_map_payload(
+        json.loads(ow_map.read_text(encoding="utf-8")),
+        expected_opt="O0",
+        expected_debug=True,
+    )
+    r_auto_next = invoke_binary(
+        [*nsxc_ft, "--debug", "-O2", "--output", str(ow_sv), str(design)],
+        env=env,
+    )
+    assert r_auto_next.returncode == 0, r_auto_next.stderr
+    check_debug_map_payload(
+        json.loads(ow_map.read_text(encoding="utf-8")),
+        expected_opt="O2",
+        expected_debug=True,
+    )
+
+    # Manifest-driven `nsx build` refuses unrelated regular file at target/<pkg>.debug.json
+    target_map = proj / "target" / "pkg_opt.debug.json"
+    manifest_user_note = "USER_FILE_DO_NOT_CLOBBER\n"
+    target_map.write_text(manifest_user_note, encoding="utf-8")
+    assert_rejected(
+        [str(nsx), "build"],
+        cwd=proj,
+        env=env,
+        stderr_substr="refusing to overwrite existing non-debug-map file",
+    )
+    assert target_map.read_text(encoding="utf-8") == manifest_user_note
+    r_proj_exp = invoke_binary(
+        [str(nsx), "build", "--emit-debug-map", "target/pkg_opt.debug.json"],
+        cwd=proj,
+        env=env,
+    )
+    assert r_proj_exp.returncode == 0, r_proj_exp.stderr
+    r_proj_auto = invoke_binary([str(nsx), "build", "-O1"], cwd=proj, env=env)
+    assert r_proj_auto.returncode == 0, r_proj_auto.stderr
+    check_debug_map_payload(
+        json.loads(target_map.read_text(encoding="utf-8")),
+        expected_opt="O1",
+        expected_debug=True,
+    )
+
+
+def verify_nsxc_backend_trace_and_diag_on_map_failure(
+    nsxc_ft: list[str],
+    design: Path,
+    sandbox: Path,
+    env: dict[str, str],
+) -> None:
+    fl_dir = sandbox / "backend_map_fail_flush"
+    fl_dir.mkdir()
+    sv_a = fl_dir / "ok_a.sv"
+    trace_a = fl_dir / "trace_a.json"
+    diag_a = fl_dir / "diag_a.json"
+    missing_map = fl_dir / "no_such_dir" / "fail.debug.json"
+    res_a = invoke_binary(
+        [
+            *nsxc_ft,
+            "--debug",
+            "--output",
+            str(sv_a),
+            "--emit-debug-map",
+            str(missing_map),
+            "--emit-trace",
+            str(trace_a),
+            "--diagnostics-json",
+            str(diag_a),
+            str(design),
+        ],
+        env=env,
+    )
+    assert res_a.returncode != 0, "expected non-zero exit when explicit debug-map write fails"
+    assert sv_a.is_file() and "module DebugTarget(" in sv_a.read_text(encoding="utf-8")
+    assert trace_a.is_file() and "applied_requirements" in json.loads(
+        trace_a.read_text(encoding="utf-8")
+    )
+    assert diag_a.is_file() and json.loads(diag_a.read_text(encoding="utf-8")) == []
+
+    if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+        sv_b = fl_dir / "ok_b.sv"
+        map_b = fl_dir / "ok_b.debug.json"
+        trace_b = fl_dir / "trace_b.json"
+        diag_b = fl_dir / "diag_b.json"
+        seed_res = invoke_binary(
+            [*nsxc_ft, "--debug", "--output", str(sv_b), str(design)],
+            env=env,
+        )
+        assert seed_res.returncode == 0, seed_res.stderr
+        prior_map_text = map_b.read_text(encoding="utf-8")
+        map_b.chmod(0o444)
+        try:
+            res_b = invoke_binary(
+                [
+                    *nsxc_ft,
+                    "--debug",
+                    "-O1",
+                    "--output",
+                    str(sv_b),
+                    "--emit-trace",
+                    str(trace_b),
+                    "--diagnostics-json",
+                    str(diag_b),
+                    str(design),
+                ],
+                env=env,
+            )
+            assert res_b.returncode != 0, "expected non-zero exit when read-only auto-map fails"
+            assert trace_b.is_file() and "applied_requirements" in json.loads(
+                trace_b.read_text(encoding="utf-8")
+            )
+            assert diag_b.is_file() and json.loads(diag_b.read_text(encoding="utf-8")) == []
+            assert map_b.read_text(encoding="utf-8") == prior_map_text
+        finally:
+            map_b.chmod(0o644)
+
+
+def verify_posix_write_search_only_output_dir(
+    nsxc_ft: list[str],
+    design: Path,
+    sandbox: Path,
+    env: dict[str, str],
+) -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return
+    perm_root = sandbox / "perm_0300"
+    out_rel = perm_root / "out_rel"
+    out_abs = perm_root / "out_abs"
+    out_rel.mkdir(parents=True)
+    out_abs.mkdir(parents=True)
+    out_rel.chmod(0o300)
+    out_abs.chmod(0o300)
+    try:
+        r_rel1 = invoke_binary(
+            [*nsxc_ft, "--debug", "--output", "out_rel/design.sv", str(design)],
+            cwd=perm_root,
+            env=env,
+        )
+        assert r_rel1.returncode == 0, f"0300 relative output failed: {r_rel1.stderr}"
+        assert "module DebugTarget(" in (out_rel / "design.sv").read_text(encoding="utf-8")
+        check_debug_map_payload(
+            json.loads((out_rel / "design.debug.json").read_text(encoding="utf-8")),
+            expected_opt="O0",
+            expected_debug=True,
+        )
+        r_rel2 = invoke_binary(
+            [*nsxc_ft, "--debug", "-O1", "--output", "out_rel/design.sv", str(design)],
+            cwd=perm_root,
+            env=env,
+        )
+        assert r_rel2.returncode == 0, f"0300 relative overwrite failed: {r_rel2.stderr}"
+        check_debug_map_payload(
+            json.loads((out_rel / "design.debug.json").read_text(encoding="utf-8")),
+            expected_opt="O1",
+            expected_debug=True,
+        )
+
+        r_abs = invoke_binary(
+            [*nsxc_ft, "--debug", "--output", str(out_abs / "design.sv"), str(design)],
+            env=env,
+        )
+        assert r_abs.returncode == 0, f"0300 absolute output failed: {r_abs.stderr}"
+        check_debug_map_payload(
+            json.loads((out_abs / "design.debug.json").read_text(encoding="utf-8")),
+            expected_opt="O0",
+            expected_debug=True,
+        )
+    finally:
+        out_rel.chmod(0o700)
+        out_abs.chmod(0o700)
 
 
 def verify_posix_debug_map_symlink_safety(

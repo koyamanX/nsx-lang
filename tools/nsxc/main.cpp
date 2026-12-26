@@ -1283,12 +1283,11 @@ int main(int argc, char **argv) {
   std::string svText;
   if (!dispatchBackendCodegen(argv[0], opts, prog, reqIds, svText))
     return 1;
-  if (!emitDebugMapIfRequested(opts, selectedMod, ast.includedFiles))
-    return 1;
-
-  if (!emitFinalTraceIfRequested(opts, diag, selectedMod, svText, reqIds))
-    return 1;
+  const bool debugMapOk =
+      emitDebugMapIfRequested(opts, selectedMod, ast.includedFiles);
+  const bool traceOk =
+      emitFinalTraceIfRequested(opts, diag, selectedMod, svText, reqIds);
 
   flushDiagnostics(diag, opts.diagJsonPath);
-  return 0;
+  return (debugMapOk && traceOk) ? 0 : 1;
 }
