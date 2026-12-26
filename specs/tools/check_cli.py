@@ -1339,6 +1339,88 @@ def test_nsx_verify_bmc_prove_and_waveforms(nsx: Path, nsxc: Path) -> None:
         assert "nsx verify: module" in smt_stdout.stderr
 
 
+def test_cli_opt_level_and_debug_map(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.0-005, CLI-1.0-006, CLI-1.1-003, CLI-2.0-009, CLI-2.0-012: -O0/-O1/-O2, --debug, --emit-debug-map."""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_optdbg_") as tmp:
+        root = Path(tmp)
+        env = os.environ.copy()
+        env["NSXC"] = str(nsxc)
+
+        src = root / "fsm_cnt.nsx"
+        src.write_text(
+            "declare FsmCnt {\n"
+            "    input go;\n"
+            "    output q[4];\n"
+            "}\n"
+            "module FsmCnt {\n"
+            "    reg cnt[4] = 4'd0;\n"
+            "    wire step_w[4];\n"
+            "    state_name IDLE, RUN;\n"
+            "    step_w = cnt + 4'd1;\n"
+            "    state IDLE { if (go) goto RUN; }\n"
+            "    state RUN { cnt := step_w; goto IDLE; }\n"
+            "    q = cnt;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        # 既定値（フラグなし）と明示 -O2 の生成 SV が完全一致し、opt_level が O2 であることを確認する。
+        sv_def = root / "def.sv"
+        sv_o2 = root / "o2.sv"
+        core_def = root / "def.core.json"
+        assert _run([str(nsxc), "--emit-core-ir", str(core_def), "--output", str(sv_def), str(src)]).returncode == 0
+        assert _run([str(nsxc), "-O2", "--output", str(sv_o2), str(src)]).returncode == 0
+        assert sv_def.read_text(encoding="utf-8") == sv_o2.read_text(encoding="utf-8")
+        cfg_def = json.loads(core_def.read_text(encoding="utf-8"))["config"]
+        assert cfg_def["opt_level"] == "O2" and cfg_def["debug"] is False
+
+        # --debug 指定時は -O0 が適用され、<out>.debug.json が自動生成されることを確認する。
+        sv_dbg = root / "dbg_out.sv"
+        dbg_auto = root / "dbg_out.debug.json"
+        assert _run([str(nsxc), "--debug", "--output", str(sv_dbg), str(src)]).returncode == 0
+        assert sv_dbg.is_file() and dbg_auto.is_file()
+        dmap = json.loads(dbg_auto.read_text(encoding="utf-8"))
+        assert dmap["module"] == "FsmCnt" and dmap["opt_level"] == "O0" and dmap["debug"] is True
+        assert any(s["kind"] == "state_enum" for s in dmap["signals"])
+
+        # 後勝ち規則（--debug の後に -O1）および --emit-debug-map=FILE 指定を確認する。
+        explicit_map = root / "custom.map.json"
+        r_override = _run([
+            str(nsxc), "--debug", "-O1", f"--emit-debug-map={explicit_map}", "--check", str(src)
+        ])
+        assert r_override.returncode == 0, r_override.stderr
+        cmap = json.loads(explicit_map.read_text(encoding="utf-8"))
+        assert cmap["opt_level"] == "O1" and cmap["debug"] is True
+
+        # マニフェスト build.options の -O0/--debug と nsx check / nsx build での CLI 後勝ち上書きを確認する。
+        proj = root / "dbg_proj"
+        (proj / "src").mkdir(parents=True)
+        shutil.copyfile(src, proj / "src" / "main.nsx")
+        (proj / "nsx.toml").write_text(
+            '[package]\nname = "dbg_proj"\n[build]\nsources = ["src/main.nsx"]\n'
+            'options = ["-O0", "--debug"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        assert _run([str(nsx), "check", "-O1"], cwd=proj, env=env).returncode == 0
+        assert _run([str(nsx), "lint"], cwd=proj, env=env).returncode == 0
+        assert _run([str(nsx), "build", "-O2"], cwd=proj, env=env).returncode == 0
+        proj_map = json.loads((proj / "target" / "dbg_proj.debug.json").read_text(encoding="utf-8"))
+        assert proj_map["opt_level"] == "O2" and proj_map["debug"] is True
+
+        # 不正な最適化フラグや引数欠落は非ゼロ終了・標準エラー出力で拒否されることを確認する。
+        for bad_cmd in (
+            [str(nsxc), "-O3", "--check", str(src)],
+            [str(nsxc), "-O", "--check", str(src)],
+            [str(nsxc), "--emit-debug-map"],
+            [str(nsx), "build", "-O3"],
+            [str(nsx), "check", "--emit-debug-map", str(root / "no.json")],
+        ):
+            bad_res = _run(bad_cmd, cwd=proj, env=env)
+            assert bad_res.returncode != 0 and bad_res.stderr.strip(), bad_cmd
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -1407,6 +1489,15 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
         ],
         test_nsx_verify_bmc_prove_and_waveforms,
+    ),
+    (
+        "cli_opt_level_and_debug_map",
+        [
+            "CLI-1.0-005", "CLI-1.0-006", "CLI-1.1-003",
+            "CLI-2.0-009", "CLI-2.0-012",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_cli_opt_level_and_debug_map,
     ),
 ]
 

@@ -2,6 +2,7 @@
 #include "nsx/Driver/Manifest.h"
 
 #include "nsx/Driver/SourceDriver.h"
+#include "nsx/Frontend/CoreIR.h"
 
 #include <algorithm> // IWYU pragma: keep
 #include <array>
@@ -1321,11 +1322,15 @@ void populateBuildPlanOutputs(std::vector<Manifest> &&orderedPackages,
 } // namespace
 
 // @req CLI-1.1-003
+// @req CLI-2.0-012
 // @req CLI-3.0-002
 bool validateCircuitOptions(const std::vector<std::string> &opts,
                             std::string &errOut) {
+  nsx::fe::CompileConfig tmpCfg;
   for (size_t i = 0; i < opts.size(); ++i) {
     const std::string &opt = opts[i];
+    if (applyOptOrDebugFlag(opt, tmpCfg))
+      continue;
     if (opt.rfind("--compat=", 0) == 0) {
       const CircuitOptionRule *rule = findCircuitOptionRule("--compat");
       if (!checkCircuitOptionValue(*rule, opt.substr(9), errOut))

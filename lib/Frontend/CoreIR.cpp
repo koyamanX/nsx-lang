@@ -12,6 +12,18 @@
 
 namespace nsx::fe {
 
+const char *optLevelToString(OptLevel level) {
+  switch (level) {
+  case OptLevel::O0:
+    return "O0";
+  case OptLevel::O1:
+    return "O1";
+  case OptLevel::O2:
+    return "O2";
+  }
+  return "O2";
+}
+
 namespace {
 
 const char *boolStr(bool v) { return v ? "true" : "false"; }
@@ -177,6 +189,8 @@ void writeConfig(std::ostringstream &os, const CompileConfig &cfg) {
      << "\"reset_polarity\":\"" << resetPolarityStr(cfg.resetPolarity) << "\","
      << "\"reset_mode\":\"" << resetModeStr(cfg.resetMode) << "\","
      << "\"target\":\"" << compileTargetStr(cfg.target) << "\","
+     << "\"opt_level\":\"" << optLevelToString(cfg.optLevel) << "\","
+     << "\"debug\":" << boolStr(cfg.debugMode) << ","
      << "\"clock_name\":\"" << jsonEscape(cfg.clockName) << "\","
      << "\"reset_name\":\"" << jsonEscape(cfg.resetName) << "\""
      << "}";
@@ -360,7 +374,187 @@ void writeSimTasks(std::ostringstream &os,
   os << "]";
 }
 
+const std::string &regLogicalName(const CoreReg &r) {
+  return r.displayName.empty() ? r.name : r.displayName;
+}
+
+void writeDebugInstances(std::ostringstream &os, const CoreModule &mod) {
+  os << "[{\"logical_path\":\"" << jsonEscape(mod.name)
+     << "\",\"sv_path\":\"" << jsonEscape(mod.name)
+     << "\",\"module\":\"" << jsonEscape(mod.name) << "\"}";
+  for (const auto &inst : mod.externalInstances) {
+    std::string path = mod.name + "." + inst.instName;
+    os << ",{\"logical_path\":\"" << jsonEscape(path)
+       << "\",\"sv_path\":\"" << jsonEscape(path)
+       << "\",\"module\":\"" << jsonEscape(inst.moduleName) << "\",\"loc\":";
+    writeJsonLoc(os, inst.loc);
+    os << "}";
+  }
+  os << "]";
+}
+
+void writeDebugPorts(std::ostringstream &os,
+                     const std::vector<CorePort> &ports) {
+  os << "[";
+  for (size_t i = 0; i < ports.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    const auto &p = ports[i];
+    os << "{\"name\":\"" << jsonEscape(p.name)
+       << "\",\"sv_name\":\"" << jsonEscape(p.name)
+       << "\",\"dir\":\"" << portDirStr(p.dir)
+       << "\",\"width\":" << p.width
+       << ",\"implicit\":" << boolStr(p.isImplicit)
+       << ",\"role\":\"" << jsonEscape(p.role) << "\",\"loc\":";
+    writeJsonLoc(os, p.loc);
+    os << "}";
+  }
+  os << "]";
+}
+
+void writeDebugWires(std::ostringstream &os,
+                     const std::vector<CoreWire> &wires,
+                     const CompileConfig &cfg) {
+  os << "[";
+  for (size_t i = 0; i < wires.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    const auto &w = wires[i];
+    const bool preserved = isWireSymbolPreservedInSv(cfg, w.name);
+    os << "{\"name\":\"" << jsonEscape(w.name) << "\",\"sv_name\":";
+    if (preserved)
+      os << "\"" << jsonEscape(w.name) << "\"";
+    else
+      os << "null";
+    os << ",\"emitted\":" << boolStr(preserved)
+       << ",\"width\":" << w.width << ",\"loc\":";
+    writeJsonLoc(os, w.loc);
+    os << "}";
+  }
+  os << "]";
+}
+
+void writeDebugRegisters(std::ostringstream &os,
+                         const std::vector<CoreReg> &regs) {
+  os << "[";
+  for (size_t i = 0; i < regs.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    const auto &r = regs[i];
+    os << "{\"name\":\"" << jsonEscape(regLogicalName(r))
+       << "\",\"ir_name\":\"" << jsonEscape(r.name)
+       << "\",\"sv_name\":\"" << jsonEscape(r.name)
+       << "\",\"width\":" << r.width
+       << ",\"is_fsm_state\":" << boolStr(r.isFsmState)
+       << ",\"fsm_states\":";
+    writeJsonStrList(os, r.fsmStateNames);
+    os << ",\"loc\":";
+    writeJsonLoc(os, r.loc);
+    os << "}";
+  }
+  os << "]";
+}
+
+void writeDebugMemories(std::ostringstream &os,
+                        const std::vector<CoreMem> &memories) {
+  os << "[";
+  for (size_t i = 0; i < memories.size(); ++i) {
+    if (i > 0)
+      os << ",";
+    const auto &m = memories[i];
+    os << "{\"name\":\"" << jsonEscape(m.name)
+       << "\",\"sv_name\":\"" << jsonEscape(m.name)
+       << "\",\"depth\":" << m.depth
+       << ",\"width\":" << m.width << ",\"loc\":";
+    writeJsonLoc(os, m.loc);
+    os << "}";
+  }
+  os << "]";
+}
+
+void writeDebugFsmStates(std::ostringstream &os,
+                         const std::vector<CoreReg> &regs) {
+  os << "[";
+  bool first = true;
+  for (const auto &r : regs) {
+    if (!r.isFsmState)
+      continue;
+    if (!first)
+      os << ",";
+    first = false;
+    os << "{\"name\":\"" << jsonEscape(regLogicalName(r))
+       << "\",\"sv_name\":\"" << jsonEscape(r.name)
+       << "\",\"width\":" << r.width << ",\"states\":";
+    writeJsonStrList(os, r.fsmStateNames);
+    os << ",\"loc\":";
+    writeJsonLoc(os, r.loc);
+    os << "}";
+  }
+  os << "]";
+}
+
+struct DebugSignalEntry {
+  const char *kind;
+  const std::string &logicalName;
+  const std::string *svName;
+  bool emitted;
+  unsigned width;
+  const SourceLoc &loc;
+};
+
+void appendDebugSignalEntry(std::ostringstream &os, bool &first,
+                            const DebugSignalEntry &entry) {
+  if (!first)
+    os << ",";
+  first = false;
+  os << "{\"kind\":\"" << entry.kind
+     << "\",\"logical_name\":\"" << jsonEscape(entry.logicalName)
+     << "\",\"sv_name\":";
+  if (entry.svName != nullptr)
+    os << "\"" << jsonEscape(*entry.svName) << "\"";
+  else
+    os << "null";
+  os << ",\"emitted\":" << boolStr(entry.emitted)
+     << ",\"width\":" << entry.width << ",\"loc\":";
+  writeJsonLoc(os, entry.loc);
+  os << "}";
+}
+
+void writeDebugSignals(std::ostringstream &os, const CoreModule &mod) {
+  os << "[";
+  bool first = true;
+  for (const auto &p : mod.ports) {
+    appendDebugSignalEntry(
+        os, first, {"port", p.name, &p.name, true, p.width, p.loc});
+  }
+  for (const auto &w : mod.wires) {
+    const bool preserved = isWireSymbolPreservedInSv(mod.config, w.name);
+    appendDebugSignalEntry(os, first,
+                           {"wire", w.name, preserved ? &w.name : nullptr,
+                            preserved, w.width, w.loc});
+  }
+  for (const auto &r : mod.registers) {
+    const char *kind = r.isFsmState ? "state_enum" : "reg";
+    appendDebugSignalEntry(
+        os, first, {kind, regLogicalName(r), &r.name, true, r.width, r.loc});
+  }
+  for (const auto &m : mod.memories) {
+    appendDebugSignalEntry(
+        os, first, {"mem", m.name, &m.name, true, m.width, m.loc});
+  }
+  os << "]";
+}
+
 } // namespace
+
+bool isWireSymbolPreservedInSv(const CompileConfig &cfg,
+                               const std::string &wireName) {
+  const bool preserveMode =
+      cfg.debugMode || cfg.optLevel == OptLevel::O0 ||
+      (cfg.compatMode == CompatMode::Nsl && cfg.target == CompileTarget::Sim);
+  return preserveMode && !wireName.empty() &&
+         wireName.find("__") == std::string::npos;
+}
 
 void writeJsonLoc(std::ostream &os, const SourceLoc &loc) {
   os << "{\"file\":\"" << jsonEscape(loc.file) << "\",\"line\":" << loc.line
@@ -432,6 +626,30 @@ std::string coreProgramToJson(const CoreProgram &prog) {
     os << modJson;
   }
   os << "]}\n";
+  return os.str();
+}
+
+std::string coreModuleToDebugMapJson(const CoreModule &mod) {
+  std::ostringstream os;
+  os << "{\"schema_version\":\"1.0\","
+     << "\"module\":\"" << jsonEscape(mod.name) << "\","
+     << "\"opt_level\":\"" << optLevelToString(mod.config.optLevel) << "\","
+     << "\"debug\":" << boolStr(mod.config.debugMode) << ","
+     << "\"instances\":";
+  writeDebugInstances(os, mod);
+  os << ",\"ports\":";
+  writeDebugPorts(os, mod.ports);
+  os << ",\"wires\":";
+  writeDebugWires(os, mod.wires, mod.config);
+  os << ",\"registers\":";
+  writeDebugRegisters(os, mod.registers);
+  os << ",\"memories\":";
+  writeDebugMemories(os, mod.memories);
+  os << ",\"fsm_states\":";
+  writeDebugFsmStates(os, mod.registers);
+  os << ",\"signals\":";
+  writeDebugSignals(os, mod);
+  os << "}\n";
   return os.str();
 }
 

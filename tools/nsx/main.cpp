@@ -2,6 +2,7 @@
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
+#include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Lint/Lint.h"
@@ -46,11 +47,13 @@ void printHelp() {
             << "                  (--check, --lines START:END [FILE])\n"
             << "  lint [options]  Run static quality checks (W5001..W5005) on project sources\n"
             << "                  (--deny-warnings, --diagnostics-json FILE)\n"
-            << "  check           Run syntax and semantic checks on project sources\n"
+            << "  check [options] Run syntax and semantic checks on project sources\n"
+            << "                  (-O0, -O1, -O2, --debug)\n"
             << "  verify [opts]   Run implicit safety BMC / k-induction verification\n"
             << "                  (--top NAME, --bound K, --prove, --wave FILE,\n"
             << "                   --emit-smt2 FILE, --json [FILE...])\n"
-            << "  build           Compile project sources to target/<package.name>.sv\n\n"
+            << "  build [options] Compile project sources to target/<package.name>.sv\n"
+            << "                  (-O0, -O1, -O2, --debug, --emit-debug-map FILE)\n\n"
             << "Options:\n"
             << "  --help, -h      Show this help message\n"
             << "  --version       Show version information\n";
@@ -89,12 +92,23 @@ std::string findNsxc(const char *argv0) {
   return "";
 }
 
+struct BuildInvokeOptions {
+  bool checkMode = false;
+  std::vector<std::string> extraNsxcFlags;
+};
+
 void buildNsxcInvocationArgs(const std::string &nsxc, const Manifest &m,
-                             const ResolvedBuildPlan &plan, bool checkMode,
+                             const ResolvedBuildPlan &plan,
+                             const BuildInvokeOptions &invokeOpts,
                              std::vector<std::string> &ownedArgs) {
   ownedArgs.push_back(nsxc);
   for (const auto &opt : m.options)
     ownedArgs.push_back(opt);
+  // @req CLI-1.0-005
+  // @req CLI-1.0-006
+  // @req CLI-2.0-012
+  for (const auto &cliOpt : invokeOpts.extraNsxcFlags)
+    ownedArgs.push_back(cliOpt);
   // @req CLI-1.1-006
   if (!m.top.empty()) {
     ownedArgs.emplace_back("--top");
@@ -105,7 +119,7 @@ void buildNsxcInvocationArgs(const std::string &nsxc, const Manifest &m,
     ownedArgs.push_back(incDir);
   }
   std::string relOut = (fs::path("target") / (m.packageName + ".sv")).string();
-  if (checkMode) {
+  if (invokeOpts.checkMode) {
     ownedArgs.emplace_back("--check");
   } else {
     ownedArgs.emplace_back("--output");
@@ -117,7 +131,8 @@ void buildNsxcInvocationArgs(const std::string &nsxc, const Manifest &m,
 }
 
 int runNsxcWithManifest(const char *argv0, const Manifest &m,
-                        const ResolvedBuildPlan &plan, bool checkMode) {
+                        const ResolvedBuildPlan &plan,
+                        const BuildInvokeOptions &invokeOpts) {
   std::string nsxc = findNsxc(argv0);
   if (nsxc.empty()) {
     std::cerr << "nsx: could not locate nsxc executable\n";
@@ -133,7 +148,7 @@ int runNsxcWithManifest(const char *argv0, const Manifest &m,
 
   fs::path targetDir = m.rootDir / "target";
   bool targetDirExisted = fs::exists(targetDir, ec);
-  if (!checkMode && !targetDirExisted) {
+  if (!invokeOpts.checkMode && !targetDirExisted) {
     if (!fs::create_directories(targetDir, ec) && ec) {
       std::cerr << "nsx: cannot create target directory: " << ec.message()
                 << "\n";
@@ -150,7 +165,7 @@ int runNsxcWithManifest(const char *argv0, const Manifest &m,
   }
 
   std::vector<std::string> ownedArgs;
-  buildNsxcInvocationArgs(nsxc, m, plan, checkMode, ownedArgs);
+  buildNsxcInvocationArgs(nsxc, m, plan, invokeOpts, ownedArgs);
 
   llvm::SmallVector<llvm::StringRef> args;
   args.reserve(ownedArgs.size());
@@ -164,7 +179,7 @@ int runNsxcWithManifest(const char *argv0, const Manifest &m,
   if (rc != 0) {
     if (!execErr.empty())
       std::cerr << "nsx: failed executing nsxc: " << execErr << "\n";
-    if (!checkMode && !targetDirExisted) {
+    if (!invokeOpts.checkMode && !targetDirExisted) {
       std::error_code rmEc;
       if (fs::is_empty(targetDir, rmEc))
         fs::remove(targetDir, rmEc);
@@ -614,6 +629,10 @@ bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
                                  std::string &errOut) {
   for (size_t i = 0; i < manifestOpts.size(); ++i) {
     const std::string &tok = manifestOpts[i];
+    if (applyOptOrDebugFlag(tok, feOpts.config)) {
+      feOpts.usedOptOrDebugFlag = true;
+      continue;
+    }
     if (tok.rfind("--compat=", 0) == 0) {
       if (!applyFrontendSetting("compat", tok.substr(9), feOpts, errOut))
         return false;
@@ -850,14 +869,78 @@ int cmdLint(const std::vector<std::string> &args) {
   return 0;
 }
 
+std::string resolveDebugMapArgForNsxc(const fs::path &callerCwd,
+                                      const std::string &raw) {
+  if (raw == "-")
+    return raw;
+  fs::path p(raw);
+  // Preserve symlink components so '..' resolves via the OS filesystem.
+  return p.is_absolute() ? p.string() : (callerCwd / p).string();
+}
+
+bool parseCheckOrBuildArgs(const std::vector<std::string> &args,
+                           const fs::path &callerCwd,
+                           BuildInvokeOptions &invokeOut) {
+  const char *subName = invokeOut.checkMode ? "check" : "build";
+  CompileConfig dummyCfg;
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &a = args[i];
+    if (applyOptOrDebugFlag(a, dummyCfg)) {
+      // @req CLI-1.0-005
+      // @req CLI-1.0-006
+      // @req CLI-2.0-012
+      invokeOut.extraNsxcFlags.push_back(a);
+      continue;
+    }
+    if (!invokeOut.checkMode && a == "--emit-debug-map") {
+      if (i + 1U >= args.size() || args[i + 1U].empty()) {
+        // @req CLI-3.0-002
+        std::cerr << "nsx build: missing value for '--emit-debug-map'\n";
+        return false;
+      }
+      invokeOut.extraNsxcFlags.emplace_back("--emit-debug-map");
+      invokeOut.extraNsxcFlags.push_back(
+          resolveDebugMapArgForNsxc(callerCwd, args[++i]));
+      continue;
+    }
+    if (!invokeOut.checkMode && a.rfind("--emit-debug-map=", 0) == 0) {
+      std::string val = a.substr(17);
+      if (val.empty()) {
+        // @req CLI-3.0-002
+        std::cerr << "nsx build: empty value for '--emit-debug-map'\n";
+        return false;
+      }
+      invokeOut.extraNsxcFlags.emplace_back("--emit-debug-map");
+      invokeOut.extraNsxcFlags.push_back(
+          resolveDebugMapArgForNsxc(callerCwd, val));
+      continue;
+    }
+    // @req CLI-3.0-002
+    if (isInvalidOptimizationFlag(a)) {
+      std::cerr << "nsx " << subName << ": invalid optimization level '" << a
+                << "' (expected -O0, -O1, or -O2)\n";
+    } else {
+      std::cerr << "nsx " << subName << ": unexpected option or argument '" << a
+                << "'\n";
+    }
+    return false;
+  }
+  return true;
+}
+
 int cmdCheckOrBuild(const char *argv0, const std::vector<std::string> &args,
                     bool checkMode) {
-  if (!args.empty()) {
-    // @req CLI-3.0-002
-    std::cerr << "nsx " << (checkMode ? "check" : "build")
-              << ": unexpected argument '" << args.front() << "'\n";
+  std::error_code ec;
+  fs::path callerCwd = fs::current_path(ec);
+  if (ec) {
+    std::cerr << "nsx: " << ec.message() << "\n";
     return 1;
   }
+  BuildInvokeOptions invokeOpts;
+  invokeOpts.checkMode = checkMode;
+  if (!parseCheckOrBuildArgs(args, callerCwd, invokeOpts))
+    return 1;
+
   Manifest m;
   std::string err;
   if (!findAndLoadManifest(m, err)) {
@@ -875,7 +958,7 @@ int cmdCheckOrBuild(const char *argv0, const std::vector<std::string> &args,
   // @req CLI-1.0-005
   // @req CLI-1.0-006
   // @req CLI-3.0-004
-  return runNsxcWithManifest(argv0, m, plan, checkMode);
+  return runNsxcWithManifest(argv0, m, plan, invokeOpts);
 }
 
 struct VerifyCmdConfig {

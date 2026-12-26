@@ -88,6 +88,9 @@ void showStandaloneUsage() {
       << "  --format                     Format input source via NSXFormat\n"
       << "  -E                           Emit preprocessed source\n"
       << "  -I DIR / -D NAME[=V] / -U N  Preprocessor search/macro flags\n"
+      << "  -O0 / -O1 / -O2              Optimization level (default: -O2)\n"
+      << "  --debug                      Enable debug mode (implies -O0)\n"
+      << "  --emit-debug-map FILE        Write selected module debug map JSON ('-' stdout)\n"
       << "  --emit-core-ir FILE          Write selected module CoreIR JSON ('-' stdout)\n"
       << "  --emit-program-core-ir FILE  Write whole-program CoreIR JSON ('-' stdout)\n"
       << "  --emit-smt2 FILE             Write selected module QF_ABV SMT-LIB2 ('-' stdout)\n"
@@ -148,7 +151,8 @@ bool reportDiagnostics(const DiagnosticEngine &diag,
 bool isSettingKeyFlag(std::string_view key) {
   return key == "clock-edge" || key == "reset-polarity" ||
          key == "reset-mode" || key == "clock-name" || key == "reset-name" ||
-         key == "target" || key == "compat" || key == "top";
+         key == "target" || key == "compat" || key == "top" ||
+         key == "opt-level";
 }
 
 bool handleAttachedPreprocessorFlag(const std::string &arg,
@@ -312,6 +316,16 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     app.outputPath = val;
     return true;
   }
+  if (arg == "--emit-debug-map") {
+    if (val.empty()) {
+      std::cerr << "nsx-frontend-standalone: empty --emit-debug-map path\n";
+      return false;
+    }
+    app.fe.usedEmitFlag = true;
+    app.fe.usedOptOrDebugFlag = true;
+    app.fe.config.emitDebugMapPath = val;
+    return true;
+  }
   if (arg == "--emit-core-ir") {
     app.fe.usedEmitFlag = true;
     app.coreIrOutPath = val;
@@ -346,9 +360,10 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
-      arg == "--emit-core-ir" || arg == "--emit-program-core-ir" ||
-      arg == "--emit-smt2" || arg == "--verify-json" || arg == "--wave" ||
-      arg == "--bound" || arg == "--max-cycles" || arg == "--reset-cycles" ||
+      arg == "--emit-debug-map" || arg == "--emit-core-ir" ||
+      arg == "--emit-program-core-ir" || arg == "--emit-smt2" ||
+      arg == "--verify-json" || arg == "--wave" || arg == "--bound" ||
+      arg == "--max-cycles" || arg == "--reset-cycles" ||
       arg == "--sim-stim" || arg == "--sim-wave" || arg == "--sim-json" ||
       arg == "--diagnostics-json" || arg == "--equiv-rhs" ||
       arg == "--lec-rhs" || arg == "--equiv-rhs-top" ||
@@ -359,6 +374,10 @@ bool requiresNextArg(const std::string &arg) {
 }
 
 bool handleFlagToggle(const std::string &arg, StandaloneAppConfig &app) {
+  if (applyOptOrDebugFlag(arg, app.fe.config)) {
+    app.fe.usedOptOrDebugFlag = true;
+    return true;
+  }
   if (arg == "--check") {
     app.fe.checkOnly = true;
     return true;
@@ -414,6 +433,13 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
     }
     return true;
   }
+  if (arg.rfind("--emit-debug-map=", 0) == 0)
+    return handleValuedFlag("--emit-debug-map", arg.substr(17), app);
+  if (isInvalidOptimizationFlag(arg)) {
+    std::cerr << "nsx-frontend-standalone: invalid optimization level '" << arg
+              << "' (expected -O0, -O1, or -O2)\n";
+    return false;
+  }
   if (requiresNextArg(arg)) {
     if (index + 1 >= argc) {
       std::cerr << "nsx-frontend-standalone: missing value for '" << arg
@@ -427,6 +453,94 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
     return false;
   }
   app.files.push_back(std::move(arg));
+  return true;
+}
+
+bool standaloneHasOtherStdoutOutput(const StandaloneAppConfig &app) {
+  return app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
+         app.smt2OutPath == "-" ||
+         (app.isEquivMode() &&
+          (app.equivJsonOutPath == "-" || app.waveOutPath == "-")) ||
+         (app.isSafetyVerifyMode() &&
+          (app.verifyJsonOutPath == "-" || app.waveOutPath == "-")) ||
+         (app.simMode &&
+          (app.simInv.wavePath == "-" || app.simInv.reportJsonPath == "-")) ||
+         app.diagJsonOutPath == "-";
+}
+
+void addStandaloneFileOutput(std::vector<ArtifactPathEntry> &out,
+                             const char *label, const std::string &path) {
+  if (!path.empty() && path != "-")
+    out.push_back(ArtifactPathEntry{label, path});
+}
+
+struct StandaloneDebugMapInputs {
+  const std::vector<std::string> *incFiles = nullptr;
+  const std::vector<std::string> *rhsIncFiles = nullptr;
+  const std::vector<std::string> *readMemFiles = nullptr;
+  const std::vector<std::string> *rhsReadMemFiles = nullptr;
+};
+
+void appendCandidatePathList(const std::vector<std::string> *list,
+                             const char *label,
+                             std::vector<ArtifactPathEntry> &cands) {
+  if (list == nullptr)
+    return;
+  for (const auto &item : *list) {
+    if (!item.empty())
+      cands.push_back(ArtifactPathEntry{label, item});
+  }
+}
+
+void appendStandaloneInputCandidates(const StandaloneAppConfig &app,
+                                     const StandaloneDebugMapInputs &extra,
+                                     std::vector<ArtifactPathEntry> &cands) {
+  appendCandidatePathList(&app.files, "input file", cands);
+  appendCandidatePathList(&app.equivRhsFiles, "--equiv-rhs file", cands);
+  if (!app.simStimPath.empty())
+    cands.push_back(ArtifactPathEntry{"--sim-stim file", app.simStimPath});
+  appendCandidatePathList(extra.incFiles, "included file", cands);
+  appendCandidatePathList(extra.rhsIncFiles, "--equiv-rhs included file",
+                          cands);
+  appendCandidatePathList(extra.readMemFiles, "$readmemh/$readmemb file",
+                          cands);
+  appendCandidatePathList(extra.rhsReadMemFiles,
+                          "--equiv-rhs $readmemh/$readmemb file", cands);
+}
+
+bool checkStandaloneDebugMapCollisions(
+    const StandaloneAppConfig &app,
+    const StandaloneDebugMapInputs &extra = {}) {
+  const std::string &mapPath = app.fe.config.emitDebugMapPath;
+  if (mapPath.empty() || mapPath == "-")
+    return true;
+  std::vector<ArtifactPathEntry> cands;
+  appendStandaloneInputCandidates(app, extra, cands);
+  addStandaloneFileOutput(cands, "--emit-core-ir output", app.coreIrOutPath);
+  addStandaloneFileOutput(cands, "--emit-program-core-ir output",
+                          app.programIrOutPath);
+  addStandaloneFileOutput(cands, "--emit-smt2 output", app.smt2OutPath);
+  if (app.isEquivMode()) {
+    addStandaloneFileOutput(cands, "--equiv-json output", app.equivJsonOutPath);
+    addStandaloneFileOutput(cands, "--wave output", app.waveOutPath);
+  }
+  if (app.isSafetyVerifyMode()) {
+    addStandaloneFileOutput(cands, "--verify-json output",
+                            app.verifyJsonOutPath);
+    addStandaloneFileOutput(cands, "--wave output", app.waveOutPath);
+  }
+  if (app.simMode) {
+    addStandaloneFileOutput(cands, "--sim-wave output", app.simInv.wavePath);
+    addStandaloneFileOutput(cands, "--sim-json output",
+                            app.simInv.reportJsonPath);
+  }
+  addStandaloneFileOutput(cands, "--diagnostics-json output",
+                          app.diagJsonOutPath);
+  std::string err;
+  if (!checkDebugMapNoPathCollisions(mapPath, cands, err)) {
+    std::cerr << "nsx-frontend-standalone: " << err << "\n";
+    return false;
+  }
   return true;
 }
 
@@ -513,6 +627,53 @@ bool validateStandaloneModeFlags(const StandaloneAppConfig &app,
   return true;
 }
 
+bool validateStandaloneDistinctOutputs(const StandaloneAppConfig &app) {
+  auto activeOutputs = collectActiveStandaloneOutputs(app);
+  std::string outErr;
+  if (!nsx::verify::validateDistinctOutputDestinations(activeOutputs, outErr)) {
+    std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
+    return false;
+  }
+  if (!app.preprocessMode &&
+      !nsx::verify::validateOutputsDoNotAliasInputs(
+          activeOutputs, collectStandaloneInputSources(app), outErr)) {
+    std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
+    return false;
+  }
+  return true;
+}
+
+bool validateStandaloneCli(const StandaloneAppConfig &app) {
+  std::string modeErr;
+  if (!validateStandaloneModeFlags(app, modeErr)) {
+    std::cerr << "nsx-frontend-standalone: " << modeErr << "\n";
+    return false;
+  }
+  if (app.files.empty()) {
+    std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
+    return false;
+  }
+  if (app.preprocessMode && !app.fe.config.emitDebugMapPath.empty()) {
+    std::cerr << "nsx-frontend-standalone: --emit-debug-map cannot be "
+                 "combined with -E\n";
+    return false;
+  }
+  if (app.formatMode && !app.fe.config.emitDebugMapPath.empty()) {
+    std::cerr << "nsx-frontend-standalone: --emit-debug-map cannot be "
+                 "combined with --format\n";
+    return false;
+  }
+  if (app.fe.config.emitDebugMapPath == "-" &&
+      standaloneHasOtherStdoutOutput(app)) {
+    std::cerr << "nsx-frontend-standalone: --emit-debug-map '-' cannot share "
+                 "stdout with another '-' output\n";
+    return false;
+  }
+  if (!checkStandaloneDebugMapCollisions(app, {}))
+    return false;
+  return validateStandaloneDistinctOutputs(app);
+}
+
 bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
   for (int i = 1; i < argc; ++i) {
     std::string_view sv = argv[i];
@@ -527,28 +688,7 @@ bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
     if (!parseOneStandaloneArg(argc, argv, i, app))
       return false;
   }
-  std::string modeErr;
-  if (!validateStandaloneModeFlags(app, modeErr)) {
-    std::cerr << "nsx-frontend-standalone: " << modeErr << "\n";
-    return false;
-  }
-  if (app.files.empty()) {
-    std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
-    return false;
-  }
-  auto activeOutputs = collectActiveStandaloneOutputs(app);
-  std::string outErr;
-  if (!nsx::verify::validateDistinctOutputDestinations(activeOutputs, outErr)) {
-    std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
-    return false;
-  }
-  if (!app.preprocessMode &&
-      !nsx::verify::validateOutputsDoNotAliasInputs(
-          activeOutputs, collectStandaloneInputSources(app), outErr)) {
-    std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
-    return false;
-  }
-  return true;
+  return validateStandaloneCli(app);
 }
 
 int executeFormatMode(const StandaloneAppConfig &app) {
@@ -691,6 +831,19 @@ bool emitStandaloneSmt2(const StandaloneAppConfig &app,
   return emitDestination(app.smt2OutPath, smt2Text);
 }
 
+bool emitStandaloneDebugMap(const StandaloneAppConfig &app,
+                            const FrontendCompileResult &res) {
+  if (app.fe.config.emitDebugMapPath.empty())
+    return true;
+  if (res.selectedModule == nullptr) {
+    std::cerr << "nsx-frontend-standalone: no target module available for "
+                 "--emit-debug-map\n";
+    return false;
+  }
+  return emitDestination(app.fe.config.emitDebugMapPath,
+                         coreModuleToDebugMapJson(*res.selectedModule));
+}
+
 nsx::verify::EquivCliRequest
 makeStandaloneEquivRequest(const StandaloneAppConfig &app) {
   nsx::verify::EquivCliRequest req;
@@ -725,7 +878,12 @@ bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
       equivState.req, res.selectedModule, equivState.preparedRhs, res.diag);
   if (!verifyStandaloneIncludedHeaders(
           app, equivState.preparedRhs.rhsCompile.includedFiles,
-          "--equiv-rhs included file")) {
+          "--equiv-rhs included file") ||
+      !checkStandaloneDebugMapCollisions(
+          app,
+          {&res.includedFiles, &equivState.preparedRhs.rhsCompile.includedFiles,
+           &res.readMemFiles,
+           &equivState.preparedRhs.rhsCompile.readMemFiles})) {
     return false;
   }
   if (!rhsOk) {
@@ -736,7 +894,8 @@ bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
 }
 
 bool hasStandaloneStdoutPayload(const StandaloneAppConfig &app) {
-  return app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
+  return app.fe.config.emitDebugMapPath == "-" ||
+         app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
          app.smt2OutPath == "-" || app.verifyJsonOutPath == "-" ||
          app.equivJsonOutPath == "-" || app.waveOutPath == "-" ||
          app.simInv.wavePath == "-" || app.simInv.reportJsonPath == "-" ||
@@ -785,7 +944,8 @@ bool runStandaloneSim(StandaloneAppConfig &app,
 
 int runStandaloneSimAndFormal(StandaloneAppConfig &app,
                               FrontendCompileResult &res,
-                              const StandaloneEquivState &equivState) {
+                              const StandaloneEquivState &equivState,
+                              bool debugMapOk) {
   if (app.simMode && !runStandaloneSim(app, res)) {
     (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
     return 1;
@@ -801,18 +961,34 @@ int runStandaloneSimAndFormal(StandaloneAppConfig &app,
     equivOk = eqOut.ok;
   }
   if (app.isSafetyVerifyMode()) {
-    int vRc = executeStandaloneVerify(app, res);
-    return (vRc == 0 && equivOk) ? 0 : 1;
+    const int vRc = executeStandaloneVerify(app, res);
+    return (vRc == 0 && equivOk && debugMapOk) ? 0 : 1;
   }
   if (!equivOk) {
     (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
     return 1;
   }
-  if (!emitStandaloneSmt2(app, res.selectedModule))
-    return 1;
-  if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
+  const bool smtOk = emitStandaloneSmt2(app, res.selectedModule);
+  const bool diagOk = reportDiagnostics(res.diag, app.diagJsonOutPath);
+  if (!debugMapOk || !smtOk || !diagOk)
     return 1;
   return (app.denyWarnings && hasWarningDiag(res.diag)) ? 1 : 0;
+}
+
+bool handleStandaloneLhsError(const StandaloneAppConfig &app,
+                              const FrontendCompileResult &res) {
+  if (app.isEquivMode()) {
+    auto rhsInc = nsx::verify::discoverEquivRhsIncludedFiles(
+        makeStandaloneEquivRequest(app));
+    if (!verifyStandaloneIncludedHeaders(app, rhsInc,
+                                         "--equiv-rhs included file") ||
+        !checkStandaloneDebugMapCollisions(
+            app, {&res.includedFiles, &rhsInc, &res.readMemFiles, nullptr})) {
+      return false;
+    }
+  }
+  (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+  return true;
 }
 
 int executeCompileMode(StandaloneAppConfig &app) {
@@ -824,18 +1000,14 @@ int executeCompileMode(StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
     return 1;
   }
-  if (!verifyStandaloneIncludedHeaders(app, res.includedFiles, "included file"))
+  if (!verifyStandaloneIncludedHeaders(app, res.includedFiles,
+                                       "included file") ||
+      !checkStandaloneDebugMapCollisions(
+          app, {&res.includedFiles, nullptr, &res.readMemFiles, nullptr})) {
     return 1;
+  }
   if (res.diag.hasError) {
-    if (app.isEquivMode()) {
-      auto rhsInc = nsx::verify::discoverEquivRhsIncludedFiles(
-          makeStandaloneEquivRequest(app));
-      if (!verifyStandaloneIncludedHeaders(app, rhsInc,
-                                           "--equiv-rhs included file")) {
-        return 1;
-      }
-    }
-    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+    (void)handleStandaloneLhsError(app, res);
     return 1;
   }
   StandaloneEquivState equivState;
@@ -843,6 +1015,7 @@ int executeCompileMode(StandaloneAppConfig &app) {
     return 1;
   if (app.lintMode)
     nsx::lint::runLintChecks(res.ast, res.index, res.program, res.diag);
+  const bool debugMapOk = emitStandaloneDebugMap(app, res);
   if (res.selectedModule != nullptr &&
       !emitDestination(app.coreIrOutPath,
                        coreModuleToJson(*res.selectedModule))) {
@@ -850,7 +1023,7 @@ int executeCompileMode(StandaloneAppConfig &app) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
-  return runStandaloneSimAndFormal(app, res, equivState);
+  return runStandaloneSimAndFormal(app, res, equivState, debugMapOk);
 }
 
 } // namespace

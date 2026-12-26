@@ -11,16 +11,16 @@
 | `nsx fmt` | 自パッケージの `build.sources` および `test.sources` の各ファイルを重複なく整形し、差分のあるファイルだけを書き戻す。 |
 | `nsx fmt --check` | 自パッケージの整形対象のうち差分のあるファイル名を表示する。ファイルは書き換えない。 |
 | `nsx lint [OPTIONS]` | 依存グラフから解決したコンパイル単位を解析し、自パッケージの静的品質検査（`W5001`〜`W5005`）を実行する。 |
-| `nsx check` | 依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を使って `nsxc --check` 相当の構文・意味検査を行う。 |
+| `nsx check [OPTIONS]` | 依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインの `-O0`・`-O1`・`-O2`・`--debug` で上書き可）を使って `nsxc --check` 相当の構文・意味検査を行う。 |
 | `nsx verify [OPTIONS] [FILE...]` | テストベンチ不要で対象モジュールの暗黙安全性5項目に対する有界モデル検査または k-帰納法証明を実行し、違反時は該当箇所診断および反例波形を出力する。 |
-| `nsx build` | `nsx check` と同じソース順・回路設定でコンパイルし、`target/<package.name>.sv` を生成する。 |
+| `nsx build [OPTIONS]` | `nsx check` と同じソース順・回路設定（コマンドラインの `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` で上書き・追加可）でコンパイルし、`target/<package.name>.sv` を生成する。 |
 
 - <a id="cli-1.0-001"></a>**CLI-1.0-001** `[SHALL]` `nsx new NAME` は、`package.name` を `NAME`、`build.sources` を `["src/main.nsx"]` とした `NAME/nsx.toml` および `NAME/src/main.nsx` を生成し、生成直後に `nsx build` が成功するプロジェクトを作成しなければならない。
 - <a id="cli-1.0-002"></a>**CLI-1.0-002** `[SHALL]` `nsx fmt` は、自パッケージの `build.sources` と `test.sources` に列挙された各ファイルを出現順に重複なく整形し、整形前後で差分のあるファイルだけを書き戻さなければならない。
 - <a id="cli-1.0-003"></a>**CLI-1.0-003** `[SHALL]` `nsx fmt --check` は、整形差分のある対象ファイル名を表示しなければならない。
 - <a id="cli-1.0-004"></a>**CLI-1.0-004** `[SHALL NOT]` `nsx fmt --check` は、対象ファイルを書き換えてはならない。
-- <a id="cli-1.0-005"></a>**CLI-1.0-005** `[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を用いて `nsxc --check` 相当の構文・意味検査を実行しなければならない。
-- <a id="cli-1.0-006"></a>**CLI-1.0-006** `[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定でコンパイルし、`target/<package.name>.sv` を生成しなければならない。
+- <a id="cli-1.0-005"></a>**CLI-1.0-005** `[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug` が指定された場合は `build.options` の後に適用）を用いて `nsxc --check` 相当の構文・意味検査を実行しなければならない。
+- <a id="cli-1.0-006"></a>**CLI-1.0-006** `[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` が指定された場合は `build.options` の後に適用）でコンパイルし、`target/<package.name>.sv` を生成しなければならない。
 - <a id="cli-1.0-007"></a>**CLI-1.0-007** `[SHALL]` `nsx` の `fmt`・`lint`・`check`・`build`、および入力ファイル引数を省略した `nsx verify` は、カレントディレクトリから親方向に探索して最初に見つけた `nsx.toml` を使用し、見つからない場合はエラーを報告しなければならない。
 - <a id="cli-1.0-008"></a>**CLI-1.0-008** `[SHALL]` `nsx` は、各マニフェスト内の相対パスをその `nsx.toml` のあるディレクトリを基準として解決し、`target/` 出力先をルートパッケージの `nsx.toml` のあるディレクトリを基準として解決しなければならない。
 - <a id="cli-1.0-009"></a>**CLI-1.0-009** `[SHALL NOT]` `nsx fmt` および `nsx fmt --check` は、`dependencies` で参照された外部依存パッケージのファイルを検査または書き換えてはならない。
@@ -61,7 +61,7 @@ nsxc --reset-polarity active-low --reset-mode sync --top Counter --output target
 
 - <a id="cli-1.1-001"></a>**CLI-1.1-001** `[SHALL]` `nsx` は、マニフェストの必須キー `package.name`（空でない文字列）を検証し、生成する `.sv` のベース名に使用しなければならない。
 - <a id="cli-1.1-002"></a>**CLI-1.1-002** `[SHALL]` `nsx` は、マニフェストの必須キー `build.sources`（空でない文字列1個以上の配列）を検証し、配列の順番をパッケージ内のコンパイル順としなければならない。
-- <a id="cli-1.1-003"></a>**CLI-1.1-003** `[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された7項目の回路設定以外のオプション、未知のテーブル・未知のキー、重複するテーブル・キー、または不正な型が含まれる場合はエラーを報告しなければならない。
+- <a id="cli-1.1-003"></a>**CLI-1.1-003** `[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された9項目の回路設定以外のオプション、未知のテーブル・未知のキー、重複するテーブル・キー、または不正な型が含まれる場合はエラーを報告しなければならない。
 - <a id="cli-1.1-004"></a>**CLI-1.1-004** `[SHALL]` `nsx` は、マニフェストの省略可能キー `package.version`（省略時は `"0.1.0"`）を受け付け、空文字列または文字列以外の型が指定された場合はエラーを報告しなければならない。
 - <a id="cli-1.1-005"></a>**CLI-1.1-005** `[SHALL]` `nsx` は、マニフェストの省略可能キー `package.edition`（省略時は `"1.0"`）を検証し、`"1.0"` 以外の値または文字列以外の型が指定された場合はエラーを報告しなければならない。
 - <a id="cli-1.1-006"></a>**CLI-1.1-006** `[SHALL]` `nsx` は、マニフェストの省略可能キー `build.top` に有効な NSX 識別子が指定されたとき `nsx check` および `nsx build` で `--top <build.top>` を適用し、無効な識別子または文字列以外の型が指定された場合はエラーを報告しなければならない。
@@ -158,6 +158,9 @@ nsxc [OPTIONS] FILE...
 | `--top NAME` | `--emit-core-ir` / `--emit-trace` 等の対象モジュール名を指定する。 |
 | `--target MODE` | 生成対象を指定する（`synth` または `sim`、既定：`synth`）。`synth` は `simulation` モジュールおよび表示・終了タスク等のシミュレーション専用記述を除外し（`_readmemb`/`_readmemh` の初期化データは保持）、`sim` はそれらを SystemVerilog として出力する。 |
 | `--compat MODE` | 言語互換モードを指定する（`strict` または `nsl`、`--compat=nsl` 形式も受理、既定：`strict`）。`strict` は言語仕様の全制約を適用し、`nsl` は互換性ガイドに定める NSL 後方互換規則を有効にする。 |
+| `-O0`、`-O1`、`-O2` | コード生成の最適化レベルを指定する（既定：`-O2`）。複数指定時は最後の指定を有効とする。 |
+| `--debug` | デバッグ出力モードを有効にし、最適化レベルを `-O0` に設定する。HDL出力時に `--emit-debug-map` が省略された場合は、出力先の拡張子を `.debug.json` に置き換えたパスへデバッグシンボルマップ JSON を併せて出力する。 |
+| `--emit-debug-map FILE` | デバッグシンボルマップ JSON を `FILE` に出力する（`--emit-debug-map=FILE` 形式も受理）。 |
 | `--emit-core-ir FILE` | 確定済み CoreIR JSON を出力する。 |
 | `--emit-mlir FILE` | 下位変換前の NSX MLIR を出力する。 |
 | `--emit-hw-mlir FILE` | CIRCT HW/Comb/Seq MLIR を出力する。 |
@@ -167,7 +170,7 @@ nsxc [OPTIONS] FILE...
 | `--help` | 使用法を表示する。 |
 | `--version` | コンパイラのバージョンを表示する。 |
 
-回路設定はコンパイル単位全体に適用する。`build.options` に指定できるのは次の7項目とする。
+回路設定はコンパイル単位全体に適用する。`build.options` に指定できるのは次の9項目とする。
 
 | オプション | 指定値 | 既定値 | 動作 |
 | --- | --- | --- | --- |
@@ -178,6 +181,8 @@ nsxc [OPTIONS] FILE...
 | `--reset-name` | 端子名 | `p_reset` | 自動生成するリセット端子の名前を指定する。 |
 | `--target` | `synth`、`sim` | `synth` | 順に論理合成向け出力（`simulation` モジュール・表示／終了タスクを除外）、シミュレーション向け出力とする。 |
 | `--compat` | `strict`、`nsl` | `strict` | 順に厳格な NSX 仕様、互換性ガイドに定める NSL 後方互換モードとする。 |
+| `-O0`、`-O1`、`-O2` | なし（単一フラグ） | `-O2` | コード生成の最適化レベルを指定する。複数指定時は最後の指定を有効とする。 |
+| `--debug` | なし（単一フラグ） | 無効 | デバッグ出力モードを有効にし、最適化レベルを `-O0` に設定する。 |
 
 `interface` を指定したモジュールでは暗黙のクロック・リセット端子の自動生成を抑制し、明示した端子名を保持する。
 
@@ -189,9 +194,10 @@ nsxc [OPTIONS] FILE...
 - <a id="cli-2.0-006"></a>**CLI-2.0-006** `[SHALL]` `nsxc` は、`--top NAME` で対象トップモジュールを指定でき、省略時は最終モジュールを対象とし、指定した名前のモジュールが存在しない場合はエラーを報告しなければならない。
 - <a id="cli-2.0-007"></a>**CLI-2.0-007** `[SHALL]` `nsxc` は、`--target synth|sim`（既定値 `synth`）を受け付け、`synth` では `simulation` モジュールと表示・終了タスクを除外しつつ `_readmemb`/`_readmemh` の初期化データを保持し、`sim` ではそれらを SystemVerilog として出力しなければならない。
 - <a id="cli-2.0-008"></a>**CLI-2.0-008** `[SHALL]` `nsxc` は、`--clock-edge rising|falling`（既定値 `rising`）、`--reset-polarity active-high|active-low`（既定値 `active-high`）、`--reset-mode async|sync`（既定値 `async`）、`--clock-name NAME`（既定値 `m_clock`）、および `--reset-name NAME`（既定値 `p_reset`）をコンパイル単位全体に適用しなければならない。
-- <a id="cli-2.0-009"></a>**CLI-2.0-009** `[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--diagnostics-json FILE`、および `--firtool PATH` の各補助出力・ツール指定オプションに対応しなければならない。
+- <a id="cli-2.0-009"></a>**CLI-2.0-009** `[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--emit-debug-map FILE`、`--diagnostics-json FILE`、および `--firtool PATH` の各補助出力・ツール指定オプションに対応しなければならない。
 - <a id="cli-2.0-010"></a>**CLI-2.0-010** `[SHALL]` `nsxc` は、`--help` で使用法を、`--version` でバージョン情報を表示して終了コード `0` で終了しなければならない。
 - <a id="cli-2.0-011"></a>**CLI-2.0-011** `[SHALL]` `nsxc` は、`--compat strict|nsl`（`--compat=strict` および `--compat=nsl` 形式も受理、既定値 `strict`）を受け付け、`strict` では本仕様の全制約を適用し、`nsl` では互換性ガイドに定める NSL 後方互換規則を有効にしなければならない。
+- <a id="cli-2.0-012"></a>**CLI-2.0-012** `[SHALL]` `nsxc` は、最適化レベル `-O0`・`-O1`・`-O2`（既定値 `-O2`）および `--debug`（デバッグ出力モードを有効化し最適化レベルを `-O0` に設定）を引数順の後勝ち規則で受け付け、`--emit-debug-map FILE`（`--emit-debug-map=FILE` 形式も受理）指定時は `FILE` に、HDL 出力を伴う `--debug` 指定で `--emit-debug-map` 省略時は出力先の拡張子を `.debug.json` に置き換えたパスにデバッグシンボルマップ JSON を出力しなければならない。
 
 ## 3. 診断と終了
 

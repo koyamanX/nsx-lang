@@ -12,7 +12,7 @@ nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）
 | [specs/](specs/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[要求タグの表記](specs/RFC_2119.md)、[CLI仕様（nsx・nsxc）](specs/cli.md) |
 | [specs/quint/](specs/quint/) | Quint ゴールデンモデルと仕様不変条件・ITFトレース検証（`specs/quint/items.txt`） |
 | [specs/lean/](specs/lean/) | Lean 4 ライブラリ（`NSX.*`）・仕様項目普遍証明（`Items.*`）・`nsx-itf-check`・翻訳検証器 `nsx-tv` |
-| [specs/traceability/](specs/traceability/) | 仕様・EBNF・CLI 全869項目（`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 52件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)） |
+| [specs/traceability/](specs/traceability/) | 仕様・EBNF・CLI 全870項目（`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 53件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)） |
 | [specs/compliance/](specs/compliance/README.md) | 適合試験の手引き、[試験回路 1,376件](specs/compliance/cases/)、[CLI適合試験](specs/tools/check_cli.py)、[仕様番号と試験の対応表](specs/compliance/coverage.csv) |
 | [specs/tools/](specs/tools/README.md) | 仕様・適合試験・RTMの検査（`check.py`・`rtm.py`）、デュアルアダプタ（`nsx_sv_adapter.py`・`nsx_quint_adapter.py`）、仕様ヘッダー同期（`sync_spec_headers.py`） |
 | [test/](test/) | CMake/CTest統合テスト（[test/CMakeLists.txt](test/CMakeLists.txt)）、C++単体テスト（`nsx-unit-tests`）、複数ファイル・Verilator実行時検証（`test/multifile/`・`test/sim_runtime/`） |
@@ -312,7 +312,7 @@ specs/lean/.lake/build/bin/nsx-tv --prove build/Acc.core.json build/Acc.sv build
 python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py
 python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_quint_adapter.py
 
-# 4. 869項目 要件トレーサビリティマトリクス（RTM）検査
+# 4. 870項目 要件トレーサビリティマトリクス（RTM）検査
 python3 specs/tools/rtm.py --check --require-phase 5
 ```
 

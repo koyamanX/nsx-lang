@@ -87,6 +87,12 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             --standalone $<TARGET_FILE:nsx-frontend-standalone>
   )
   add_test(
+    NAME nsx_cli_opt_debug_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_cli_opt_debug.py"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+  )
+  add_test(
     NAME nsx_standalone_compliance_check
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/standalone/verify_standalone_parity.py"
@@ -192,6 +198,20 @@ add_test(
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_lint.py"
           --nsx $<TARGET_FILE:nsx>
           --standalone "$<TARGET_FILE_DIR:nsx>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+)
+
+set(_nsx_opt_dbg_firtool_args --without-firtool)
+if(NSX_FIRTOOL_EXE)
+  set(_nsx_opt_dbg_firtool_args --firtool "${NSX_FIRTOOL_EXE}")
+endif()
+add_test(
+  NAME nsx_cli_opt_debug_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_cli_opt_debug.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+          --allow-missing-standalone
+          ${_nsx_opt_dbg_firtool_args}
 )
 
 add_test(
