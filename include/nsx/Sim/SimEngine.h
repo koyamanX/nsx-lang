@@ -5,7 +5,9 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Sim/FourState.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -135,15 +137,28 @@ private:
   Bit4 evalClockTruth(const std::string &clkName);
   std::unordered_map<std::string, bool> computeTickFiredClocks();
   void executeClockStep(const std::unordered_map<std::string, bool> &fired);
+  void executeClockCascade(std::unordered_map<std::string, bool> fired);
   Vec4 computeRegisterNext(const nsx::fe::CoreReg &reg, const Vec4 &curVal,
                            bool &anyResetActiveOut);
   std::vector<Vec4> computeMemoryNext(const nsx::fe::CoreMem &mem,
                                       const std::vector<Vec4> &curWords,
                                       bool &fatalStopOut);
+  void dispatchSimTask(size_t idx, const nsx::fe::CoreSimTask &st,
+                       std::string rendered);
   void evaluatePreEdgeSimTasks();
   void evaluatePostEdgeMonitors();
+  void accumulateGuardCounts(
+      const std::vector<nsx::fe::CoreGuardedValue> &list,
+      SimCycleControlSnapshot &ctrlSnap) const;
   void recordCurrentCycleWaveform();
   void recordFinalSnapshot();
+  bool handleStimTick(std::istringstream &ls, unsigned lineNo,
+                      std::string &errOut);
+  bool handleStimDrive(std::istringstream &ls, unsigned lineNo,
+                       std::string &errOut);
+  void handleStimSample(std::istringstream &ls);
+  bool dispatchStimLine(const std::string &line, unsigned lineNo,
+                        std::string &errOut);
 
   const nsx::fe::CoreModule &mod_;
   SimConfig cfg_;

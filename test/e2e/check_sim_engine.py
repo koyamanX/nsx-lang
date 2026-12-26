@@ -408,7 +408,7 @@ reset_on
 tick 1
 reset_off
 drive we1=1 addr1=4'd1 data1=8'hAA we2=1 addr2=4'd1 data2=8'hBB
-tick 1
+tick 10
 """,
         encoding="utf-8",
     )
@@ -420,7 +420,76 @@ tick 1
     )
     assert p_mh_bad.returncode != 0
     assert "NSX runtime error [NSX-5.3-032]: memory write hazard on 'm'" in p_mh_bad.stderr
-    assert json.loads(mh_bad_rep.read_text(encoding="utf-8"))["stop_reason"] == "mem_hazard"
+    mh_bad_json = json.loads(mh_bad_rep.read_text(encoding="utf-8"))
+    assert mh_bad_json["stop_reason"] == "mem_hazard"
+    assert mh_bad_json["cycles_executed"] == 2
+
+    # 6. Dual-memory hazard isolation: unrelated memory preserves pre-edge contents
+    dual_mem_nsx = work / "dual_mem_haz.nsx"
+    dual_mem_nsx.write_text(
+        """\
+declare DualMemHaz {
+    input init_en, haz_en;
+    output q_good[8], q_bad[8];
+}
+module DualMemHaz {
+    mem m_good[2][8];
+    mem m_bad[2][8];
+    if (init_en) {
+        m_good[1'd0] := 8'h5A;
+        m_bad[1'd0] := 8'h33;
+    }
+    if (haz_en) {
+        m_good[1'd0] := 8'h99;
+        m_bad[1'd0] := 8'hAA;
+    }
+    if (haz_en & ~init_en) m_bad[1'd0] := 8'hBB;
+    q_good = m_good[1'd0];
+    q_bad = m_bad[1'd0];
+}
+""",
+        encoding="utf-8",
+    )
+    dual_stim = work / "dual_mem_haz.stim"
+    dual_stim.write_text(
+        "reset_on\ntick 1\nreset_off\ndrive init_en=1 haz_en=0\ntick 1\n"
+        "drive init_en=0 haz_en=1\ntick 1\nsample q_good q_bad\n",
+        encoding="utf-8",
+    )
+    dual_rep = work / "dual_mem_haz.json"
+    p_dual = run_sim_bin(
+        exe, [dual_mem_nsx], ["--sim-stim", str(dual_stim), "--sim-json", str(dual_rep)]
+    )
+    assert p_dual.returncode != 0
+    dual_data = json.loads(dual_rep.read_text(encoding="utf-8"))
+    assert dual_data["final_samples"]["q_good"]["hex"] == "5a"
+    assert dual_data["final_samples"]["q_bad"]["bin"] == "xxxxxxxx"
+
+    # 7. >64-bit %c low-byte extraction, raw 0xFF UTF-8 safe JSON, huge %width guard, --sim-json -
+    fmt_edge_nsx = work / "fmt_edge.nsx"
+    fmt_edge_nsx.write_text(
+        """\
+declare FmtEdge simulation { output done_o; }
+module FmtEdge {
+    done_o = 1'b1;
+    _init {
+        _display("bigc=%c raw=%c huge=%99999999999999999999d",
+                 128'h10000000000000000000000000000041, 8'hFF, 8'd7);
+        _finish;
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    fmt_wave_json = work / "fmt_edge.wave.json"
+    p_fmt = run_sim_bin(
+        exe, [fmt_edge_nsx], ["--sim-json", "-", "--sim-wave", str(fmt_wave_json)]
+    )
+    assert p_fmt.returncode == 0, p_fmt.stderr
+    fmt_rep = json.loads(p_fmt.stdout)
+    fmt_wj = json.loads(fmt_wave_json.read_text(encoding="utf-8"))
+    assert "bigc=A raw=\xff huge=%99999999999999999999d" in fmt_rep["stdout"]
+    assert fmt_wj["stdout"] == fmt_rep["stdout"]
 
 
 def check_hierarchical_waveforms_and_cli_errors(exe: Path, work: Path) -> None:
@@ -605,28 +674,126 @@ sample q
     assert any(s["is_control"] and len(s["fired_cycles"]) > 0 for s in pw["signals"])
     assert any(len(c["fired_controls"]) > 0 for c in pw["control_activity"])
 
-    # CLI validation errors
+    # Derived child clock driven by parent divider register (NSX-6.1-005)
+    clk_div_nsx = work / "clk_div_child.nsx"
+    clk_div_nsx.write_text(
+        """\
+declare ChildClkCnt interface {
+    input m_clock, p_reset;
+    output cnt[4];
+}
+module ChildClkCnt {
+    reg c[4] = 4'd0;
+    c := c + 4'd1;
+    cnt = c;
+}
+declare ParentClkDiv {
+    output div_clk;
+    output child_cnt[4];
+}
+module ParentClkDiv {
+    reg div_r = 1'b0;
+    ChildClkCnt u;
+    div_r := ~div_r;
+    u.m_clock = div_r;
+    u.p_reset = p_reset;
+    div_clk = div_r;
+    child_cnt = u.cnt;
+}
+""",
+        encoding="utf-8",
+    )
+    clk_div_stim = work / "clk_div_child.stim"
+    clk_div_stim.write_text(
+        "reset_on\ntick 1\nreset_off\n"
+        "tick 1\nsample div_clk child_cnt\n"
+        "tick 1\nsample div_clk child_cnt\n"
+        "tick 1\nsample div_clk child_cnt\n"
+        "tick 1\nsample div_clk child_cnt\n",
+        encoding="utf-8",
+    )
+    clk_div_rep = work / "clk_div_child.json"
+    p_cdiv = run_sim_bin(
+        exe,
+        [clk_div_nsx],
+        ["--top", "ParentClkDiv", "--sim-stim", str(clk_div_stim), "--sim-json", str(clk_div_rep)],
+    )
+    assert p_cdiv.returncode == 0, p_cdiv.stderr
+    cdiv_s = json.loads(clk_div_rep.read_text(encoding="utf-8"))["scripted_samples"]
+    assert [(s["div_clk"]["uint"], s["child_cnt"]["uint"]) for s in cdiv_s] == [
+        (1, 1),
+        (0, 1),
+        (1, 2),
+        (0, 2),
+    ]
+
+    # Reject unmodeled external interface instance & verify --sim + --emit-smt2 coexistence
+    ext_ifc_nsx = work / "ext_ifc_unmodeled.nsx"
+    ext_ifc_nsx.write_text(
+        "declare UnmodeledBox interface { input a[4]; output y[4]; }\n"
+        "declare TopWithExt { input x[4]; output z[4]; }\n"
+        "module TopWithExt { UnmodeledBox bx; bx.a = x; z = bx.y; }\n",
+        encoding="utf-8",
+    )
+    p_ext = run_sim_bin(exe, [ext_ifc_nsx], ["--top", "TopWithExt"])
+    assert p_ext.returncode != 0
+    assert "external interface instance 'bx'" in p_ext.stderr
+
+    smt_combo_out = work / "combo_sim.smt2"
+    p_combo = run_sim_bin(
+        exe, [pipe_nsx], ["--max-cycles", "2", "--emit-smt2", str(smt_combo_out)]
+    )
+    assert p_combo.returncode == 0, p_combo.stderr
+    assert smt_combo_out.is_file() and "(set-logic QF_ABV)" in smt_combo_out.read_text(encoding="utf-8")
+
+    # Enforce --max-cycles across auto reset & stimulus tick loops
+    zero_rep = work / "zero_budget.json"
+    assert run_sim_bin(exe, [pipe_nsx], ["--max-cycles", "0", "--sim-json", str(zero_rep)]).returncode == 0
+    zj = json.loads(zero_rep.read_text(encoding="utf-8"))
+    assert zj["stop_reason"] == "max_cycles" and zj["cycles_executed"] == 0
+
+    cap_stim = work / "cap_budget.stim"
+    cap_stim.write_text("tick 25\n", encoding="utf-8")
+    cap_rep = work / "cap_budget.json"
+    assert run_sim_bin(
+        exe, [pipe_nsx], ["--max-cycles", "3", "--sim-stim", str(cap_stim), "--sim-json", str(cap_rep)]
+    ).returncode == 0
+    cj = json.loads(cap_rep.read_text(encoding="utf-8"))
+    assert cj["stop_reason"] == "max_cycles" and cj["cycles_executed"] == 3
+
+    # CLI & stimulus tick validation errors
     bad_ext = run_sim_bin(exe, [src], ["--sim-wave", str(work / "bad.txt")])
     assert bad_ext.returncode != 0
-    bad_cyc = run_sim_bin(exe, [src], ["--max-cycles", "notanumber"])
-    assert bad_cyc.returncode != 0
-    bad_stim = work / "bad.stim"
-    bad_stim.write_text("unknown_directive 123\n", encoding="utf-8")
-    assert run_sim_bin(exe, [src], ["--sim-stim", str(bad_stim)]).returncode != 0
+    for bad_flag, bad_val in (
+        ("--max-cycles", "notanumber"),
+        ("--max-cycles", "-1"),
+        ("--reset-cycles", "+2"),
+        ("--max-cycles", "99999999999999999999999999999"),
+    ):
+        assert run_sim_bin(exe, [src], [bad_flag, bad_val]).returncode != 0
+    for idx_bad, bad_line in enumerate(
+        ("unknown_directive 123\n", "tick -1\n", "tick 2 trailing\n", "tick 99999999999999999999999999\n")
+    ):
+        bad_stim = work / f"bad_{idx_bad}.stim"
+        bad_stim.write_text(bad_line, encoding="utf-8")
+        assert run_sim_bin(exe, [src], ["--sim-stim", str(bad_stim)]).returncode != 0
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--standalone", type=Path, required=True)
+    ap.add_argument("--standalone", type=Path, default=None)
     ap.add_argument("--nsxc", type=Path, default=None)
     args = ap.parse_args()
 
     runners: list[Path] = []
-    assert args.standalone.is_file(), f"Missing standalone binary: {args.standalone}"
-    runners.append(args.standalone)
+    if args.standalone is not None and args.standalone.is_file():
+        runners.append(args.standalone.resolve())
+    elif args.nsxc is None:
+        raise AssertionError(f"Missing standalone binary: {args.standalone}")
     if args.nsxc is not None:
         assert args.nsxc.is_file(), f"Missing nsxc binary: {args.nsxc}"
-        runners.append(args.nsxc)
+        runners.append(args.nsxc.resolve())
+    assert runners, "No simulation runner executable provided"
 
     with tempfile.TemporaryDirectory(prefix="nsx_sim_e2e_") as td:
         root = Path(td)

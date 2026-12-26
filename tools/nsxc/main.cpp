@@ -9,6 +9,7 @@
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/SemanticIndex.h"
+#include "nsx/Sim/FourState.h"
 #include "nsx/Sim/SimEngine.h"
 #include "nsx/Sim/SimWaveform.h"
 #include "nsx/Verify/SMTEncoder.h"
@@ -40,6 +41,7 @@
 #include <algorithm> // IWYU pragma: keep
 #include <array>
 #include <cstddef> // IWYU pragma: keep
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -575,9 +577,8 @@ ArgAction parseSimOption(const std::string &arg, int argc, char **argv,
     const char *v = consumeOptionArg(argc, argv, index, arg);
     if (!v)
       return ArgAction::ExitError;
-    char *endN = nullptr;
-    unsigned long long parsed = std::strtoull(v, &endN, 10);
-    if (!endN || endN == v || *endN != '\0') {
+    uint64_t parsed = 0;
+    if (!nsx::sim::parseSimUint64(v, parsed)) {
       std::cerr << "nsxc: invalid " << arg << " '" << v << "'\n";
       return ArgAction::ExitError;
     }
@@ -864,9 +865,17 @@ bool runSimStep(CliOptions &opts, const CoreModule *selectedMod) {
     std::cerr << "nsxc: " << err << "\n";
     return false;
   }
-  if (!out.result.stdoutText.empty()) {
+  bool hasStdoutPayload =
+      (opts.simInv.reportJsonPath == "-" || opts.simInv.wavePath == "-" ||
+       opts.verifyJsonPath == "-" || opts.emitSmt2Path == "-" ||
+       opts.wavePath == "-");
+  if (!hasStdoutPayload && !out.result.stdoutText.empty()) {
     std::cout << out.result.stdoutText;
     std::cout.flush();
+    if (!std::cout) {
+      std::cerr << "nsxc: failed writing to stdout\n";
+      return false;
+    }
   }
   for (const auto &warnLine : out.result.warnings)
     std::cerr << warnLine << "\n";

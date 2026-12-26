@@ -5,6 +5,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Lint/Lint.h"
+#include "nsx/Sim/FourState.h"
 #include "nsx/Sim/SimEngine.h"
 #include "nsx/Sim/SimWaveform.h"
 #include "nsx/Verify/SMTEncoder.h"
@@ -12,6 +13,7 @@
 #include "nsx/Verify/Waveform.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem> // IWYU pragma: keep
 #include <iostream>
@@ -139,6 +141,91 @@ bool handleAttachedPreprocessorFlag(const std::string &arg,
   return false;
 }
 
+enum class ValuedFlagResult { Unhandled, Handled, Error };
+
+ValuedFlagResult handleSimValuedFlag(const std::string &arg,
+                                     const std::string &val,
+                                     StandaloneAppConfig &app) {
+  if (arg == "--max-cycles" || arg == "--reset-cycles") {
+    uint64_t n = 0;
+    if (!nsx::sim::parseSimUint64(val, n)) {
+      std::cerr << "nsx-frontend-standalone: invalid " << arg << " '" << val
+                << "'\n";
+      return ValuedFlagResult::Error;
+    }
+    if (arg == "--max-cycles")
+      app.simInv.maxCycles = n;
+    else
+      app.simInv.resetCycles = n;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--sim-stim") {
+    app.simMode = true;
+    app.fe.checkOnly = true;
+    app.simStimPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--sim-wave") {
+    if (!nsx::sim::detectSimWaveFormat(val, app.simInv.waveFmt)) {
+      std::cerr << "nsx-frontend-standalone: --sim-wave '" << val
+                << "' must end with .vcd or .json\n";
+      return ValuedFlagResult::Error;
+    }
+    app.simMode = true;
+    app.fe.checkOnly = true;
+    app.simInv.wavePath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--sim-json") {
+    app.simMode = true;
+    app.fe.checkOnly = true;
+    app.simInv.reportJsonPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  return ValuedFlagResult::Unhandled;
+}
+
+ValuedFlagResult handleVerifyValuedFlag(const std::string &arg,
+                                        const std::string &val,
+                                        StandaloneAppConfig &app) {
+  if (arg == "--emit-smt2") {
+    app.fe.usedEmitFlag = true;
+    app.smt2OutPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--verify-json") {
+    app.fe.usedEmitFlag = true;
+    app.verifyMode = true;
+    app.fe.checkOnly = true;
+    app.verifyJsonOutPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--wave") {
+    if (!nsx::verify::detectWaveformFormat(val, app.waveFmt)) {
+      std::cerr << "nsx-frontend-standalone: --wave '" << val
+                << "' must end with .vcd or .json\n";
+      return ValuedFlagResult::Error;
+    }
+    app.fe.usedEmitFlag = true;
+    app.verifyMode = true;
+    app.fe.checkOnly = true;
+    app.waveOutPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--bound") {
+    char *endPtr = nullptr;
+    long parsed = std::strtol(val.c_str(), &endPtr, 10);
+    if (!endPtr || endPtr == val.c_str() || *endPtr != '\0' || parsed < 0 ||
+        parsed > static_cast<long>(nsx::verify::kMaxSmtUnrollBound)) {
+      std::cerr << "nsx-frontend-standalone: invalid --bound '" << val << "'\n";
+      return ValuedFlagResult::Error;
+    }
+    app.smtBound = static_cast<unsigned>(parsed);
+    return ValuedFlagResult::Handled;
+  }
+  return ValuedFlagResult::Unhandled;
+}
+
 bool handleValuedFlag(const std::string &arg, const std::string &val,
                       StandaloneAppConfig &app) {
   if (arg == "-I") {
@@ -167,83 +254,17 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     app.programIrOutPath = val;
     return true;
   }
-  if (arg == "--emit-smt2") {
-    app.fe.usedEmitFlag = true;
-    app.smt2OutPath = val;
-    return true;
-  }
-  if (arg == "--verify-json") {
-    app.fe.usedEmitFlag = true;
-    app.verifyMode = true;
-    app.fe.checkOnly = true;
-    app.verifyJsonOutPath = val;
-    return true;
-  }
-  if (arg == "--wave") {
-    if (!nsx::verify::detectWaveformFormat(val, app.waveFmt)) {
-      std::cerr << "nsx-frontend-standalone: --wave '" << val
-                << "' must end with .vcd or .json\n";
-      return false;
-    }
-    app.fe.usedEmitFlag = true;
-    app.verifyMode = true;
-    app.fe.checkOnly = true;
-    app.waveOutPath = val;
-    return true;
-  }
-  if (arg == "--bound") {
-    char *endPtr = nullptr;
-    long parsed = std::strtol(val.c_str(), &endPtr, 10);
-    if (!endPtr || endPtr == val.c_str() || *endPtr != '\0' || parsed < 0 ||
-        parsed > static_cast<long>(nsx::verify::kMaxSmtUnrollBound)) {
-      std::cerr << "nsx-frontend-standalone: invalid --bound '" << val << "'\n";
-      return false;
-    }
-    app.smtBound = static_cast<unsigned>(parsed);
-    return true;
-  }
-  if (arg == "--max-cycles" || arg == "--reset-cycles") {
-    char *endU = nullptr;
-    unsigned long long n = std::strtoull(val.c_str(), &endU, 10);
-    if (!endU || endU == val.c_str() || *endU != '\0') {
-      std::cerr << "nsx-frontend-standalone: invalid " << arg << " '" << val
-                << "'\n";
-      return false;
-    }
-    if (arg == "--max-cycles")
-      app.simInv.maxCycles = n;
-    else
-      app.simInv.resetCycles = n;
-    return true;
-  }
-  if (arg == "--sim-stim") {
-    app.simMode = true;
-    app.fe.checkOnly = true;
-    app.simStimPath = val;
-    return true;
-  }
-  if (arg == "--sim-wave") {
-    if (!nsx::sim::detectSimWaveFormat(val, app.simInv.waveFmt)) {
-      std::cerr << "nsx-frontend-standalone: --sim-wave '" << val
-                << "' must end with .vcd or .json\n";
-      return false;
-    }
-    app.simMode = true;
-    app.fe.checkOnly = true;
-    app.simInv.wavePath = val;
-    return true;
-  }
-  if (arg == "--sim-json") {
-    app.simMode = true;
-    app.fe.checkOnly = true;
-    app.simInv.reportJsonPath = val;
-    return true;
-  }
   if (arg == "--diagnostics-json") {
     app.fe.usedEmitFlag = true;
     app.diagJsonOutPath = val;
     return true;
   }
+  ValuedFlagResult vRes = handleVerifyValuedFlag(arg, val, app);
+  if (vRes != ValuedFlagResult::Unhandled)
+    return vRes == ValuedFlagResult::Handled;
+  ValuedFlagResult sRes = handleSimValuedFlag(arg, val, app);
+  if (sRes != ValuedFlagResult::Unhandled)
+    return sRes == ValuedFlagResult::Handled;
   if (arg.rfind("--", 0) == 0 && isSettingKeyFlag(arg.substr(2))) {
     std::string err;
     if (!applyFrontendSetting(arg.substr(2), val, app.fe, err)) {
@@ -465,18 +486,24 @@ bool emitStandaloneSmt2(const StandaloneAppConfig &app,
   return emitDestination(app.smt2OutPath, smt2Text);
 }
 
-int executeStandaloneSim(StandaloneAppConfig &app,
-                         const FrontendCompileResult &res) {
+bool hasStandaloneStdoutPayload(const StandaloneAppConfig &app) {
+  return app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
+         app.smt2OutPath == "-" || app.verifyJsonOutPath == "-" ||
+         app.waveOutPath == "-" || app.simInv.wavePath == "-" ||
+         app.simInv.reportJsonPath == "-" || app.diagJsonOutPath == "-";
+}
+
+bool runStandaloneSim(StandaloneAppConfig &app,
+                      const FrontendCompileResult &res) {
   if (res.selectedModule == nullptr) {
     std::cerr << "nsx-frontend-standalone: no target module for --sim\n";
-    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
-    return 1;
+    return false;
   }
   if (!app.simStimPath.empty()) {
     std::string ioErr;
     if (!readTextFile(app.simStimPath, app.simInv.stimulusText, ioErr)) {
       std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
-      return 1;
+      return false;
     }
     app.simInv.hasStimulus = true;
   }
@@ -485,25 +512,25 @@ int executeStandaloneSim(StandaloneAppConfig &app,
   if (!nsx::sim::executeSimSession(*res.selectedModule, app.simInv, simOut,
                                    simErr)) {
     std::cerr << "nsx-frontend-standalone: " << simErr << "\n";
-    return 1;
+    return false;
   }
-  if (!simOut.result.stdoutText.empty()) {
+  if (!hasStandaloneStdoutPayload(app) && !simOut.result.stdoutText.empty()) {
     std::cout << simOut.result.stdoutText;
     std::cout.flush();
+    if (!std::cout) {
+      std::cerr << "nsx-frontend-standalone: failed writing to stdout\n";
+      return false;
+    }
   }
   for (const auto &w : simOut.result.warnings)
     std::cerr << w << "\n";
   for (const auto &e : simOut.result.errors)
     std::cerr << e << "\n";
   if (!emitDestination(app.simInv.wavePath, simOut.wavePayload) ||
-      !emitDestination(app.simInv.reportJsonPath, simOut.reportJsonPayload) ||
-      !reportDiagnostics(res.diag, app.diagJsonOutPath)) {
-    return 1;
+      !emitDestination(app.simInv.reportJsonPath, simOut.reportJsonPayload)) {
+    return false;
   }
-  return (!simOut.result.passed() ||
-          (app.denyWarnings && hasWarningDiag(res.diag)))
-             ? 1
-             : 0;
+  return simOut.result.passed();
 }
 
 int executeCompileMode(StandaloneAppConfig &app) {
@@ -528,8 +555,10 @@ int executeCompileMode(StandaloneAppConfig &app) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
-  if (app.simMode)
-    return executeStandaloneSim(app, res);
+  if (app.simMode && !runStandaloneSim(app, res)) {
+    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+    return 1;
+  }
   if (app.verifyMode)
     return executeStandaloneVerify(app, res);
   if (!emitStandaloneSmt2(app, res.selectedModule))

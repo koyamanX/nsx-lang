@@ -2,9 +2,11 @@
 #include "nsx/Sim/FourState.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -32,9 +34,7 @@ std::vector<bool> parseHexBitPlane(std::string_view hexStr, unsigned width) {
     char c = hexStr[i - 1];
     if (c == '_')
       continue;
-    int nib = decodeHexDigit(c);
-    if (nib < 0)
-      nib = 0;
+    int nib = std::max(decodeHexDigit(c), 0);
     for (unsigned k = 0; k < 4U && bitPos < width; ++k, ++bitPos)
       plane[bitPos] = (((nib >> k) & 1) != 0);
   }
@@ -72,7 +72,7 @@ std::string formatDecimalBits(const std::vector<Bit4> &bits) {
     return "0";
 
   std::string digits;
-  while (!(chunks.size() == 1U && chunks[0] == 0U)) {
+  while (chunks.size() != 1U || chunks[0] != 0U) {
     uint64_t rem = 0;
     for (size_t i = chunks.size(); i > 0; --i) {
       uint64_t acc = (rem << 16U) | chunks[i - 1];
@@ -152,12 +152,57 @@ bool parseDecimalToBits(unsigned targetWidth, std::string_view digits,
   return true;
 }
 
+unsigned radixBitStep(char base) {
+  switch (base) {
+  case 'h':
+  case 'H':
+    return 4U;
+  case 'o':
+  case 'O':
+    return 3U;
+  case 'b':
+  case 'B':
+    return 1U;
+  default:
+    return 0U;
+  }
+}
+
+int maxDigitForStep(unsigned step) {
+  if (step == 4U)
+    return 15;
+  if (step == 3U)
+    return 7;
+  return 1;
+}
+
+bool appendRadixDigitBits(char c, unsigned step, std::vector<Bit4> &rawLsb,
+                          Bit4 &lastTop) {
+  if (c == 'x' || c == 'X' || c == '?') {
+    rawLsb.insert(rawLsb.end(), step, Bit4::BX);
+    lastTop = Bit4::BX;
+    return true;
+  }
+  if (c == 'z' || c == 'Z') {
+    rawLsb.insert(rawLsb.end(), step, Bit4::BZ);
+    lastTop = Bit4::BZ;
+    return true;
+  }
+  int dv = decodeHexDigit(c);
+  if (dv < 0 || dv > maxDigitForStep(step))
+    return false;
+  for (unsigned k = 0; k < step; ++k)
+    rawLsb.push_back(((dv >> k) & 1) != 0 ? Bit4::B1 : Bit4::B0);
+  lastTop = Bit4::B0;
+  return true;
+}
+
 bool parseRadixDigits(unsigned targetWidth, char base, std::string_view body,
                       Vec4 &out) {
   if (base == 'd' || base == 'D')
     return parseDecimalToBits(targetWidth, body, out);
-  unsigned step = (base == 'h' || base == 'H') ? 4U : ((base == 'o' || base == 'O') ? 3U : 1U);
-  if (step == 1U && base != 'b' && base != 'B')
+  unsigned step = radixBitStep(base);
+  if (step == 0U)
     return false;
 
   std::vector<Bit4> rawLsb;
@@ -166,23 +211,8 @@ bool parseRadixDigits(unsigned targetWidth, char base, std::string_view body,
     char c = body[i - 1];
     if (c == '_')
       continue;
-    if (c == 'x' || c == 'X' || c == '?') {
-      for (unsigned k = 0; k < step; ++k)
-        rawLsb.push_back(Bit4::BX);
-      lastTop = Bit4::BX;
-    } else if (c == 'z' || c == 'Z') {
-      for (unsigned k = 0; k < step; ++k)
-        rawLsb.push_back(Bit4::BZ);
-      lastTop = Bit4::BZ;
-    } else {
-      int dv = decodeHexDigit(c);
-      int maxDigit = (step == 4U) ? 15 : ((step == 3U) ? 7 : 1);
-      if (dv < 0 || dv > maxDigit)
-        return false;
-      for (unsigned k = 0; k < step; ++k)
-        rawLsb.push_back(((dv >> k) & 1) != 0 ? Bit4::B1 : Bit4::B0);
-      lastTop = Bit4::B0;
-    }
+    if (!appendRadixDigitBits(c, step, rawLsb, lastTop))
+      return false;
   }
   if (rawLsb.empty())
     return false;
@@ -391,48 +421,94 @@ std::string Vec4::toBinString() const {
   return out;
 }
 
+namespace {
+
+char encodeHexNibble(const std::vector<Bit4> &bits, size_t base, size_t cnt) {
+  static constexpr std::array<char, 16> kHex = {
+      '0', '1', '2', '3', '4', '5', '6', '7',
+      '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+  bool anyX = false;
+  bool anyZ = false;
+  bool any01 = false;
+  unsigned val = 0;
+  for (size_t k = 0; k < cnt; ++k) {
+    Bit4 b = bits[base + k];
+    if (b == Bit4::BX) {
+      anyX = true;
+    } else if (b == Bit4::BZ) {
+      anyZ = true;
+    } else {
+      any01 = true;
+      if (b == Bit4::B1)
+        val |= (1U << k);
+    }
+  }
+  if (anyX || (anyZ && any01))
+    return 'x';
+  if (anyZ)
+    return 'z';
+  return kHex[val & 0xFU];
+}
+
+std::string trimLeadingZeros(const std::string &s) {
+  size_t nz = s.find_first_not_of('0');
+  return (nz == std::string::npos) ? "0" : s.substr(nz);
+}
+
+std::string formatHexSpec(const std::string &rawHex, bool upper, int fieldWidth,
+                          bool zeroPad) {
+  std::string trimmed = trimLeadingZeros(rawHex);
+  if (upper) {
+    for (char &ch : trimmed)
+      ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+  }
+  return applyFieldPadding(trimmed, fieldWidth, zeroPad);
+}
+
+std::string formatLowByteChar(const std::vector<Bit4> &bits, int fieldWidth) {
+  size_t limit = std::min<size_t>(8U, bits.size());
+  bool allLowZ = true;
+  bool anyLowUnknown = false;
+  uint8_t byteVal = 0;
+  for (size_t k = 0; k < limit; ++k) {
+    Bit4 b = bits[k];
+    if (b != Bit4::BZ)
+      allLowZ = false;
+    if (b == Bit4::BX || b == Bit4::BZ) {
+      anyLowUnknown = true;
+    } else if (b == Bit4::B1) {
+      byteVal |= static_cast<uint8_t>(1U << k);
+    }
+  }
+  if (anyLowUnknown)
+    return applyFieldPadding(allLowZ ? "z" : "x", fieldWidth, false);
+  if (byteVal == 0U)
+    return "";
+  return applyFieldPadding(std::string(1U, static_cast<char>(byteVal)),
+                           fieldWidth, false);
+}
+
+} // namespace
+
 std::string Vec4::toHexString() const {
-  static constexpr char kHex[] = "0123456789abcdef";
   size_t nibbles = (bits_.size() + 3U) / 4U;
   std::string out;
   out.reserve(nibbles);
   for (size_t n = nibbles; n > 0; --n) {
     size_t base = (n - 1U) * 4U;
     size_t cnt = std::min<size_t>(4U, bits_.size() - base);
-    bool anyX = false;
-    bool anyZ = false;
-    bool any01 = false;
-    unsigned val = 0;
-    for (size_t k = 0; k < cnt; ++k) {
-      Bit4 b = bits_[base + k];
-      if (b == Bit4::BX)
-        anyX = true;
-      else if (b == Bit4::BZ)
-        anyZ = true;
-      else {
-        any01 = true;
-        if (b == Bit4::B1)
-          val |= (1U << k);
-      }
-    }
-    if (anyX || (anyZ && any01))
-      out.push_back('x');
-    else if (anyZ)
-      out.push_back('z');
-    else
-      out.push_back(kHex[val & 0xFU]);
+    out.push_back(encodeHexNibble(bits_, base, cnt));
   }
   return out;
 }
 
 std::string Vec4::formatSpec(char spec, int fieldWidth, bool zeroPad) const {
   if (spec == 'b' || spec == 'B') {
-    std::string bin = toBinString();
-    size_t firstNonZero = bin.find_first_not_of('0');
-    std::string trimmed =
-        (firstNonZero == std::string::npos) ? "0" : bin.substr(firstNonZero);
-    return applyFieldPadding(trimmed, fieldWidth, zeroPad);
+    return applyFieldPadding(trimLeadingZeros(toBinString()), fieldWidth,
+                             zeroPad);
   }
+  if (spec == 'c' || spec == 'C')
+    return formatLowByteChar(bits_, fieldWidth);
   if (!isKnown())
     return applyFieldPadding(isAllZ() ? "z" : "x", fieldWidth, false);
   if (spec == 'd' || spec == 'D')
@@ -440,19 +516,8 @@ std::string Vec4::formatSpec(char spec, int fieldWidth, bool zeroPad) const {
   if (spec == 'o' || spec == 'O')
     return applyFieldPadding(formatOctalBits(bits_), fieldWidth, zeroPad);
   if (spec == 'h' || spec == 'x' || spec == 'H' || spec == 'X') {
-    std::string hx = toHexString();
-    size_t nz = hx.find_first_not_of('0');
-    std::string trimmed = (nz == std::string::npos) ? "0" : hx.substr(nz);
-    if (spec == 'H' || spec == 'X') {
-      for (char &ch : trimmed)
-        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    }
-    return applyFieldPadding(trimmed, fieldWidth, zeroPad);
-  }
-  if (spec == 'c' || spec == 'C') {
-    auto v = toUint64();
-    uint8_t byteVal = static_cast<uint8_t>(v.value_or(0ULL) & 0xFFULL);
-    return (byteVal != 0U) ? std::string(1U, static_cast<char>(byteVal)) : "";
+    return formatHexSpec(toHexString(), spec == 'H' || spec == 'X', fieldWidth,
+                         zeroPad);
   }
   if (spec == 's' || spec == 'S')
     return applyFieldPadding(formatAsciiString(bits_), fieldWidth, false);
@@ -623,7 +688,7 @@ Vec4 shiftVec(const Vec4 &a, const Vec4 &sh, unsigned outWidth, bool isLeft) {
   auto shOpt = sh.toUint64();
   if (!shOpt.has_value() || *shOpt >= w)
     return Vec4::allZero(w);
-  unsigned s = static_cast<unsigned>(*shOpt);
+  auto s = static_cast<unsigned>(*shOpt);
   std::vector<Bit4> out(w, Bit4::B0);
   if (isLeft) {
     for (unsigned i = s; i < w; ++i)
@@ -720,6 +785,27 @@ Vec4 Vec4::mux(const Vec4 &cond, const Vec4 &tVal, const Vec4 &fVal,
   return Vec4(std::move(out));
 }
 
+namespace {
+
+bool parseDisplayFieldWidth(std::string_view fmt, size_t &p, int &widthOut) {
+  static constexpr int kMaxDisplayFieldWidth = 65536;
+  int widthVal = 0;
+  bool overflow = false;
+  while (p < fmt.size() && fmt[p] >= '0' && fmt[p] <= '9') {
+    if (!overflow) {
+      int digit = fmt[p] - '0';
+      widthVal = (widthVal * 10) + digit;
+      if (widthVal > kMaxDisplayFieldWidth)
+        overflow = true;
+    }
+    ++p;
+  }
+  widthOut = widthVal;
+  return !overflow;
+}
+
+} // namespace
+
 std::string formatSimDisplayString(std::string_view fmt,
                                    const std::vector<Vec4> &args) {
   std::string out;
@@ -741,24 +827,38 @@ std::string formatSimDisplayString(std::string_view fmt,
       ++p;
     }
     int widthVal = 0;
-    while (p < fmt.size() && fmt[p] >= '0' && fmt[p] <= '9') {
-      widthVal = (widthVal * 10) + (fmt[p] - '0');
-      ++p;
-    }
+    bool widthOk = parseDisplayFieldWidth(fmt, p, widthVal);
     if (p >= fmt.size()) {
       out.push_back('%');
       ++i;
       continue;
     }
-    char spec = fmt[p];
-    if (ai < args.size())
-      out += args[ai++].formatSpec(spec, widthVal, zeroPad);
-    else {
+    if (!widthOk || ai >= args.size()) {
       out.append(fmt.substr(i, p - i + 1U));
+      i = p + 1U;
+      continue;
     }
+    out += args[ai++].formatSpec(fmt[p], widthVal, zeroPad);
     i = p + 1U;
   }
   return out;
+}
+
+bool parseSimUint64(std::string_view text, uint64_t &out) {
+  if (text.empty())
+    return false;
+  constexpr uint64_t kMaxU64 = std::numeric_limits<uint64_t>::max();
+  uint64_t acc = 0;
+  for (char ch : text) {
+    if (ch < '0' || ch > '9')
+      return false;
+    auto digit = static_cast<uint64_t>(ch - '0');
+    if (acc > (kMaxU64 - digit) / 10ULL)
+      return false;
+    acc = (acc * 10ULL) + digit;
+  }
+  out = acc;
+  return true;
 }
 
 } // namespace nsx::sim

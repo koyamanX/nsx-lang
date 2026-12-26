@@ -8,6 +8,8 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <memory> // IWYU pragma: keep
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -72,6 +74,68 @@ bool classifyControlSignal(const std::string &rawName, std::string &ctrlKind) {
   return false;
 }
 
+std::vector<std::string> splitDoubleUnderscore(const std::string &rawName) {
+  std::vector<std::string> parts;
+  size_t pos = 0;
+  while (pos <= rawName.size()) {
+    size_t sep = rawName.find("__", pos);
+    if (sep == std::string::npos) {
+      parts.push_back(rawName.substr(pos));
+      break;
+    }
+    parts.push_back(rawName.substr(pos, sep - pos));
+    pos = sep + 2U;
+  }
+  return parts;
+}
+
+void partitionHierarchySegments(const std::vector<std::string> &parts,
+                                const std::string &rawName,
+                                std::vector<std::string> &instSegsOut,
+                                std::string &leafOut) {
+  instSegsOut.clear();
+  leafOut.clear();
+  for (size_t i = 0; i < parts.size(); ++i) {
+    if (parts[i] == "m" && i + 1U < parts.size()) {
+      if (!leafOut.empty())
+        leafOut.push_back('.');
+      leafOut += parts[i + 1U];
+      ++i;
+      continue;
+    }
+    if (i + 1U < parts.size() && !parts[i].empty() && leafOut.empty()) {
+      instSegsOut.push_back(parts[i]);
+    } else {
+      if (!leafOut.empty())
+        leafOut.push_back('_');
+      leafOut += parts[i];
+    }
+  }
+  if (leafOut.empty())
+    leafOut = rawName;
+}
+
+std::string formatHierarchyDisplayName(const std::vector<std::string> &instSegs,
+                                       const std::string &leaf,
+                                       const std::string &explicitDisplay) {
+  if (!explicitDisplay.empty() &&
+      (instSegs.empty() || explicitDisplay.find('.') != std::string::npos)) {
+    return explicitDisplay;
+  }
+  if (instSegs.empty())
+    return leaf;
+  std::string joined;
+  for (const auto &seg : instSegs) {
+    joined += seg;
+    joined.push_back('.');
+  }
+  if (!explicitDisplay.empty() && explicitDisplay.rfind("__", 0) != 0)
+    joined += explicitDisplay;
+  else
+    joined += leaf;
+  return joined;
+}
+
 void splitNsxHierarchyName(const std::string &moduleName,
                            const std::string &rawName,
                            const std::string &explicitDisplay,
@@ -86,53 +150,14 @@ void splitNsxHierarchyName(const std::string &moduleName,
     return;
   }
 
-  std::vector<std::string> parts;
-  size_t pos = 0;
-  while (pos <= rawName.size()) {
-    size_t sep = rawName.find("__", pos);
-    if (sep == std::string::npos) {
-      parts.push_back(rawName.substr(pos));
-      break;
-    }
-    parts.push_back(rawName.substr(pos, sep - pos));
-    pos = sep + 2U;
-  }
-
+  std::vector<std::string> parts = splitDoubleUnderscore(rawName);
   std::vector<std::string> instSegs;
   std::string leaf;
-  for (size_t i = 0; i < parts.size(); ++i) {
-    if (parts[i] == "m" && i + 1U < parts.size()) {
-      leaf = leaf.empty() ? parts[i + 1U] : (leaf + "." + parts[i + 1U]);
-      ++i;
-      continue;
-    }
-    if (i + 1U < parts.size() && !parts[i].empty() && leaf.empty()) {
-      instSegs.push_back(parts[i]);
-    } else {
-      leaf = leaf.empty() ? parts[i] : (leaf + "_" + parts[i]);
-    }
-  }
-  if (leaf.empty())
-    leaf = rawName;
+  partitionHierarchySegments(parts, rawName, instSegs, leaf);
   for (const auto &seg : instSegs)
     scopePathOut.push_back(seg);
   localNameOut = leaf;
-
-  if (!explicitDisplay.empty() &&
-      (instSegs.empty() || explicitDisplay.find('.') != std::string::npos)) {
-    displayOut = explicitDisplay;
-  } else if (instSegs.empty()) {
-    displayOut = leaf;
-  } else {
-    std::string joined;
-    for (const auto &seg : instSegs)
-      joined += seg + ".";
-    joined += (!explicitDisplay.empty() &&
-               explicitDisplay.rfind("__", 0) != 0)
-                  ? explicitDisplay
-                  : leaf;
-    displayOut = std::move(joined);
-  }
+  displayOut = formatHierarchyDisplayName(instSegs, leaf, explicitDisplay);
 }
 
 std::string resolveFsmStateLabel(const std::vector<std::string> &names,
@@ -151,6 +176,91 @@ std::string trimWs(std::string_view sv) {
          std::isspace(static_cast<unsigned char>(sv.back())) != 0)
     sv.remove_suffix(1);
   return std::string(sv);
+}
+
+std::string stripStimComments(std::string rawLine) {
+  size_t hashPos = rawLine.find('#');
+  if (hashPos != std::string::npos)
+    rawLine.erase(hashPos);
+  size_t slashPos = rawLine.find("//");
+  if (slashPos != std::string::npos)
+    rawLine.erase(slashPos);
+  return trimWs(rawLine);
+}
+
+std::string classifyPortTraceKind(const CorePort &p,
+                                  const CompileConfig &cfg) {
+  if (p.role == "clock" || p.name == cfg.clockName)
+    return "clock";
+  if (p.role == "reset" || p.name == cfg.resetName)
+    return "reset";
+  if (p.dir == CorePort::Dir::Output)
+    return "output";
+  if (p.dir == CorePort::Dir::Inout)
+    return "inout";
+  return "input";
+}
+
+std::string classifyRegTraceKind(const CoreReg &r, bool isCtrl) {
+  if (r.isFsmState)
+    return "fsm";
+  if (isCtrl)
+    return "control";
+  return "reg";
+}
+
+void appendTraceDescriptor(const std::string &moduleName,
+                           const std::string &dispHint, SimSignalTrace st,
+                           SimTraceData &trace) {
+  st.width = std::max(1U, st.width);
+  splitNsxHierarchyName(moduleName, st.name, dispHint, st.scopePath,
+                        st.localName, st.displayName);
+  trace.signals.push_back(std::move(st));
+}
+
+void addPortTraceDescriptors(const CoreModule &mod, SimTraceData &trace) {
+  for (const auto &p : mod.ports) {
+    SimSignalTrace st;
+    st.name = p.name;
+    st.kind = classifyPortTraceKind(p, mod.config);
+    st.width = p.width;
+    bool is1BitPort = (p.width == 1U && p.dir != CorePort::Dir::Inout &&
+                       st.kind != "clock" && st.kind != "reset");
+    st.isControl = false;
+    st.controlKind = is1BitPort ? "port_1bit" : "";
+    appendTraceDescriptor(mod.name, "", std::move(st), trace);
+  }
+}
+
+void addRegTraceDescriptors(const CoreModule &mod, SimTraceData &trace) {
+  for (const auto &r : mod.registers) {
+    if (r.name.rfind("__sim_", 0) == 0)
+      continue;
+    SimSignalTrace st;
+    st.name = r.name;
+    st.isControl = classifyControlSignal(r.name, st.controlKind);
+    st.kind = classifyRegTraceKind(r, st.isControl);
+    st.width = r.width;
+    st.fsmEnum = r.fsmStateNames;
+    appendTraceDescriptor(mod.name, r.displayName, std::move(st), trace);
+  }
+}
+
+void addWireTraceDescriptors(const CoreModule &mod, SimTraceData &trace) {
+  for (const auto &w : mod.wires) {
+    if (w.name.size() > 10U &&
+        w.name.compare(w.name.size() - 10U, 10U, "__resolved") == 0) {
+      continue;
+    }
+    SimSignalTrace st;
+    st.name = w.name;
+    st.isControl = classifyControlSignal(w.name, st.controlKind);
+    if (w.name.rfind("__", 0) == 0 && !st.isControl)
+      continue;
+    st.kind = st.isControl ? "control" : "wire";
+    st.width = w.width;
+    appendTraceDescriptor(mod.name, "", std::move(st), trace);
+  }
 }
 
 } // namespace
@@ -219,56 +329,9 @@ void SimEngine::initTraceDescriptors() {
   if (!cfg_.recordWaveform)
     return;
 
-  auto pushSig = [&](const std::string &name, const std::string &dispHint,
-                     const std::string &kind, unsigned width, bool isCtrl,
-                     const std::string &ctrlKind,
-                     const std::vector<std::string> &fsmNames) {
-    SimSignalTrace st;
-    st.name = name;
-    st.kind = kind;
-    st.width = std::max(1U, width);
-    st.isControl = isCtrl;
-    st.controlKind = ctrlKind;
-    st.fsmEnum = fsmNames;
-    splitNsxHierarchyName(mod_.name, name, dispHint, st.scopePath, st.localName,
-                          st.displayName);
-    trace_.signals.push_back(std::move(st));
-  };
-
-  for (const auto &p : mod_.ports) {
-    std::string kind = "input";
-    if (p.role == "clock" || p.name == mod_.config.clockName)
-      kind = "clock";
-    else if (p.role == "reset" || p.name == mod_.config.resetName)
-      kind = "reset";
-    else if (p.dir == CorePort::Dir::Output)
-      kind = "output";
-    else if (p.dir == CorePort::Dir::Inout)
-      kind = "inout";
-    bool isCtrl = (p.width == 1U && p.dir != CorePort::Dir::Inout &&
-                   kind != "clock" && kind != "reset");
-    pushSig(p.name, "", kind, p.width, false, isCtrl ? "port_1bit" : "", {});
-  }
-  for (const auto &r : mod_.registers) {
-    if (r.name.rfind("__sim_", 0) == 0)
-      continue;
-    std::string ctrlKind;
-    bool isCtrl = classifyControlSignal(r.name, ctrlKind);
-    std::string kind = r.isFsmState ? "fsm" : (isCtrl ? "control" : "reg");
-    pushSig(r.name, r.displayName, kind, r.width, isCtrl, ctrlKind,
-            r.fsmStateNames);
-  }
-  for (const auto &w : mod_.wires) {
-    if (w.name.size() > 10U &&
-        w.name.compare(w.name.size() - 10U, 10U, "__resolved") == 0)
-      continue;
-    std::string ctrlKind;
-    bool isCtrl = classifyControlSignal(w.name, ctrlKind);
-    if (w.name.rfind("__", 0) == 0 && !isCtrl)
-      continue;
-    pushSig(w.name, "", isCtrl ? "control" : "wire", w.width, isCtrl, ctrlKind,
-            {});
-  }
+  addPortTraceDescriptors(mod_, trace_);
+  addRegTraceDescriptors(mod_, trace_);
+  addWireTraceDescriptors(mod_, trace_);
 }
 
 void SimEngine::resetToInitialState() {
@@ -541,10 +604,8 @@ void SimEngine::driveInputBatch(
     fired[c] = f;
     anyFired = anyFired || f;
   }
-  if (anyFired) {
-    executeClockStep(fired);
-    settleCombinational();
-  }
+  if (anyFired)
+    executeClockCascade(fired);
   if (!stopped_)
     evaluatePostEdgeMonitors();
 }
@@ -684,7 +745,7 @@ SimEngine::computeMemoryNext(const CoreMem &mem,
       invalidActiveWrite = true;
       continue;
     }
-    size_t idx = static_cast<size_t>(*idxOpt);
+    auto idx = static_cast<size_t>(*idxOpt);
     counts[idx] += 1U;
     nextWords[idx] = rq.data.resizeUnsigned(mem.width);
     if (counts[idx] >= 2U)
@@ -711,6 +772,7 @@ void SimEngine::executeClockStep(
     const std::unordered_map<std::string, bool> &fired) {
   std::unordered_map<std::string, Vec4> nextRegs = regVals_;
   std::unordered_map<std::string, std::vector<Vec4>> nextMems = memVals_;
+  std::vector<std::string> hazardousMems;
   bool anyRstActive = isSignalResetActive(mod_.config.resetName);
   bool fatalMemHazard = false;
 
@@ -726,20 +788,103 @@ void SimEngine::executeClockStep(
         m.clockSignal.empty() ? mod_.config.clockName : m.clockSignal;
     auto fIt = fired.find(clk);
     if (fIt != fired.end() && fIt->second) {
+      bool thisMemHazard = false;
       nextMems[m.name] =
-          computeMemoryNext(m, memVals_[m.name], fatalMemHazard);
+          computeMemoryNext(m, memVals_[m.name], thisMemHazard);
+      if (thisMemHazard) {
+        fatalMemHazard = true;
+        hazardousMems.push_back(m.name);
+      }
     }
   }
 
-  memVals_ = std::move(nextMems);
   if (fatalMemHazard) {
+    for (const auto &mName : hazardousMems)
+      memVals_[mName] = std::move(nextMems[mName]);
     stopped_ = true;
     stopReason_ = SimStopReason::MemHazard;
   } else {
+    memVals_ = std::move(nextMems);
     regVals_ = std::move(nextRegs);
+    if (!anyRstActive)
+      hasRunNormalTick_ = true;
   }
-  if (!anyRstActive)
-    hasRunNormalTick_ = true;
+}
+
+void SimEngine::executeClockCascade(
+    std::unordered_map<std::string, bool> fired) {
+  Bit4 edgePrev =
+      (mod_.config.clockEdge == ClockEdge::Rising) ? Bit4::B0 : Bit4::B1;
+  Bit4 edgeNext =
+      (mod_.config.clockEdge == ClockEdge::Rising) ? Bit4::B1 : Bit4::B0;
+  std::unordered_map<std::string, bool> alreadyFired;
+  for (const auto &kv : fired) {
+    if (kv.second)
+      alreadyFired[kv.first] = true;
+  }
+
+  size_t maxRounds = std::max<size_t>(1U, distinctClocks_.size());
+  for (size_t round = 0; round < maxRounds; ++round) {
+    std::unordered_map<std::string, Bit4> preStepClks;
+    for (const auto &c : distinctClocks_)
+      preStepClks[c] = evalClockTruth(c);
+
+    executeClockStep(fired);
+    settleCombinational();
+    if (stopped_)
+      break;
+
+    std::unordered_map<std::string, bool> newlyFired;
+    bool anyNew = false;
+    for (const auto &c : distinctClocks_) {
+      if (alreadyFired[c])
+        continue;
+      if (preStepClks[c] == edgePrev && evalClockTruth(c) == edgeNext) {
+        newlyFired[c] = true;
+        alreadyFired[c] = true;
+        anyNew = true;
+      }
+    }
+    if (!anyNew)
+      break;
+    fired = std::move(newlyFired);
+  }
+}
+
+void SimEngine::dispatchSimTask(size_t idx, const CoreSimTask &st,
+                                std::string rendered) {
+  if (st.kind == "display") {
+    rendered.push_back('\n');
+    stdoutBuf_ += rendered;
+    events_.push_back(SimEvent{cycleCount_, "display", "", "", rendered});
+    return;
+  }
+  if (st.kind == "write") {
+    stdoutBuf_ += rendered;
+    events_.push_back(SimEvent{cycleCount_, "write", "", "", rendered});
+    return;
+  }
+  if (st.kind == "monitor") {
+    rendered.push_back('\n');
+    auto &ms = monitors_[idx];
+    if (!ms.armed || ms.lastRendered != rendered) {
+      ms.armed = true;
+      ms.lastRendered = rendered;
+      stdoutBuf_ += rendered;
+      events_.push_back(SimEvent{cycleCount_, "monitor", "", "", rendered});
+    }
+    return;
+  }
+  if (st.kind == "finish" || st.kind == "stop") {
+    if (st.hasFormat) {
+      stdoutBuf_ += rendered;
+      stdoutBuf_.push_back('\n');
+    }
+    events_.push_back(SimEvent{cycleCount_, st.kind, "", "", rendered});
+    stopped_ = true;
+    stopReason_ =
+        (st.kind == "finish") ? SimStopReason::Finish : SimStopReason::Stop;
+  }
 }
 
 void SimEngine::evaluatePreEdgeSimTasks() {
@@ -756,32 +901,7 @@ void SimEngine::evaluatePreEdgeSimTasks() {
 
     std::string rendered =
         st.hasFormat ? formatSimDisplayString(st.formatStr, argVals) : "";
-    if (st.kind == "display") {
-      rendered.push_back('\n');
-      stdoutBuf_ += rendered;
-      events_.push_back(SimEvent{cycleCount_, "display", "", "", rendered});
-    } else if (st.kind == "write") {
-      stdoutBuf_ += rendered;
-      events_.push_back(SimEvent{cycleCount_, "write", "", "", rendered});
-    } else if (st.kind == "monitor") {
-      rendered.push_back('\n');
-      auto &ms = monitors_[idx];
-      if (!ms.armed || ms.lastRendered != rendered) {
-        ms.armed = true;
-        ms.lastRendered = rendered;
-        stdoutBuf_ += rendered;
-        events_.push_back(SimEvent{cycleCount_, "monitor", "", "", rendered});
-      }
-    } else if (st.kind == "finish" || st.kind == "stop") {
-      if (st.hasFormat) {
-        std::string line = rendered + "\n";
-        stdoutBuf_ += line;
-      }
-      events_.push_back(SimEvent{cycleCount_, st.kind, "", "", rendered});
-      stopped_ = true;
-      stopReason_ =
-          (st.kind == "finish") ? SimStopReason::Finish : SimStopReason::Stop;
-    }
+    dispatchSimTask(idx, st, std::move(rendered));
   }
 }
 
@@ -802,6 +922,16 @@ void SimEngine::evaluatePostEdgeMonitors() {
       stdoutBuf_ += rendered;
       events_.push_back(SimEvent{cycleCount_, "monitor", "", "", rendered});
     }
+  }
+}
+
+void SimEngine::accumulateGuardCounts(
+    const std::vector<CoreGuardedValue> &list,
+    SimCycleControlSnapshot &ctrlSnap) const {
+  for (const auto &gv : list) {
+    ++ctrlSnap.totalGuardCount;
+    if (evalExpr(*gv.guard).truth() == Bit4::B1)
+      ++ctrlSnap.activeGuardCount;
   }
 }
 
@@ -828,33 +958,27 @@ void SimEngine::recordCurrentCycleWaveform() {
     }
   }
 
-  for (const auto &r : mod_.registers) {
-    for (const auto &wr : r.writes) {
-      ++ctrlSnap.totalGuardCount;
-      if (evalExpr(*wr.guard).truth() == Bit4::B1)
-        ++ctrlSnap.activeGuardCount;
-    }
-  }
-  for (const auto &o : mod_.outputs) {
-    for (const auto &dr : o.drives) {
-      ++ctrlSnap.totalGuardCount;
-      if (evalExpr(*dr.guard).truth() == Bit4::B1)
-        ++ctrlSnap.activeGuardCount;
-    }
-  }
+  for (const auto &r : mod_.registers)
+    accumulateGuardCounts(r.writes, ctrlSnap);
+  for (const auto &o : mod_.outputs)
+    accumulateGuardCounts(o.drives, ctrlSnap);
   trace_.cycleControls.push_back(std::move(ctrlSnap));
 }
 
 void SimEngine::tick() {
-  ++cycleCount_;
   if (stopped_)
     return;
+  if (cycleCount_ >= cfg_.maxCycles) {
+    stopped_ = true;
+    stopReason_ = SimStopReason::MaxCycles;
+    return;
+  }
+  ++cycleCount_;
   settleCombinational();
   recordCurrentCycleWaveform();
   evaluatePreEdgeSimTasks();
   auto fired = computeTickFiredClocks();
-  executeClockStep(fired);
-  settleCombinational();
+  executeClockCascade(std::move(fired));
   if (!stopped_)
     evaluatePostEdgeMonitors();
 }
@@ -903,12 +1027,24 @@ void SimEngine::recordFinalSnapshot() {
 
 SimRunResult SimEngine::runAuto() {
   resetToInitialState();
+  if (cfg_.maxCycles == 0U) {
+    stopped_ = true;
+    stopReason_ = SimStopReason::MaxCycles;
+    return finalizeResult();
+  }
   if (cfg_.resetCycles > 0U &&
       inputWidths_.count(mod_.config.resetName) > 0U) {
     (void)setReset(true);
-    for (uint64_t r = 0; r < cfg_.resetCycles && !stopped_; ++r)
+    for (uint64_t r = 0; r < cfg_.resetCycles && !stopped_; ++r) {
+      if (cycleCount_ >= cfg_.maxCycles) {
+        stopped_ = true;
+        stopReason_ = SimStopReason::MaxCycles;
+        break;
+      }
       tick();
-    (void)setReset(false);
+    }
+    if (!stopped_)
+      (void)setReset(false);
   }
   while (!stopped_ && cycleCount_ < cfg_.maxCycles)
     tick();
@@ -920,6 +1056,105 @@ SimRunResult SimEngine::runAuto() {
   return finalizeResult();
 }
 
+bool SimEngine::handleStimTick(std::istringstream &ls, unsigned lineNo,
+                               std::string &errOut) {
+  uint64_t count = 1;
+  std::string tok;
+  if (ls >> tok) {
+    std::string extra;
+    if (ls >> extra) {
+      errOut = "stimulus line " + std::to_string(lineNo) +
+               ": unexpected trailing token '" + extra + "' after tick count";
+      return false;
+    }
+    if (!parseSimUint64(tok, count)) {
+      errOut = "stimulus line " + std::to_string(lineNo) +
+               ": invalid tick count '" + tok + "'";
+      return false;
+    }
+  }
+  for (uint64_t k = 0; k < count && !stopped_; ++k)
+    tick();
+  return true;
+}
+
+bool SimEngine::handleStimDrive(std::istringstream &ls, unsigned lineNo,
+                                std::string &errOut) {
+  std::string kv;
+  std::vector<std::pair<std::string, Vec4>> batch;
+  while (ls >> kv) {
+    size_t eq = kv.find('=');
+    if (eq == std::string::npos || eq == 0U || eq + 1U >= kv.size()) {
+      errOut = "stimulus line " + std::to_string(lineNo) +
+               ": expected NAME=VALUE in drive, got '" + kv + "'";
+      return false;
+    }
+    std::string portName = kv.substr(0, eq);
+    auto wIt = inputWidths_.find(portName);
+    if (wIt == inputWidths_.end()) {
+      errOut = "stimulus line " + std::to_string(lineNo) +
+               ": unknown input/inout port '" + portName + "'";
+      return false;
+    }
+    Vec4 parsed;
+    if (!Vec4::parseLiteral(wIt->second, kv.substr(eq + 1U), parsed)) {
+      errOut = "stimulus line " + std::to_string(lineNo) +
+               ": invalid 4-state literal '" + kv.substr(eq + 1U) +
+               "' for port '" + portName + "'";
+      return false;
+    }
+    batch.emplace_back(std::move(portName), std::move(parsed));
+  }
+  if (batch.empty()) {
+    errOut = "stimulus line " + std::to_string(lineNo) +
+             ": 'drive' expects at least one NAME=VALUE";
+    return false;
+  }
+  driveInputBatch(batch);
+  return true;
+}
+
+void SimEngine::handleStimSample(std::istringstream &ls) {
+  settleCombinational();
+  std::unordered_map<std::string, Vec4> snap;
+  std::string sigName;
+  while (ls >> sigName)
+    snap[sigName] = sampleSignal(sigName);
+  if (snap.empty()) {
+    for (const auto &o : mod_.outputs)
+      snap[o.name] = sampleSignal(o.name);
+    for (const auto &io : mod_.inouts)
+      snap[io.name] = sampleSignal(io.name);
+  }
+  scriptedSamples_.push_back(std::move(snap));
+}
+
+bool SimEngine::dispatchStimLine(const std::string &line, unsigned lineNo,
+                                 std::string &errOut) {
+  std::istringstream ls(line);
+  std::string cmd;
+  ls >> cmd;
+  if (cmd == "reset_on") {
+    (void)setReset(true);
+    return true;
+  }
+  if (cmd == "reset_off") {
+    (void)setReset(false);
+    return true;
+  }
+  if (cmd == "tick")
+    return handleStimTick(ls, lineNo, errOut);
+  if (cmd == "drive")
+    return handleStimDrive(ls, lineNo, errOut);
+  if (cmd == "sample") {
+    handleStimSample(ls);
+    return true;
+  }
+  errOut = "stimulus line " + std::to_string(lineNo) +
+           ": unknown command '" + cmd + "'";
+  return false;
+}
+
 bool SimEngine::runStimulusScript(std::string_view scriptText,
                                   std::string &errOut) {
   std::istringstream iss{std::string(scriptText)};
@@ -927,79 +1162,11 @@ bool SimEngine::runStimulusScript(std::string_view scriptText,
   unsigned lineNo = 0;
   while (std::getline(iss, rawLine)) {
     ++lineNo;
-    size_t hashPos = rawLine.find('#');
-    if (hashPos != std::string::npos)
-      rawLine.erase(hashPos);
-    size_t slashPos = rawLine.find("//");
-    if (slashPos != std::string::npos)
-      rawLine.erase(slashPos);
-    std::string line = trimWs(rawLine);
+    std::string line = stripStimComments(std::move(rawLine));
     if (line.empty())
       continue;
-
-    std::istringstream ls(line);
-    std::string cmd;
-    ls >> cmd;
-    if (cmd == "reset_on") {
-      (void)setReset(true);
-    } else if (cmd == "reset_off") {
-      (void)setReset(false);
-    } else if (cmd == "tick") {
-      uint64_t count = 1;
-      if (ls >> count) {
-      }
-      for (uint64_t k = 0; k < count; ++k)
-        tick();
-    } else if (cmd == "drive") {
-      std::string kv;
-      std::vector<std::pair<std::string, Vec4>> batch;
-      while (ls >> kv) {
-        size_t eq = kv.find('=');
-        if (eq == std::string::npos || eq == 0U || eq + 1U >= kv.size()) {
-          errOut = "stimulus line " + std::to_string(lineNo) +
-                   ": expected NAME=VALUE in drive, got '" + kv + "'";
-          return false;
-        }
-        std::string portName = kv.substr(0, eq);
-        auto wIt = inputWidths_.find(portName);
-        if (wIt == inputWidths_.end()) {
-          errOut = "stimulus line " + std::to_string(lineNo) +
-                   ": unknown input/inout port '" + portName + "'";
-          return false;
-        }
-        Vec4 parsed;
-        if (!Vec4::parseLiteral(wIt->second, kv.substr(eq + 1U), parsed)) {
-          errOut = "stimulus line " + std::to_string(lineNo) +
-                   ": invalid 4-state literal '" + kv.substr(eq + 1U) +
-                   "' for port '" + portName + "'";
-          return false;
-        }
-        batch.emplace_back(std::move(portName), std::move(parsed));
-      }
-      if (batch.empty()) {
-        errOut = "stimulus line " + std::to_string(lineNo) +
-                 ": 'drive' expects at least one NAME=VALUE";
-        return false;
-      }
-      driveInputBatch(batch);
-    } else if (cmd == "sample") {
-      settleCombinational();
-      std::unordered_map<std::string, Vec4> snap;
-      std::string sigName;
-      while (ls >> sigName)
-        snap[sigName] = sampleSignal(sigName);
-      if (snap.empty()) {
-        for (const auto &o : mod_.outputs)
-          snap[o.name] = sampleSignal(o.name);
-        for (const auto &io : mod_.inouts)
-          snap[io.name] = sampleSignal(io.name);
-      }
-      scriptedSamples_.push_back(std::move(snap));
-    } else {
-      errOut = "stimulus line " + std::to_string(lineNo) +
-               ": unknown command '" + cmd + "'";
+    if (!dispatchStimLine(line, lineNo, errOut))
       return false;
-    }
   }
   if (!stopped_) {
     stopped_ = true;

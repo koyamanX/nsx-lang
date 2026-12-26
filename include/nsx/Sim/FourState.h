@@ -99,6 +99,8 @@ private:
 std::string formatSimDisplayString(std::string_view fmt,
                                    const std::vector<Vec4> &args);
 
+bool parseSimUint64(std::string_view text, uint64_t &out);
+
 } // namespace nsx::sim
 
 #endif // NSX_SIM_FOURSTATE_H

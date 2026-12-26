@@ -7,13 +7,17 @@
 #include "nsx/Sim/SimEngine.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -151,6 +155,111 @@ std::vector<SimVcdTrack> buildSimVcdTracks(const SimTraceData &trace) {
   return tracks;
 }
 
+bool isUtf8Continuation(unsigned char b) {
+  return b >= 0x80U && b <= 0xBFU;
+}
+
+bool hasUtf8Continuations(std::string_view s, size_t pos, size_t count) {
+  if (pos + count >= s.size())
+    return false;
+  for (size_t k = 1U; k <= count; ++k) {
+    if (!isUtf8Continuation(static_cast<unsigned char>(s[pos + k])))
+      return false;
+  }
+  return true;
+}
+
+size_t validUtf8ThreeByteLen(unsigned char b0, std::string_view s, size_t pos) {
+  if (!hasUtf8Continuations(s, pos, 2U))
+    return 0U;
+  auto b1 = static_cast<unsigned char>(s[pos + 1U]);
+  if ((b0 == 0xE0U && b1 < 0xA0U) || (b0 == 0xEDU && b1 >= 0xA0U))
+    return 0U;
+  return 3U;
+}
+
+size_t validUtf8FourByteLen(unsigned char b0, std::string_view s, size_t pos) {
+  if (!hasUtf8Continuations(s, pos, 3U))
+    return 0U;
+  auto b1 = static_cast<unsigned char>(s[pos + 1U]);
+  if ((b0 == 0xF0U && b1 < 0x90U) || (b0 == 0xF4U && b1 >= 0x90U))
+    return 0U;
+  return 4U;
+}
+
+size_t validUtf8SeqLen(std::string_view s, size_t pos) {
+  auto b0 = static_cast<unsigned char>(s[pos]);
+  if (b0 < 0x80U)
+    return 1U;
+  if (b0 >= 0xC2U && b0 <= 0xDFU)
+    return hasUtf8Continuations(s, pos, 1U) ? 2U : 0U;
+  if (b0 >= 0xE0U && b0 <= 0xEFU)
+    return validUtf8ThreeByteLen(b0, s, pos);
+  if (b0 >= 0xF0U && b0 <= 0xF4U)
+    return validUtf8FourByteLen(b0, s, pos);
+  return 0U;
+}
+
+void appendUnicodeByteEscape(std::string &out, unsigned char b) {
+  static constexpr std::array<char, 16> kHex = {
+      '0', '1', '2', '3', '4', '5', '6', '7',
+      '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+  out += "\\u00";
+  out.push_back(kHex[(b >> 4U) & 0xFU]);
+  out.push_back(kHex[b & 0xFU]);
+}
+
+void appendAsciiJsonChar(std::string &out, unsigned char b) {
+  switch (b) {
+  case '"':
+    out += "\\\"";
+    return;
+  case '\\':
+    out += "\\\\";
+    return;
+  case '\b':
+    out += "\\b";
+    return;
+  case '\f':
+    out += "\\f";
+    return;
+  case '\n':
+    out += "\\n";
+    return;
+  case '\r':
+    out += "\\r";
+    return;
+  case '\t':
+    out += "\\t";
+    return;
+  default:
+    if (b < 0x20U)
+      appendUnicodeByteEscape(out, b);
+    else
+      out.push_back(static_cast<char>(b));
+    return;
+  }
+}
+
+std::string jsonEscapeBytesUtf8Safe(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for (size_t pos = 0; pos < s.size();) {
+    size_t seqLen = validUtf8SeqLen(s, pos);
+    if (seqLen > 1U) {
+      out.append(s.substr(pos, seqLen));
+      pos += seqLen;
+    } else if (seqLen == 1U) {
+      appendAsciiJsonChar(out, static_cast<unsigned char>(s[pos]));
+      ++pos;
+    } else {
+      appendUnicodeByteEscape(out, static_cast<unsigned char>(s[pos]));
+      ++pos;
+    }
+  }
+  return out;
+}
+
 void writeJsonUint64List(std::ostringstream &os,
                          const std::vector<uint64_t> &vals) {
   os << "[";
@@ -201,7 +310,7 @@ void writeSimEventsJson(std::ostringstream &os,
       os << ",\"req_id\":\"" << jsonEscape(ev.reqId) << "\"";
     if (!ev.target.empty())
       os << ",\"target\":\"" << jsonEscape(ev.target) << "\"";
-    os << ",\"text\":\"" << jsonEscape(ev.text) << "\"}";
+    os << ",\"text\":\"" << jsonEscapeBytesUtf8Safe(ev.text) << "\"}";
   }
   os << "]";
 }
@@ -235,6 +344,54 @@ void writeSimSignalJson(std::ostringstream &os, const SimSignalTrace &sig) {
     writeJsonUint64List(os, sig.firedCycles);
   }
   os << "}";
+}
+
+std::string resolveSimTrackValue(const SimVcdTrack &trk, uint64_t step,
+                                 const std::string &clkActive) {
+  if (trk.isClockLine)
+    return clkActive;
+  if (step < trk.valuesPerStep.size())
+    return trk.valuesPerStep[step];
+  return "0";
+}
+
+void emitSimVcdIdleClocks(std::ostringstream &os,
+                          const std::vector<SimVcdTrack> &tracks,
+                          std::vector<std::string> &prev,
+                          const std::string &clkIdle, uint64_t timestamp) {
+  os << "#" << timestamp << "\n";
+  for (size_t i = 0; i < tracks.size(); ++i) {
+    if (tracks[i].isClockLine && prev[i] != clkIdle) {
+      writeSingleVcdTransition(os, tracks[i], clkIdle);
+      prev[i] = clkIdle;
+    }
+  }
+}
+
+void emitSimVcdTimeline(std::ostringstream &os, const SimTraceData &tr,
+                        const std::vector<SimVcdTrack> &tracks) {
+  const std::string clkActive = tr.clockRisingEdge ? "1" : "0";
+  const std::string clkIdle = tr.clockRisingEdge ? "0" : "1";
+  std::vector<std::string> prev(tracks.size());
+
+  for (uint64_t step = 0; step < tr.numCycles; ++step) {
+    os << "#" << (step * 10ULL) << "\n";
+    if (step == 0ULL)
+      os << "$dumpvars\n";
+    for (size_t i = 0; i < tracks.size(); ++i) {
+      std::string val = resolveSimTrackValue(tracks[i], step, clkActive);
+      if (step == 0ULL || val != prev[i]) {
+        writeSingleVcdTransition(os, tracks[i], val);
+        prev[i] = std::move(val);
+      }
+    }
+    if (step == 0ULL)
+      os << "$end\n";
+    if (step + 1ULL < tr.numCycles) {
+      emitSimVcdIdleClocks(os, tracks, prev, clkIdle,
+                           (step * 10ULL) + 5ULL);
+    }
+  }
 }
 
 } // namespace
@@ -276,38 +433,7 @@ std::string renderSimWaveformVcd(const CoreModule &mod,
      << "$timescale 1ns $end\n";
   writeScopeTreeVcd(os, root, tracks);
   os << "$enddefinitions $end\n";
-
-  const std::string clkActive = tr.clockRisingEdge ? "1" : "0";
-  const std::string clkIdle = tr.clockRisingEdge ? "0" : "1";
-  std::vector<std::string> prev(tracks.size());
-
-  for (uint64_t step = 0; step < tr.numCycles; ++step) {
-    os << "#" << (step * 10ULL) << "\n";
-    if (step == 0ULL)
-      os << "$dumpvars\n";
-    for (size_t i = 0; i < tracks.size(); ++i) {
-      std::string val = tracks[i].isClockLine
-                            ? clkActive
-                            : (step < tracks[i].valuesPerStep.size()
-                                   ? tracks[i].valuesPerStep[step]
-                                   : "0");
-      if (step == 0ULL || val != prev[i]) {
-        writeSingleVcdTransition(os, tracks[i], val);
-        prev[i] = std::move(val);
-      }
-    }
-    if (step == 0ULL)
-      os << "$end\n";
-    if (step + 1ULL < tr.numCycles) {
-      os << "#" << ((step * 10ULL) + 5ULL) << "\n";
-      for (size_t i = 0; i < tracks.size(); ++i) {
-        if (tracks[i].isClockLine && prev[i] != clkIdle) {
-          writeSingleVcdTransition(os, tracks[i], clkIdle);
-          prev[i] = clkIdle;
-        }
-      }
-    }
-  }
+  emitSimVcdTimeline(os, tr, tracks);
   return os.str();
 }
 
@@ -327,7 +453,7 @@ std::string renderSimWaveformJson(const CoreModule &mod,
      << "\"reset\":{\"name\":\"" << jsonEscape(tr.resetName)
      << "\",\"polarity\":\""
      << (tr.resetActiveHigh ? "active-high" : "active-low") << "\"},"
-     << "\"stdout\":\"" << jsonEscape(res.stdoutText) << "\","
+     << "\"stdout\":\"" << jsonEscapeBytesUtf8Safe(res.stdoutText) << "\","
      << "\"warnings\":";
   writeJsonStrList(os, res.warnings);
   os << ",\"errors\":";
@@ -363,7 +489,7 @@ std::string renderSimReportJson(const SimRunResult &res) {
      << "\"passed\":" << (res.passed() ? "true" : "false") << ","
      << "\"stop_reason\":\"" << simStopReasonToString(res.stopReason) << "\","
      << "\"cycles_executed\":" << res.cyclesExecuted << ","
-     << "\"stdout\":\"" << jsonEscape(res.stdoutText) << "\","
+     << "\"stdout\":\"" << jsonEscapeBytesUtf8Safe(res.stdoutText) << "\","
      << "\"warnings\":";
   writeJsonStrList(os, res.warnings);
   os << ",\"errors\":";
@@ -384,6 +510,13 @@ std::string renderSimReportJson(const SimRunResult &res) {
 
 bool executeSimSession(const CoreModule &mod, const SimCliInvocation &inv,
                        SimCliOutputs &out, std::string &errOut) {
+  if (!mod.externalInstances.empty()) {
+    errOut = "cannot simulate module '" + mod.name +
+             "' containing external interface instance '" +
+             mod.externalInstances.front().instName +
+             "' without simulation model";
+    return false;
+  }
   SimConfig cfg;
   cfg.maxCycles = inv.maxCycles;
   cfg.resetCycles = inv.resetCycles;
