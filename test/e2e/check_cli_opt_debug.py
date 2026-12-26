@@ -229,12 +229,20 @@ def verify_standalone_frontend(
     )
     assert not empty_map.exists()
 
-    # Reject -E combined with --emit-debug-map, plus invalid -O* / missing args
-    for bad_e in (
-        [str(standalone), "-E", "--emit-debug-map", str(sandbox / "e.json"), str(design)],
-        [str(standalone), f"--emit-debug-map={sandbox / 'e2.json'}", "-E", str(design)],
-    ):
-        assert_rejected(bad_e, stderr_substr="--emit-debug-map cannot be combined with -E")
+    # Plain --format succeeds; -E or --format combined with --emit-debug-map is rejected
+    assert invoke_binary([str(standalone), "--format", str(design)]).returncode == 0
+    for idx_mode, mode_flag in enumerate(("-E", "--format")):
+        uncreated_a = sandbox / f"bad_mode_{idx_mode}_a.debug.json"
+        uncreated_b = sandbox / f"bad_mode_{idx_mode}_b.debug.json"
+        for bad_mode_cmd in (
+            [str(standalone), mode_flag, "--emit-debug-map", str(uncreated_a), str(design)],
+            [str(standalone), f"--emit-debug-map={uncreated_b}", mode_flag, str(design)],
+        ):
+            assert_rejected(
+                bad_mode_cmd,
+                stderr_substr=f"--emit-debug-map cannot be combined with {mode_flag}",
+            )
+        assert not uncreated_a.exists() and not uncreated_b.exists()
 
     for bad in (
         [str(standalone), "-O", "--check", str(design)],
@@ -338,12 +346,14 @@ def verify_nsxc_and_nsx_frontend_only(
 def verify_nsxc_and_nsx_sv_synthesis(
     nsx: Path,
     nsxc: Path,
+    firtool: Path,
     design: Path,
     empty_src: Path,
     proj: Path,
     sandbox: Path,
     env: dict[str, str],
 ) -> None:
+    nsxc_ft = [str(nsxc), "--firtool", str(firtool)]
     sv_default = sandbox / "out_default.sv"
     sv_o2 = sandbox / "out_o2.sv"
     map_o2 = sandbox / "out_o2.debug.json"
@@ -351,9 +361,9 @@ def verify_nsxc_and_nsx_sv_synthesis(
     sv_o0 = sandbox / "out_o0.sv"
     trace_o0 = sandbox / "out_o0.trace.json"
 
-    assert invoke_binary([str(nsxc), "--output", str(sv_default), str(design)], env=env).returncode == 0
+    assert invoke_binary([*nsxc_ft, "--output", str(sv_default), str(design)], env=env).returncode == 0
     r_o2 = invoke_binary(
-        [str(nsxc), "-O2", "--emit-debug-map", str(map_o2), "--output", str(sv_o2), str(design)],
+        [*nsxc_ft, "-O2", "--emit-debug-map", str(map_o2), "--output", str(sv_o2), str(design)],
         env=env,
     )
     assert r_o2.returncode == 0, r_o2.stderr
@@ -366,11 +376,11 @@ def verify_nsxc_and_nsx_sv_synthesis(
         expected_debug=False,
     )
 
-    assert invoke_binary([str(nsxc), "-O1", "--output", str(sv_o1), str(design)], env=env).returncode == 0
+    assert invoke_binary([*nsxc_ft, "-O1", "--output", str(sv_o1), str(design)], env=env).returncode == 0
     assert "module DebugTarget(" in sv_o1.read_text(encoding="utf-8")
 
     r_o0 = invoke_binary(
-        [str(nsxc), "-O0", "--emit-trace", str(trace_o0), "--output", str(sv_o0), str(design)],
+        [*nsxc_ft, "-O0", "--emit-trace", str(trace_o0), "--output", str(sv_o0), str(design)],
         env=env,
     )
     assert r_o0.returncode == 0, r_o0.stderr
@@ -383,10 +393,10 @@ def verify_nsxc_and_nsx_sv_synthesis(
 
     # Empty .nsx: plain synthesis succeeds; --debug fails because companion .debug.json has no module
     empty_plain_sv = sandbox / "empty_plain.sv"
-    assert invoke_binary([str(nsxc), "--output", str(empty_plain_sv), str(empty_src)], env=env).returncode == 0
+    assert invoke_binary([*nsxc_ft, "--output", str(empty_plain_sv), str(empty_src)], env=env).returncode == 0
     empty_dbg_sv = sandbox / "empty_dbg.sv"
     assert_rejected(
-        [str(nsxc), "--debug", "--output", str(empty_dbg_sv), str(empty_src)],
+        [*nsxc_ft, "--debug", "--output", str(empty_dbg_sv), str(empty_src)],
         env=env,
         stderr_substr="no target module available for --emit-debug-map",
     )
@@ -397,7 +407,7 @@ def verify_nsxc_and_nsx_sv_synthesis(
     single_dir.mkdir()
     single_nsx = single_dir / "unit.nsx"
     single_nsx.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
-    r_single = invoke_binary([str(nsxc), "--debug", str(single_nsx)], env=env)
+    r_single = invoke_binary([*nsxc_ft, "--debug", str(single_nsx)], env=env)
     assert r_single.returncode == 0, r_single.stderr
     unit_sv_text = (single_dir / "unit.sv").read_text(encoding="utf-8")
     assert re.search(r"\bwire\b[^\n;]*\bpipe_out\b", unit_sv_text) is not None, unit_sv_text
@@ -412,7 +422,7 @@ def verify_nsxc_and_nsx_sv_synthesis(
     broken_nsx.write_text("declare Bad { output y; }\nmodule Bad { y = missing_sig; }\n", encoding="utf-8")
     prev_map_txt = (single_dir / "unit.debug.json").read_text(encoding="utf-8")
     r_fail = invoke_binary(
-        [str(nsxc), "--debug", "--output", str(single_dir / "unit.sv"), str(broken_nsx)],
+        [*nsxc_ft, "--debug", "--output", str(single_dir / "unit.sv"), str(broken_nsx)],
         env=env,
     )
     assert r_fail.returncode != 0
@@ -456,6 +466,25 @@ def verify_nsxc_and_nsx_sv_synthesis(
         expected_debug=True,
     )
 
+    # POSIX symlink + `..` must not be lexically collapsed across symlinks
+    if os.name != "nt":
+        real_a = sandbox / "real_a"
+        (real_a / "sub").mkdir(parents=True)
+        (proj / "link_sub").symlink_to(real_a / "sub", target_is_directory=True)
+        b_sym = invoke_binary(
+            [str(nsx), "build", "--emit-debug-map", "link_sub/../map.json"],
+            cwd=proj,
+            env=env,
+        )
+        assert b_sym.returncode == 0, b_sym.stderr
+        assert (real_a / "map.json").is_file()
+        assert not (proj / "map.json").exists()
+        check_debug_map_payload(
+            json.loads((real_a / "map.json").read_text(encoding="utf-8")),
+            expected_opt="O0",
+            expected_debug=True,
+        )
+
 
 def verify_nsxc_and_nsx_driver(
     nsx: Path,
@@ -487,6 +516,8 @@ def verify_nsxc_and_nsx_driver(
     env = os.environ.copy()
     env["NSXC"] = str(nsxc)
     if firtool is not None:
+        # `nsx build` does not accept `--firtool`; it spawns `nsxc`, which
+        # discovers `firtool` via a companion binary or `PATH`.
         env["PATH"] = f"{firtool.parent}{os.pathsep}{env.get('PATH', '')}"
 
     verify_nsxc_and_nsx_frontend_only(nsx, nsxc, design, empty_src, proj, sandbox, env)
@@ -499,7 +530,9 @@ def verify_nsxc_and_nsx_driver(
             "(provide --firtool or --without-firtool)"
         )
 
-    verify_nsxc_and_nsx_sv_synthesis(nsx, nsxc, design, empty_src, proj, sandbox, env)
+    verify_nsxc_and_nsx_sv_synthesis(
+        nsx, nsxc, firtool, design, empty_src, proj, sandbox, env
+    )
 
 
 def parse_arguments() -> argparse.Namespace:

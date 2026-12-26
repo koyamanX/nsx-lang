@@ -873,8 +873,8 @@ std::string resolveDebugMapArgForNsxc(const fs::path &callerCwd,
   if (raw == "-")
     return raw;
   fs::path p(raw);
-  return p.is_absolute() ? p.string()
-                         : (callerCwd / p).lexically_normal().string();
+  // Preserve symlink components so '..' resolves via the OS filesystem.
+  return p.is_absolute() ? p.string() : (callerCwd / p).string();
 }
 
 bool parseCheckOrBuildArgs(const std::vector<std::string> &args,

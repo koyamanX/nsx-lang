@@ -309,6 +309,24 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
   return true;
 }
 
+bool validateStandaloneCli(const StandaloneAppConfig &app) {
+  if (app.files.empty()) {
+    std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
+    return false;
+  }
+  if (app.preprocessMode && !app.fe.config.emitDebugMapPath.empty()) {
+    std::cerr << "nsx-frontend-standalone: --emit-debug-map cannot be "
+                 "combined with -E\n";
+    return false;
+  }
+  if (app.formatMode && !app.fe.config.emitDebugMapPath.empty()) {
+    std::cerr << "nsx-frontend-standalone: --emit-debug-map cannot be "
+                 "combined with --format\n";
+    return false;
+  }
+  return true;
+}
+
 bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
   for (int i = 1; i < argc; ++i) {
     std::string_view sv = argv[i];
@@ -323,16 +341,7 @@ bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
     if (!parseOneStandaloneArg(argc, argv, i, app))
       return false;
   }
-  if (app.files.empty()) {
-    std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
-    return false;
-  }
-  if (app.preprocessMode && !app.fe.config.emitDebugMapPath.empty()) {
-    std::cerr << "nsx-frontend-standalone: --emit-debug-map cannot be "
-                 "combined with -E\n";
-    return false;
-  }
-  return true;
+  return validateStandaloneCli(app);
 }
 
 int executeFormatMode(const StandaloneAppConfig &app) {
