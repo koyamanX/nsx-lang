@@ -144,6 +144,7 @@ struct CliOptions {
   bool usedCompatFlag = false;
   bool usedOptOrDebugFlag = false;
   bool hasExplicitDebugMapFlag = false;
+  bool hasAutoDerivedDebugMap = false;
   bool usedTopFlag = false;
   bool usedEmitFlag = false;
   std::string topName;
@@ -627,6 +628,106 @@ bool skipSvSynthesis(const CliOptions &opts) {
   return opts.checkOnly || (opts.verifyMode && !opts.hasOutputFlag);
 }
 
+bool nsxcHasOtherStdoutOutput(const CliOptions &opts) {
+  const bool activeSvStdout =
+      !skipSvSynthesis(opts) && !opts.preprocessOnly && opts.outputPath == "-";
+  const bool preprocStdout =
+      opts.preprocessOnly &&
+      (!opts.hasOutputFlag || opts.outputPath.empty() || opts.outputPath == "-");
+  if (activeSvStdout || preprocStdout)
+    return true;
+  if (opts.emitCoreIRPath == "-" || opts.emitMLIRPath == "-" ||
+      opts.emitHWMLIRPath == "-" || opts.emitTracePath == "-") {
+    return true;
+  }
+  if (opts.emitSemanticIndexPath == "-" || opts.diagJsonPath == "-")
+    return true;
+  return opts.emitSmt2Path == "-" ||
+         (opts.verifyMode && opts.verifyJsonPath == "-");
+}
+
+bool checkAutoDerivedDebugMapNotSymlink(const CliOptions &opts) {
+  if (!opts.hasAutoDerivedDebugMap || opts.config.emitDebugMapPath.empty())
+    return true;
+  std::error_code ec;
+  if (std::filesystem::is_symlink(
+          std::filesystem::symlink_status(opts.config.emitDebugMapPath, ec))) {
+    std::cerr << "nsxc: refusing to overwrite symlink '"
+              << opts.config.emitDebugMapPath
+              << "' with auto-derived debug map (pass --emit-debug-map "
+                 "explicitly to write there)\n";
+    return false;
+  }
+  return true;
+}
+
+std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p) {
+  std::error_code ec;
+  for (int depth = 0; depth < 16; ++depth) {
+    std::filesystem::path wc = std::filesystem::weakly_canonical(p, ec);
+    if (!ec && !wc.empty())
+      p = std::move(wc);
+    else
+      p = std::filesystem::absolute(p, ec).lexically_normal();
+    if (!std::filesystem::is_symlink(std::filesystem::symlink_status(p, ec)))
+      break;
+    std::filesystem::path target = std::filesystem::read_symlink(p, ec);
+    if (ec)
+      break;
+    if (target.is_absolute())
+      p = std::move(target);
+    else
+      p = p.parent_path() / target;
+  }
+  return p.lexically_normal();
+}
+
+bool checkDebugMapDoesNotAliasOutput(const CliOptions &opts) {
+  if (skipSvSynthesis(opts) || opts.preprocessOnly)
+    return true;
+  const std::string &outPath = opts.outputPath;
+  const std::string &mapPath = opts.config.emitDebugMapPath;
+  if (outPath.empty() || mapPath.empty() || outPath == "-" || mapPath == "-")
+    return true;
+  std::error_code ecOut;
+  std::error_code ecMap;
+  std::error_code ecEq;
+  const bool bothExist = std::filesystem::exists(outPath, ecOut) &&
+                         std::filesystem::exists(mapPath, ecMap);
+  const bool sameFile =
+      (bothExist && std::filesystem::equivalent(outPath, mapPath, ecEq) &&
+       !ecEq) ||
+      (resolvePathForAliasCheck(outPath) == resolvePathForAliasCheck(mapPath));
+  if (sameFile) {
+    std::cerr << "nsxc: debug map path '" << mapPath
+              << "' must not alias SystemVerilog output '" << outPath << "'\n";
+    return false;
+  }
+  return true;
+}
+
+bool finalizeSvAndDebugMapPaths(CliOptions &opts) {
+  if (skipSvSynthesis(opts) || opts.preprocessOnly)
+    return true;
+  if (!opts.hasOutputFlag) {
+    if (opts.inputFiles.size() > 1) {
+      std::cerr << "nsxc: --output is required when compiling multiple files\n";
+      return false;
+    }
+    llvm::SmallString<128> outBuf(opts.inputFiles[0]);
+    llvm::sys::path::replace_extension(outBuf, ".sv");
+    opts.outputPath = std::string(outBuf);
+  }
+  if (!opts.hasExplicitDebugMapFlag && opts.config.debugMode) {
+    // @req CLI-2.0-012
+    opts.config.emitDebugMapPath =
+        defaultDebugMapPathForOutput(opts.outputPath);
+    opts.hasAutoDerivedDebugMap = true;
+  }
+  return checkAutoDerivedDebugMapNotSymlink(opts) &&
+         checkDebugMapDoesNotAliasOutput(opts);
+}
+
 bool validateAndFinalizeOptions(CliOptions &opts) {
   if (opts.inputFiles.empty()) {
     std::cerr << "nsxc: no input files\n";
@@ -641,20 +742,13 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     std::cerr << "nsxc: --emit-debug-map cannot be combined with -E\n";
     return false;
   }
-  if (!skipSvSynthesis(opts) && !opts.preprocessOnly && !opts.hasOutputFlag) {
-    if (opts.inputFiles.size() > 1) {
-      std::cerr << "nsxc: --output is required when compiling multiple files\n";
-      return false;
-    }
-    llvm::SmallString<128> outBuf(opts.inputFiles[0]);
-    llvm::sys::path::replace_extension(outBuf, ".sv");
-    opts.outputPath = std::string(outBuf);
-  }
-  if (!skipSvSynthesis(opts) && !opts.preprocessOnly &&
-      !opts.hasExplicitDebugMapFlag && opts.config.debugMode) {
-    // @req CLI-2.0-012
-    opts.config.emitDebugMapPath =
-        defaultDebugMapPathForOutput(opts.outputPath);
+  if (!finalizeSvAndDebugMapPaths(opts))
+    return false;
+  if (opts.config.emitDebugMapPath == "-" && nsxcHasOtherStdoutOutput(opts)) {
+    // @req CLI-3.0-002
+    std::cerr << "nsxc: --emit-debug-map '-' cannot share stdout with another "
+                 "'-' output\n";
+    return false;
   }
   return true;
 }
@@ -804,6 +898,10 @@ bool emitDebugMapIfRequested(const CliOptions &opts,
     return true;
   if (!selectedMod) {
     std::cerr << "nsxc: no target module available for --emit-debug-map\n";
+    return false;
+  }
+  if (!checkAutoDerivedDebugMapNotSymlink(opts) ||
+      !checkDebugMapDoesNotAliasOutput(opts)) {
     return false;
   }
   return emitVerifyOutput(opts.config.emitDebugMapPath,
@@ -1173,10 +1271,9 @@ int main(int argc, char **argv) {
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
   if (isCheckOnlyWithoutBackendEmissions(opts)) {
-    if (!emitDebugMapIfRequested(opts, selectedMod))
-      return 1;
+    const bool mapOk = emitDebugMapIfRequested(opts, selectedMod);
     flushDiagnostics(diag, opts.diagJsonPath);
-    return 0;
+    return mapOk ? 0 : 1;
   }
 
   std::string svText;

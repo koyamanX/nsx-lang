@@ -309,6 +309,13 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
   return true;
 }
 
+bool standaloneHasOtherStdoutOutput(const StandaloneAppConfig &app) {
+  return app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
+         app.smt2OutPath == "-" ||
+         (app.verifyMode && app.verifyJsonOutPath == "-") ||
+         app.diagJsonOutPath == "-";
+}
+
 bool validateStandaloneCli(const StandaloneAppConfig &app) {
   if (app.files.empty()) {
     std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
@@ -322,6 +329,12 @@ bool validateStandaloneCli(const StandaloneAppConfig &app) {
   if (app.formatMode && !app.fe.config.emitDebugMapPath.empty()) {
     std::cerr << "nsx-frontend-standalone: --emit-debug-map cannot be "
                  "combined with --format\n";
+    return false;
+  }
+  if (app.fe.config.emitDebugMapPath == "-" &&
+      standaloneHasOtherStdoutOutput(app)) {
+    std::cerr << "nsx-frontend-standalone: --emit-debug-map '-' cannot share "
+                 "stdout with another '-' output\n";
     return false;
   }
   return true;
@@ -457,7 +470,6 @@ bool emitStandaloneDebugMap(const StandaloneAppConfig &app,
   if (res.selectedModule == nullptr) {
     std::cerr << "nsx-frontend-standalone: no target module available for "
                  "--emit-debug-map\n";
-    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
     return false;
   }
   return emitDestination(app.fe.config.emitDebugMapPath,
@@ -477,8 +489,7 @@ int executeCompileMode(const StandaloneAppConfig &app) {
   }
   if (app.lintMode)
     nsx::lint::runLintChecks(res.ast, res.index, res.program, res.diag);
-  if (!emitStandaloneDebugMap(app, res))
-    return 1;
+  const bool debugMapOk = emitStandaloneDebugMap(app, res);
   if (res.selectedModule != nullptr &&
       !emitDestination(app.coreIrOutPath,
                        coreModuleToJson(*res.selectedModule))) {
@@ -486,11 +497,13 @@ int executeCompileMode(const StandaloneAppConfig &app) {
   }
   if (!emitDestination(app.programIrOutPath, coreProgramToJson(res.program)))
     return 1;
-  if (app.verifyMode)
-    return executeStandaloneVerify(app, res);
-  if (!emitStandaloneSmt2(app, res.selectedModule))
-    return 1;
-  if (!reportDiagnostics(res.diag, app.diagJsonOutPath))
+  if (app.verifyMode) {
+    const int verifyRc = executeStandaloneVerify(app, res);
+    return debugMapOk ? verifyRc : 1;
+  }
+  const bool smtOk = emitStandaloneSmt2(app, res.selectedModule);
+  const bool diagOk = reportDiagnostics(res.diag, app.diagJsonOutPath);
+  if (!debugMapOk || !smtOk || !diagOk)
     return 1;
   return (app.denyWarnings && hasWarningDiag(res.diag)) ? 1 : 0;
 }

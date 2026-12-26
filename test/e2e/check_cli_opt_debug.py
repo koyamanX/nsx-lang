@@ -215,10 +215,57 @@ def verify_standalone_frontend(
             assert core_out.read_text(encoding="utf-8") == nsxc_core.read_text(encoding="utf-8")
             assert map_out.read_text(encoding="utf-8") == nsxc_map.read_text(encoding="utf-8")
 
-    # Attached --emit-debug-map=- writes valid JSON to stdout
-    stdout_res = invoke_binary([str(standalone), "--check", "--debug", "--emit-debug-map=-", str(design)])
-    assert stdout_res.returncode == 0, stdout_res.stderr
-    check_debug_map_payload(json.loads(stdout_res.stdout), expected_opt="O0", expected_debug=True)
+    # Attached --emit-debug-map=- writes valid JSON to stdout (including with --verify)
+    for ok_stdout_cmd in (
+        [str(standalone), "--check", "--debug", "--emit-debug-map=-", str(design)],
+        [str(standalone), "--verify", "--bound", "2", "--debug", "--emit-debug-map", "-", str(design)],
+    ):
+        stdout_res = invoke_binary(ok_stdout_cmd)
+        assert stdout_res.returncode == 0, stdout_res.stderr
+        check_debug_map_payload(json.loads(stdout_res.stdout), expected_opt="O0", expected_debug=True)
+
+    # Reject shared stdout '-' between --emit-debug-map and other '-' outputs
+    for other_stdout_flags in (
+        ["--check", "--emit-core-ir", "-"],
+        ["--check", "--emit-program-core-ir", "-"],
+        ["--check", "--emit-smt2", "-"],
+        ["--verify", "--bound", "1", "--emit-smt2", "-"],
+        ["--verify", "--bound", "1", "--verify-json", "-"],
+        ["--check", "--diagnostics-json", "-"],
+    ):
+        assert_rejected(
+            [str(standalone), *other_stdout_flags, "--emit-debug-map", "-", str(design)],
+            stderr_substr="cannot share stdout",
+        )
+
+    # Failed --emit-debug-map write must NOT skip --verify report/SMT2/stale-waveform cleanup
+    stale_wave = sandbox / "st_verify_stale.vcd"
+    stale_wave.write_text("STALE_WAVEFORM\n", encoding="utf-8")
+    verify_rep = sandbox / "st_verify_after_map_err.json"
+    verify_smt = sandbox / "st_verify_after_map_err.smt2"
+    unwritable_map = sandbox / "nonexistent_map_dir" / "fail.debug.json"
+    v_fail_map = invoke_binary(
+        [
+            str(standalone),
+            "--verify",
+            "--bound",
+            "2",
+            "--verify-json",
+            str(verify_rep),
+            "--emit-smt2",
+            str(verify_smt),
+            "--wave",
+            str(stale_wave),
+            "--emit-debug-map",
+            str(unwritable_map),
+            str(design),
+        ]
+    )
+    assert v_fail_map.returncode != 0, "expected non-zero exit when debug-map write fails"
+    assert verify_rep.is_file(), f"--verify-json skipped on debug-map failure: {v_fail_map.stderr}"
+    assert json.loads(verify_rep.read_text(encoding="utf-8"))["overall_status"] == "SAFE"
+    assert verify_smt.is_file() and "(set-logic QF_ABV)" in verify_smt.read_text(encoding="utf-8")
+    assert not stale_wave.exists(), "stale --wave file was not cleaned up when debug-map failed"
 
     # Empty .nsx without --emit-debug-map succeeds; explicit --emit-debug-map fails
     assert invoke_binary([str(standalone), "--check", "--debug", str(empty_src)]).returncode == 0
@@ -277,12 +324,65 @@ def verify_nsxc_and_nsx_frontend_only(
     for bad_pp in (
         [str(nsxc), "-E", "--emit-debug-map", str(sandbox / "pp.json"), str(design)],
         [str(nsxc), f"--emit-debug-map={sandbox / 'pp2.json'}", "-E", str(design)],
+        [str(nsxc), "-E", "--emit-debug-map", "-", str(design)],
+        [str(nsxc), "-E", "--output", "-", "--emit-debug-map", "-", str(design)],
     ):
         assert_rejected(
             bad_pp,
             env=env,
             stderr_substr="--emit-debug-map cannot be combined with -E",
         )
+
+    # Sole stdout '--emit-debug-map -' succeeds with --verify; shared '-' is rejected
+    nsxc_v_stdout = invoke_binary(
+        [str(nsxc), "--verify", "--bound", "2", "--debug", "--emit-debug-map", "-", str(design)],
+        env=env,
+    )
+    assert nsxc_v_stdout.returncode == 0, nsxc_v_stdout.stderr
+    check_debug_map_payload(
+        json.loads(nsxc_v_stdout.stdout),
+        expected_opt="O0",
+        expected_debug=True,
+    )
+    for nsxc_conflict in (
+        ["--output", "-"],
+        ["--verify", "--bound", "1", "--output", "-"],
+        ["--check", "--emit-core-ir", "-"],
+        ["--check", "--emit-mlir", "-"],
+        ["--check", "--emit-hw-mlir", "-"],
+        ["--check", "--emit-trace", "-"],
+        ["--verify", "--bound", "1", "--emit-smt2", "-"],
+        ["--verify", "--bound", "1", "--verify-json", "-"],
+        ["--check", "--emit-semantic-index", "-"],
+        ["--check", "--diagnostics-json", "-"],
+    ):
+        assert_rejected(
+            [str(nsxc), *nsxc_conflict, "--emit-debug-map", "-", str(design)],
+            env=env,
+            stderr_substr="cannot share stdout",
+        )
+
+    # Reject debug-map path aliasing --output SV destination
+    alias_sv = sandbox / "alias_same.sv"
+    for alias_cmd in (
+        [str(nsxc), "--output", str(alias_sv), "--emit-debug-map", str(alias_sv), str(design)],
+        [
+            str(nsxc),
+            "--output",
+            str(sandbox / "sub_nonexistent" / ".." / "alias_same.sv"),
+            "--emit-debug-map",
+            str(alias_sv),
+            str(design),
+        ],
+    ):
+        assert_rejected(alias_cmd, env=env, stderr_substr="must not alias SystemVerilog output")
+    assert not alias_sv.exists()
+    assert_rejected(
+        [str(nsx), "build", "--emit-debug-map", "target/pkg_opt.sv"],
+        cwd=proj,
+        env=env,
+        stderr_substr="must not alias SystemVerilog output",
+    )
 
     # Empty .nsx: --check --debug succeeds; --check --emit-debug-map fails loudly
     assert invoke_binary([str(nsxc), "--check", "--debug", str(empty_src)], env=env).returncode == 0
@@ -466,7 +566,7 @@ def verify_nsxc_and_nsx_sv_synthesis(
         expected_debug=True,
     )
 
-    # POSIX symlink + `..` must not be lexically collapsed across symlinks
+    # POSIX symlink checks: '..' resolution, auto-map symlink refusal, and alias guards
     if os.name != "nt":
         real_a = sandbox / "real_a"
         (real_a / "sub").mkdir(parents=True)
@@ -484,6 +584,87 @@ def verify_nsxc_and_nsx_sv_synthesis(
             expected_opt="O0",
             expected_debug=True,
         )
+        verify_posix_debug_map_symlink_safety(nsx, nsxc_ft, design, proj, sandbox, env)
+
+
+def verify_posix_debug_map_symlink_safety(
+    nsx: Path,
+    nsxc_ft: list[str],
+    design: Path,
+    proj: Path,
+    sandbox: Path,
+    env: dict[str, str],
+) -> None:
+    sym_dir = sandbox / "sym_guard"
+    sym_dir.mkdir()
+    victim = sym_dir / "protected.txt"
+    victim.write_text("KEEP_INTACT\n", encoding="utf-8")
+
+    # Auto-derived <output>.debug.json refuses both live and dangling symlinks
+    auto_sv = sym_dir / "auto_live.sv"
+    (sym_dir / "auto_live.debug.json").symlink_to(victim)
+    assert_rejected(
+        [*nsxc_ft, "--debug", "--output", str(auto_sv), str(design)],
+        env=env,
+        stderr_substr="refusing to overwrite symlink",
+    )
+    assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
+    assert not auto_sv.exists()
+
+    dangling_target = sym_dir / "dangling_victim.txt"
+    (sym_dir / "auto_dangling.debug.json").symlink_to(dangling_target)
+    assert_rejected(
+        [*nsxc_ft, "--debug", "--output", str(sym_dir / "auto_dangling.sv"), str(design)],
+        env=env,
+        stderr_substr="refusing to overwrite symlink",
+    )
+    assert not dangling_target.exists()
+
+    # Auto-derived target/<pkg>.debug.json from nsx.toml [build].options = ["--debug"]
+    target_map = proj / "target" / "pkg_opt.debug.json"
+    target_map.unlink()
+    target_map.symlink_to(victim)
+    assert_rejected(
+        [str(nsx), "build"],
+        cwd=proj,
+        env=env,
+        stderr_substr="refusing to overwrite symlink",
+    )
+    assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
+    target_map.unlink()
+
+    # Explicit --emit-debug-map <symlink> continues to work when not aliasing --output
+    explicit_real = sym_dir / "explicit_real.json"
+    explicit_link = sym_dir / "explicit_link.json"
+    explicit_link.symlink_to(explicit_real)
+    explicit_sv = sym_dir / "explicit_ok.sv"
+    r_exp = invoke_binary(
+        [*nsxc_ft, "--debug", "--output", str(explicit_sv), "--emit-debug-map", str(explicit_link), str(design)],
+        env=env,
+    )
+    assert r_exp.returncode == 0, r_exp.stderr
+    check_debug_map_payload(
+        json.loads(explicit_real.read_text(encoding="utf-8")),
+        expected_opt="O0",
+        expected_debug=True,
+    )
+
+    # Symlinked debug-map or --output aliasing the same destination is rejected
+    sv_via_link = sym_dir / "aliased_out.sv"
+    map_to_sv = sym_dir / "map_points_to_sv.json"
+    map_to_sv.symlink_to(sv_via_link)
+    assert_rejected(
+        [*nsxc_ft, "--output", str(sv_via_link), "--emit-debug-map", str(map_to_sv), str(design)],
+        env=env,
+        stderr_substr="must not alias SystemVerilog output",
+    )
+    sv_to_auto_map = sym_dir / "sv_points_to_map.sv"
+    sv_to_auto_map.symlink_to(sym_dir / "sv_points_to_map.debug.json")
+    assert_rejected(
+        [*nsxc_ft, "--debug", "--output", str(sv_to_auto_map), str(design)],
+        env=env,
+        stderr_substr="must not alias SystemVerilog output",
+    )
 
 
 def verify_nsxc_and_nsx_driver(
