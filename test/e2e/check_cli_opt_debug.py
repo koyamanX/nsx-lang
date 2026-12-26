@@ -242,6 +242,57 @@ def verify_common_debug_map_collisions(
     )
     assert rhs_victim.read_text(encoding="utf-8") == SAMPLE_CIRCUIT
 
+    # _readmemh / _readmemb input files must be protected from --emit-debug-map
+    rom_hex_text = "A5 3C\n"
+    rom_hex = col_dir / "rom_seed.hex"
+    rom_hex.write_text(rom_hex_text, encoding="utf-8", newline="\n")
+    rom_src = col_dir / "rom_reader.nsx"
+    rom_src.write_text(
+        "declare RomReader { input addr; output q[8]; }\n"
+        "module RomReader {\n"
+        "    mem rom[2][8];\n"
+        '    _readmemh("rom_seed.hex", rom);\n'
+        "    q = rom[addr];\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert_rejected(
+        [str(tool_bin), "--check", "--emit-debug-map", str(rom_hex), str(rom_src)],
+        env=env,
+        stderr_substr="must not alias $readmemh/$readmemb file",
+    )
+    assert rom_hex.read_text(encoding="utf-8") == rom_hex_text
+
+    # Empty LHS + --emit-debug-map + --equiv-rhs + --diagnostics-json <rhs_header> must not clobber RHS header
+    empty_lhs = col_dir / "empty_lhs.nsx"
+    empty_lhs.write_text("// empty translation unit\n", encoding="utf-8", newline="\n")
+    rhs_hdr_text = "#define RHS_HDR_VAL 8'h5A\n"
+    rhs_hdr = col_dir / "rhs_defs.nh"
+    rhs_hdr.write_text(rhs_hdr_text, encoding="utf-8", newline="\n")
+    rhs_with_hdr = col_dir / "rhs_with_hdr.nsx"
+    rhs_with_hdr.write_text(
+        '#include "rhs_defs.nh"\n'
+        "declare RhsWithHdr { output y[8]; }\n"
+        "module RhsWithHdr { y = RHS_HDR_VAL; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert_rejected(
+        [
+            str(tool_bin),
+            "--equiv-rhs",
+            str(rhs_with_hdr),
+            "--emit-debug-map",
+            str(col_dir / "unused_empty.debug.json"),
+            "--diagnostics-json",
+            str(rhs_hdr),
+            str(empty_lhs),
+        ],
+        env=env,
+    )
+    assert rhs_hdr.read_text(encoding="utf-8") == rhs_hdr_text
+
     # Active artifact output collisions (including --verify-json and --wave)
     for idx, (prefix_flags, suffix_ext, expected_role) in enumerate(artifact_flags):
         shared_out = col_dir / f"shared_{idx}{suffix_ext}"
@@ -1058,6 +1109,22 @@ def verify_auto_map_unrelated_file_protection(
     long_map_obj = json.loads(long_map.read_text(encoding="utf-8"))
     assert long_map_obj["module"] == long_mod_name
     assert long_map_obj["debug"] is True
+
+    # Near-NAME_MAX (251-byte derived .debug.json basename from 240-'a' .sv) stages & replaces without ENAMETOOLONG
+    near_max_stem = "a" * 240
+    near_max_sv = long_dir / f"{near_max_stem}.sv"
+    near_max_map = long_dir / f"{near_max_stem}.debug.json"
+    for near_opt in ("-O0", "-O1"):
+        r_near = invoke_binary(
+            [*nsxc_ft, "--debug", near_opt, "--output", str(near_max_sv), str(design)],
+            env=env,
+        )
+        assert r_near.returncode == 0, f"251-byte auto-map failed ({near_opt}): {r_near.stderr}"
+        check_debug_map_payload(
+            json.loads(near_max_map.read_text(encoding="utf-8")),
+            expected_opt=near_opt[1:],
+            expected_debug=True,
+        )
 
 
 def verify_nsxc_backend_trace_and_diag_on_map_failure(

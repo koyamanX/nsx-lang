@@ -41,6 +41,7 @@ struct FrontendCompileResult {
   nsx::fe::DiagnosticEngine diag;
   std::vector<std::string> reqIds;
   std::vector<std::string> includedFiles;
+  std::vector<std::string> readMemFiles;
   std::string preprocessIoError;
   bool hadPreprocessIoError = false;
 };
@@ -93,12 +94,22 @@ bool checkDebugMapNoPathCollisions(
 bool checkAutoDerivedDebugMapDestination(const std::filesystem::path &mapPath,
                                          std::string &errOut);
 
-/// Publishes `content` to an auto-derived `<output>.debug.json` path without
-/// following symlinks, truncating hard-linked files, or overwriting non-debug-map
-/// files, validating the opened handle before truncation.
+/// Publishes `content` to an auto-derived `<output>.debug.json` path via an
+/// exclusively created sibling temporary file, refusing symlinks, non-regular
+/// files, multi-linked files, and pre-existing non-debug-map files. Uses
+/// no-replace publication when the destination was absent and atomic
+/// replacement for validated maps. Non-map identity validation targets
+/// single-writer / non-concurrent invocations and does not synchronize against
+/// concurrent external writers replacing the destination between validation
+/// and publication.
 bool writeAutoDerivedDebugMapFile(const std::filesystem::path &mapPath,
                                   const std::string &content,
                                   std::string &errOut);
+
+/// Collects resolved filesystem paths of existing `$readmemh`/`$readmemb`
+/// files recorded in `cache`.
+std::vector<std::string>
+collectExistingReadMemPaths(const nsx::fe::ReadMemSnapshotCache &cache);
 
 /// Checks NSX/NSL non-reserved identifier validity (no "__").
 bool isValidNsxIdentifier(const std::string &s);

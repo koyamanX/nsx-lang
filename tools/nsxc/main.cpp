@@ -886,30 +886,45 @@ void addNsxcStdoutAwareCandidate(std::vector<ArtifactPathEntry> &out,
     out.push_back(ArtifactPathEntry{label, path});
 }
 
-void appendNsxcInputCandidates(const CliOptions &opts,
-                               const std::vector<std::string> &includedFiles,
-                               const std::vector<std::string> &rhsIncludedFiles,
-                               std::vector<ArtifactPathEntry> &cands) {
-  for (const auto &inFile : opts.inputFiles)
-    addNsxcFileCandidate(cands, "input file", inFile);
-  for (const auto &rhsFile : opts.equivRhsFiles)
-    addNsxcFileCandidate(cands, "--equiv-rhs file", rhsFile);
-  addNsxcFileCandidate(cands, "--sim-stim file", opts.simStimPath);
-  for (const auto &incFile : includedFiles)
-    addNsxcFileCandidate(cands, "included file", incFile);
-  for (const auto &rhsInc : rhsIncludedFiles)
-    addNsxcFileCandidate(cands, "--equiv-rhs included file", rhsInc);
+struct NsxcDebugMapInputs {
+  const std::vector<std::string> *incFiles = nullptr;
+  const std::vector<std::string> *rhsIncFiles = nullptr;
+  const std::vector<std::string> *readMemFiles = nullptr;
+  const std::vector<std::string> *rhsReadMemFiles = nullptr;
+};
+
+void addNsxcFileCandidateList(const std::vector<std::string> *list,
+                              const char *label,
+                              std::vector<ArtifactPathEntry> &cands) {
+  if (list == nullptr)
+    return;
+  for (const auto &item : *list)
+    addNsxcFileCandidate(cands, label, item);
 }
 
-bool checkNsxcDebugMapNoCollisions(
-    const CliOptions &opts, const std::vector<std::string> &includedFiles,
-    const std::vector<std::string> &rhsIncludedFiles = {}) {
+void appendNsxcInputCandidates(const CliOptions &opts,
+                               const NsxcDebugMapInputs &extra,
+                               std::vector<ArtifactPathEntry> &cands) {
+  addNsxcFileCandidateList(&opts.inputFiles, "input file", cands);
+  addNsxcFileCandidateList(&opts.equivRhsFiles, "--equiv-rhs file", cands);
+  addNsxcFileCandidate(cands, "--sim-stim file", opts.simStimPath);
+  addNsxcFileCandidateList(extra.incFiles, "included file", cands);
+  addNsxcFileCandidateList(extra.rhsIncFiles, "--equiv-rhs included file",
+                           cands);
+  addNsxcFileCandidateList(extra.readMemFiles, "$readmemh/$readmemb file",
+                           cands);
+  addNsxcFileCandidateList(extra.rhsReadMemFiles,
+                           "--equiv-rhs $readmemh/$readmemb file", cands);
+}
+
+bool checkNsxcDebugMapNoCollisions(const CliOptions &opts,
+                                   const NsxcDebugMapInputs &extra = {}) {
   if (opts.config.emitDebugMapPath.empty() ||
       opts.config.emitDebugMapPath == "-") {
     return true;
   }
   std::vector<ArtifactPathEntry> cands;
-  appendNsxcInputCandidates(opts, includedFiles, rhsIncludedFiles, cands);
+  appendNsxcInputCandidates(opts, extra, cands);
   if (!skipSvSynthesis(opts) && !opts.preprocessOnly)
     addNsxcFileCandidate(cands, "SystemVerilog output", opts.outputPath);
   addNsxcFileCandidate(cands, "--emit-core-ir output", opts.emitCoreIRPath);
@@ -1160,10 +1175,9 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
   return true;
 }
 
-bool emitDebugMapIfRequested(
-    const CliOptions &opts, const CoreModule *selectedMod,
-    const std::vector<std::string> &includedFiles,
-    const std::vector<std::string> &rhsIncludedFiles = {}) {
+bool emitDebugMapIfRequested(const CliOptions &opts,
+                             const CoreModule *selectedMod,
+                             const NsxcDebugMapInputs &extra) {
   // @req CLI-2.0-012
   if (opts.config.emitDebugMapPath.empty())
     return true;
@@ -1171,7 +1185,7 @@ bool emitDebugMapIfRequested(
     std::cerr << "nsxc: no target module available for --emit-debug-map\n";
     return false;
   }
-  if (!checkNsxcDebugMapNoCollisions(opts, includedFiles, rhsIncludedFiles))
+  if (!checkNsxcDebugMapNoCollisions(opts, extra))
     return false;
   std::string payload = coreModuleToDebugMapJson(*selectedMod);
   if (opts.hasAutoDerivedDebugMap) {
@@ -1560,27 +1574,35 @@ struct NsxcEquivState {
   nsx::verify::PreparedEquivCliRhs preparedRhs;
 };
 
+struct NsxcPostElabInputs {
+  const ParsedSourcesOutput &parsed;
+  const CoreModule *selectedMod = nullptr;
+  const SemanticIndex &semIndex;
+  const ReadMemSnapshotCache &readMemCache;
+};
+
 bool prepareNsxcEquivIfRequested(const CliOptions &opts,
-                                 const CoreModule *selectedMod,
-                                 const SemanticIndex &semIndex,
-                                 const std::vector<std::string> &lhsIncFiles,
+                                 const NsxcPostElabInputs &in,
                                  NsxcEquivState &equivState,
                                  DiagnosticEngine &diag) {
   if (!opts.isEquivMode())
     return true;
   equivState.req = makeNsxcEquivRequest(opts);
   const bool rhsOk = nsx::verify::prepareEquivCliRhs(
-      equivState.req, selectedMod, equivState.preparedRhs, diag);
+      equivState.req, in.selectedMod, equivState.preparedRhs, diag);
   const auto &rhsInc = equivState.preparedRhs.rhsCompile.includedFiles;
+  const auto &rhsMem = equivState.preparedRhs.rhsCompile.readMemFiles;
+  auto lhsMem = collectExistingReadMemPaths(in.readMemCache);
   if (!verifyNsxcIncludedHeaders(opts, rhsInc, "--equiv-rhs included file") ||
-      !checkNsxcDebugMapNoCollisions(opts, lhsIncFiles, rhsInc)) {
+      !checkNsxcDebugMapNoCollisions(
+          opts, {&in.parsed.includedFiles, &rhsInc, &lhsMem, &rhsMem})) {
     return false;
   }
   if (!rhsOk) {
     flushDiagnostics(diag, opts.diagJsonPath);
     return false;
   }
-  return emitSemanticIndexIfRequested(opts, semIndex);
+  return emitSemanticIndexIfRequested(opts, in.semIndex);
 }
 
 bool runFormalSteps(const CliOptions &opts, const CoreModule *selectedMod,
@@ -1610,46 +1632,55 @@ bool runFormalSteps(const CliOptions &opts, const CoreModule *selectedMod,
   return true;
 }
 
+bool verifyRhsIncludesBeforeEarlyFailure(
+    const CliOptions &opts, const std::vector<std::string> &lhsIncFiles,
+    const std::vector<std::string> &lhsReadMem) {
+  if (!opts.isEquivMode())
+    return true;
+  auto rhsInc =
+      nsx::verify::discoverEquivRhsIncludedFiles(makeNsxcEquivRequest(opts));
+  return verifyNsxcIncludedHeaders(opts, rhsInc, "--equiv-rhs included file") &&
+         checkNsxcDebugMapNoCollisions(
+             opts, {&lhsIncFiles, &rhsInc, &lhsReadMem, nullptr});
+}
+
 int handleNsxcLhsError(const CliOptions &opts,
                        const std::vector<std::string> &lhsIncFiles,
+                       const std::vector<std::string> &lhsReadMem,
                        const SemanticIndex &semIndex,
                        const DiagnosticEngine &diag) {
-  if (opts.isEquivMode()) {
-    auto rhsInc =
-        nsx::verify::discoverEquivRhsIncludedFiles(makeNsxcEquivRequest(opts));
-    if (!verifyNsxcIncludedHeaders(opts, rhsInc, "--equiv-rhs included file") ||
-        !checkNsxcDebugMapNoCollisions(opts, lhsIncFiles, rhsInc) ||
-        !emitSemanticIndexIfRequested(opts, semIndex)) {
-      return 1;
-    }
-  }
+  if (!verifyRhsIncludesBeforeEarlyFailure(opts, lhsIncFiles, lhsReadMem))
+    return 1;
+  if (opts.isEquivMode() && !emitSemanticIndexIfRequested(opts, semIndex))
+    return 1;
   flushDiagnostics(diag, opts.diagJsonPath);
   return 1;
 }
 
-bool executeNsxcSimAndFormalSteps(CliOptions &opts, const SourceUnitAST &ast,
-                                  const CoreModule *selectedMod,
-                                  const SemanticIndex &semIndex,
-                                  const std::vector<std::string> &lhsIncFiles,
+bool executeNsxcSimAndFormalSteps(CliOptions &opts,
+                                  const NsxcPostElabInputs &in,
                                   NsxcEquivState &equivState,
                                   DiagnosticEngine &diag) {
-  if (!opts.config.emitDebugMapPath.empty() && !selectedMod) {
+  if (!opts.config.emitDebugMapPath.empty() && !in.selectedMod) {
+    auto lhsMem = collectExistingReadMemPaths(in.readMemCache);
+    if (!verifyRhsIncludesBeforeEarlyFailure(opts, in.parsed.includedFiles,
+                                             lhsMem)) {
+      return false;
+    }
     std::cerr << "nsxc: no target module available for --emit-debug-map\n";
     flushDiagnostics(diag, opts.diagJsonPath);
     return false;
   }
-  if (!prepareNsxcEquivIfRequested(opts, selectedMod, semIndex, lhsIncFiles,
-                                   equivState, diag)) {
+  if (!prepareNsxcEquivIfRequested(opts, in, equivState, diag))
     return false;
-  }
-  if (!emitCoreIRIfRequested(opts, selectedMod))
+  if (!emitCoreIRIfRequested(opts, in.selectedMod))
     return false;
-  if (opts.simMode &&
-      !executeRequestedSimulation(opts, ast, selectedMod, diag)) {
+  if (opts.simMode && !executeRequestedSimulation(opts, in.parsed.ast,
+                                                  in.selectedMod, diag)) {
     flushDiagnostics(diag, opts.diagJsonPath);
     return false;
   }
-  return runFormalSteps(opts, selectedMod, equivState.req,
+  return runFormalSteps(opts, in.selectedMod, equivState.req,
                         equivState.preparedRhs, diag);
 }
 
@@ -1676,7 +1707,8 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (!verifyNsxcIncludedHeaders(opts, parsed.includedFiles, "included file") ||
-      !checkNsxcDebugMapNoCollisions(opts, parsed.includedFiles)) {
+      !checkNsxcDebugMapNoCollisions(
+          opts, {&parsed.includedFiles, nullptr, nullptr, nullptr})) {
     return 1;
   }
   const SourceUnitAST &ast = parsed.ast;
@@ -1694,6 +1726,11 @@ int main(int argc, char **argv) {
     feRes.program = elaborateAndCheck(ast, opts.config, feRes.diag,
                                       feRes.reqIds, indexPtr);
   }
+  auto initialReadMem = collectExistingReadMemPaths(readMemCache);
+  if (!checkNsxcDebugMapNoCollisions(
+          opts, {&parsed.includedFiles, nullptr, &initialReadMem, nullptr})) {
+    return 1;
+  }
   if (!opts.isEquivMode() && !emitSemanticIndexIfRequested(opts, semIndex))
     return 1;
 
@@ -1705,25 +1742,29 @@ int main(int argc, char **argv) {
   CoreProgram prog = std::move(feRes.program);
 
   // @req CLI-3.0-004
-  if (diag.hasError)
-    return handleNsxcLhsError(opts, parsed.includedFiles, semIndex, diag);
+  if (diag.hasError) {
+    return handleNsxcLhsError(opts, parsed.includedFiles, initialReadMem,
+                              semIndex, diag);
+  }
 
   const CoreModule *selectedMod = selectTargetCoreModule(prog, opts.topName);
   if (opts.usedTopFlag || selectedMod)
     reqIds.emplace_back("CLI-2.0-006");
 
   NsxcEquivState equivState;
-  if (!executeNsxcSimAndFormalSteps(opts, ast, selectedMod, semIndex,
-                                    parsed.includedFiles, equivState, diag)) {
+  const NsxcPostElabInputs postIn{parsed, selectedMod, semIndex, readMemCache};
+  if (!executeNsxcSimAndFormalSteps(opts, postIn, equivState, diag))
     return 1;
-  }
 
-  const auto &rhsIncFiles = equivState.preparedRhs.rhsCompile.includedFiles;
+  const auto finalReadMem = collectExistingReadMemPaths(readMemCache);
+  const auto &rhsComp = equivState.preparedRhs.rhsCompile;
+  const NsxcDebugMapInputs mapInputs{
+      &parsed.includedFiles, &rhsComp.includedFiles, &finalReadMem,
+      &rhsComp.readMemFiles};
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
   if (isCheckOnlyWithoutBackendEmissions(opts)) {
-    const bool mapOk = emitDebugMapIfRequested(
-        opts, selectedMod, parsed.includedFiles, rhsIncFiles);
+    const bool mapOk = emitDebugMapIfRequested(opts, selectedMod, mapInputs);
     flushDiagnostics(diag, opts.diagJsonPath);
     return mapOk ? 0 : 1;
   }
@@ -1731,8 +1772,7 @@ int main(int argc, char **argv) {
   std::string svText;
   if (!dispatchBackendCodegen(argv[0], opts, prog, reqIds, svText))
     return 1;
-  const bool debugMapOk = emitDebugMapIfRequested(
-      opts, selectedMod, parsed.includedFiles, rhsIncFiles);
+  const bool debugMapOk = emitDebugMapIfRequested(opts, selectedMod, mapInputs);
   const bool traceOk =
       emitFinalTraceIfRequested(opts, diag, selectedMod, svText, reqIds);
 

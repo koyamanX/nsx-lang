@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map> // IWYU pragma: keep
 #include <utility>
 #include <vector>
 
@@ -472,11 +473,10 @@ bool stageNewTempFileWin32(const std::filesystem::path &mapPath,
                            std::filesystem::path &tmpPathOut,
                            std::string &errOut) {
   const std::filesystem::path dir = mapPath.parent_path();
-  const std::string base = mapPath.filename().string();
   const auto pid = static_cast<unsigned long>(::GetCurrentProcessId());
   for (unsigned attempt = 0; attempt < 64U; ++attempt) {
     std::filesystem::path cand =
-        dir / ("." + base + ".nsxtmp." + std::to_string(pid) + "." +
+        dir / (".nsx_dbgmap_tmp." + std::to_string(pid) + "." +
                std::to_string(attempt));
     ::SetLastError(0);
     HANDLE rawH = ::CreateFileW(
@@ -531,6 +531,9 @@ bool writeAutoDerivedDebugMapFileImpl(const std::filesystem::path &mapPath,
     errOut = formatAutoMapRefusal("symlink", mapPath, true);
     return false;
   }
+  // Destination identity and header checks guard non-concurrent single-writer
+  // builds; Windows MoveFileExW(MOVEFILE_REPLACE_EXISTING) does not provide
+  // kernel-conditional replacement by prior handle identity.
   const DWORD moveFlags = existed ? MOVEFILE_REPLACE_EXISTING : 0;
   if (!::MoveFileExW(tmpPath.c_str(), mapPath.c_str(), moveFlags)) {
     (void)::DeleteFileW(tmpPath.c_str());
@@ -765,7 +768,7 @@ bool writeNewPosixFdContent(int fd, const std::string &content,
   return true;
 }
 
-bool stageNewTempFilePosix(int dirFd, const std::string &base, mode_t modeBits,
+bool stageNewTempFilePosix(int dirFd, mode_t modeBits,
                            const std::string &content,
                            const std::filesystem::path &mapPath,
                            std::string &tmpNameOut, std::string &errOut) {
@@ -773,7 +776,7 @@ bool stageNewTempFilePosix(int dirFd, const std::string &base, mode_t modeBits,
   const int createFlags =
       O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
   for (unsigned attempt = 0; attempt < 64U; ++attempt) {
-    std::string cand = "." + base + ".nsxtmp." + std::to_string(pid) + "." +
+    std::string cand = ".nsx_dbgmap_tmp." + std::to_string(pid) + "." +
                        std::to_string(attempt);
     int rawFd = ::openat(dirFd, cand.c_str(), createFlags, modeBits);
     if (rawFd < 0) {
@@ -886,8 +889,8 @@ bool writeAutoDerivedDebugMapFileImpl(const std::filesystem::path &mapPath,
   }
   const mode_t modeBits = existed ? (origStat.st_mode & 0777) : 0666;
   std::string tmpName;
-  if (!stageNewTempFilePosix(dirFd.fd, base, modeBits, content, mapPath,
-                             tmpName, errOut)) {
+  if (!stageNewTempFilePosix(dirFd.fd, modeBits, content, mapPath, tmpName,
+                             errOut)) {
     return false;
   }
   if (!existed) {
@@ -898,6 +901,9 @@ bool writeAutoDerivedDebugMapFileImpl(const std::filesystem::path &mapPath,
     }
     return true;
   }
+  // Re-verify the validated inode before atomic renameat; note POSIX renameat
+  // is not kernel-conditional on target inode, so non-map protection applies
+  // to non-concurrent writers rather than racing external processes.
   if (!verifyExistingInodeUnchangedPosix(dirFd.fd, base, origStat, mapPath,
                                          errOut) ||
       ::renameat(dirFd.fd, tmpName.c_str(), dirFd.fd, base.c_str()) != 0) {
@@ -1052,6 +1058,35 @@ bool writeAutoDerivedDebugMapFile(const std::filesystem::path &mapPath,
                                   const std::string &content,
                                   std::string &errOut) {
   return writeAutoDerivedDebugMapFileImpl(mapPath, content, errOut);
+}
+
+std::vector<std::string>
+collectExistingReadMemPaths(const ReadMemSnapshotCache &cache) {
+  std::vector<std::string> paths;
+  for (const auto &kv : cache) {
+    if (!kv.second.exists)
+      continue;
+    size_t nulPos = kv.first.find('\0');
+    if (nulPos == std::string::npos)
+      continue;
+    std::string sourceFile = kv.first.substr(0, nulPos);
+    std::string fname = kv.first.substr(nulPos + 1U);
+    if (fname.empty())
+      continue;
+    std::filesystem::path p(fname);
+    std::error_code ec;
+    if (p.is_relative() && !sourceFile.empty()) {
+      std::filesystem::path cand =
+          std::filesystem::path(sourceFile).parent_path() / p;
+      if (std::filesystem::exists(cand, ec) && !ec)
+        p = std::move(cand);
+    }
+    std::string resolved = p.string();
+    if (std::find(paths.begin(), paths.end(), resolved) == paths.end())
+      paths.push_back(std::move(resolved));
+  }
+  std::sort(paths.begin(), paths.end());
+  return paths;
 }
 
 bool isValidNsxIdentifier(const std::string &s) {
@@ -1638,11 +1673,16 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
           ? SourceUnitAST{}
           : parseSourceUnit(toks, res.diag, res.reqIds, opts.ppOpts.compatMode);
   ast.includedFiles = res.includedFiles;
+  ReadMemSnapshotCache localReadMemCache;
+  CompileConfig elabCfg = opts.config;
+  if (elabCfg.readMemCache == nullptr)
+    elabCfg.readMemCache = &localReadMemCache;
   SemanticIndex *idxPtr = opts.buildSemanticIndex ? &res.index : nullptr;
   if (!hasPreprocOrLexError(res.diag)) {
     res.program =
-        elaborateAndCheck(ast, opts.config, res.diag, res.reqIds, idxPtr);
+        elaborateAndCheck(ast, elabCfg, res.diag, res.reqIds, idxPtr);
   }
+  res.readMemFiles = collectExistingReadMemPaths(*elabCfg.readMemCache);
   finalizeFrontendProgram(opts, filename, ast.modules.size(), res);
   if (opts.buildSemanticIndex)
     res.ast = std::move(ast);
@@ -1668,11 +1708,16 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
     out.hadPreprocessIoError = true;
     out.preprocessIoError = std::move(ppIoErr);
   }
+  ReadMemSnapshotCache localReadMemCache;
+  CompileConfig elabCfg = opts.config;
+  if (elabCfg.readMemCache == nullptr)
+    elabCfg.readMemCache = &localReadMemCache;
   SemanticIndex *idxPtr = opts.buildSemanticIndex ? &out.index : nullptr;
   if (!hasPreprocOrLexError(out.diag)) {
     out.program =
-        elaborateAndCheck(ast, opts.config, out.diag, out.reqIds, idxPtr);
+        elaborateAndCheck(ast, elabCfg, out.diag, out.reqIds, idxPtr);
   }
+  out.readMemFiles = collectExistingReadMemPaths(*elabCfg.readMemCache);
   finalizeFrontendProgram(opts, inputFiles.front(), ast.modules.size(), out);
   if (opts.buildSemanticIndex)
     out.ast = std::move(ast);

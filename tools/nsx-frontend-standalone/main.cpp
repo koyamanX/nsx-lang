@@ -473,39 +473,48 @@ void addStandaloneFileOutput(std::vector<ArtifactPathEntry> &out,
     out.push_back(ArtifactPathEntry{label, path});
 }
 
+struct StandaloneDebugMapInputs {
+  const std::vector<std::string> *incFiles = nullptr;
+  const std::vector<std::string> *rhsIncFiles = nullptr;
+  const std::vector<std::string> *readMemFiles = nullptr;
+  const std::vector<std::string> *rhsReadMemFiles = nullptr;
+};
+
+void appendCandidatePathList(const std::vector<std::string> *list,
+                             const char *label,
+                             std::vector<ArtifactPathEntry> &cands) {
+  if (list == nullptr)
+    return;
+  for (const auto &item : *list) {
+    if (!item.empty())
+      cands.push_back(ArtifactPathEntry{label, item});
+  }
+}
+
 void appendStandaloneInputCandidates(const StandaloneAppConfig &app,
-                                     const std::vector<std::string> &incFiles,
-                                     const std::vector<std::string> &rhsInc,
+                                     const StandaloneDebugMapInputs &extra,
                                      std::vector<ArtifactPathEntry> &cands) {
-  for (const auto &inFile : app.files) {
-    if (!inFile.empty())
-      cands.push_back(ArtifactPathEntry{"input file", inFile});
-  }
-  for (const auto &rhsFile : app.equivRhsFiles) {
-    if (!rhsFile.empty())
-      cands.push_back(ArtifactPathEntry{"--equiv-rhs file", rhsFile});
-  }
+  appendCandidatePathList(&app.files, "input file", cands);
+  appendCandidatePathList(&app.equivRhsFiles, "--equiv-rhs file", cands);
   if (!app.simStimPath.empty())
     cands.push_back(ArtifactPathEntry{"--sim-stim file", app.simStimPath});
-  for (const auto &incFile : incFiles) {
-    if (!incFile.empty())
-      cands.push_back(ArtifactPathEntry{"included file", incFile});
-  }
-  for (const auto &rInc : rhsInc) {
-    if (!rInc.empty())
-      cands.push_back(ArtifactPathEntry{"--equiv-rhs included file", rInc});
-  }
+  appendCandidatePathList(extra.incFiles, "included file", cands);
+  appendCandidatePathList(extra.rhsIncFiles, "--equiv-rhs included file",
+                          cands);
+  appendCandidatePathList(extra.readMemFiles, "$readmemh/$readmemb file",
+                          cands);
+  appendCandidatePathList(extra.rhsReadMemFiles,
+                          "--equiv-rhs $readmemh/$readmemb file", cands);
 }
 
 bool checkStandaloneDebugMapCollisions(
     const StandaloneAppConfig &app,
-    const std::vector<std::string> &includedFiles,
-    const std::vector<std::string> &rhsIncludedFiles = {}) {
+    const StandaloneDebugMapInputs &extra = {}) {
   const std::string &mapPath = app.fe.config.emitDebugMapPath;
   if (mapPath.empty() || mapPath == "-")
     return true;
   std::vector<ArtifactPathEntry> cands;
-  appendStandaloneInputCandidates(app, includedFiles, rhsIncludedFiles, cands);
+  appendStandaloneInputCandidates(app, extra, cands);
   addStandaloneFileOutput(cands, "--emit-core-ir output", app.coreIrOutPath);
   addStandaloneFileOutput(cands, "--emit-program-core-ir output",
                           app.programIrOutPath);
@@ -870,8 +879,10 @@ bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
           app, equivState.preparedRhs.rhsCompile.includedFiles,
           "--equiv-rhs included file") ||
       !checkStandaloneDebugMapCollisions(
-          app, res.includedFiles,
-          equivState.preparedRhs.rhsCompile.includedFiles)) {
+          app,
+          {&res.includedFiles, &equivState.preparedRhs.rhsCompile.includedFiles,
+           &res.readMemFiles,
+           &equivState.preparedRhs.rhsCompile.readMemFiles})) {
     return false;
   }
   if (!rhsOk) {
@@ -970,7 +981,8 @@ bool handleStandaloneLhsError(const StandaloneAppConfig &app,
         makeStandaloneEquivRequest(app));
     if (!verifyStandaloneIncludedHeaders(app, rhsInc,
                                          "--equiv-rhs included file") ||
-        !checkStandaloneDebugMapCollisions(app, res.includedFiles, rhsInc)) {
+        !checkStandaloneDebugMapCollisions(
+            app, {&res.includedFiles, &rhsInc, &res.readMemFiles, nullptr})) {
       return false;
     }
   }
@@ -989,7 +1001,8 @@ int executeCompileMode(StandaloneAppConfig &app) {
   }
   if (!verifyStandaloneIncludedHeaders(app, res.includedFiles,
                                        "included file") ||
-      !checkStandaloneDebugMapCollisions(app, res.includedFiles)) {
+      !checkStandaloneDebugMapCollisions(
+          app, {&res.includedFiles, nullptr, &res.readMemFiles, nullptr})) {
     return 1;
   }
   if (res.diag.hasError) {
