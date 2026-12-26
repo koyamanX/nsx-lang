@@ -5,6 +5,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -114,6 +115,8 @@ const char *propertyStatusToString(PropertyStatus status);
 const char *overallVerifyStatusToString(OverallVerifyStatus status);
 std::string formatVerifyDisplayName(const std::string &raw,
                                     const std::string &explicitDisplay = "");
+std::string binToLowerHexString(const std::string &binStr);
+uint64_t binToUint64Value(const std::string &binStr);
 
 ModuleVerificationResult verifyCoreModule(const nsx::fe::CoreModule &mod,
                                           const VerifyOptions &opts = {});

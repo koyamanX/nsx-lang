@@ -169,6 +169,45 @@ void remapPreprocessedFixIt(const PreprocessResult &pp, FixItEdit &edit) {
   edit.endLine = range.endLine;
 }
 
+void appendUniqueIncludedFiles(const std::vector<std::string> &from,
+                               std::vector<std::string> *dest) {
+  if (dest == nullptr)
+    return;
+  for (const auto &inc : from) {
+    if (std::find(dest->begin(), dest->end(), inc) == dest->end())
+      dest->push_back(inc);
+  }
+}
+
+struct ParseFilesContext {
+  DiagnosticEngine &diag;
+  std::vector<std::string> &reqIds;
+  std::string *ppIoErrOut = nullptr;
+  std::vector<std::string> *includedFilesOut = nullptr;
+};
+
+std::vector<Token>
+preprocessAndTokenizeWithContext(const std::string &filename,
+                                 const std::string &source,
+                                 const PreprocessorOptions &options,
+                                 ParseFilesContext ctx) {
+  auto pp = preprocessSource(filename, source, options, ctx.diag, ctx.reqIds);
+  appendUniqueIncludedFiles(pp.includedFiles, ctx.includedFilesOut);
+  if (pp.hadIoError && ctx.ppIoErrOut != nullptr && ctx.ppIoErrOut->empty())
+    *ctx.ppIoErrOut = pp.ioErrorMessage;
+  size_t prevDiags = ctx.diag.diags.size();
+  auto toks = tokenize(filename, pp.used ? pp.text : source, ctx.diag,
+                       ctx.reqIds, options.compatMode);
+  for (size_t di = prevDiags; di < ctx.diag.diags.size(); ++di) {
+    remapPreprocessedLoc(pp, ctx.diag.diags[di].loc);
+    for (auto &fx : ctx.diag.diags[di].fixits)
+      remapPreprocessedFixIt(pp, fx);
+  }
+  for (auto &tok : toks)
+    remapPreprocessedLoc(pp, tok.loc);
+  return toks;
+}
+
 } // namespace
 
 std::vector<Token>
@@ -178,20 +217,8 @@ preprocessAndTokenizeSource(const std::string &filename,
                             DiagnosticEngine &diag,
                             std::vector<std::string> &reqIds,
                             std::string *ppIoErrOut) {
-  auto pp = preprocessSource(filename, source, options, diag, reqIds);
-  if (pp.hadIoError && ppIoErrOut != nullptr && ppIoErrOut->empty())
-    *ppIoErrOut = pp.ioErrorMessage;
-  size_t prevDiags = diag.diags.size();
-  auto toks = tokenize(filename, pp.used ? pp.text : source, diag, reqIds,
-                       options.compatMode);
-  for (size_t di = prevDiags; di < diag.diags.size(); ++di) {
-    remapPreprocessedLoc(pp, diag.diags[di].loc);
-    for (auto &fx : diag.diags[di].fixits)
-      remapPreprocessedFixIt(pp, fx);
-  }
-  for (auto &tok : toks)
-    remapPreprocessedLoc(pp, tok.loc);
-  return toks;
+  return preprocessAndTokenizeWithContext(
+      filename, source, options, {diag, reqIds, ppIoErrOut, nullptr});
 }
 
 SourceUnitAST
@@ -208,12 +235,6 @@ parseSingleSourceSyntax(const std::string &filename, const std::string &source,
 
 namespace {
 
-struct ParseFilesContext {
-  DiagnosticEngine &diag;
-  std::vector<std::string> &reqIds;
-  std::string *ppIoErrOut = nullptr;
-};
-
 bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
                           const PreprocessorOptions &options,
                           ParseFilesContext ctx, SourceUnitAST &astOut,
@@ -227,8 +248,8 @@ bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
     std::string text;
     if (!readTextFile(inFile, text, ioErrOut))
       return false;
-    auto fileToks = preprocessAndTokenizeSource(
-        inFile, text, options, ctx.diag, ctx.reqIds, ctx.ppIoErrOut);
+    auto fileToks =
+        preprocessAndTokenizeWithContext(inFile, text, options, ctx);
     if (!fileToks.empty() && fileToks.back().kind == TokKind::Eof)
       fileToks.pop_back();
     for (auto &tok : fileToks)
@@ -248,8 +269,37 @@ bool parseSourceFiles(const std::vector<std::string> &inputFiles,
                       std::vector<std::string> &reqIds,
                       SourceUnitAST &astOut,
                       std::string &ioErrOut) {
-  return parseSourceFilesImpl(inputFiles, options, {diag, reqIds, nullptr},
-                              astOut, ioErrOut);
+  return parseSourceFilesImpl(inputFiles, options,
+                              {diag, reqIds, nullptr, nullptr}, astOut,
+                              ioErrOut);
+}
+
+bool parseSourceFiles(const std::vector<std::string> &inputFiles,
+                      const PreprocessorOptions &options,
+                      DiagnosticEngine &diag,
+                      std::vector<std::string> &reqIds,
+                      ParsedSourcesOutput &out) {
+  out = ParsedSourcesOutput{};
+  return parseSourceFilesImpl(inputFiles, options,
+                              {diag, reqIds, nullptr, &out.includedFiles},
+                              out.ast, out.ioError);
+}
+
+bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
+                             const PreprocessorOptions &options,
+                             DiagnosticEngine &diag,
+                             std::vector<std::string> &reqIds,
+                             PreprocessBundleOutput &out) {
+  out = PreprocessBundleOutput{};
+  for (const auto &inFile : inputFiles) {
+    std::string text;
+    if (!readTextFile(inFile, text, out.ioError))
+      return false;
+    auto pp = preprocessSource(inFile, text, options, diag, reqIds);
+    appendUniqueIncludedFiles(pp.includedFiles, &out.includedFiles);
+    out.bundle += pp.text;
+  }
+  return true;
 }
 
 bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
@@ -258,15 +308,28 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              std::vector<std::string> &reqIds,
                              std::string &bundleOut,
                              std::string &ioErrOut) {
-  bundleOut.clear();
+  PreprocessBundleOutput out;
+  bool ok = preprocessFilesToBundle(inputFiles, options, diag, reqIds, out);
+  bundleOut = std::move(out.bundle);
+  ioErrOut = std::move(out.ioError);
+  return ok;
+}
+
+void collectIncludedFilesBestEffort(
+    const std::vector<std::string> &inputFiles,
+    const PreprocessorOptions &options,
+    std::vector<std::string> &includedFilesOut) {
   for (const auto &inFile : inputFiles) {
     std::string text;
-    if (!readTextFile(inFile, text, ioErrOut))
-      return false;
-    auto pp = preprocessSource(inFile, text, options, diag, reqIds);
-    bundleOut += pp.text;
+    std::string ignoredErr;
+    if (!readTextFile(inFile, text, ignoredErr))
+      continue;
+    DiagnosticEngine scratchDiag;
+    std::vector<std::string> scratchReqs;
+    auto pp =
+        preprocessSource(inFile, text, options, scratchDiag, scratchReqs);
+    appendUniqueIncludedFiles(pp.includedFiles, &includedFilesOut);
   }
-  return true;
 }
 
 namespace {
@@ -506,9 +569,13 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   FrontendCompileResult res;
   if (opts.recordCliReqIds)
     recordFrontendCliReqIds(opts, 1, res.reqIds);
+  auto toks = preprocessAndTokenizeWithContext(
+      filename, source, opts.ppOpts,
+      {res.diag, res.reqIds, nullptr, &res.includedFiles});
   SourceUnitAST ast =
-      parseSingleSourceSyntax(filename, source, opts.ppOpts, res.diag,
-                              res.reqIds);
+      res.diag.hasError
+          ? SourceUnitAST{}
+          : parseSourceUnit(toks, res.diag, res.reqIds, opts.ppOpts.compatMode);
   SemanticIndex *idxPtr = opts.buildSemanticIndex ? &res.index : nullptr;
   if (!hasPreprocOrLexError(res.diag)) {
     res.program =
@@ -529,7 +596,9 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
   SourceUnitAST ast;
   std::string ppIoErr;
   if (!parseSourceFilesImpl(inputFiles, opts.ppOpts,
-                            {out.diag, out.reqIds, &ppIoErr}, ast, ioErrOut)) {
+                            {out.diag, out.reqIds, &ppIoErr,
+                             &out.includedFiles},
+                            ast, ioErrOut)) {
     return false;
   }
   if (!ppIoErr.empty()) {

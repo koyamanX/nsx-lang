@@ -3,6 +3,7 @@
 
 #include "nsx/Frontend/Diagnostic.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -1462,6 +1463,11 @@ private:
       diag_.error("E1011", "preprocess", curLoc,
                   "cannot find included file '" + incTarget + "'");
       return;
+    }
+    if (std::find(state.out.includedFiles.begin(),
+                  state.out.includedFiles.end(),
+                  resolved) == state.out.includedFiles.end()) {
+      state.out.includedFiles.push_back(resolved);
     }
     std::string key = canonicalFileKey(resolved);
     if (pragmaOnceSet_.count(key))

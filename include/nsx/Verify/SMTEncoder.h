@@ -29,6 +29,7 @@ struct SMTUnrollOptions {
   unsigned bound = 20;
   InitialStateMode initialMode = InitialStateMode::ResetInit;
   bool constrainResetInactive = true;
+  std::string symbolPrefix;
 };
 
 struct DualTerm {
@@ -68,6 +69,11 @@ struct SMTMemAccessCheck {
   DualTerm addr;
 };
 
+struct SMTInoutMasks {
+  bitwuzla::Term onesMask;
+  bitwuzla::Term zerosMask;
+};
+
 class SMTEncoder {
 public:
   explicit SMTEncoder(bitwuzla::TermManager &tm);
@@ -101,6 +107,27 @@ public:
   bitwuzla::Term getMemoryTerm(unsigned cycle, const std::string &name) const;
   std::string getMemorySmt2(unsigned cycle, const std::string &name) const;
   unsigned getMemoryAddrWidth(const std::string &name) const;
+
+  bool hasInoutExtOe(unsigned cycle, const std::string &name) const;
+  bitwuzla::Term getInoutExtOeTerm(unsigned cycle,
+                                   const std::string &name) const;
+  SMTInoutMasks encodeInternalInoutMasks(const nsx::fe::CoreOutput &io,
+                                         unsigned cycle);
+  using PostEdgePinState =
+      std::unordered_map<std::string, std::unordered_set<std::string>>;
+
+  void appendStateEqualityTerms(unsigned c1, unsigned c2,
+                                std::vector<bitwuzla::Term> &eqsOut) const;
+  void pinPostEdgeObserver(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
+                           SMTEncoder &dstEnc, bitwuzla::Bitwuzla &dstSolver,
+                           PostEdgePinState *pinStateOut = nullptr) const;
+  bool refinePostEdgeMemories(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
+                              SMTEncoder &dstEnc,
+                              bitwuzla::Bitwuzla &dstSolver,
+                              PostEdgePinState &pinState) const;
+  bool solvePostEdgeObserver(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
+                             SMTEncoder &dstEnc,
+                             bitwuzla::Bitwuzla &dstSolver) const;
 
   DualBool getResetActive(unsigned cycle, const std::string &resetSignal);
   DualBool getResetInactive(unsigned cycle, const std::string &resetSignal);
@@ -169,6 +196,12 @@ private:
   void unrollSingleCycle(unsigned cycle);
   void bindCycleInputs(unsigned cycle);
   void bindCycleExternOutputs(unsigned cycle);
+  void applyCycleAsyncResets(unsigned cycle);
+  bool checkExprStateFree(const nsx::fe::CoreExpr &expr);
+  bool checkWireStateFree(const std::string &wireName);
+  void evalPrereqStateFreeWires(const nsx::fe::CoreExpr &expr, unsigned cycle);
+  bool ensureStateFreeWireEvaluated(const std::string &wireName,
+                                    unsigned cycle);
   void evaluateCycleWires(unsigned cycle);
   void evaluateCycleOutputs(unsigned cycle);
   void advanceRegisters(unsigned cycle);
@@ -193,6 +226,8 @@ private:
   DualTerm encodeExprUncached(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeConstExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeConstBits(const ConstBitsDesc &desc, unsigned cycle);
+  DualTerm extractDynamicBit0(const DualTerm &base, const DualTerm &idx);
+  DualBool makeIndexInRangeBool(const DualTerm &idx, unsigned limit);
   DualTerm encodeSliceExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeBitSelectExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeConcatExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
@@ -203,8 +238,30 @@ private:
   DualTerm encodeMuxExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeMemReadExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeResolveExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
+  DualTerm makeOnesBits(unsigned width);
+  TriStateDriver encodeConcatTriStateDriver(const nsx::fe::CoreExpr &drv,
+                                            unsigned cycle);
+  TriStateDriver encodeSliceTriStateDriver(const nsx::fe::CoreExpr &drv,
+                                           unsigned cycle);
+  TriStateDriver encodeBitSelectTriStateDriver(const nsx::fe::CoreExpr &drv,
+                                               unsigned cycle);
+  TriStateDriver encodeResizeTriStateDriver(const nsx::fe::CoreExpr &drv,
+                                            unsigned cycle);
   TriStateDriver encodeTriStateDriver(const nsx::fe::CoreExpr &drv,
                                       unsigned cycle);
+  struct PostEdgePinCtx {
+    bitwuzla::Bitwuzla &srcSolver;
+    SMTEncoder &dstEnc;
+    bitwuzla::Bitwuzla &dstSolver;
+  };
+
+  void pinSingleMemoryCycle(const std::string &memName, unsigned cycle,
+                            unsigned addrW,
+                            const std::unordered_set<std::string> &addrBins,
+                            const PostEdgePinCtx &ctx) const;
+  void pinPostEdgeMemories(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
+                           SMTEncoder &dstEnc, bitwuzla::Bitwuzla &dstSolver,
+                           PostEdgePinState *pinStateOut = nullptr) const;
 
   struct MemAccessSite {
     const MemMeta *meta = nullptr;
@@ -244,8 +301,12 @@ private:
 
   std::unordered_set<std::string> resetPortNames_;
   std::unordered_set<std::string> inoutPortNames_;
+  std::unordered_map<std::string, const nsx::fe::CoreWire *> wireMeta_;
+  std::unordered_map<std::string, int> wireStateFreeState_;
+  std::unordered_set<std::string> evalVisitingWires_;
   std::unordered_map<std::string, MemMeta> memMeta_;
   std::vector<std::unordered_map<std::string, DualTerm>> signalEnv_;
+  std::vector<std::unordered_map<std::string, DualTerm>> inoutExtOeEnv_;
   std::vector<std::unordered_map<std::string,
                                  std::pair<bitwuzla::Term, std::string>>>
       memEnv_;

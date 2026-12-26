@@ -26,6 +26,7 @@ struct PreprocessResult {
   std::string text;
   std::string ioErrorMessage;
   std::vector<SourceLineOrigin> lineOrigins;
+  std::vector<std::string> includedFiles;
   bool used = false;
   bool hadIoError = false;
 };
