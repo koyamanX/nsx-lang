@@ -349,24 +349,43 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
 
 std::vector<nsx::verify::OutputDestinationEntry>
 collectActiveStandaloneOutputs(const StandaloneAppConfig &app) {
+  using nsx::verify::makeStdoutCapableDestination;
+  using nsx::verify::StdoutClaim;
   if (app.formatMode)
     return {};
   if (app.preprocessMode) {
+    const std::string ppDest = app.outputPath.empty() ? "-" : app.outputPath;
+    const std::string ppLabel = app.outputPath.empty() ? "-E" : "--output";
     return {
-        {app.outputPath.empty() ? "-E" : "--output",
-         app.outputPath.empty() ? std::string("-") : app.outputPath},
-        {"--diagnostics-json", app.diagJsonOutPath},
+        makeStdoutCapableDestination(ppLabel, ppDest,
+                                     StdoutClaim::OnSuccessOnly),
+        makeStdoutCapableDestination("--diagnostics-json", app.diagJsonOutPath,
+                                     StdoutClaim::OnErrorOnly),
     };
   }
   return {
-      {"--emit-core-ir", app.coreIrOutPath},
-      {"--emit-program-core-ir", app.programIrOutPath},
-      {"--emit-smt2", app.smt2OutPath},
-      {"--verify-json", app.verifyJsonOutPath},
-      {"--equiv-json", app.equivJsonOutPath},
-      {"--wave", app.waveOutPath},
-      {"--diagnostics-json", app.diagJsonOutPath},
+      makeStdoutCapableDestination("--emit-core-ir", app.coreIrOutPath),
+      makeStdoutCapableDestination("--emit-program-core-ir",
+                                   app.programIrOutPath),
+      makeStdoutCapableDestination("--emit-smt2", app.smt2OutPath),
+      makeStdoutCapableDestination("--verify-json", app.verifyJsonOutPath),
+      makeStdoutCapableDestination("--equiv-json", app.equivJsonOutPath),
+      makeStdoutCapableDestination("--wave", app.waveOutPath),
+      makeStdoutCapableDestination("--diagnostics-json", app.diagJsonOutPath),
   };
+}
+
+std::vector<nsx::verify::InputSourceEntry>
+collectStandaloneInputSources(const StandaloneAppConfig &app) {
+  if (app.formatMode)
+    return {};
+  std::vector<nsx::verify::InputSourceEntry> inputs;
+  inputs.reserve(app.files.size() + app.equivRhsFiles.size());
+  for (const auto &f : app.files)
+    inputs.push_back({"input file", f});
+  for (const auto &rf : app.equivRhsFiles)
+    inputs.push_back({"--equiv-rhs file", rf});
+  return inputs;
 }
 
 bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
@@ -393,14 +412,16 @@ bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
                  "--equiv-rhs and --verify\n";
     return false;
   }
-  std::string outErr;
-  if (!nsx::verify::validateDistinctOutputDestinations(
-          collectActiveStandaloneOutputs(app), outErr)) {
-    std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
-    return false;
-  }
   if (app.files.empty()) {
     std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
+    return false;
+  }
+  auto activeOutputs = collectActiveStandaloneOutputs(app);
+  std::string outErr;
+  if (!nsx::verify::validateDistinctOutputDestinations(activeOutputs, outErr) ||
+      !nsx::verify::validateOutputsDoNotAliasInputs(
+          activeOutputs, collectStandaloneInputSources(app), outErr)) {
+    std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
     return false;
   }
   return true;
@@ -512,9 +533,8 @@ bool emitStandaloneSmt2(const StandaloneAppConfig &app,
   return emitDestination(app.smt2OutPath, smt2Text);
 }
 
-nsx::verify::EquivCliOutcome
-runStandaloneEquivStep(const StandaloneAppConfig &app,
-                       FrontendCompileResult &res) {
+nsx::verify::EquivCliRequest
+makeStandaloneEquivRequest(const StandaloneAppConfig &app) {
   nsx::verify::EquivCliRequest req;
   req.toolName = "nsx-frontend-standalone";
   req.rhsFe = app.fe;
@@ -529,7 +549,7 @@ runStandaloneEquivStep(const StandaloneAppConfig &app,
   req.wavePath = app.waveOutPath;
   req.waveFmt = app.waveFmt;
   req.equivOpts = {app.smtBound, app.proveMode};
-  return nsx::verify::runEquivCliFlow(req, res.selectedModule, res.diag);
+  return req;
 }
 
 int executeCompileMode(const StandaloneAppConfig &app) {
@@ -543,6 +563,16 @@ int executeCompileMode(const StandaloneAppConfig &app) {
     (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
     return 1;
   }
+  nsx::verify::EquivCliRequest equivReq;
+  nsx::verify::PreparedEquivCliRhs preparedRhs;
+  if (app.isEquivMode()) {
+    equivReq = makeStandaloneEquivRequest(app);
+    if (!nsx::verify::prepareEquivCliRhs(equivReq, res.selectedModule,
+                                         preparedRhs, res.diag)) {
+      (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+      return 1;
+    }
+  }
   if (app.lintMode)
     nsx::lint::runLintChecks(res.ast, res.index, res.program, res.diag);
   if (res.selectedModule != nullptr &&
@@ -554,7 +584,8 @@ int executeCompileMode(const StandaloneAppConfig &app) {
     return 1;
   bool equivOk = true;
   if (app.isEquivMode()) {
-    auto eqOut = runStandaloneEquivStep(app, res);
+    auto eqOut = nsx::verify::executePreparedEquivCliFlow(
+        equivReq, res.selectedModule, preparedRhs, res.diag);
     if (eqOut.hadFatalError) {
       (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
       return 1;

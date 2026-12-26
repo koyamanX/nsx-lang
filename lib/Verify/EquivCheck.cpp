@@ -802,12 +802,31 @@ void populateEquivPostEdge(const MiterPairContext &ctx,
   for (const auto &c : obsMs.miterConstraints)
     obsSolver.assert_formula(c);
 
-  srcMs.lhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.lhsEnc,
-                                   obsSolver);
-  srcMs.rhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.rhsEnc,
-                                   obsSolver);
+  SMTEncoder::PostEdgePinState lhsPinState;
+  SMTEncoder::PostEdgePinState rhsPinState;
+  srcMs.lhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.lhsEnc, obsSolver,
+                                   &lhsPinState);
+  srcMs.rhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.rhsEnc, obsSolver,
+                                   &rhsPinState);
   if (obsSolver.check_sat() != bitwuzla::Result::SAT)
     return;
+  for (unsigned round = 0; round < 16U; ++round) {
+    bool changed = false;
+    if (srcMs.lhsEnc.refinePostEdgeMemories(badCycle, srcSolver, obsMs.lhsEnc,
+                                            obsSolver, lhsPinState)) {
+      if (obsSolver.check_sat() != bitwuzla::Result::SAT)
+        return;
+      changed = true;
+    }
+    if (srcMs.rhsEnc.refinePostEdgeMemories(badCycle, srcSolver, obsMs.rhsEnc,
+                                            obsSolver, rhsPinState)) {
+      if (obsSolver.check_sat() != bitwuzla::Result::SAT)
+        return;
+      changed = true;
+    }
+    if (!changed)
+      break;
+  }
 
   cex.hasPostEdge = true;
   for (auto &inSig : cex.sharedInputs) {
@@ -1191,8 +1210,9 @@ VcdSignalItem buildMainVcdItem(const CounterexampleSignalTrace &sig,
   item.name = allocScopeUniqueVcdName(baseDisp, used);
   item.width = std::max(1U, sig.width);
   item.isClock = (sig.kind == "clock");
+  item.sampledClock = item.isClock && !sig.cycleBinValues.empty();
   item.cycleValues = sig.cycleBinValues;
-  if (addPostEdge && !item.isClock)
+  if (addPostEdge && (!item.isClock || item.sampledClock))
     item.cycleValues.push_back(pickPostEdgeBinValue(sig, item.width));
   return item;
 }
@@ -1578,50 +1598,55 @@ resolveRhsTargetModule(const EquivCliRequest &req, const CoreModule &lhsMod,
 
 } // namespace
 
-EquivCliOutcome runEquivCliFlow(const EquivCliRequest &req,
-                                const CoreModule *lhsMod,
-                                DiagnosticEngine &diag) {
-  EquivCliOutcome out;
+bool prepareEquivCliRhs(const EquivCliRequest &req, const CoreModule *lhsMod,
+                        PreparedEquivCliRhs &preparedOut,
+                        DiagnosticEngine &diag) {
   if (areSameOutputFilePath(req.equivJsonPath, req.wavePath)) {
     std::cerr << req.toolName
               << ": --equiv-json and --wave must not point to the same file '"
               << req.wavePath << "'\n";
-    out.hadFatalError = true;
-    return out;
+    return false;
   }
   if (lhsMod == nullptr) {
     std::cerr << req.toolName
               << ": no LHS target module available for equivalence check\n";
-    out.hadFatalError = true;
-    return out;
+    return false;
   }
 
   nsx::driver::FrontendCompileOptions rhsOpts = req.rhsFe;
-  nsx::driver::FrontendCompileResult rhsRes;
   std::string ioErr;
-  if (!nsx::driver::compileFilesToCoreIR(req.rhsFiles, rhsOpts, rhsRes,
-                                         ioErr)) {
+  if (!nsx::driver::compileFilesToCoreIR(req.rhsFiles, rhsOpts,
+                                         preparedOut.rhsCompile, ioErr)) {
     std::cerr << req.toolName << ": " << ioErr << "\n";
-    out.hadFatalError = true;
-    return out;
+    return false;
   }
 
-  for (const auto &d : rhsRes.diag.diags)
+  for (const auto &d : preparedOut.rhsCompile.diag.diags)
     diag.emit(d);
-  if (rhsRes.diag.hasError) {
-    out.hadFatalError = true;
-    return out;
-  }
+  if (preparedOut.rhsCompile.diag.hasError)
+    return false;
 
-  const CoreModule *rhsMod = resolveRhsTargetModule(req, *lhsMod, rhsRes);
-  if (rhsMod == nullptr) {
+  preparedOut.rhsMod =
+      resolveRhsTargetModule(req, *lhsMod, preparedOut.rhsCompile);
+  if (preparedOut.rhsMod == nullptr) {
     std::cerr << req.toolName
               << ": no RHS target module available for equivalence check\n";
+    return false;
+  }
+  return true;
+}
+
+EquivCliOutcome executePreparedEquivCliFlow(const EquivCliRequest &req,
+                                            const CoreModule *lhsMod,
+                                            const PreparedEquivCliRhs &prepared,
+                                            DiagnosticEngine &diag) {
+  EquivCliOutcome out;
+  if (lhsMod == nullptr || prepared.rhsMod == nullptr) {
     out.hadFatalError = true;
     return out;
   }
-
-  out.result = checkCoreModuleEquivalence(*lhsMod, *rhsMod, req.equivOpts);
+  out.result =
+      checkCoreModuleEquivalence(*lhsMod, *prepared.rhsMod, req.equivOpts);
   for (const auto &d : out.result.diagnostics)
     diag.emit(d);
 
@@ -1647,6 +1672,18 @@ EquivCliOutcome runEquivCliFlow(const EquivCliRequest &req,
   std::cerr << formatEquivSummaryLine(req.toolName, out.result);
   out.ok = !out.hadFatalError && out.result.passed();
   return out;
+}
+
+EquivCliOutcome runEquivCliFlow(const EquivCliRequest &req,
+                                const CoreModule *lhsMod,
+                                DiagnosticEngine &diag) {
+  PreparedEquivCliRhs prepared;
+  if (!prepareEquivCliRhs(req, lhsMod, prepared, diag)) {
+    EquivCliOutcome out;
+    out.hadFatalError = true;
+    return out;
+  }
+  return executePreparedEquivCliFlow(req, lhsMod, prepared, diag);
 }
 
 } // namespace nsx::verify

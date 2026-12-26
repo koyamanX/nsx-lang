@@ -770,8 +770,7 @@ void populatePostEdgeObservation(const CoreModule &mod, const SMTEncoder &enc,
   bitwuzla::Options bOpts;
   bOpts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
   ObsSolverBundle obs(mod, obsCycle, bOpts);
-  enc.pinPostEdgeObserver(badCycle, solver, obs.enc, obs.solver);
-  if (obs.solver.check_sat() != bitwuzla::Result::SAT)
+  if (!enc.solvePostEdgeObserver(badCycle, solver, obs.enc, obs.solver))
     return;
 
   PostEdge3ValEvaluator ev{obs, obsCycle, {}, {}, {}, false, "", 0};

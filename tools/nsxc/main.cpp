@@ -656,26 +656,51 @@ bool skipSvSynthesis(const CliOptions &opts) {
 
 std::vector<nsx::verify::OutputDestinationEntry>
 collectActiveNsxcOutputs(const CliOptions &opts) {
+  using nsx::verify::makeStdoutCapableDestination;
+  using nsx::verify::OutputDestinationEntry;
+  using nsx::verify::StdoutClaim;
   if (opts.preprocessOnly) {
+    OutputDestinationEntry ppDest =
+        opts.hasOutputFlag
+            ? OutputDestinationEntry{"--output", opts.outputPath,
+                                     StdoutClaim::None}
+            : OutputDestinationEntry{"-E", std::string(),
+                                     StdoutClaim::OnSuccessOnly};
     return {
-        {opts.hasOutputFlag ? "--output" : "-E",
-         opts.hasOutputFlag ? opts.outputPath : std::string("-")},
-        {"--diagnostics-json", opts.diagJsonPath},
+        std::move(ppDest),
+        {"--diagnostics-json", opts.diagJsonPath, StdoutClaim::None},
     };
   }
+  OutputDestinationEntry smtDest =
+      opts.isSafetyVerifyMode()
+          ? makeStdoutCapableDestination("--emit-smt2", opts.emitSmt2Path)
+          : OutputDestinationEntry{"--emit-smt2", opts.emitSmt2Path,
+                                   StdoutClaim::None};
   return {
-      {"--output", skipSvSynthesis(opts) ? std::string() : opts.outputPath},
-      {"--emit-core-ir", opts.emitCoreIRPath},
-      {"--emit-mlir", opts.emitMLIRPath},
-      {"--emit-hw-mlir", opts.emitHWMLIRPath},
-      {"--emit-trace", opts.emitTracePath},
-      {"--emit-smt2", opts.emitSmt2Path},
-      {"--emit-semantic-index", opts.emitSemanticIndexPath},
-      {"--verify-json", opts.verifyJsonPath},
-      {"--equiv-json", opts.equivJsonPath},
-      {"--wave", opts.wavePath},
-      {"--diagnostics-json", opts.diagJsonPath},
+      {"--output", skipSvSynthesis(opts) ? std::string() : opts.outputPath,
+       StdoutClaim::None},
+      {"--emit-core-ir", opts.emitCoreIRPath, StdoutClaim::None},
+      {"--emit-mlir", opts.emitMLIRPath, StdoutClaim::None},
+      {"--emit-hw-mlir", opts.emitHWMLIRPath, StdoutClaim::None},
+      {"--emit-trace", opts.emitTracePath, StdoutClaim::None},
+      std::move(smtDest),
+      {"--emit-semantic-index", opts.emitSemanticIndexPath, StdoutClaim::None},
+      makeStdoutCapableDestination("--verify-json", opts.verifyJsonPath),
+      makeStdoutCapableDestination("--equiv-json", opts.equivJsonPath),
+      {"--wave", opts.wavePath, StdoutClaim::None},
+      {"--diagnostics-json", opts.diagJsonPath, StdoutClaim::None},
   };
+}
+
+std::vector<nsx::verify::InputSourceEntry>
+collectNsxcInputSources(const CliOptions &opts) {
+  std::vector<nsx::verify::InputSourceEntry> inputs;
+  inputs.reserve(opts.inputFiles.size() + opts.equivRhsFiles.size());
+  for (const auto &f : opts.inputFiles)
+    inputs.push_back({"input file", f});
+  for (const auto &rf : opts.equivRhsFiles)
+    inputs.push_back({"--equiv-rhs file", rf});
+  return inputs;
 }
 
 bool validateAndFinalizeOptions(CliOptions &opts) {
@@ -705,9 +730,11 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     llvm::sys::path::replace_extension(outBuf, ".sv");
     opts.outputPath = std::string(outBuf);
   }
+  auto activeOutputs = collectActiveNsxcOutputs(opts);
   std::string outErr;
-  if (!nsx::verify::validateDistinctOutputDestinations(
-          collectActiveNsxcOutputs(opts), outErr)) {
+  if (!nsx::verify::validateDistinctOutputDestinations(activeOutputs, outErr) ||
+      !nsx::verify::validateOutputsDoNotAliasInputs(
+          activeOutputs, collectNsxcInputSources(opts), outErr)) {
     std::cerr << "nsxc: " << outErr << "\n";
     return false;
   }
@@ -851,9 +878,7 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
   return true;
 }
 
-nsx::verify::EquivCliOutcome runEquivStep(const CliOptions &opts,
-                                          const CoreModule *selectedMod,
-                                          DiagnosticEngine &diag) {
+nsx::verify::EquivCliRequest makeNsxcEquivRequest(const CliOptions &opts) {
   nsx::verify::EquivCliRequest req;
   req.toolName = "nsxc";
   req.rhsFe = makeDriverCompileOptions(opts);
@@ -868,7 +893,7 @@ nsx::verify::EquivCliOutcome runEquivStep(const CliOptions &opts,
   req.wavePath = opts.wavePath;
   req.waveFmt = opts.waveFmt;
   req.equivOpts = {opts.smtBound, opts.proveMode};
-  return nsx::verify::runEquivCliFlow(req, selectedMod, diag);
+  return req;
 }
 
 bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
@@ -1120,10 +1145,13 @@ bool emitFinalTraceIfRequested(const CliOptions &opts,
 }
 
 bool runFormalSteps(const CliOptions &opts, const CoreModule *selectedMod,
+                    const nsx::verify::EquivCliRequest &equivReq,
+                    const nsx::verify::PreparedEquivCliRhs &preparedRhs,
                     DiagnosticEngine &diag) {
   bool equivOk = true;
   if (opts.isEquivMode()) {
-    auto eqOut = runEquivStep(opts, selectedMod, diag);
+    auto eqOut = nsx::verify::executePreparedEquivCliFlow(
+        equivReq, selectedMod, preparedRhs, diag);
     if (eqOut.hadFatalError) {
       flushDiagnostics(diag, opts.diagJsonPath);
       return false;
@@ -1180,7 +1208,7 @@ int main(int argc, char **argv) {
     feRes.program = elaborateAndCheck(ast, opts.config, feRes.diag,
                                       feRes.reqIds, indexPtr);
   }
-  if (!emitSemanticIndexIfRequested(opts, semIndex))
+  if (!opts.isEquivMode() && !emitSemanticIndexIfRequested(opts, semIndex))
     return 1;
 
   FrontendCompileOptions feOpts = makeDriverCompileOptions(opts);
@@ -1200,9 +1228,22 @@ int main(int argc, char **argv) {
   if (opts.usedTopFlag || selectedMod)
     reqIds.emplace_back("CLI-2.0-006");
 
+  nsx::verify::EquivCliRequest equivReq;
+  nsx::verify::PreparedEquivCliRhs preparedRhs;
+  if (opts.isEquivMode()) {
+    equivReq = makeNsxcEquivRequest(opts);
+    if (!nsx::verify::prepareEquivCliRhs(equivReq, selectedMod, preparedRhs,
+                                         diag)) {
+      flushDiagnostics(diag, opts.diagJsonPath);
+      return 1;
+    }
+    if (!emitSemanticIndexIfRequested(opts, semIndex))
+      return 1;
+  }
+
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
-  if (!runFormalSteps(opts, selectedMod, diag))
+  if (!runFormalSteps(opts, selectedMod, equivReq, preparedRhs, diag))
     return 1;
 
   if (opts.checkOnly)

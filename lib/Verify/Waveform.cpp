@@ -386,10 +386,12 @@ void writeVcdDefinitions(std::ostringstream &os,
 
 std::string resolveVcdCycleValue(const VcdSignalItem &ch, unsigned cycle,
                                  const std::string &clkActive) {
-  if (ch.isClock)
+  if (ch.isClock && !ch.sampledClock)
     return clkActive;
   if (cycle < ch.cycleValues.size())
     return ch.cycleValues[cycle];
+  if (ch.isClock)
+    return clkActive;
   return "0";
 }
 
@@ -399,7 +401,8 @@ void emitVcdHalfCycleFall(std::ostream &os, unsigned cycle,
                           std::vector<std::string> &prevVals) {
   os << "#" << ((cycle * 10U) + 5U) << "\n";
   for (size_t i = 0; i < channels.size(); ++i) {
-    if (channels[i].isClock && prevVals[i] != clkIdle) {
+    if (channels[i].isClock && !channels[i].sampledClock &&
+        prevVals[i] != clkIdle) {
       emitVcdChangeLine(os, channels[i], clkIdle);
       prevVals[i] = clkIdle;
     }
@@ -716,10 +719,35 @@ resolveOutputTargetPath(const std::filesystem::path &raw) {
   return wcEc ? norm : wc.lexically_normal();
 }
 
-} // namespace
+bool isWindowsNulDeviceName(const std::string &raw) {
+  std::string tail = raw;
+  if (raw.rfind("\\\\.\\", 0) == 0)
+    tail = raw.substr(4);
+  if (tail.size() != 3U)
+    return false;
+  return std::tolower(static_cast<unsigned char>(tail[0])) == 'n' &&
+         std::tolower(static_cast<unsigned char>(tail[1])) == 'u' &&
+         std::tolower(static_cast<unsigned char>(tail[2])) == 'l';
+}
 
-bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB) {
-  if (pathA.empty() || pathB.empty() || pathA == "-" || pathB == "-")
+bool isDiscardDevicePath(const std::string &raw) {
+  if (raw == "/dev/null" || isWindowsNulDeviceName(raw))
+    return true;
+  std::error_code ec;
+  std::filesystem::path devNull("/dev/null");
+  if (!std::filesystem::exists(devNull, ec) || ec)
+    return false;
+  std::error_code eqEc;
+  return std::filesystem::equivalent(std::filesystem::path(raw), devNull,
+                                     eqEc) &&
+         !eqEc;
+}
+
+bool areSameFilesystemTarget(const std::string &pathA,
+                             const std::string &pathB) {
+  if (pathA.empty() || pathB.empty())
+    return false;
+  if (isDiscardDevicePath(pathA) || isDiscardDevicePath(pathB))
     return false;
   std::filesystem::path pA(pathA);
   std::filesystem::path pB(pathB);
@@ -729,25 +757,71 @@ bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB) {
   return resolveOutputTargetPath(pA) == resolveOutputTargetPath(pB);
 }
 
+bool stdoutClaimsConflict(StdoutClaim a, StdoutClaim b) {
+  if (a == StdoutClaim::None || b == StdoutClaim::None)
+    return false;
+  if (a == StdoutClaim::OnSuccessOnly && b == StdoutClaim::OnErrorOnly)
+    return false;
+  if (a == StdoutClaim::OnErrorOnly && b == StdoutClaim::OnSuccessOnly)
+    return false;
+  return true;
+}
+
+} // namespace
+
+bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB) {
+  if (pathA == "-" || pathB == "-")
+    return false;
+  return areSameFilesystemTarget(pathA, pathB);
+}
+
+OutputDestinationEntry
+makeStdoutCapableDestination(std::string label, const std::string &dest,
+                             StdoutClaim dashClaim) {
+  if (dest == "-")
+    return {std::move(label), std::string(), dashClaim};
+  return {std::move(label), dest, StdoutClaim::None};
+}
+
 bool validateDistinctOutputDestinations(
     const std::vector<OutputDestinationEntry> &entries, std::string &errOut) {
   std::vector<const OutputDestinationEntry *> active;
   active.reserve(entries.size());
   for (const auto &e : entries) {
-    if (!e.path.empty())
+    if (e.stdoutClaim != StdoutClaim::None || !e.path.empty())
       active.push_back(&e);
   }
   for (size_t i = 0; i < active.size(); ++i) {
     for (size_t j = i + 1U; j < active.size(); ++j) {
-      if (active[i]->path == "-" && active[j]->path == "-") {
+      if (stdoutClaimsConflict(active[i]->stdoutClaim,
+                               active[j]->stdoutClaim)) {
         errOut = active[i]->label + " and " + active[j]->label +
                  " cannot both write to stdout ('-')";
         return false;
       }
-      if (areSameOutputFilePath(active[i]->path, active[j]->path)) {
+      if (active[i]->stdoutClaim == StdoutClaim::None &&
+          active[j]->stdoutClaim == StdoutClaim::None &&
+          areSameFilesystemTarget(active[i]->path, active[j]->path)) {
         errOut = active[i]->label + " and " + active[j]->label +
                  " must not point to the same output file '" +
                  active[j]->path + "'";
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool validateOutputsDoNotAliasInputs(
+    const std::vector<OutputDestinationEntry> &outputs,
+    const std::vector<InputSourceEntry> &inputs, std::string &errOut) {
+  for (const auto &out : outputs) {
+    if (out.stdoutClaim != StdoutClaim::None || out.path.empty())
+      continue;
+    for (const auto &in : inputs) {
+      if (areSameFilesystemTarget(out.path, in.path)) {
+        errOut = out.label + " must not overwrite " + in.label + " '" +
+                 in.path + "'";
         return false;
       }
     }

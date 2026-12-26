@@ -78,6 +78,11 @@ struct EquivCliRequest {
   EquivOptions equivOpts;
 };
 
+struct PreparedEquivCliRhs {
+  nsx::driver::FrontendCompileResult rhsCompile;
+  const nsx::fe::CoreModule *rhsMod = nullptr;
+};
+
 struct EquivCliOutcome {
   bool ok = false;
   bool hadFatalError = false;
@@ -96,6 +101,16 @@ bool renderEquivWaveform(const EquivCheckResult &res, WaveformFormat fmt,
                          std::string &outText, std::string &errOut);
 std::string formatEquivSummaryLine(const char *toolPrefix,
                                    const EquivCheckResult &res);
+
+bool prepareEquivCliRhs(const EquivCliRequest &req,
+                        const nsx::fe::CoreModule *lhsMod,
+                        PreparedEquivCliRhs &preparedOut,
+                        nsx::fe::DiagnosticEngine &diag);
+
+EquivCliOutcome executePreparedEquivCliFlow(const EquivCliRequest &req,
+                                            const nsx::fe::CoreModule *lhsMod,
+                                            const PreparedEquivCliRhs &prepared,
+                                            nsx::fe::DiagnosticEngine &diag);
 
 EquivCliOutcome runEquivCliFlow(const EquivCliRequest &req,
                                 const nsx::fe::CoreModule *lhsMod,

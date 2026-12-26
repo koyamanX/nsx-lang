@@ -1133,8 +1133,11 @@ module RegConfHoldLhs {
         ["--emit-core-ir", str(keep_ir), "--wave", str(keep_ir)],
         ["--emit-core-ir", str(keep_ir), "--equiv-json", str(keep_ir)],
         ["--equiv-json", "-", "--verify-json", "-"],
-        ["--equiv-json", "-", "--diagnostics-json", "-"],
     ]
+    if binary.stem == "nsxc":
+        rejected_invocations.append(["--emit-core-ir", "-", "--diagnostics-json", "-"])
+    else:
+        rejected_invocations.append(["--equiv-json", "-", "--diagnostics-json", "-"])
     if os.name != "nt":
         os.symlink(dangling_target.name, dangling_link)
         rejected_invocations.append(["--equiv-json", str(dangling_link), "--wave", str(dangling_target)])
@@ -1162,6 +1165,381 @@ module RegConfHoldLhs {
     )
     assert p_stdout.returncode == 0, p_stdout.stderr
     assert json.loads(p_stdout.stdout)["status"] == "EQUIVALENT"
+
+
+def check_round3_rhs_safety_clock_tristate_and_deep_mem(
+    binary: Path, work: Path
+) -> None:
+    # 1. Protect LHS & RHS input source files from output writers (including aliases)
+    lhs_src = work / "r3_protect_lhs.nsx"
+    rhs_src = work / "r3_protect_rhs.nsx"
+    rhs_json_named = work / "r3_protect_rhs_src.json"
+    lhs_text = "declare R3ProtA { input x; output y; }\nmodule R3ProtA { y = x; }\n"
+    rhs_text = "declare R3ProtB { input x; output y; }\nmodule R3ProtB { y = !!x; }\n"
+    lhs_src.write_text(lhs_text, encoding="utf-8")
+    rhs_src.write_text(rhs_text, encoding="utf-8")
+    rhs_json_named.write_text(rhs_text, encoding="utf-8")
+
+    rhs_hard = work / "r3_protect_rhs_hard.nsx"
+    os.link(rhs_src, rhs_hard)
+
+    alias_cases = [
+        ["--emit-core-ir", str(rhs_src), "--equiv-rhs", str(rhs_src), str(lhs_src)],
+        ["--equiv-json", str(rhs_src), "--equiv-rhs", str(rhs_src), str(lhs_src)],
+        ["--diagnostics-json", str(rhs_src), "--equiv-rhs", str(rhs_src), str(lhs_src)],
+        ["--emit-core-ir", str(rhs_hard), "--equiv-rhs", str(rhs_src), str(lhs_src)],
+        ["--emit-core-ir", str(lhs_src), "--equiv-rhs", str(rhs_src), str(lhs_src)],
+        ["--equiv-json", str(lhs_src), "--equiv-rhs", str(rhs_src), str(lhs_src)],
+        ["--wave", str(rhs_json_named), "--equiv-rhs", str(rhs_json_named), str(lhs_src)],
+        ["-E", "--output", str(lhs_src), str(lhs_src)],
+    ]
+    if os.name != "nt":
+        rhs_sym = work / "r3_protect_rhs_sym.nsx"
+        os.symlink(rhs_src.name, rhs_sym)
+        alias_cases.append(
+            ["--emit-core-ir", str(rhs_sym), "--equiv-rhs", str(rhs_src), str(lhs_src)]
+        )
+    if binary.stem == "nsxc":
+        alias_cases.append(
+            ["--output", str(rhs_src), "--equiv-rhs", str(rhs_src), str(lhs_src)]
+        )
+    else:
+        alias_cases.append(
+            [
+                "--emit-program-core-ir",
+                str(rhs_src),
+                "--equiv-rhs",
+                str(rhs_src),
+                str(lhs_src),
+            ]
+        )
+
+    for bad_argv in alias_cases:
+        p_alias = subprocess.run(
+            [str(binary), *bad_argv],
+            capture_output=True,
+            text=True,
+        )
+        assert p_alias.returncode != 0, f"Expected input-overwrite rejection: {bad_argv}"
+        assert lhs_src.read_text(encoding="utf-8") == lhs_text
+        assert rhs_src.read_text(encoding="utf-8") == rhs_text
+        assert rhs_json_named.read_text(encoding="utf-8") == rhs_text
+
+    # 2. Preserve existing compiler outputs when RHS compilation fails (CLI-3.0-004),
+    #    while still emitting CoreIR when both compile cleanly even if NOT_EQUIVALENT.
+    broken_rhs = work / "r3_broken_rhs.nsx"
+    broken_rhs.write_text("declare BrokenRhs { input x; output y;\n", encoding="utf-8")
+    existing_core = work / "r3_existing_core.json"
+    existing_core.write_text('{"sentinel":"keep_core_ir"}\n', encoding="utf-8")
+    extra_preserve: list[str] = []
+    existing_prog = work / "r3_existing_prog.json"
+    existing_sv = work / "r3_existing_out.sv"
+    if binary.stem == "nsxc":
+        existing_sv.write_text("// sentinel_sv\n", encoding="utf-8")
+        extra_preserve = ["--output", str(existing_sv)]
+    else:
+        existing_prog.write_text('{"sentinel":"keep_prog_ir"}\n', encoding="utf-8")
+        extra_preserve = ["--emit-program-core-ir", str(existing_prog)]
+
+    p_rhs_fail = subprocess.run(
+        [
+            str(binary),
+            "--emit-core-ir",
+            str(existing_core),
+            *extra_preserve,
+            "--equiv-rhs",
+            str(broken_rhs),
+            str(lhs_src),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert p_rhs_fail.returncode != 0
+    assert json.loads(existing_core.read_text(encoding="utf-8")) == {
+        "sentinel": "keep_core_ir"
+    }
+    if binary.stem == "nsxc":
+        assert existing_sv.read_text(encoding="utf-8") == "// sentinel_sv\n"
+    else:
+        assert json.loads(existing_prog.read_text(encoding="utf-8")) == {
+            "sentinel": "keep_prog_ir"
+        }
+
+    neq_rhs = work / "r3_neq_rhs.nsx"
+    neq_rhs.write_text(
+        "declare R3Neq { input x; output y; }\nmodule R3Neq { y = ~x; }\n",
+        encoding="utf-8",
+    )
+    emitted_on_neq = work / "r3_emitted_on_neq.json"
+    emitted_on_neq.write_text('{"sentinel":"old"}\n', encoding="utf-8")
+    p_neq_emit = subprocess.run(
+        [
+            str(binary),
+            "--emit-core-ir",
+            str(emitted_on_neq),
+            "--equiv-rhs",
+            str(neq_rhs),
+            str(lhs_src),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert p_neq_emit.returncode != 0
+    emitted_ir = json.loads(emitted_on_neq.read_text(encoding="utf-8"))
+    assert emitted_ir.get("module") == "R3ProtA"
+
+    # 3. Preprocessing (-E) combined with '--diagnostics-json -' and discard device '/dev/null'
+    pp_dir = work / "r3_pp_cwd"
+    pp_dir.mkdir(parents=True, exist_ok=True)
+    pp_ok_src = pp_dir / "pp_ok.nsx"
+    pp_ok_src.write_text(
+        "#define VAL_ONE 1'b1\n"
+        "declare PpOk { output y; }\n"
+        "module PpOk { y = VAL_ONE; }\n",
+        encoding="utf-8",
+    )
+    p_pp_ok = subprocess.run(
+        [str(binary), "-E", "--diagnostics-json", "-", str(pp_ok_src)],
+        capture_output=True,
+        text=True,
+        cwd=pp_dir,
+    )
+    assert p_pp_ok.returncode == 0, p_pp_ok.stderr
+    assert "1'b1" in p_pp_ok.stdout
+    if binary.stem == "nsxc":
+        dash_file = pp_dir / "-"
+        assert dash_file.is_file()
+        assert json.loads(dash_file.read_text(encoding="utf-8")) == []
+    else:
+        assert not (pp_dir / "-").exists()
+        pp_err_src = pp_dir / "pp_err.nsx"
+        pp_err_src.write_text('#include "nonexistent_r3_header.nsx"\n', encoding="utf-8")
+        p_pp_err = subprocess.run(
+            [str(binary), "-E", "--diagnostics-json", "-", str(pp_err_src)],
+            capture_output=True,
+            text=True,
+            cwd=pp_dir,
+        )
+        assert p_pp_err.returncode != 0
+        pp_diags = json.loads(p_pp_err.stdout)
+        assert isinstance(pp_diags, list) and len(pp_diags) >= 1
+
+    if os.name != "nt" and Path("/dev/null").exists():
+        p_null = subprocess.run(
+            [
+                str(binary),
+                "--emit-core-ir",
+                "/dev/null",
+                "--equiv-json",
+                "/dev/null",
+                "--equiv-rhs",
+                str(rhs_src),
+                str(lhs_src),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_null.returncode == 0, p_null.stderr
+
+    # 4. Sampled-clock mode in equivalence VCD preserves solver witness m_clock=0
+    clk_lhs = work / "r3_clk_lhs.nsx"
+    clk_rhs = work / "r3_clk_rhs.nsx"
+    clk_lhs.write_text(
+        "declare R3ClkLhs { output q; }\nmodule R3ClkLhs { q = m_clock; }\n",
+        encoding="utf-8",
+    )
+    clk_rhs.write_text(
+        "declare R3ClkRhs { output q; }\nmodule R3ClkRhs { q = 1'b1; }\n",
+        encoding="utf-8",
+    )
+    p_clk_vcd, rep_clk, _, clk_vcd = invoke_equiv(
+        binary, [clk_lhs], [clk_rhs], work, "r3_sampled_clk", bound=2, wave_ext=".vcd"
+    )
+    assert p_clk_vcd.returncode != 0 and rep_clk["status"] == "NOT_EQUIVALENT"
+    clk_sigs = {s["name"]: s for s in rep_clk["signals"]}
+    assert clk_sigs["m_clock"]["values_bin"] == ["0"]
+    assert clk_vcd is not None and clk_vcd.is_file()
+    cv_vars, cv_tl = parse_scoped_vcd(clk_vcd.read_text(encoding="utf-8"))
+    assert vcd_value_at(cv_tl, cv_vars["miter.m_clock"][2], 0) == "0"
+    assert vcd_value_at(cv_tl, cv_vars["miter.m_clock"][2], 5) == "0"
+    assert vcd_value_at(cv_tl, cv_vars["miter.lhs.q"][2], 0) == "0"
+    assert vcd_value_at(cv_tl, cv_vars["miter.rhs.q"][2], 0) == "1"
+
+    # 5. Tri-state driven mask preserved through dynamic BitSelect
+    bsel_lhs = work / "r3_tri_bsel_lhs.nsx"
+    bsel_rhs = work / "r3_tri_bsel_rhs.nsx"
+    bsel_bad = work / "r3_tri_bsel_bad.nsx"
+    bsel_lhs.write_text(
+        """\
+declare TriBselLhs {
+    input sel, idx[2];
+    output obs;
+    inout bus, pick_bus;
+}
+module TriBselLhs {
+    bus = (2'bz0)[sel];
+    pick_bus = (4'b1z0z)[idx];
+    obs = bus ^ pick_bus;
+}
+""",
+        encoding="utf-8",
+    )
+    bsel_rhs.write_text(
+        """\
+declare TriBselRhs {
+    input sel, idx[2];
+    output obs;
+    inout bus, pick_bus;
+}
+module TriBselRhs {
+    bus = if (sel) 1'bz else 1'b0;
+    alt {
+        idx == 2'd0: pick_bus = 1'bz;
+        idx == 2'd1: pick_bus = 1'b0;
+        idx == 2'd2: pick_bus = 1'bz;
+        else: pick_bus = 1'b1;
+    }
+    obs = pick_bus ^ bus;
+}
+""",
+        encoding="utf-8",
+    )
+    bsel_bad.write_text(
+        """\
+declare TriBselBad {
+    input sel, idx[2];
+    output obs;
+    inout bus, pick_bus;
+}
+module TriBselBad {
+    bus = (2'b10)[sel];
+    pick_bus = (4'b1z0z)[idx];
+    obs = bus ^ pick_bus;
+}
+""",
+        encoding="utf-8",
+    )
+    p_bs_ok, rep_bs_ok, _, _ = invoke_equiv(
+        binary, [bsel_lhs], [bsel_rhs], work, "r3_tri_bsel_ok", bound=2, prove=True
+    )
+    assert p_bs_ok.returncode == 0, p_bs_ok.stderr
+    assert rep_bs_ok["status"] == "PROVED"
+
+    p_bs_bad, rep_bs_bad, _, _ = invoke_equiv(
+        binary, [bsel_bad], [bsel_rhs], work, "r3_tri_bsel_bad", bound=2
+    )
+    assert p_bs_bad.returncode != 0 and rep_bs_bad["status"] == "NOT_EQUIVALENT"
+
+    # 6. Deep memory (> 4096 words) post-edge read at newly formed post-edge address
+    deep_io_lhs = work / "r3_deep_io_lhs.nsx"
+    deep_io_rhs = work / "r3_deep_io_rhs.nsx"
+    deep_io_lhs.write_text(
+        """\
+declare DeepIoLhs {
+    output post_word[8];
+    inout probe[8];
+}
+module DeepIoLhs {
+    mem m[8192][8];
+    reg step = 1'b0;
+    reg ptr[13] = 13'd0;
+    if (!step) {
+        step := 1'b1;
+    } else {
+        ptr := 13'd5000;
+        if (m[13'd5000] == 8'hA5) probe = 8'h3C;
+    }
+    post_word = if (ptr == 13'd5000) m[ptr] else 8'h00;
+}
+""",
+        encoding="utf-8",
+    )
+    deep_io_rhs.write_text(
+        """\
+declare DeepIoRhs {
+    output post_word[8];
+    inout probe[8];
+}
+module DeepIoRhs {
+    post_word = 8'h00;
+}
+""",
+        encoding="utf-8",
+    )
+    p_dio, rep_dio, _, dio_vcd = invoke_equiv(
+        binary,
+        [deep_io_lhs],
+        [deep_io_rhs],
+        work,
+        "r3_deep_mem_io",
+        bound=3,
+        wave_ext=".vcd",
+    )
+    assert p_dio.returncode != 0 and rep_dio["violation_cycle"] == 1
+    dio_flat = {s["name"]: s for s in rep_dio["signals"]}
+    assert dio_flat["lhs.post_word"]["post_edge_bin"] == "10100101"
+    assert dio_vcd is not None and dio_vcd.is_file()
+    dio_vars, dio_tl = parse_scoped_vcd(dio_vcd.read_text(encoding="utf-8"))
+    assert vcd_value_at(dio_tl, dio_vars["miter.lhs.post_word"][2], 20) == "10100101"
+
+    deep_new_lhs = work / "r3_deep_new_addr_lhs.nsx"
+    deep_new_rhs = work / "r3_deep_new_addr_rhs.nsx"
+    deep_new_lhs.write_text(
+        """\
+declare DeepNewAddrLhs {
+    output y[8], post_word[8], post_word_inv[8];
+}
+module DeepNewAddrLhs {
+    mem m[8192][8];
+    reg step = 1'b0;
+    reg ptr[13] = 13'd2500;
+    reg held[8] = 8'h00;
+    if (!step) {
+        held := m[13'd0];
+        step := 1'b1;
+    } else {
+        ptr := ptr + 13'd2500;
+    }
+    y = held;
+    post_word = if (ptr >= 13'd4096) m[ptr] else 8'h00;
+    post_word_inv = if (ptr >= 13'd4096) (~m[ptr]) else 8'hFF;
+}
+""",
+        encoding="utf-8",
+    )
+    deep_new_rhs.write_text(
+        """\
+declare DeepNewAddrRhs {
+    output y[8], post_word[8], post_word_inv[8];
+}
+module DeepNewAddrRhs {
+    y = 8'h00;
+    post_word = 8'h00;
+    post_word_inv = 8'hFF;
+}
+""",
+        encoding="utf-8",
+    )
+    p_dn, rep_dn, _, dn_vcd = invoke_equiv(
+        binary,
+        [deep_new_lhs],
+        [deep_new_rhs],
+        work,
+        "r3_deep_mem_new_addr",
+        bound=3,
+        wave_ext=".vcd",
+    )
+    assert p_dn.returncode != 0 and rep_dn["violation_cycle"] == 1
+    dn_flat = {s["name"]: s for s in rep_dn["signals"]}
+    assert dn_flat["lhs.ptr"]["post_edge_bin"] == "1001110001000"
+    pw_post = dn_flat["lhs.post_word"]["post_edge_bin"]
+    pwi_post = dn_flat["lhs.post_word_inv"]["post_edge_bin"]
+    assert len(pw_post) == 8 and all(ch in ("0", "1") for ch in pw_post)
+    assert "".join("1" if ch == "0" else "0" for ch in pw_post) == pwi_post
+    assert dn_vcd is not None and dn_vcd.is_file()
+    dn_vars, dn_tl = parse_scoped_vcd(dn_vcd.read_text(encoding="utf-8"))
+    assert vcd_value_at(dn_tl, dn_vars["miter.lhs.post_word"][2], 20) == pw_post
+    assert vcd_value_at(dn_tl, dn_vars["miter.lhs.post_word_inv"][2], 20) == pwi_post
 
 
 def main() -> None:
@@ -1196,6 +1574,7 @@ def main() -> None:
             check_port_mismatches_and_cli(binary, sub)
             check_reset_clock_mem_and_cli_regressions(binary, sub)
             check_round2_miter_and_path_regressions(binary, sub)
+            check_round3_rhs_safety_clock_tristate_and_deep_mem(binary, sub)
 
     print("check_equiv_miter: all CoreIR <-> CoreIR miter equivalence E2E tests passed")
 

@@ -113,11 +113,21 @@ public:
                                    const std::string &name) const;
   SMTInoutMasks encodeInternalInoutMasks(const nsx::fe::CoreOutput &io,
                                          unsigned cycle);
+  using PostEdgePinState =
+      std::unordered_map<std::string, std::unordered_set<std::string>>;
+
   void appendStateEqualityTerms(unsigned c1, unsigned c2,
                                 std::vector<bitwuzla::Term> &eqsOut) const;
   void pinPostEdgeObserver(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
-                           SMTEncoder &dstEnc,
-                           bitwuzla::Bitwuzla &dstSolver) const;
+                           SMTEncoder &dstEnc, bitwuzla::Bitwuzla &dstSolver,
+                           PostEdgePinState *pinStateOut = nullptr) const;
+  bool refinePostEdgeMemories(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
+                              SMTEncoder &dstEnc,
+                              bitwuzla::Bitwuzla &dstSolver,
+                              PostEdgePinState &pinState) const;
+  bool solvePostEdgeObserver(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
+                             SMTEncoder &dstEnc,
+                             bitwuzla::Bitwuzla &dstSolver) const;
 
   DualBool getResetActive(unsigned cycle, const std::string &resetSignal);
   DualBool getResetInactive(unsigned cycle, const std::string &resetSignal);
@@ -216,6 +226,8 @@ private:
   DualTerm encodeExprUncached(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeConstExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeConstBits(const ConstBitsDesc &desc, unsigned cycle);
+  DualTerm extractDynamicBit0(const DualTerm &base, const DualTerm &idx);
+  DualBool makeIndexInRangeBool(const DualTerm &idx, unsigned limit);
   DualTerm encodeSliceExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeBitSelectExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
   DualTerm encodeConcatExpr(const nsx::fe::CoreExpr &expr, unsigned cycle);
@@ -231,6 +243,8 @@ private:
                                             unsigned cycle);
   TriStateDriver encodeSliceTriStateDriver(const nsx::fe::CoreExpr &drv,
                                            unsigned cycle);
+  TriStateDriver encodeBitSelectTriStateDriver(const nsx::fe::CoreExpr &drv,
+                                               unsigned cycle);
   TriStateDriver encodeResizeTriStateDriver(const nsx::fe::CoreExpr &drv,
                                             unsigned cycle);
   TriStateDriver encodeTriStateDriver(const nsx::fe::CoreExpr &drv,
@@ -246,8 +260,8 @@ private:
                             const std::unordered_set<std::string> &addrBins,
                             const PostEdgePinCtx &ctx) const;
   void pinPostEdgeMemories(unsigned badCycle, bitwuzla::Bitwuzla &srcSolver,
-                           SMTEncoder &dstEnc,
-                           bitwuzla::Bitwuzla &dstSolver) const;
+                           SMTEncoder &dstEnc, bitwuzla::Bitwuzla &dstSolver,
+                           PostEdgePinState *pinStateOut = nullptr) const;
 
   struct MemAccessSite {
     const MemMeta *meta = nullptr;
