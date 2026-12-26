@@ -549,25 +549,66 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
 
 namespace {
 
-std::filesystem::path resolveOutputTargetPath(std::filesystem::path p) {
+bool tryExpandSymlinkStep(const std::filesystem::path &cand,
+                          std::filesystem::path &cur,
+                          std::vector<std::filesystem::path> &stack,
+                          unsigned &hops) {
+  if (hops >= 40U)
+    return false;
   std::error_code ec;
-  p = std::filesystem::absolute(p, ec).lexically_normal();
-  for (unsigned depth = 0; depth < 32U; ++depth) {
-    auto st = std::filesystem::symlink_status(p, ec);
-    if (ec || !std::filesystem::is_symlink(st))
-      break;
-    auto target = std::filesystem::read_symlink(p, ec);
-    if (ec)
-      break;
-    if (target.is_absolute())
-      p = target.lexically_normal();
-    else
-      p = (p.parent_path() / target).lexically_normal();
-  }
-  auto wc = std::filesystem::weakly_canonical(p, ec);
+  auto st = std::filesystem::symlink_status(cand, ec);
+  if (ec || !std::filesystem::is_symlink(st))
+    return false;
+  auto target = std::filesystem::read_symlink(cand, ec);
   if (ec)
-    return p.lexically_normal();
-  return wc.lexically_normal();
+    return false;
+  ++hops;
+  if (target.is_absolute())
+    cur.clear();
+  std::vector<std::filesystem::path> parts(target.begin(), target.end());
+  for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+    stack.push_back(*it);
+  return true;
+}
+
+std::filesystem::path resolveOutputTargetPath(const std::filesystem::path &p) {
+  std::error_code ec;
+  std::filesystem::path absPath = std::filesystem::absolute(p, ec);
+  if (ec)
+    absPath = p;
+  std::vector<std::filesystem::path> initParts(absPath.begin(), absPath.end());
+  std::vector<std::filesystem::path> stack(initParts.rbegin(),
+                                           initParts.rend());
+  std::filesystem::path cur;
+  unsigned hops = 0;
+  while (!stack.empty()) {
+    std::filesystem::path comp = std::move(stack.back());
+    stack.pop_back();
+    if (comp.empty() || comp == ".")
+      continue;
+    if (comp == comp.root_name() || comp == comp.root_directory()) {
+      cur /= comp;
+      continue;
+    }
+    if (comp == "..") {
+      if (cur.has_relative_path())
+        cur = cur.parent_path();
+      continue;
+    }
+    std::filesystem::path cand = cur / comp;
+    if (!tryExpandSymlinkStep(cand, cur, stack, hops))
+      cur = std::move(cand);
+  }
+  return cur.lexically_normal();
+}
+
+bool isDiscardDevicePath(const std::string &rawPath,
+                         const std::filesystem::path &resolved) {
+  if (rawPath == "/dev/null" || rawPath == "NUL" || rawPath == "nul" ||
+      rawPath == "\\\\.\\NUL" || rawPath == "\\\\.\\nul") {
+    return true;
+  }
+  return resolved == std::filesystem::path("/dev/null");
 }
 
 bool outputPathsCollide(const OutputDestinationSpec &a,
@@ -579,6 +620,12 @@ bool outputPathsCollide(const OutputDestinationSpec &a,
 
   std::filesystem::path pa(a.path);
   std::filesystem::path pb(b.path);
+  std::filesystem::path resolvedA = resolveOutputTargetPath(pa);
+  std::filesystem::path resolvedB = resolveOutputTargetPath(pb);
+  if (isDiscardDevicePath(a.path, resolvedA) ||
+      isDiscardDevicePath(b.path, resolvedB)) {
+    return false;
+  }
   std::error_code ecA;
   std::error_code ecB;
   if (std::filesystem::exists(pa, ecA) && !ecA &&
@@ -587,7 +634,7 @@ bool outputPathsCollide(const OutputDestinationSpec &a,
     if (std::filesystem::equivalent(pa, pb, eqEc) && !eqEc)
       return true;
   }
-  return resolveOutputTargetPath(pa) == resolveOutputTargetPath(pb);
+  return resolvedA == resolvedB;
 }
 
 } // namespace

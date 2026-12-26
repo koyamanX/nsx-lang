@@ -647,9 +647,16 @@ bool skipSvSynthesis(const CliOptions &opts) {
   return opts.checkOnly || ((opts.verifyMode || opts.simMode) && !opts.hasOutputFlag);
 }
 
+bool hasPrimaryArtifactEmission(const CliOptions &opts) {
+  return !skipSvSynthesis(opts) || !opts.emitMLIRPath.empty() ||
+         !opts.emitHWMLIRPath.empty() || !opts.emitCoreIRPath.empty();
+}
+
 bool validateAndFinalizeOptions(CliOptions &opts) {
-  if (opts.simMode && !opts.usedTargetFlag)
+  if (opts.simMode && !opts.usedTargetFlag &&
+      !hasPrimaryArtifactEmission(opts)) {
     opts.config.target = CompileTarget::Sim;
+  }
   if (opts.inputFiles.empty()) {
     std::cerr << "nsxc: no input files\n";
     return false;
@@ -707,7 +714,9 @@ FrontendCompileOptions makeDriverCompileOptions(const CliOptions &opts) {
   feOpts.config = opts.config;
   feOpts.ppOpts = opts.ppOpts;
   feOpts.topName = opts.topName;
-  feOpts.checkOnly = skipSvSynthesis(opts);
+  feOpts.checkOnly = opts.checkOnly ||
+                     (skipSvSynthesis(opts) && opts.emitMLIRPath.empty() &&
+                      opts.emitHWMLIRPath.empty());
   feOpts.recordCliReqIds = true;
   feOpts.usedClockResetFlag = opts.usedClockResetFlag;
   feOpts.usedResetPolarityFlag = opts.usedResetPolarityFlag;
@@ -906,6 +915,30 @@ bool runSimStep(CliOptions &opts, const CoreModule *selectedMod) {
     return false;
   }
   return out.result.passed();
+}
+
+bool executeRequestedSimulation(CliOptions &opts, const SourceUnitAST &ast,
+                                const CoreModule *selectedMod,
+                                DiagnosticEngine &diag) {
+  if (opts.usedTargetFlag || opts.config.target == CompileTarget::Sim)
+    return runSimStep(opts, selectedMod);
+
+  CompileConfig simCfg = opts.config;
+  simCfg.target = CompileTarget::Sim;
+  DiagnosticEngine simDiag;
+  std::vector<std::string> simReqs;
+  CoreProgram simProg =
+      elaborateAndCheck(ast, simCfg, simDiag, simReqs, nullptr);
+  if (simDiag.hasError) {
+    if (!diag.hasError) {
+      for (const auto &d : simDiag.diags)
+        diag.diags.push_back(d);
+    }
+    diag.hasError = true;
+    return false;
+  }
+  const CoreModule *simMod = selectTargetCoreModule(simProg, opts.topName);
+  return runSimStep(opts, simMod);
 }
 
 bool emitSmt2IfRequested(const CliOptions &opts,
@@ -1173,7 +1206,7 @@ int main(int argc, char **argv) {
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
   if (opts.simMode) {
-    if (!runSimStep(opts, selectedMod)) {
+    if (!executeRequestedSimulation(opts, ast, selectedMod, diag)) {
       flushDiagnostics(diag, opts.diagJsonPath);
       return 1;
     }

@@ -234,8 +234,10 @@ void addPortTraceDescriptors(const CoreModule &mod, SimTraceData &trace) {
 
 void addRegTraceDescriptors(const CoreModule &mod, SimTraceData &trace) {
   for (const auto &r : mod.registers) {
-    if (r.name.rfind("__sim_", 0) == 0)
+    if (r.name.rfind("__sim_", 0) == 0 ||
+        r.displayName.rfind("__sim_", 0) == 0) {
       continue;
+    }
     SimSignalTrace st;
     st.name = r.name;
     st.isControl = classifyControlSignal(r.name, st.controlKind);
@@ -397,9 +399,7 @@ bool SimEngine::isSignalResetActive(const std::string &rstName) {
   return false;
 }
 
-void SimEngine::applyAsyncReset() {
-  if (mod_.config.resetMode != ResetMode::Async)
-    return;
+bool SimEngine::applySingleAsyncResetPass() {
   evaluateWiresAndOutputs();
   bool mutated = false;
   for (const auto &r : mod_.registers) {
@@ -421,12 +421,27 @@ void SimEngine::applyAsyncReset() {
     const std::string &rstSig =
         m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
     if (isSignalResetActive(rstSig)) {
-      memVals_[m.name].assign(m.depth, Vec4::allX(m.width));
-      mutated = true;
+      Vec4 xWord = Vec4::allX(m.width);
+      auto &words = memVals_[m.name];
+      if (words.size() != m.depth ||
+          std::any_of(words.begin(), words.end(),
+                      [&](const Vec4 &w) { return w != xWord; })) {
+        words.assign(m.depth, xWord);
+        mutated = true;
+      }
     }
   }
-  if (mutated)
-    evaluateWiresAndOutputs();
+  return mutated;
+}
+
+void SimEngine::applyAsyncReset() {
+  if (mod_.config.resetMode != ResetMode::Async)
+    return;
+  const size_t maxPasses = mod_.registers.size() + mod_.memories.size() + 2U;
+  for (size_t pass = 0; pass < maxPasses; ++pass) {
+    if (!applySingleAsyncResetPass())
+      break;
+  }
 }
 
 void SimEngine::evaluateWiresAndOutputs() {
@@ -598,9 +613,15 @@ void SimEngine::driveInputBatch(
   std::unordered_map<std::string, Bit4> preClks;
   for (const auto &c : distinctClocks_)
     preClks[c] = evalClockTruth(c);
-  auto savedInputs = inputVals_;
-  auto savedRegs = regVals_;
-  auto savedMems = memVals_;
+  const bool atCycleLimit = (cycleCount_ >= cfg_.maxCycles);
+  std::unordered_map<std::string, Vec4> savedInputs;
+  std::unordered_map<std::string, Vec4> savedRegs;
+  std::unordered_map<std::string, std::vector<Vec4>> savedMems;
+  if (atCycleLimit) {
+    savedInputs = inputVals_;
+    savedRegs = regVals_;
+    savedMems = memVals_;
+  }
 
   for (const auto &kv : updates) {
     auto wIt = inputWidths_.find(kv.first);
@@ -618,7 +639,7 @@ void SimEngine::driveInputBatch(
     anyFired = anyFired || f;
   }
   if (anyFired) {
-    if (cycleCount_ >= cfg_.maxCycles) {
+    if (atCycleLimit) {
       inputVals_ = std::move(savedInputs);
       regVals_ = std::move(savedRegs);
       memVals_ = std::move(savedMems);
@@ -628,7 +649,7 @@ void SimEngine::driveInputBatch(
       return;
     }
     ++cycleCount_;
-    recordCurrentCycleWaveform();
+    recordCurrentCycleWaveform(/*syntheticTopClock=*/false);
     executeClockCascade(fired);
   }
   if (!stopped_)
@@ -970,16 +991,17 @@ void SimEngine::accumulateGuardCounts(
   }
 }
 
-void SimEngine::recordCurrentCycleWaveform() {
+void SimEngine::recordCurrentCycleWaveform(bool syntheticTopClock) {
   if (!cfg_.recordWaveform)
     return;
   uint64_t waveCyc = trace_.numCycles++;
+  trace_.syntheticTopClockSteps.push_back(syntheticTopClock);
   SimCycleControlSnapshot ctrlSnap;
   ctrlSnap.cycle = waveCyc;
 
   for (auto &sig : trace_.signals) {
     Vec4 v = sampleSignal(sig.name);
-    if (sig.kind == "clock") {
+    if (syntheticTopClock && sig.kind == "clock") {
       Bit4 clkActive = trace_.clockRisingEdge ? Bit4::B1 : Bit4::B0;
       v = Vec4(std::vector<Bit4>{clkActive});
     }
@@ -1010,7 +1032,7 @@ void SimEngine::tick() {
   }
   ++cycleCount_;
   settleCombinational();
-  recordCurrentCycleWaveform();
+  recordCurrentCycleWaveform(/*syntheticTopClock=*/true);
   auto fired = computeTickFiredClocks();
   executeClockCascade(std::move(fired));
   if (!stopped_)
@@ -1056,7 +1078,7 @@ Vec4 SimEngine::readMemoryWord(const std::string &memName,
 void SimEngine::recordFinalSnapshot() {
   if (!cfg_.recordWaveform || trace_.numCycles == 0U)
     return;
-  recordCurrentCycleWaveform();
+  recordCurrentCycleWaveform(/*syntheticTopClock=*/false);
 }
 
 SimRunResult SimEngine::runAuto() {
@@ -1227,8 +1249,10 @@ SimRunResult SimEngine::finalizeResult() {
       res.finalSamples[p.name] = sampleSignal(p.name);
   }
   for (const auto &r : mod_.registers) {
-    if (r.name.rfind("__sim_", 0) != 0)
+    if (r.name.rfind("__sim_", 0) != 0 &&
+        r.displayName.rfind("__sim_", 0) != 0) {
       res.finalSamples[r.name] = sampleSignal(r.name);
+    }
   }
   return res;
 }

@@ -7,6 +7,7 @@ import concurrent.futures
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -1070,6 +1071,375 @@ module DispSmt {
         assert run_sim_bin(exe, [src], ["--sim-stim", str(bad_stim)]).returncode != 0
 
 
+def check_round3_regressions(exe: Path, work: Path) -> None:
+    is_nsxc = exe.name.startswith("nsxc")
+
+    # 1. Symlink prefix with '..' (link -> real/inner, link/../out.json == real/out.json != ./out.json)
+    #    and discard device (/dev/null / NUL) exemption + standalone -E --diagnostics-json -
+    simple_nsx = work / "simple_r3.nsx"
+    simple_nsx.write_text(
+        """\
+declare SimpleR3 {
+    input d[4];
+    output q[4];
+}
+module SimpleR3 {
+    reg r[4] = 4'd0;
+    r := d;
+    q = r;
+    if (~p_reset) {
+        _display("SIM_TASK_ONLY_BANNER");
+        _finish;
+    }
+}
+declare SimpleR3SimOnly simulation {
+    output done_o;
+}
+module SimpleR3SimOnly {
+    SimpleR3 dut;
+    dut.d = 4'hA;
+    done_o = |dut.q;
+}
+""",
+        encoding="utf-8",
+    )
+
+    if os.name != "nt":
+        sym_dir = work / "symlink_dotdot"
+        (sym_dir / "real" / "inner").mkdir(parents=True, exist_ok=True)
+        link_p = sym_dir / "link"
+        link_p.symlink_to(Path("real") / "inner")
+        # link/../out.json resolves to real/out.json, which is distinct from ./out.json
+        p_distinct = run_sim_bin(
+            exe,
+            [simple_nsx],
+            [
+                "--max-cycles",
+                "2",
+                "--sim-wave",
+                str(Path("link") / ".." / "out.json"),
+                "--sim-json",
+                "out.json",
+            ],
+            cwd=sym_dir,
+        )
+        assert p_distinct.returncode == 0, p_distinct.stderr
+        assert (sym_dir / "real" / "out.json").is_file()
+        assert (sym_dir / "out.json").is_file()
+
+        # link/../same.json and real/same.json DO resolve to the same file and must be rejected
+        p_same_real = run_sim_bin(
+            exe,
+            [simple_nsx],
+            [
+                "--max-cycles",
+                "2",
+                "--sim-wave",
+                str(Path("link") / ".." / "same.json"),
+                "--sim-json",
+                str(Path("real") / "same.json"),
+            ],
+            cwd=sym_dir,
+        )
+        assert p_same_real.returncode != 0
+        assert "conflicting output destination" in p_same_real.stderr
+
+    # Multiple outputs discarded to os.devnull (/dev/null or nul) must succeed
+    p_devnull = subprocess.run(
+        [
+            str(exe),
+            "--check",
+            "--emit-core-ir",
+            os.devnull,
+            "--diagnostics-json",
+            os.devnull,
+            str(simple_nsx),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert p_devnull.returncode == 0, p_devnull.stderr
+
+    if not is_nsxc:
+        # Standalone -E with --diagnostics-json - must not be rejected
+        p_pp = subprocess.run(
+            [str(exe), "-E", "--diagnostics-json", "-", str(simple_nsx)],
+            capture_output=True,
+            text=True,
+        )
+        assert p_pp.returncode == 0, p_pp.stderr
+        assert "module SimpleR3" in p_pp.stdout
+        # Non-sim / non-verify sequential '-' outputs continue to work in standalone
+        p_seq_dash = subprocess.run(
+            [
+                str(exe),
+                "--check",
+                "--emit-core-ir",
+                "-",
+                "--diagnostics-json",
+                "-",
+                str(simple_nsx),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_seq_dash.returncode == 0, p_seq_dash.stderr
+
+    # 2. Child-clocked _time counter & sim_tasks clock_signal serialization
+    child_time_nsx = work / "child_time_clk.nsx"
+    child_time_nsx.write_text(
+        """\
+declare SimTimeProbe simulation {
+    input en;
+    output t_low[8];
+}
+module SimTimeProbe {
+    t_low = _time[7:0];
+    if (en) _display("ct=%d", _time);
+}
+declare ChildTimeIfc interface {
+    input m_clock, p_reset, en;
+    output t_low[8];
+}
+module ChildTimeIfc {
+    SimTimeProbe pr;
+    pr.en = en;
+    t_low = pr.t_low;
+}
+declare ParentTimeDiv simulation {
+    input en;
+    output top_t[8], child_t[8];
+}
+module ParentTimeDiv {
+    reg div_r = 1'b0;
+    ChildTimeIfc u;
+    div_r := ~div_r;
+    u.m_clock = div_r;
+    u.p_reset = p_reset;
+    u.en = en;
+    top_t = _time[7:0];
+    child_t = u.t_low;
+}
+""",
+        encoding="utf-8",
+    )
+    ct_stim = work / "child_time_clk.stim"
+    ct_stim.write_text(
+        "drive en=0\nreset_on\ntick 1\nreset_off\ndrive en=1\n"
+        "tick 1\nsample top_t child_t\n"
+        "tick 1\nsample top_t child_t\n"
+        "tick 1\nsample top_t child_t\n"
+        "tick 1\nsample top_t child_t\n",
+        encoding="utf-8",
+    )
+    ct_rep = work / "child_time_clk.rep.json"
+    ct_core = work / "child_time_clk.core.json"
+    p_ct = run_sim_bin(
+        exe,
+        [child_time_nsx],
+        [
+            "--target",
+            "sim",
+            "--top",
+            "ParentTimeDiv",
+            "--emit-core-ir",
+            str(ct_core),
+            "--sim-stim",
+            str(ct_stim),
+            "--sim-json",
+            str(ct_rep),
+        ],
+    )
+    assert p_ct.returncode == 0, p_ct.stderr
+    ct_data = json.loads(ct_rep.read_text(encoding="utf-8"))
+    # Reset tick pulsed m_clock once (top_t=1) while div_r stayed 0 (child_t=0).
+    # Subsequent 4 top ticks toggle div_r: 0->1 (child edge #1: prints 0, child_t->1),
+    # 1->0 (no child edge, child_t=1), 0->1 (child edge #2: prints 1, child_t->2), 1->0.
+    assert [(s["top_t"]["uint"], s["child_t"]["uint"]) for s in ct_data["scripted_samples"]] == [
+        (2, 1),
+        (3, 1),
+        (4, 2),
+        (5, 2),
+    ]
+    ct_disp = [ev["text"].strip() for ev in ct_data["events"] if ev["kind"] == "display"]
+    assert ct_disp == ["ct=0", "ct=1"], f"unexpected child _time displays: {ct_disp}"
+    ct_core_json = json.loads(ct_core.read_text(encoding="utf-8"))
+    assert ct_core_json["sim_tasks"][0]["clock_signal"] == "u__m_clock"
+
+    if is_nsxc:
+        ct_sv = work / "child_time_sim.sv"
+        p_ct_sv = subprocess.run(
+            [
+                str(exe),
+                "--target",
+                "sim",
+                "--top",
+                "ParentTimeDiv",
+                "--output",
+                str(ct_sv),
+                str(child_time_nsx),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_ct_sv.returncode == 0, p_ct_sv.stderr
+        ct_sv_txt = ct_sv.read_text(encoding="utf-8")
+        assert "$display" in ct_sv_txt
+        assert "posedge div_r" in ct_sv_txt or "posedge u__m_clock" in ct_sv_txt
+
+    # 3. 3-level dependent asynchronous reset propagation before scripted sample
+    chain_nsx = work / "async_rst_chain.nsx"
+    chain_nsx.write_text(
+        """\
+declare RstLeaf interface {
+    input m_clock, p_reset;
+    output q[4];
+}
+module RstLeaf {
+    reg r[4] = 4'd5;
+    q = r;
+}
+declare RstMid interface {
+    input m_clock, p_reset;
+    output q[4];
+}
+module RstMid {
+    reg mr = 1'b1;
+    RstLeaf leaf;
+    leaf.m_clock = m_clock;
+    leaf.p_reset = mr;
+    q = leaf.q;
+}
+declare RstParent {
+    output q[4];
+}
+module RstParent {
+    reg pr = 1'b1;
+    RstMid mid;
+    mid.m_clock = m_clock;
+    mid.p_reset = pr;
+    q = mid.q;
+}
+""",
+        encoding="utf-8",
+    )
+    chain_stim = work / "async_rst_chain.stim"
+    chain_stim.write_text("sample q\nreset_on\nsample q\n", encoding="utf-8")
+    chain_rep = work / "async_rst_chain.json"
+    p_chain = run_sim_bin(
+        exe,
+        [chain_nsx],
+        ["--top", "RstParent", "--sim-stim", str(chain_stim), "--sim-json", str(chain_rep)],
+    )
+    assert p_chain.returncode == 0, p_chain.stderr
+    chain_s = json.loads(chain_rep.read_text(encoding="utf-8"))["scripted_samples"]
+    assert [s["q"]["uint"] for s in chain_s] == [0, 5]
+
+    # 4. Input-driven child-only clock edges preserve m_clock=0 in JSON & VCD waveforms
+    c_only_nsx = work / "child_only_edge.nsx"
+    c_only_nsx.write_text(
+        """\
+declare ChildOnlyCnt interface {
+    input m_clock, p_reset;
+    output cnt[4];
+}
+module ChildOnlyCnt {
+    reg c[4] = 4'd0;
+    c := c + 4'd1;
+    cnt = c;
+}
+declare TopChildOnly {
+    input child_clock;
+    output cnt[4];
+}
+module TopChildOnly {
+    ChildOnlyCnt u;
+    u.m_clock = child_clock;
+    u.p_reset = p_reset;
+    cnt = u.cnt;
+}
+""",
+        encoding="utf-8",
+    )
+    c_only_stim = work / "child_only_edge.stim"
+    c_only_stim.write_text(
+        "reset_on\nreset_off\n"
+        "drive child_clock=0\ndrive child_clock=1\n"
+        "drive child_clock=0\ndrive child_clock=1\n"
+        "sample cnt\n",
+        encoding="utf-8",
+    )
+    c_only_wj = work / "child_only_edge.wave.json"
+    c_only_vcd = work / "child_only_edge.vcd"
+    c_only_rep = work / "child_only_edge.rep.json"
+    p_co_j = run_sim_bin(
+        exe,
+        [c_only_nsx],
+        [
+            "--top",
+            "TopChildOnly",
+            "--sim-stim",
+            str(c_only_stim),
+            "--sim-wave",
+            str(c_only_wj),
+            "--sim-json",
+            str(c_only_rep),
+        ],
+    )
+    assert p_co_j.returncode == 0, p_co_j.stderr
+    co_rep = json.loads(c_only_rep.read_text(encoding="utf-8"))
+    assert co_rep["scripted_samples"][0]["cnt"]["uint"] == 2
+    co_wj = json.loads(c_only_wj.read_text(encoding="utf-8"))
+    co_sigs = {s["name"]: s for s in co_wj["signals"]}
+    assert all(v == "0" for v in co_sigs["m_clock"]["values_bin"]), co_sigs["m_clock"]
+
+    p_co_vcd = run_sim_bin(
+        exe,
+        [c_only_nsx],
+        ["--top", "TopChildOnly", "--sim-stim", str(c_only_stim), "--sim-wave", str(c_only_vcd)],
+    )
+    assert p_co_vcd.returncode == 0, p_co_vcd.stderr
+    vcd_lines = c_only_vcd.read_text(encoding="utf-8").splitlines()
+    mclk_code = None
+    for ln in vcd_lines:
+        parts = ln.split()
+        if len(parts) >= 5 and parts[0] == "$var" and parts[4] == "m_clock":
+            mclk_code = parts[3]
+            break
+    assert mclk_code is not None, "m_clock VCD var declaration not found"
+    assert f"1{mclk_code}" not in vcd_lines, f"m_clock falsely pulsed to 1 in VCD:\n{vcd_lines}"
+    assert f"0{mclk_code}" in vcd_lines
+
+    # 5. nsxc --sim --output hw.sv (without explicit --target) keeps hw.sv synthesis-clean
+    if is_nsxc:
+        hw_sv = work / "synth_clean.sv"
+        sim_rep = work / "synth_clean.sim.json"
+        p_both = subprocess.run(
+            [
+                str(exe),
+                "--sim",
+                "--max-cycles",
+                "5",
+                "--sim-json",
+                str(sim_rep),
+                "--output",
+                str(hw_sv),
+                str(simple_nsx),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_both.returncode == 0, p_both.stderr
+        hw_txt = hw_sv.read_text(encoding="utf-8")
+        assert "module SimpleR3" in hw_txt
+        assert "SimpleR3SimOnly" not in hw_txt
+        assert "$display" not in hw_txt and "$finish" not in hw_txt
+        assert "SIM_TASK_ONLY_BANNER" not in hw_txt
+        both_rep = json.loads(sim_rep.read_text(encoding="utf-8"))
+        assert "SIM_TASK_ONLY_BANNER" in both_rep["stdout"]
+        assert both_rep["stop_reason"] == "finish"
+
+
 def _decode_sim_sample_entry(entry: dict) -> int | str:
     b = entry["bin"]
     if all(ch in "01" for ch in b):
@@ -1077,6 +1447,22 @@ def _decode_sim_sample_entry(entry: dict) -> int | str:
     if all(ch == "z" for ch in b):
         return "z"
     return "x"
+
+
+def _diag_detail_matches(item: dict, pattern: dict) -> bool:
+    for field, target in pattern.items():
+        if field == "mentions":
+            if not re.search(r"\b" + re.escape(target) + r"\b", item.get("reason", "")):
+                return False
+        elif field == "has_reason":
+            if not item.get("reason", "").strip():
+                return False
+        elif field == "file":
+            if Path(item.get("file", "")).name != target:
+                return False
+        elif item.get(field) != target:
+            return False
+    return True
 
 
 def _run_one_compliance_case(exe: Path, case_path: Path) -> str | None:
@@ -1146,7 +1532,7 @@ def _run_one_compliance_case(exe: Path, case_path: Path) -> str | None:
         proc = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True)
         diags = json.loads(diag_out.read_text(encoding="utf-8")) if diag_out.exists() else []
         err_diags = [d for d in diags if d.get("severity") == "error"]
-        compile_ok = not err_diags and (proc.returncode == 0 or rep_out.exists())
+        compile_ok = not err_diags and (proc.returncode == 0 or (bool(actions) and rep_out.exists()))
         expected_accept = case.metadata["EXPECT"] == "accept"
         if compile_ok != expected_accept:
             return f"{case_path}: expected {case.metadata['EXPECT']}, got accept={compile_ok}\n{proc.stderr}"
@@ -1162,8 +1548,34 @@ def _run_one_compliance_case(exe: Path, case_path: Path) -> str | None:
             if codes != case.diagnostics:
                 return f"{case_path}: DIAG mismatch {codes!r} != {case.diagnostics!r}"
 
+        if case.no_diagnostic_at and Counter(item.get("code") for item in diags) != Counter(codes):
+            return f"{case_path}: all reported diagnostic codes must have corresponding location details"
+        for instruction_line, forbidden_line in case.no_diagnostic_at:
+            if any(
+                Path(item.get("file", "")).name == case.path.name and item.get("line") == forbidden_line
+                for item in diags
+            ):
+                return f"{case_path}:{instruction_line}: unexpected diagnostic on source line {forbidden_line}"
+
+        if "details" in case.observations:
+            wanted_details = case.observations["details"]
+            if not all(any(_diag_detail_matches(item, pat) for item in diags) for pat in wanted_details):
+                return f"{case_path}: CHECK-DETAIL mismatch: expected {wanted_details!r}, got {diags!r}"
+
         if not compile_ok:
+            if proc.returncode == 0:
+                return f"{case_path}: expected non-zero exit for rejected case, got 0"
             return None
+
+        declared_events = case.observations.get("events", [])
+        expects_sim_stop = bool(actions) and any(
+            ev.get("kind") in ("stop", "error-stop") for ev in declared_events
+        )
+        if expects_sim_stop:
+            if proc.returncode == 0:
+                return f"{case_path}: expected non-zero simulation exit for stop/error-stop, got 0"
+        elif proc.returncode != 0:
+            return f"{case_path}: expected exit 0, got {proc.returncode}\n{proc.stderr}"
 
         if "ports" in case.observations:
             core = json.loads(core_out.read_text(encoding="utf-8"))
@@ -1173,6 +1585,8 @@ def _run_one_compliance_case(exe: Path, case_path: Path) -> str | None:
 
         if not actions:
             return None
+        if not rep_out.exists():
+            return f"{case_path}: missing simulation report"
 
         rep = json.loads(rep_out.read_text(encoding="utf-8"))
         raw_samples = rep["scripted_samples"]
@@ -1262,6 +1676,7 @@ def main() -> None:
             check_reset_modes_and_readmem(exe, sub)
             check_sim_tasks_and_runtime_hazards(exe, sub)
             check_hierarchical_waveforms_and_cli_errors(exe, sub)
+            check_round3_regressions(exe, sub)
 
     check_full_compliance_suite(runners[0])
     print("check_sim_engine: all 4-state, task, hazard, waveform, and compliance suite E2E checks passed")

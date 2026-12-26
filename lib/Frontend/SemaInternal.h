@@ -378,7 +378,7 @@ private:
   unsigned currentCondDepth_ = 0;
   bool forbidStmtInteger_ = false;
   bool inSimInit_ = false;
-  std::string simTimeRegFq_;
+  std::unordered_map<std::string, std::string> simTimeRegByClock_;
   std::string simRandomRegFq_;
   std::map<std::tuple<unsigned, uint64_t, const ExprAST *>, ExprEvalInfo> exprCache_;
   std::string currentFuncFq_;
@@ -1108,7 +1108,8 @@ private:
   void emitCoreSimTasks(CoreModule &out);
   void remapCoreExpr(std::shared_ptr<CoreExpr> &e);
   void remapOutputShadowInModule(CoreModule &out);
-  std::shared_ptr<CoreExpr> ensureSimTimeReg(const SourceLoc &loc);
+  std::shared_ptr<CoreExpr> ensureSimTimeReg(unsigned scopeId,
+                                             const SourceLoc &loc);
   std::shared_ptr<CoreExpr> ensureSimRandomReg(const SourceLoc &loc);
   std::shared_ptr<CoreExpr> lowerCondTerm(const CondTerm &ct,
                                           const SourceLoc &loc);

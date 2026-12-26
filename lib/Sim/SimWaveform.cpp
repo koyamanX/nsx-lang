@@ -347,8 +347,9 @@ void writeSimSignalJson(std::ostringstream &os, const SimSignalTrace &sig) {
 }
 
 std::string resolveSimTrackValue(const SimVcdTrack &trk, uint64_t step,
+                                 bool syntheticTopClock,
                                  const std::string &clkActive) {
-  if (trk.isClockLine)
+  if (trk.isClockLine && syntheticTopClock)
     return clkActive;
   if (step < trk.valuesPerStep.size())
     return trk.valuesPerStep[step];
@@ -375,11 +376,15 @@ void emitSimVcdTimeline(std::ostringstream &os, const SimTraceData &tr,
   std::vector<std::string> prev(tracks.size());
 
   for (uint64_t step = 0; step < tr.numCycles; ++step) {
+    const bool syntheticTopClock =
+        step < tr.syntheticTopClockSteps.size() &&
+        tr.syntheticTopClockSteps[step];
     os << "#" << (step * 10ULL) << "\n";
     if (step == 0ULL)
       os << "$dumpvars\n";
     for (size_t i = 0; i < tracks.size(); ++i) {
-      std::string val = resolveSimTrackValue(tracks[i], step, clkActive);
+      std::string val =
+          resolveSimTrackValue(tracks[i], step, syntheticTopClock, clkActive);
       if (step == 0ULL || val != prev[i]) {
         writeSingleVcdTransition(os, tracks[i], val);
         prev[i] = std::move(val);
@@ -387,7 +392,7 @@ void emitSimVcdTimeline(std::ostringstream &os, const SimTraceData &tr,
     }
     if (step == 0ULL)
       os << "$end\n";
-    if (step + 1ULL < tr.numCycles) {
+    if (syntheticTopClock && step + 1ULL < tr.numCycles) {
       emitSimVcdIdleClocks(os, tracks, prev, clkIdle,
                            (step * 10ULL) + 5ULL);
     }

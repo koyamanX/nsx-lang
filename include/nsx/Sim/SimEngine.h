@@ -66,6 +66,7 @@ struct SimTraceData {
   bool resetActiveHigh = true;
   std::vector<SimSignalTrace> signals;
   std::vector<SimCycleControlSnapshot> cycleControls;
+  std::vector<bool> syntheticTopClockSteps;
 };
 
 struct SimConfig {
@@ -128,6 +129,7 @@ private:
 
   void addDistinctClock(const std::string &clkSignal);
   void initTraceDescriptors();
+  bool applySingleAsyncResetPass();
   void applyAsyncReset();
   void evaluateWiresAndOutputs();
   Vec4 evalExpr(const nsx::fe::CoreExpr &expr) const;
@@ -152,7 +154,7 @@ private:
   void accumulateGuardCounts(
       const std::vector<nsx::fe::CoreGuardedValue> &list,
       SimCycleControlSnapshot &ctrlSnap) const;
-  void recordCurrentCycleWaveform();
+  void recordCurrentCycleWaveform(bool syntheticTopClock);
   void recordFinalSnapshot();
   bool handleStimTick(std::istringstream &ls, unsigned lineNo,
                       std::string &errOut);

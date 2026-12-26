@@ -377,17 +377,22 @@ bool parseStandaloneCli(int argc, char **argv, StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: expected at least one input file\n";
     return false;
   }
+  if (app.formatMode || app.preprocessMode)
+    return true;
+  const bool forbidSharedStdout = app.simMode || app.verifyMode;
+  auto checkedDest = [forbidSharedStdout](const std::string &p) {
+    return (!forbidSharedStdout && p == "-") ? std::string() : p;
+  };
   std::string outConflictErr;
   std::vector<OutputDestinationSpec> outSpecs = {
-      {"--output", app.outputPath, true},
-      {"--emit-core-ir", app.coreIrOutPath, true},
-      {"--emit-program-core-ir", app.programIrOutPath, true},
-      {"--emit-smt2", app.smt2OutPath, true},
-      {"--verify-json", app.verifyJsonOutPath, true},
-      {"--wave", app.waveOutPath, true},
-      {"--sim-wave", app.simInv.wavePath, true},
-      {"--sim-json", app.simInv.reportJsonPath, true},
-      {"--diagnostics-json", app.diagJsonOutPath, true},
+      {"--emit-core-ir", checkedDest(app.coreIrOutPath), true},
+      {"--emit-program-core-ir", checkedDest(app.programIrOutPath), true},
+      {"--emit-smt2", checkedDest(app.smt2OutPath), true},
+      {"--verify-json", checkedDest(app.verifyJsonOutPath), true},
+      {"--wave", checkedDest(app.waveOutPath), true},
+      {"--sim-wave", checkedDest(app.simInv.wavePath), true},
+      {"--sim-json", checkedDest(app.simInv.reportJsonPath), true},
+      {"--diagnostics-json", checkedDest(app.diagJsonOutPath), true},
   };
   if (!validateDistinctOutputPaths(outSpecs, outConflictErr)) {
     std::cerr << "nsx-frontend-standalone: " << outConflictErr << "\n";
