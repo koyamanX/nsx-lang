@@ -55,11 +55,16 @@ bool renderCounterexampleWaveform(const ModuleVerificationResult &res,
                                   std::string &errOut);
 
 /// Removes a pre-existing stale `--wave` file when verification has no violation.
+/// No-op when `path` is empty, `"-"`, or resolves to a discard device.
 bool removeStaleWaveformFile(const std::string &path, std::string &errOut);
 
+/// Returns true when `path` identifies the platform discard device
+/// (`/dev/null` or a link resolving to it on POSIX; `NUL` on Windows).
+bool isDiscardDevicePath(const std::string &path);
+
 /// Returns true when `pathA` and `pathB` are non-empty file paths (not `"-"`
-/// and not a discard device such as `/dev/null` or `NUL`), and resolve to the
-/// same filesystem destination.
+/// and not a platform discard device), and resolve to the same filesystem
+/// destination.
 bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB);
 
 enum class StdoutClaim {
@@ -73,6 +78,7 @@ struct OutputDestinationEntry {
   std::string label;
   std::string path;
   StdoutClaim stdoutClaim = StdoutClaim::None;
+  StdoutClaim fileClaim = StdoutClaim::Always;
 };
 
 struct InputSourceEntry {
@@ -80,7 +86,8 @@ struct InputSourceEntry {
   std::string path;
 };
 
-/// Builds an `OutputDestinationEntry` where `"-"` denotes `dashClaim` stdout.
+/// Builds an `OutputDestinationEntry` where `"-"` denotes `dashClaim` stdout
+/// and non-empty file paths carry `dashClaim` as their write condition.
 OutputDestinationEntry
 makeStdoutCapableDestination(std::string label, const std::string &dest,
                              StdoutClaim dashClaim = StdoutClaim::Always);
@@ -95,6 +102,13 @@ bool validateDistinctOutputDestinations(
 bool validateOutputsDoNotAliasInputs(
     const std::vector<OutputDestinationEntry> &outputs,
     const std::vector<InputSourceEntry> &inputs, std::string &errOut);
+
+/// Validates that no active filesystem output destination aliases any resolved
+/// `#include` header file read during preprocessing.
+bool validateOutputsDoNotAliasIncludedFiles(
+    const std::vector<OutputDestinationEntry> &outputs,
+    const std::vector<std::string> &includedFiles,
+    const std::string &inputLabel, std::string &errOut);
 
 /// Formats a one-line verification status summary (`SAFE_BOUNDED`/`PROVED`/etc.).
 std::string formatVerificationSummaryLine(const char *toolPrefix,

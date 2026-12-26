@@ -1704,19 +1704,22 @@ bool SMTEncoder::solvePostEdgeObserver(unsigned badCycle,
                                        bitwuzla::Bitwuzla &srcSolver,
                                        SMTEncoder &dstEnc,
                                        bitwuzla::Bitwuzla &dstSolver) const {
+  constexpr unsigned kMaxPostEdgeRefineRounds = 64U;
   PostEdgePinState pinState;
   pinPostEdgeObserver(badCycle, srcSolver, dstEnc, dstSolver, &pinState);
   if (dstSolver.check_sat() != bitwuzla::Result::SAT)
     return false;
-  for (unsigned round = 0; round < 16U; ++round) {
+  for (unsigned round = 0; round <= kMaxPostEdgeRefineRounds; ++round) {
     if (!refinePostEdgeMemories(badCycle, srcSolver, dstEnc, dstSolver,
                                 pinState)) {
       return true;
     }
-    if (dstSolver.check_sat() != bitwuzla::Result::SAT)
+    if (round == kMaxPostEdgeRefineRounds ||
+        dstSolver.check_sat() != bitwuzla::Result::SAT) {
       return false;
+    }
   }
-  return true;
+  return false;
 }
 
 DualBool SMTEncoder::getResetActive(unsigned cycle,

@@ -625,7 +625,7 @@ bool renderCounterexampleWaveform(const ModuleVerificationResult &res,
 }
 
 bool removeStaleWaveformFile(const std::string &path, std::string &errOut) {
-  if (path.empty() || path == "-")
+  if (path.empty() || path == "-" || isDiscardDevicePath(path))
     return true;
   std::error_code ec;
   std::filesystem::path target(path);
@@ -719,6 +719,7 @@ resolveOutputTargetPath(const std::filesystem::path &raw) {
   return wcEc ? norm : wc.lexically_normal();
 }
 
+#ifdef _WIN32
 bool isWindowsNulDeviceName(const std::string &raw) {
   std::string tail = raw;
   if (raw.rfind("\\\\.\\", 0) == 0)
@@ -729,19 +730,7 @@ bool isWindowsNulDeviceName(const std::string &raw) {
          std::tolower(static_cast<unsigned char>(tail[1])) == 'u' &&
          std::tolower(static_cast<unsigned char>(tail[2])) == 'l';
 }
-
-bool isDiscardDevicePath(const std::string &raw) {
-  if (raw == "/dev/null" || isWindowsNulDeviceName(raw))
-    return true;
-  std::error_code ec;
-  std::filesystem::path devNull("/dev/null");
-  if (!std::filesystem::exists(devNull, ec) || ec)
-    return false;
-  std::error_code eqEc;
-  return std::filesystem::equivalent(std::filesystem::path(raw), devNull,
-                                     eqEc) &&
-         !eqEc;
-}
+#endif
 
 bool areSameFilesystemTarget(const std::string &pathA,
                              const std::string &pathB) {
@@ -757,7 +746,7 @@ bool areSameFilesystemTarget(const std::string &pathA,
   return resolveOutputTargetPath(pA) == resolveOutputTargetPath(pB);
 }
 
-bool stdoutClaimsConflict(StdoutClaim a, StdoutClaim b) {
+bool writeClaimsConflict(StdoutClaim a, StdoutClaim b) {
   if (a == StdoutClaim::None || b == StdoutClaim::None)
     return false;
   if (a == StdoutClaim::OnSuccessOnly && b == StdoutClaim::OnErrorOnly)
@@ -769,6 +758,25 @@ bool stdoutClaimsConflict(StdoutClaim a, StdoutClaim b) {
 
 } // namespace
 
+bool isDiscardDevicePath(const std::string &path) {
+  if (path.empty() || path == "-")
+    return false;
+#ifdef _WIN32
+  return isWindowsNulDeviceName(path);
+#else
+  std::error_code devEc;
+  std::filesystem::path devNull("/dev/null");
+  if (!std::filesystem::exists(devNull, devEc) || devEc)
+    return false;
+  std::error_code candEc;
+  std::filesystem::path candidate(path);
+  if (!std::filesystem::exists(candidate, candEc) || candEc)
+    return false;
+  std::error_code eqEc;
+  return std::filesystem::equivalent(candidate, devNull, eqEc) && !eqEc;
+#endif
+}
+
 bool areSameOutputFilePath(const std::string &pathA, const std::string &pathB) {
   if (pathA == "-" || pathB == "-")
     return false;
@@ -779,8 +787,9 @@ OutputDestinationEntry
 makeStdoutCapableDestination(std::string label, const std::string &dest,
                              StdoutClaim dashClaim) {
   if (dest == "-")
-    return {std::move(label), std::string(), dashClaim};
-  return {std::move(label), dest, StdoutClaim::None};
+    return {std::move(label), std::string(), dashClaim, StdoutClaim::None};
+  return {std::move(label), dest, StdoutClaim::None,
+          dest.empty() ? StdoutClaim::None : dashClaim};
 }
 
 bool validateDistinctOutputDestinations(
@@ -793,14 +802,15 @@ bool validateDistinctOutputDestinations(
   }
   for (size_t i = 0; i < active.size(); ++i) {
     for (size_t j = i + 1U; j < active.size(); ++j) {
-      if (stdoutClaimsConflict(active[i]->stdoutClaim,
-                               active[j]->stdoutClaim)) {
+      if (writeClaimsConflict(active[i]->stdoutClaim,
+                              active[j]->stdoutClaim)) {
         errOut = active[i]->label + " and " + active[j]->label +
                  " cannot both write to stdout ('-')";
         return false;
       }
       if (active[i]->stdoutClaim == StdoutClaim::None &&
           active[j]->stdoutClaim == StdoutClaim::None &&
+          writeClaimsConflict(active[i]->fileClaim, active[j]->fileClaim) &&
           areSameFilesystemTarget(active[i]->path, active[j]->path)) {
         errOut = active[i]->label + " and " + active[j]->label +
                  " must not point to the same output file '" +
@@ -827,6 +837,19 @@ bool validateOutputsDoNotAliasInputs(
     }
   }
   return true;
+}
+
+bool validateOutputsDoNotAliasIncludedFiles(
+    const std::vector<OutputDestinationEntry> &outputs,
+    const std::vector<std::string> &includedFiles,
+    const std::string &inputLabel, std::string &errOut) {
+  if (includedFiles.empty())
+    return true;
+  std::vector<InputSourceEntry> entries;
+  entries.reserve(includedFiles.size());
+  for (const auto &inc : includedFiles)
+    entries.push_back({inputLabel, inc});
+  return validateOutputsDoNotAliasInputs(outputs, entries, errOut);
 }
 
 std::string formatVerificationSummaryLine(const char *toolPrefix,

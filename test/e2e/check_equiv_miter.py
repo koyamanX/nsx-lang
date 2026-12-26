@@ -1542,6 +1542,396 @@ module DeepNewAddrRhs {
     assert vcd_value_at(dn_tl, dn_vars["miter.lhs.post_word_inv"][2], 20) == pwi_post
 
 
+def check_round4_headers_nul_discard_and_index(binary: Path, work: Path) -> None:
+    # 1. Protect #include'd header files on both LHS and RHS (including -I and -E)
+    inc_dir = work / "r4_inc_dir"
+    inc_dir.mkdir(parents=True, exist_ok=True)
+    lhs_hdr = work / "r4_lhs_hdr.nsx"
+    rhs_hdr = work / "r4_rhs_hdr.nsx"
+    sub_hdr = inc_dir / "r4_sub_hdr.nsx"
+    lhs_hdr_text = "#define R4_LHS_EXPR (x ^ 1'b1)\n"
+    rhs_hdr_text = '#include "r4_sub_hdr.nsx"\n#define R4_RHS_EXPR (R4_SUB_EXPR)\n'
+    sub_hdr_text = "#define R4_SUB_EXPR (~x)\n"
+    lhs_hdr.write_text(lhs_hdr_text, encoding="utf-8")
+    rhs_hdr.write_text(rhs_hdr_text, encoding="utf-8")
+    sub_hdr.write_text(sub_hdr_text, encoding="utf-8")
+
+    lhs_inc_main = work / "r4_lhs_inc_main.nsx"
+    rhs_inc_main = work / "r4_rhs_inc_main.nsx"
+    rhs_inc_broken = work / "r4_rhs_inc_broken.nsx"
+    lhs_inc_main.write_text(
+        '#include "r4_lhs_hdr.nsx"\n'
+        "declare R4IncA { input x; output y; }\n"
+        "module R4IncA { y = R4_LHS_EXPR; }\n",
+        encoding="utf-8",
+    )
+    rhs_inc_main.write_text(
+        '#include "r4_rhs_hdr.nsx"\n'
+        "declare R4IncB { input x; output y; }\n"
+        "module R4IncB { y = R4_RHS_EXPR; }\n",
+        encoding="utf-8",
+    )
+    rhs_inc_broken.write_text(
+        '#include "r4_rhs_hdr.nsx"\n'
+        "declare R4IncBroken { input x; output y;\n",
+        encoding="utf-8",
+    )
+
+    # Baseline sanity check: comparison with -I succeeds when outputs don't alias headers
+    p_inc_ok, rep_inc_ok, _, _ = invoke_equiv(
+        binary,
+        [lhs_inc_main],
+        [rhs_inc_main],
+        work,
+        "r4_inc_baseline",
+        bound=2,
+        extra_flags=["-I", str(inc_dir)],
+    )
+    assert p_inc_ok.returncode == 0, p_inc_ok.stderr
+    assert rep_inc_ok["status"] == "EQUIVALENT"
+
+    hdr_reject_cases = [
+        [
+            "-I",
+            str(inc_dir),
+            "--equiv-json",
+            str(rhs_hdr),
+            "--equiv-rhs",
+            str(rhs_inc_main),
+            str(lhs_inc_main),
+        ],
+        [
+            "-I",
+            str(inc_dir),
+            "--equiv-json",
+            str(sub_hdr),
+            "--equiv-rhs",
+            str(rhs_inc_main),
+            str(lhs_inc_main),
+        ],
+        [
+            "-I",
+            str(inc_dir),
+            "--equiv-json",
+            str(lhs_hdr),
+            "--equiv-rhs",
+            str(rhs_inc_main),
+            str(lhs_inc_main),
+        ],
+        [
+            "-I",
+            str(inc_dir),
+            "--emit-core-ir",
+            str(rhs_hdr),
+            "--equiv-rhs",
+            str(rhs_inc_main),
+            str(lhs_inc_main),
+        ],
+        [
+            "-I",
+            str(inc_dir),
+            "--diagnostics-json",
+            str(rhs_hdr),
+            "--equiv-rhs",
+            str(rhs_inc_broken),
+            str(lhs_inc_main),
+        ],
+        ["-E", "--output", str(lhs_hdr), str(lhs_inc_main)],
+    ]
+    for bad_hdr_argv in hdr_reject_cases:
+        p_hdr = subprocess.run(
+            [str(binary), *bad_hdr_argv],
+            capture_output=True,
+            text=True,
+        )
+        assert p_hdr.returncode != 0, f"Expected header protection for {bad_hdr_argv}"
+        assert lhs_hdr.read_text(encoding="utf-8") == lhs_hdr_text
+        assert rhs_hdr.read_text(encoding="utf-8") == rhs_hdr_text
+        assert sub_hdr.read_text(encoding="utf-8") == sub_hdr_text
+
+    # 2. POSIX NUL filename collision & NUL -> lhs.nsx source protection,
+    #    plus preserving caller-managed discard.vcd -> /dev/null symlinks.
+    r4_lhs = work / "r4_plain_lhs.nsx"
+    r4_rhs = work / "r4_plain_rhs.nsx"
+    r4_neq_rhs = work / "r4_plain_neq_rhs.nsx"
+    r4_lhs_text = "declare R4PlainA { input x; output y; }\nmodule R4PlainA { y = x; }\n"
+    r4_rhs_text = "declare R4PlainB { input x; output y; }\nmodule R4PlainB { y = !!x; }\n"
+    r4_lhs.write_text(r4_lhs_text, encoding="utf-8")
+    r4_rhs.write_text(r4_rhs_text, encoding="utf-8")
+    r4_neq_rhs.write_text(
+        "declare R4PlainNeq { input x; output y; }\nmodule R4PlainNeq { y = ~x; }\n",
+        encoding="utf-8",
+    )
+
+    if os.name != "nt":
+        nul_dup_dir = work / "r4_posix_nul_dup"
+        nul_dup_dir.mkdir(parents=True, exist_ok=True)
+        nul_file = nul_dup_dir / "NUL"
+        nul_file.write_text('{"sentinel":"posix_nul"}\n', encoding="utf-8")
+        p_nul_dup = subprocess.run(
+            [
+                str(binary),
+                "--emit-core-ir",
+                "NUL",
+                "--equiv-json",
+                "NUL",
+                "--equiv-rhs",
+                str(r4_rhs),
+                str(r4_lhs),
+            ],
+            capture_output=True,
+            text=True,
+            cwd=nul_dup_dir,
+        )
+        assert p_nul_dup.returncode != 0
+        assert json.loads(nul_file.read_text(encoding="utf-8")) == {
+            "sentinel": "posix_nul"
+        }
+
+        nul_link_dir = work / "r4_posix_nul_link"
+        nul_link_dir.mkdir(parents=True, exist_ok=True)
+        nul_src_link = nul_link_dir / "NUL"
+        os.symlink(r4_lhs, nul_src_link)
+        p_nul_src = subprocess.run(
+            [
+                str(binary),
+                "--equiv-json",
+                str(nul_src_link),
+                "--equiv-rhs",
+                str(r4_rhs),
+                str(r4_lhs),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_nul_src.returncode != 0
+        assert r4_lhs.read_text(encoding="utf-8") == r4_lhs_text
+
+        if Path("/dev/null").exists():
+            discard_vcd = work / "r4_discard_wave.vcd"
+            os.symlink("/dev/null", discard_vcd)
+            p_disc_pass = subprocess.run(
+                [
+                    str(binary),
+                    "--equiv-rhs",
+                    str(r4_rhs),
+                    "--wave",
+                    str(discard_vcd),
+                    str(r4_lhs),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            assert p_disc_pass.returncode == 0, p_disc_pass.stderr
+            assert discard_vcd.is_symlink()
+            assert os.readlink(discard_vcd) == "/dev/null"
+
+            # Subsequent divergent run still writes through /dev/null link without creating a real file
+            p_disc_fail = subprocess.run(
+                [
+                    str(binary),
+                    "--equiv-rhs",
+                    str(r4_neq_rhs),
+                    "--wave",
+                    str(discard_vcd),
+                    str(r4_lhs),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            assert p_disc_fail.returncode != 0
+            assert discard_vcd.is_symlink()
+            assert os.readlink(discard_vcd) == "/dev/null"
+
+            # Safety verification also preserves the discard link on a passing run
+            p_disc_ver = subprocess.run(
+                [
+                    str(binary),
+                    "--verify",
+                    "--wave",
+                    str(discard_vcd),
+                    str(r4_lhs),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            assert p_disc_ver.returncode == 0, p_disc_ver.stderr
+            assert discard_vcd.is_symlink()
+            assert os.readlink(discard_vcd) == "/dev/null"
+
+    # 3. nsxc --equiv-rhs + --emit-semantic-index preserves recovered index on LHS error,
+    #    while still preserving existing index on RHS error when LHS succeeds.
+    if binary.stem == "nsxc":
+        broken_lhs = work / "r4_broken_lhs_idx.nsx"
+        broken_lhs.write_text(
+            "declare R4BrokenIdx { input a[4]; output y[4]; }\n"
+            "module R4BrokenIdx {\n"
+            "    wire w[4];\n"
+            "    w = a;\n"
+            "    y = missing_ident;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        recovered_idx = work / "r4_recovered_idx.json"
+        p_lhs_idx = subprocess.run(
+            [
+                str(binary),
+                "--equiv-rhs",
+                str(r4_rhs),
+                "--emit-semantic-index",
+                str(recovered_idx),
+                str(broken_lhs),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_lhs_idx.returncode != 0
+        assert recovered_idx.is_file()
+        idx_data = json.loads(recovered_idx.read_text(encoding="utf-8"))
+        sym_names = {s.get("name") for s in idx_data.get("symbols", [])}
+        assert "R4BrokenIdx" in sym_names and "w" in sym_names
+
+        broken_rhs_idx = work / "r4_broken_rhs_idx.nsx"
+        broken_rhs_idx.write_text(
+            "declare R4BrokenRhs { input x; output y;\n", encoding="utf-8"
+        )
+        keep_idx = work / "r4_keep_idx_on_rhs_err.json"
+        keep_idx.write_text('{"sentinel":"keep_idx"}\n', encoding="utf-8")
+        p_rhs_idx = subprocess.run(
+            [
+                str(binary),
+                "--equiv-rhs",
+                str(broken_rhs_idx),
+                "--emit-semantic-index",
+                str(keep_idx),
+                str(r4_lhs),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_rhs_idx.returncode != 0
+        assert json.loads(keep_idx.read_text(encoding="utf-8")) == {
+            "sentinel": "keep_idx"
+        }
+
+    # 4. Standalone -E allows shared OnSuccessOnly (--output) and OnErrorOnly (--diagnostics-json) file
+    pp_ok_in = work / "r4_pp_same_ok.nsx"
+    pp_ok_in.write_text(
+        "#define R4_PP_VAL 4'hA\n"
+        "declare R4Pp { output y[4]; }\n"
+        "module R4Pp { y = R4_PP_VAL; }\n",
+        encoding="utf-8",
+    )
+    pp_err_in = work / "r4_pp_same_err.nsx"
+    pp_err_in.write_text('#include "r4_nonexistent_pp.nsx"\n', encoding="utf-8")
+    same_pp_out = work / "r4_pp_shared_dest.txt"
+    if binary.stem != "nsxc":
+        p_same_ok = subprocess.run(
+            [
+                str(binary),
+                "-E",
+                "--output",
+                str(same_pp_out),
+                "--diagnostics-json",
+                str(same_pp_out),
+                str(pp_ok_in),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_same_ok.returncode == 0, p_same_ok.stderr
+        assert "4'hA" in same_pp_out.read_text(encoding="utf-8")
+
+        p_same_err = subprocess.run(
+            [
+                str(binary),
+                "-E",
+                "--output",
+                str(same_pp_out),
+                "--diagnostics-json",
+                str(same_pp_out),
+                str(pp_err_in),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_same_err.returncode != 0
+        err_diags = json.loads(same_pp_out.read_text(encoding="utf-8"))
+        assert isinstance(err_diags, list) and any(
+            d.get("code") == "E1011" for d in err_diags
+        )
+    else:
+        p_nsxc_same = subprocess.run(
+            [
+                str(binary),
+                "-E",
+                "--output",
+                str(same_pp_out),
+                "--diagnostics-json",
+                str(same_pp_out),
+                str(pp_ok_in),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_nsxc_same.returncode != 0
+
+    # 5. Deep-memory (>4096) dependent pointer chain > 16 hops converges for post-edge witness
+    chain_lines = [
+        "declare R4DeepChainLhs {",
+        "    output y[8], post_chain[13], post_chain_inv[13];",
+        "}",
+        "module R4DeepChainLhs {",
+        "    mem m[8192][13];",
+        "    reg step = 1'b0;",
+        "    reg seed[13] = 13'd0;",
+        "    reg held[8] = 8'h00;",
+    ]
+    for hop in range(20):
+        chain_lines.append(f"    wire p{hop}[13];")
+    chain_lines += [
+        "    if (!step) {",
+        "        held := 8'h5A;",
+        "        step := 1'b1;",
+        "    } else {",
+        "        seed := 13'd5000;",
+        "    }",
+        "    p0 = m[seed];",
+    ]
+    for hop in range(1, 20):
+        chain_lines.append(f"    p{hop} = m[p{hop - 1}];")
+    chain_lines += [
+        "    y = held;",
+        "    post_chain = if (seed == 13'd5000) p19 else 13'd0;",
+        "    post_chain_inv = if (seed == 13'd5000) (~p19) else 13'h1FFF;",
+        "}",
+    ]
+    chain_lhs = work / "r4_deep_chain20_lhs.nsx"
+    chain_rhs = work / "r4_deep_chain20_rhs.nsx"
+    chain_lhs.write_text("\n".join(chain_lines) + "\n", encoding="utf-8")
+    chain_rhs.write_text(
+        "declare R4DeepChainRhs {\n"
+        "    output y[8], post_chain[13], post_chain_inv[13];\n"
+        "}\n"
+        "module R4DeepChainRhs {\n"
+        "    y = 8'h00;\n"
+        "    post_chain = 13'd0;\n"
+        "    post_chain_inv = 13'h1FFF;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    p_ch20, rep_ch20, _, _ = invoke_equiv(
+        binary, [chain_lhs], [chain_rhs], work, "r4_deep_chain20", bound=3
+    )
+    assert p_ch20.returncode != 0 and rep_ch20["violation_cycle"] == 1
+    ch20_flat = {s["name"]: s for s in rep_ch20["signals"]}
+    assert "post_edge_bin" in ch20_flat["lhs.post_chain"]
+    pc_bits = ch20_flat["lhs.post_chain"]["post_edge_bin"]
+    pci_bits = ch20_flat["lhs.post_chain_inv"]["post_edge_bin"]
+    assert len(pc_bits) == 13 and all(c in ("0", "1") for c in pc_bits)
+    assert "".join("1" if c == "0" else "0" for c in pc_bits) == pci_bits
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--standalone", type=Path, default=None)
@@ -1575,6 +1965,7 @@ def main() -> None:
             check_reset_clock_mem_and_cli_regressions(binary, sub)
             check_round2_miter_and_path_regressions(binary, sub)
             check_round3_rhs_safety_clock_tristate_and_deep_mem(binary, sub)
+            check_round4_headers_nul_discard_and_index(binary, sub)
 
     print("check_equiv_miter: all CoreIR <-> CoreIR miter equivalence E2E tests passed")
 

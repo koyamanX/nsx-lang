@@ -443,14 +443,29 @@ int executeFormatMode(const StandaloneAppConfig &app) {
   return emitDestination(dest, formatted) ? 0 : 1;
 }
 
+bool verifyStandaloneIncludedHeaders(
+    const StandaloneAppConfig &app,
+    const std::vector<std::string> &includedFiles, const char *label) {
+  std::string outErr;
+  if (!nsx::verify::validateOutputsDoNotAliasIncludedFiles(
+          collectActiveStandaloneOutputs(app), includedFiles, label, outErr)) {
+    std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
+    return false;
+  }
+  return true;
+}
+
 int executePreprocessMode(const StandaloneAppConfig &app) {
   DiagnosticEngine diag;
   std::vector<std::string> reqIds;
-  std::string bundle;
-  std::string ioErr;
-  if (!preprocessFilesToBundle(app.files, app.fe.ppOpts, diag, reqIds, bundle,
-                               ioErr)) {
-    std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
+  PreprocessBundleOutput ppOut;
+  if (!preprocessFilesToBundle(app.files, app.fe.ppOpts, diag, reqIds,
+                               ppOut)) {
+    std::cerr << "nsx-frontend-standalone: " << ppOut.ioError << "\n";
+    return 1;
+  }
+  if (!verifyStandaloneIncludedHeaders(app, ppOut.includedFiles,
+                                       "included file")) {
     return 1;
   }
   if (diag.hasError) {
@@ -458,7 +473,7 @@ int executePreprocessMode(const StandaloneAppConfig &app) {
     return 1;
   }
   std::string dest = app.outputPath.empty() ? "-" : app.outputPath;
-  return emitDestination(dest, bundle) ? 0 : 1;
+  return emitDestination(dest, ppOut.bundle) ? 0 : 1;
 }
 
 bool hasWarningDiag(const DiagnosticEngine &diag) {
@@ -552,6 +567,31 @@ makeStandaloneEquivRequest(const StandaloneAppConfig &app) {
   return req;
 }
 
+struct StandaloneEquivState {
+  nsx::verify::EquivCliRequest req;
+  nsx::verify::PreparedEquivCliRhs preparedRhs;
+};
+
+bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
+                                       FrontendCompileResult &res,
+                                       StandaloneEquivState &equivState) {
+  if (!app.isEquivMode())
+    return true;
+  equivState.req = makeStandaloneEquivRequest(app);
+  const bool rhsOk = nsx::verify::prepareEquivCliRhs(
+      equivState.req, res.selectedModule, equivState.preparedRhs, res.diag);
+  if (!verifyStandaloneIncludedHeaders(
+          app, equivState.preparedRhs.rhsCompile.includedFiles,
+          "--equiv-rhs included file")) {
+    return false;
+  }
+  if (!rhsOk) {
+    (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+    return false;
+  }
+  return true;
+}
+
 int executeCompileMode(const StandaloneAppConfig &app) {
   FrontendCompileResult res;
   std::string ioErr;
@@ -559,20 +599,15 @@ int executeCompileMode(const StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: " << ioErr << "\n";
     return 1;
   }
+  if (!verifyStandaloneIncludedHeaders(app, res.includedFiles, "included file"))
+    return 1;
   if (res.diag.hasError) {
     (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
     return 1;
   }
-  nsx::verify::EquivCliRequest equivReq;
-  nsx::verify::PreparedEquivCliRhs preparedRhs;
-  if (app.isEquivMode()) {
-    equivReq = makeStandaloneEquivRequest(app);
-    if (!nsx::verify::prepareEquivCliRhs(equivReq, res.selectedModule,
-                                         preparedRhs, res.diag)) {
-      (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
-      return 1;
-    }
-  }
+  StandaloneEquivState equivState;
+  if (!prepareStandaloneEquivIfRequested(app, res, equivState))
+    return 1;
   if (app.lintMode)
     nsx::lint::runLintChecks(res.ast, res.index, res.program, res.diag);
   if (res.selectedModule != nullptr &&
@@ -585,7 +620,7 @@ int executeCompileMode(const StandaloneAppConfig &app) {
   bool equivOk = true;
   if (app.isEquivMode()) {
     auto eqOut = nsx::verify::executePreparedEquivCliFlow(
-        equivReq, res.selectedModule, preparedRhs, res.diag);
+        equivState.req, res.selectedModule, equivState.preparedRhs, res.diag);
     if (eqOut.hadFatalError) {
       (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
       return 1;

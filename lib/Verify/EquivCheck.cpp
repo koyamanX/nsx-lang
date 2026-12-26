@@ -784,6 +784,43 @@ void fillSidePostEdgeValues(const CoreModule &mod, const MiterModelView &obs,
   }
 }
 
+bool solveMiterPostEdgeObserver(const MiterSession &srcMs,
+                                bitwuzla::Bitwuzla &srcSolver,
+                                unsigned badCycle, MiterSession &obsMs,
+                                bitwuzla::Bitwuzla &obsSolver) {
+  constexpr unsigned kMaxPostEdgeRefineRounds = 64U;
+  SMTEncoder::PostEdgePinState lhsPinState;
+  SMTEncoder::PostEdgePinState rhsPinState;
+  srcMs.lhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.lhsEnc, obsSolver,
+                                   &lhsPinState);
+  srcMs.rhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.rhsEnc, obsSolver,
+                                   &rhsPinState);
+  if (obsSolver.check_sat() != bitwuzla::Result::SAT)
+    return false;
+  for (unsigned round = 0; round <= kMaxPostEdgeRefineRounds; ++round) {
+    bool changed = false;
+    if (srcMs.lhsEnc.refinePostEdgeMemories(badCycle, srcSolver, obsMs.lhsEnc,
+                                            obsSolver, lhsPinState)) {
+      if (round == kMaxPostEdgeRefineRounds ||
+          obsSolver.check_sat() != bitwuzla::Result::SAT) {
+        return false;
+      }
+      changed = true;
+    }
+    if (srcMs.rhsEnc.refinePostEdgeMemories(badCycle, srcSolver, obsMs.rhsEnc,
+                                            obsSolver, rhsPinState)) {
+      if (round == kMaxPostEdgeRefineRounds ||
+          obsSolver.check_sat() != bitwuzla::Result::SAT) {
+        return false;
+      }
+      changed = true;
+    }
+    if (!changed)
+      return true;
+  }
+  return false;
+}
+
 void populateEquivPostEdge(const MiterPairContext &ctx,
                            const MiterSession &srcMs,
                            bitwuzla::Bitwuzla &srcSolver, unsigned badCycle,
@@ -802,31 +839,8 @@ void populateEquivPostEdge(const MiterPairContext &ctx,
   for (const auto &c : obsMs.miterConstraints)
     obsSolver.assert_formula(c);
 
-  SMTEncoder::PostEdgePinState lhsPinState;
-  SMTEncoder::PostEdgePinState rhsPinState;
-  srcMs.lhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.lhsEnc, obsSolver,
-                                   &lhsPinState);
-  srcMs.rhsEnc.pinPostEdgeObserver(badCycle, srcSolver, obsMs.rhsEnc, obsSolver,
-                                   &rhsPinState);
-  if (obsSolver.check_sat() != bitwuzla::Result::SAT)
+  if (!solveMiterPostEdgeObserver(srcMs, srcSolver, badCycle, obsMs, obsSolver))
     return;
-  for (unsigned round = 0; round < 16U; ++round) {
-    bool changed = false;
-    if (srcMs.lhsEnc.refinePostEdgeMemories(badCycle, srcSolver, obsMs.lhsEnc,
-                                            obsSolver, lhsPinState)) {
-      if (obsSolver.check_sat() != bitwuzla::Result::SAT)
-        return;
-      changed = true;
-    }
-    if (srcMs.rhsEnc.refinePostEdgeMemories(badCycle, srcSolver, obsMs.rhsEnc,
-                                            obsSolver, rhsPinState)) {
-      if (obsSolver.check_sat() != bitwuzla::Result::SAT)
-        return;
-      changed = true;
-    }
-    if (!changed)
-      break;
-  }
 
   cex.hasPostEdge = true;
   for (auto &inSig : cex.sharedInputs) {

@@ -810,15 +810,28 @@ void flushDiagnostics(const DiagnosticEngine &diag,
   }
 }
 
+bool verifyNsxcIncludedHeaders(const CliOptions &opts,
+                               const std::vector<std::string> &includedFiles,
+                               const char *label) {
+  std::string outErr;
+  if (!nsx::verify::validateOutputsDoNotAliasIncludedFiles(
+          collectActiveNsxcOutputs(opts), includedFiles, label, outErr)) {
+    std::cerr << "nsxc: " << outErr << "\n";
+    return false;
+  }
+  return true;
+}
+
 int runPreprocessOnly(const CliOptions &opts, DiagnosticEngine &diag,
                       std::vector<std::string> &reqIds) {
-  std::string preprocessedBundle;
-  std::string ioErr;
+  PreprocessBundleOutput ppOut;
   if (!preprocessFilesToBundle(opts.inputFiles, opts.ppOpts, diag, reqIds,
-                               preprocessedBundle, ioErr)) {
-    std::cerr << "nsxc: " << ioErr << "\n";
+                               ppOut)) {
+    std::cerr << "nsxc: " << ppOut.ioError << "\n";
     return 1;
   }
+  if (!verifyNsxcIncludedHeaders(opts, ppOut.includedFiles, "included file"))
+    return 1;
   if (diag.hasError) {
     flushDiagnostics(diag, opts.diagJsonPath);
     return 1;
@@ -826,12 +839,12 @@ int runPreprocessOnly(const CliOptions &opts, DiagnosticEngine &diag,
   flushDiagnostics(diag, opts.diagJsonPath);
   if (opts.hasOutputFlag) {
     std::string err;
-    if (!writeTextFile(opts.outputPath, preprocessedBundle, err)) {
+    if (!writeTextFile(opts.outputPath, ppOut.bundle, err)) {
       std::cerr << "nsxc: " << err << "\n";
       return 1;
     }
   } else {
-    std::cout << preprocessedBundle;
+    std::cout << ppOut.bundle;
   }
   return 0;
 }
@@ -1144,6 +1157,33 @@ bool emitFinalTraceIfRequested(const CliOptions &opts,
   return true;
 }
 
+struct NsxcEquivState {
+  nsx::verify::EquivCliRequest req;
+  nsx::verify::PreparedEquivCliRhs preparedRhs;
+};
+
+bool prepareNsxcEquivIfRequested(const CliOptions &opts,
+                                 const CoreModule *selectedMod,
+                                 const SemanticIndex &semIndex,
+                                 NsxcEquivState &equivState,
+                                 DiagnosticEngine &diag) {
+  if (!opts.isEquivMode())
+    return true;
+  equivState.req = makeNsxcEquivRequest(opts);
+  const bool rhsOk = nsx::verify::prepareEquivCliRhs(
+      equivState.req, selectedMod, equivState.preparedRhs, diag);
+  if (!verifyNsxcIncludedHeaders(
+          opts, equivState.preparedRhs.rhsCompile.includedFiles,
+          "--equiv-rhs included file")) {
+    return false;
+  }
+  if (!rhsOk) {
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return false;
+  }
+  return emitSemanticIndexIfRequested(opts, semIndex);
+}
+
 bool runFormalSteps(const CliOptions &opts, const CoreModule *selectedMod,
                     const nsx::verify::EquivCliRequest &equivReq,
                     const nsx::verify::PreparedEquivCliRhs &preparedRhs,
@@ -1188,15 +1228,14 @@ int main(int argc, char **argv) {
   if (opts.preprocessOnly)
     return runPreprocessOnly(opts, diag, reqIds);
 
-  SourceUnitAST ast;
-  {
-    std::string ioErr;
-    if (!parseSourceFiles(opts.inputFiles, opts.ppOpts, diag, reqIds, ast,
-                          ioErr)) {
-      std::cerr << "nsxc: " << ioErr << "\n";
-      return 1;
-    }
+  ParsedSourcesOutput parsed;
+  if (!parseSourceFiles(opts.inputFiles, opts.ppOpts, diag, reqIds, parsed)) {
+    std::cerr << "nsxc: " << parsed.ioError << "\n";
+    return 1;
   }
+  if (!verifyNsxcIncludedHeaders(opts, parsed.includedFiles, "included file"))
+    return 1;
+  const SourceUnitAST &ast = parsed.ast;
 
   SemanticIndex semIndex;
   SemanticIndex *indexPtr =
@@ -1220,6 +1259,8 @@ int main(int argc, char **argv) {
 
   // @req CLI-3.0-004
   if (diag.hasError) {
+    if (opts.isEquivMode() && !emitSemanticIndexIfRequested(opts, semIndex))
+      return 1;
     flushDiagnostics(diag, opts.diagJsonPath);
     return 1;
   }
@@ -1228,23 +1269,18 @@ int main(int argc, char **argv) {
   if (opts.usedTopFlag || selectedMod)
     reqIds.emplace_back("CLI-2.0-006");
 
-  nsx::verify::EquivCliRequest equivReq;
-  nsx::verify::PreparedEquivCliRhs preparedRhs;
-  if (opts.isEquivMode()) {
-    equivReq = makeNsxcEquivRequest(opts);
-    if (!nsx::verify::prepareEquivCliRhs(equivReq, selectedMod, preparedRhs,
-                                         diag)) {
-      flushDiagnostics(diag, opts.diagJsonPath);
-      return 1;
-    }
-    if (!emitSemanticIndexIfRequested(opts, semIndex))
-      return 1;
+  NsxcEquivState equivState;
+  if (!prepareNsxcEquivIfRequested(opts, selectedMod, semIndex, equivState,
+                                   diag)) {
+    return 1;
   }
 
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
-  if (!runFormalSteps(opts, selectedMod, equivReq, preparedRhs, diag))
+  if (!runFormalSteps(opts, selectedMod, equivState.req,
+                      equivState.preparedRhs, diag)) {
     return 1;
+  }
 
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
