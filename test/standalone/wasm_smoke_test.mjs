@@ -388,4 +388,30 @@ assert.equal(compileFailVerify.ok, false);
 assert.equal(compileFailVerify.passed, false);
 assert.ok(JSON.parse(compileFailVerify.diagnosticsJson).length >= 1);
 
+// 10. CoreIR-native 4-state cycle simulator (NSXSim) in Wasm.
+const wasmSimSrc = `
+declare WasmSimTb simulation {
+  output q[4];
+}
+module WasmSimTb {
+  reg cnt[4] = 4'd2;
+  q = cnt;
+  _init {
+    seq {
+      { cnt := cnt + 4'd3; _display("c0=%0d", cnt); }
+      { _display("c1=%0d", cnt); _finish("WASM_SIM_OK"); }
+    }
+  }
+}
+`;
+const simWasmRes = nsx.simulateSource("sim_tb.nsx", wasmSimSrc, 20, "", "{}");
+assert.equal(simWasmRes.ok, true, simWasmRes.errorMessage);
+assert.equal(simWasmRes.passed, true);
+assert.equal(simWasmRes.stopReason, "finish");
+assert.ok(simWasmRes.stdoutText.includes("c0=2"));
+assert.ok(simWasmRes.stdoutText.includes("c1=5"));
+assert.ok(simWasmRes.stdoutText.includes("WASM_SIM_OK"));
+assert.ok(simWasmRes.vcd.includes("$scope module WasmSimTb $end"));
+assert.equal(JSON.parse(simWasmRes.waveformJson).schema_version, "1.0");
+
 console.log("nsx-wasm Node.js smoke tests: all checks passed");

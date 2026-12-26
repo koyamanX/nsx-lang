@@ -63,6 +63,12 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             --standalone $<TARGET_FILE:nsx-frontend-standalone>
   )
   add_test(
+    NAME nsx_sim_engine_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_sim_engine.py"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+  )
+  add_test(
     NAME nsx_standalone_compliance_check
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/standalone/verify_standalone_parity.py"
@@ -112,6 +118,14 @@ add_test(
   COMMAND "${Python3_EXECUTABLE}"
           "${CMAKE_SOURCE_DIR}/test/e2e/check_verify_suite.py"
           --nsx $<TARGET_FILE:nsx>
+          --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+          --nsxc $<TARGET_FILE:nsxc>
+)
+
+add_test(
+  NAME nsx_sim_engine_e2e
+  COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_SOURCE_DIR}/test/e2e/check_sim_engine.py"
           --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
           --nsxc $<TARGET_FILE:nsxc>
 )

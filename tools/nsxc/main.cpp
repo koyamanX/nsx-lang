@@ -9,6 +9,8 @@
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/SemanticIndex.h"
+#include "nsx/Sim/SimEngine.h"
+#include "nsx/Sim/SimWaveform.h"
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
@@ -82,6 +84,12 @@ void printHelp() {
       << "  --verify-json FILE           Emit verification report JSON\n"
       << "  --wave FILE                  Emit counterexample waveform (.vcd or .json)\n"
       << "  --bound K                    Unroll bound K for --emit-smt2/--verify (default: 20)\n"
+      << "  --sim                        Run CoreIR 4-state cycle simulator (NSXSim)\n"
+      << "  --max-cycles N               Max simulation cycles (default: 100000)\n"
+      << "  --reset-cycles N             Initial active reset ticks for auto-sim (default: 1)\n"
+      << "  --sim-stim FILE              Execute simulation stimulus script\n"
+      << "  --sim-wave FILE              Emit simulation waveform (.vcd or .json)\n"
+      << "  --sim-json FILE              Emit simulation report JSON\n"
       << "  --emit-semantic-index FILE   Emit SemanticIndex JSON\n"
       << "  --semantic-query LOC         Query SemanticIndex at FILE:LINE:COL\n"
       << "  --diagnostics-json FILE      Write diagnostics JSON array\n"
@@ -153,6 +161,9 @@ struct CliOptions {
   unsigned smtBound = 20;
   bool verifyMode = false;
   bool proveMode = false;
+  bool simMode = false;
+  nsx::sim::SimCliInvocation simInv;
+  std::string simStimPath;
   std::string emitSemanticIndexPath;
   std::vector<SemanticCursorQuery> semanticQueries;
   std::string diagJsonPath;
@@ -554,6 +565,54 @@ ArgAction parseVerifyOption(const std::string &arg, int argc, char **argv,
   return ArgAction::Unhandled;
 }
 
+ArgAction parseSimOption(const std::string &arg, int argc, char **argv,
+                         int &index, CliOptions &opts) {
+  if (arg == "--sim") {
+    opts.simMode = true;
+    return ArgAction::Handled;
+  }
+  if (arg == "--max-cycles" || arg == "--reset-cycles") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    if (!v)
+      return ArgAction::ExitError;
+    char *endN = nullptr;
+    unsigned long long parsed = std::strtoull(v, &endN, 10);
+    if (!endN || endN == v || *endN != '\0') {
+      std::cerr << "nsxc: invalid " << arg << " '" << v << "'\n";
+      return ArgAction::ExitError;
+    }
+    if (arg == "--max-cycles")
+      opts.simInv.maxCycles = parsed;
+    else
+      opts.simInv.resetCycles = parsed;
+    return ArgAction::Handled;
+  }
+  if (arg == "--sim-stim") {
+    opts.simMode = true;
+    return assignEmitPathOption(argc, argv, index, arg, opts, opts.simStimPath);
+  }
+  if (arg == "--sim-wave") {
+    opts.simMode = true;
+    ArgAction act = assignEmitPathOption(argc, argv, index, arg, opts,
+                                         opts.simInv.wavePath);
+    if (act != ArgAction::Handled)
+      return act;
+    if (!nsx::sim::detectSimWaveFormat(opts.simInv.wavePath,
+                                       opts.simInv.waveFmt)) {
+      std::cerr << "nsxc: --sim-wave '" << opts.simInv.wavePath
+                << "' must end with .vcd or .json\n";
+      return ArgAction::ExitError;
+    }
+    return ArgAction::Handled;
+  }
+  if (arg == "--sim-json") {
+    opts.simMode = true;
+    return assignEmitPathOption(argc, argv, index, arg, opts,
+                                opts.simInv.reportJsonPath);
+  }
+  return ArgAction::Unhandled;
+}
+
 ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
                          int &index, CliOptions &opts) {
   ArgAction act = parseGeneralOption(arg, argc, argv, index, opts);
@@ -571,6 +630,9 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
   act = parseVerifyOption(arg, argc, argv, index, opts);
   if (act != ArgAction::Unhandled)
     return act;
+  act = parseSimOption(arg, argc, argv, index, opts);
+  if (act != ArgAction::Unhandled)
+    return act;
   if (!arg.empty() && arg[0] == '-') {
     // @req CLI-3.0-002
     std::cerr << "nsxc: unknown option '" << arg << "'\n";
@@ -581,10 +643,12 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
 }
 
 bool skipSvSynthesis(const CliOptions &opts) {
-  return opts.checkOnly || (opts.verifyMode && !opts.hasOutputFlag);
+  return opts.checkOnly || ((opts.verifyMode || opts.simMode) && !opts.hasOutputFlag);
 }
 
 bool validateAndFinalizeOptions(CliOptions &opts) {
+  if (opts.simMode && !opts.usedTargetFlag)
+    opts.config.target = CompileTarget::Sim;
   if (opts.inputFiles.empty()) {
     std::cerr << "nsxc: no input files\n";
     return false;
@@ -779,6 +843,40 @@ bool runVerifyStep(const CliOptions &opts, const CoreModule *selectedMod,
   }
   std::cerr << nsx::verify::formatVerificationSummaryLine("nsxc", vRes);
   return vRes.passed();
+}
+
+bool runSimStep(CliOptions &opts, const CoreModule *selectedMod) {
+  if (!selectedMod) {
+    std::cerr << "nsxc: no target module available for simulation\n";
+    return false;
+  }
+  if (!opts.simStimPath.empty()) {
+    std::string readErr;
+    if (!readTextFile(opts.simStimPath, opts.simInv.stimulusText, readErr)) {
+      std::cerr << "nsxc: " << readErr << "\n";
+      return false;
+    }
+    opts.simInv.hasStimulus = true;
+  }
+  nsx::sim::SimCliOutputs out;
+  std::string err;
+  if (!nsx::sim::executeSimSession(*selectedMod, opts.simInv, out, err)) {
+    std::cerr << "nsxc: " << err << "\n";
+    return false;
+  }
+  if (!out.result.stdoutText.empty()) {
+    std::cout << out.result.stdoutText;
+    std::cout.flush();
+  }
+  for (const auto &warnLine : out.result.warnings)
+    std::cerr << warnLine << "\n";
+  for (const auto &errLine : out.result.errors)
+    std::cerr << errLine << "\n";
+  if (!emitVerifyOutput(opts.simInv.wavePath, out.wavePayload) ||
+      !emitVerifyOutput(opts.simInv.reportJsonPath, out.reportJsonPayload)) {
+    return false;
+  }
+  return out.result.passed();
 }
 
 bool emitSmt2IfRequested(const CliOptions &opts,
@@ -1049,6 +1147,12 @@ int main(int argc, char **argv) {
 
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
+  if (opts.simMode) {
+    if (!runSimStep(opts, selectedMod)) {
+      flushDiagnostics(diag, opts.diagJsonPath);
+      return 1;
+    }
+  }
   if (opts.verifyMode) {
     if (!runVerifyStep(opts, selectedMod, diag)) {
       flushDiagnostics(diag, opts.diagJsonPath);
