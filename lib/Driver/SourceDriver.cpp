@@ -33,6 +33,7 @@
 #else
 #include <cerrno>
 #include <fcntl.h>
+#include <stdio.h> // NOLINT(modernize-deprecated-headers)
 #include <sys/stat.h>
 #include <sys/types.h> // IWYU pragma: keep
 #include <unistd.h>
@@ -163,38 +164,91 @@ bool consumeViewPrefix(std::string_view &sv, std::string_view prefix) {
   return true;
 }
 
-bool hasNsxDebugMapHeader(std::string_view head) {
-  if (!consumeViewPrefix(head, "{\"schema_version\":\"1.0\",\"module\":\""))
+bool hasNsxDebugMapHeaderTail(std::string_view tail) {
+  if (!consumeViewPrefix(tail, ",\"opt_level\":\"O") || tail.empty())
     return false;
-  size_t pos = 0;
-  bool foundEndQuote = false;
-  while (pos < head.size()) {
-    if (head[pos] == '\\') {
-      pos += 2;
-      continue;
-    }
-    if (head[pos] == '"') {
-      ++pos;
-      foundEndQuote = true;
-      break;
-    }
-    ++pos;
-  }
-  if (!foundEndQuote)
-    return false;
-  head.remove_prefix(pos);
-  if (!consumeViewPrefix(head, ",\"opt_level\":\"O") || head.empty())
-    return false;
-  const char level = head.front();
+  const char level = tail.front();
   if (level != '0' && level != '1' && level != '2')
     return false;
-  head.remove_prefix(1);
-  if (!consumeViewPrefix(head, "\",\"debug\":"))
+  tail.remove_prefix(1);
+  if (!consumeViewPrefix(tail, "\",\"debug\":"))
     return false;
-  if (!consumeViewPrefix(head, "true") && !consumeViewPrefix(head, "false"))
+  if (!consumeViewPrefix(tail, "true") && !consumeViewPrefix(tail, "false"))
     return false;
-  return consumeViewPrefix(head, ",\"instances\":[");
+  return consumeViewPrefix(tail, ",\"instances\":[");
 }
+
+class DebugMapHeaderScanner {
+public:
+  bool done() const {
+    return state_ == State::Accepted || state_ == State::Rejected;
+  }
+
+  void feed(std::string_view chunk) {
+    for (char ch : chunk) {
+      if (done())
+        return;
+      step(ch);
+    }
+  }
+
+  bool finish() {
+    if (state_ == State::Tail && hasNsxDebugMapHeaderTail(tail_))
+      state_ = State::Accepted;
+    return state_ == State::Accepted;
+  }
+
+private:
+  enum class State { Prefix, ModuleString, Tail, Accepted, Rejected };
+  static constexpr std::string_view kPrefix =
+      "{\"schema_version\":\"1.0\",\"module\":\"";
+  static constexpr size_t kMaxTailBytes = 45U;
+
+  void step(char ch) {
+    if (state_ == State::Prefix) {
+      if (ch != kPrefix[prefixPos_]) {
+        state_ = State::Rejected;
+        return;
+      }
+      if (++prefixPos_ == kPrefix.size())
+        state_ = State::ModuleString;
+      return;
+    }
+    if (state_ == State::ModuleString) {
+      stepModuleChar(ch);
+      return;
+    }
+    tail_.push_back(ch);
+    if (tail_.size() >= kMaxTailBytes) {
+      state_ = hasNsxDebugMapHeaderTail(tail_) ? State::Accepted
+                                               : State::Rejected;
+    }
+  }
+
+  void stepModuleChar(char ch) {
+    if (escaped_) {
+      escaped_ = false;
+      if (static_cast<unsigned char>(ch) < 0x20U)
+        state_ = State::Rejected;
+      return;
+    }
+    if (ch == '\\') {
+      escaped_ = true;
+      return;
+    }
+    if (ch == '"') {
+      state_ = State::Tail;
+      return;
+    }
+    if (static_cast<unsigned char>(ch) < 0x20U)
+      state_ = State::Rejected;
+  }
+
+  State state_ = State::Prefix;
+  size_t prefixPos_ = 0;
+  bool escaped_ = false;
+  std::string tail_;
+};
 
 bool hasRelativeParentSymlink(const std::filesystem::path &mapPath) {
   if (!mapPath.is_relative())
@@ -313,19 +367,19 @@ bool verifyExistingAutoMapSignatureWin32(HANDLE h,
                                          const std::filesystem::path &mapPath,
                                          std::string &errOut) {
   std::array<char, 4096> buf{};
-  size_t total = 0;
-  while (total < buf.size()) {
+  DebugMapHeaderScanner scanner;
+  while (!scanner.done()) {
     DWORD got = 0;
-    const auto want = static_cast<DWORD>(buf.size() - total);
-    if (!::ReadFile(h, buf.data() + total, want, &got, nullptr)) {
+    if (!::ReadFile(h, buf.data(), static_cast<DWORD>(buf.size()), &got,
+                    nullptr)) {
       errOut = "failed reading existing file: " + mapPath.string();
       return false;
     }
     if (got == 0)
       break;
-    total += static_cast<size_t>(got);
+    scanner.feed(std::string_view(buf.data(), static_cast<size_t>(got)));
   }
-  if (!hasNsxDebugMapHeader(std::string_view(buf.data(), total))) {
+  if (!scanner.finish()) {
     errOut = formatAutoMapRefusal("existing non-debug-map file", mapPath, true);
     return false;
   }
@@ -361,15 +415,9 @@ bool checkExistingAutoMapFile(const std::filesystem::path &mapPath,
   return verifyExistingAutoMapSignatureWin32(fileH.h, mapPath, errOut);
 }
 
-bool writeAllToWin32Handle(HANDLE h, const std::string &content,
-                           const std::filesystem::path &mapPath,
-                           std::string &errOut) {
-  LARGE_INTEGER zero{};
-  if (!::SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) ||
-      !::SetEndOfFile(h)) {
-    errOut = "failed truncating file: " + mapPath.string();
-    return false;
-  }
+bool writeNewWin32HandleContent(HANDLE h, const std::string &content,
+                                const std::filesystem::path &mapPath,
+                                std::string &errOut) {
   size_t offset = 0;
   constexpr size_t kMaxChunk = 1U << 20;
   while (offset < content.size()) {
@@ -385,6 +433,81 @@ bool writeAllToWin32Handle(HANDLE h, const std::string &content,
   return true;
 }
 
+bool inspectDestinationBeforeStageWin32(const std::filesystem::path &mapPath,
+                                        bool &existedOut,
+                                        std::string &errOut) {
+  existedOut = false;
+  ::SetLastError(0);
+  ScopedWinHandle existH(::CreateFileW(
+      mapPath.c_str(), GENERIC_READ | GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+      nullptr));
+  const DWORD openErr = ::GetLastError();
+  if (existH.h == INVALID_HANDLE_VALUE) {
+    DWORD attrs = ::GetFileAttributesW(mapPath.c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES &&
+        (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+      errOut = formatAutoMapRefusal("symlink", mapPath, true);
+      return false;
+    }
+    if (openErr == ERROR_FILE_NOT_FOUND)
+      return true;
+    if (attrs != INVALID_FILE_ATTRIBUTES &&
+        (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+      errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    } else {
+      errOut = "cannot open file for writing: " + mapPath.string();
+    }
+    return false;
+  }
+  existedOut = true;
+  if (!validateOpenedAutoMapHandleWin32(existH.h, mapPath, errOut))
+    return false;
+  return verifyExistingAutoMapSignatureWin32(existH.h, mapPath, errOut);
+}
+
+bool stageNewTempFileWin32(const std::filesystem::path &mapPath,
+                           const std::string &content,
+                           std::filesystem::path &tmpPathOut,
+                           std::string &errOut) {
+  const std::filesystem::path dir = mapPath.parent_path();
+  const std::string base = mapPath.filename().string();
+  const auto pid = static_cast<unsigned long>(::GetCurrentProcessId());
+  for (unsigned attempt = 0; attempt < 64U; ++attempt) {
+    std::filesystem::path cand =
+        dir / ("." + base + ".nsxtmp." + std::to_string(pid) + "." +
+               std::to_string(attempt));
+    ::SetLastError(0);
+    HANDLE rawH = ::CreateFileW(
+        cand.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (rawH == INVALID_HANDLE_VALUE) {
+      if (::GetLastError() == ERROR_FILE_EXISTS)
+        continue;
+      errOut = "cannot open file for writing: " + mapPath.string();
+      return false;
+    }
+    ScopedWinHandle tmpH(rawH);
+    if (!writeNewWin32HandleContent(tmpH.h, content, mapPath, errOut)) {
+      tmpH = ScopedWinHandle();
+      (void)::DeleteFileW(cand.c_str());
+      return false;
+    }
+    HANDLE toClose = tmpH.h;
+    tmpH.h = INVALID_HANDLE_VALUE;
+    if (!::CloseHandle(toClose)) {
+      (void)::DeleteFileW(cand.c_str());
+      errOut = "failed closing temporary file: " + mapPath.string();
+      return false;
+    }
+    tmpPathOut = std::move(cand);
+    return true;
+  }
+  errOut = "cannot create temporary file for: " + mapPath.string();
+  return false;
+}
+
 bool writeAutoDerivedDebugMapFileImpl(const std::filesystem::path &mapPath,
                                       const std::string &content,
                                       std::string &errOut) {
@@ -395,35 +518,29 @@ bool writeAutoDerivedDebugMapFileImpl(const std::filesystem::path &mapPath,
   std::vector<ScopedWinHandle> pinnedDirs;
   if (!pinRelativeParentDirsWin32(mapPath, pinnedDirs, errOut))
     return false;
-  ::SetLastError(0);
-  ScopedWinHandle fileH(::CreateFileW(
-      mapPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
-      nullptr));
-  const DWORD openErr = ::GetLastError();
-  if (fileH.h == INVALID_HANDLE_VALUE) {
-    DWORD attrs = ::GetFileAttributesW(mapPath.c_str());
-    if (attrs != INVALID_FILE_ATTRIBUTES &&
-        (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-      errOut = formatAutoMapRefusal("symlink", mapPath, true);
-    } else if (attrs != INVALID_FILE_ATTRIBUTES &&
-               (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-      errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
-    } else {
-      errOut = "cannot open file for writing: " + mapPath.string();
-    }
+  bool existed = false;
+  if (!inspectDestinationBeforeStageWin32(mapPath, existed, errOut))
+    return false;
+  std::filesystem::path tmpPath;
+  if (!stageNewTempFileWin32(mapPath, content, tmpPath, errOut))
+    return false;
+  DWORD attrs = ::GetFileAttributesW(mapPath.c_str());
+  if (attrs != INVALID_FILE_ATTRIBUTES &&
+      (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    (void)::DeleteFileW(tmpPath.c_str());
+    errOut = formatAutoMapRefusal("symlink", mapPath, true);
     return false;
   }
-  if (!validateOpenedAutoMapHandleWin32(fileH.h, mapPath, errOut))
-    return false;
-  if (openErr == ERROR_ALREADY_EXISTS &&
-      !verifyExistingAutoMapSignatureWin32(fileH.h, mapPath, errOut)) {
+  const DWORD moveFlags = existed ? MOVEFILE_REPLACE_EXISTING : 0;
+  if (!::MoveFileExW(tmpPath.c_str(), mapPath.c_str(), moveFlags)) {
+    (void)::DeleteFileW(tmpPath.c_str());
+    errOut = "failed replacing file: " + mapPath.string();
     return false;
   }
-  return writeAllToWin32Handle(fileH.h, content, mapPath, errOut);
+  return true;
 }
 #else
-#if defined(O_PATH)
+#ifdef O_PATH
 constexpr int kDirTraverseAccessFlag = O_PATH;
 #elif defined(O_SEARCH)
 constexpr int kDirTraverseAccessFlag = O_SEARCH;
@@ -519,7 +636,7 @@ int openAutoMapParentDirPosix(const std::filesystem::path &mapPath,
 }
 
 bool validateOpenedAutoMapFdPosix(int fd, const std::filesystem::path &mapPath,
-                                  std::string &errOut) {
+                                  struct stat *statOut, std::string &errOut) {
   struct stat st {};
   if (::fstat(fd, &st) != 0) {
     int saved = errno;
@@ -539,6 +656,8 @@ bool validateOpenedAutoMapFdPosix(int fd, const std::filesystem::path &mapPath,
     errOut = "refusing to write unlinked file '" + mapPath.string() + "'";
     return false;
   }
+  if (statOut != nullptr)
+    *statOut = st;
   return true;
 }
 
@@ -552,9 +671,9 @@ bool verifyExistingAutoMapSignaturePosix(int fd,
                                          const std::filesystem::path &mapPath,
                                          std::string &errOut) {
   std::array<char, 4096> buf{};
-  size_t total = 0;
-  while (total < buf.size()) {
-    ssize_t n = ::read(fd, buf.data() + total, buf.size() - total);
+  DebugMapHeaderScanner scanner;
+  while (!scanner.done()) {
+    ssize_t n = ::read(fd, buf.data(), buf.size());
     if (n < 0) {
       if (errno == EINTR)
         continue;
@@ -563,9 +682,9 @@ bool verifyExistingAutoMapSignaturePosix(int fd,
     }
     if (n == 0)
       break;
-    total += static_cast<size_t>(n);
+    scanner.feed(std::string_view(buf.data(), static_cast<size_t>(n)));
   }
-  if (!hasNsxDebugMapHeader(std::string_view(buf.data(), total))) {
+  if (!scanner.finish()) {
     errOut = formatAutoMapRefusal("existing non-debug-map file", mapPath, true);
     return false;
   }
@@ -595,61 +714,46 @@ bool checkExistingAutoMapFile(const std::filesystem::path &mapPath,
     }
     return false;
   }
-  if (!validateOpenedAutoMapFdPosix(fd.fd, mapPath, errOut))
+  if (!validateOpenedAutoMapFdPosix(fd.fd, mapPath, nullptr, errOut))
     return false;
   clearPosixNonBlock(fd.fd);
   return verifyExistingAutoMapSignaturePosix(fd.fd, mapPath, errOut);
 }
 
-int openAndValidateAutoMapFdPosix(int dirFd, const char *base,
-                                  const std::filesystem::path &mapPath,
-                                  std::string &errOut) {
-  const int createFlags =
-      O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
+bool inspectDestinationBeforeStagePosix(int dirFd, const char *base,
+                                        const std::filesystem::path &mapPath,
+                                        bool &existedOut,
+                                        struct stat &origStatOut,
+                                        std::string &errOut) {
+  existedOut = false;
   const int existFlags = O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
-  bool existed = false;
-  ScopedPosixFd fileFd;
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    existed = false;
-    fileFd.fd = ::openat(dirFd, base, createFlags, 0666);
-    if (fileFd.fd >= 0 || errno != EEXIST)
-      break;
-    existed = true;
-    fileFd.fd = ::openat(dirFd, base, existFlags);
-    if (fileFd.fd >= 0 || errno != ENOENT)
-      break;
-  }
-  if (fileFd.fd < 0) {
+  ScopedPosixFd existFd(::openat(dirFd, base, existFlags));
+  if (existFd.fd < 0) {
     int saved = errno;
+    if (saved == ENOENT)
+      return true;
     if (isNoFollowSymlinkErrno(saved))
       errOut = formatAutoMapRefusal("symlink", mapPath, true);
     else if (isNonRegularOpenErrno(saved))
       errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
     else
       errOut = "cannot open file for writing: " + mapPath.string();
-    return -1;
-  }
-  if (!validateOpenedAutoMapFdPosix(fileFd.fd, mapPath, errOut))
-    return -1;
-  clearPosixNonBlock(fileFd.fd);
-  if (existed &&
-      !verifyExistingAutoMapSignaturePosix(fileFd.fd, mapPath, errOut)) {
-    return -1;
-  }
-  return fileFd.release();
-}
-
-bool writeAllToPosixFd(int fd, const std::string &content,
-                       const std::filesystem::path &mapPath,
-                       std::string &errOut) {
-  if (::ftruncate(fd, 0) != 0) {
-    errOut = "failed truncating file: " + mapPath.string();
     return false;
   }
+  existedOut = true;
+  if (!validateOpenedAutoMapFdPosix(existFd.fd, mapPath, &origStatOut, errOut))
+    return false;
+  clearPosixNonBlock(existFd.fd);
+  return verifyExistingAutoMapSignaturePosix(existFd.fd, mapPath, errOut);
+}
+
+bool writeNewPosixFdContent(int fd, const std::string &content,
+                            const std::filesystem::path &mapPath,
+                            std::string &errOut) {
   size_t offset = 0;
   while (offset < content.size()) {
-    ssize_t n = ::pwrite(fd, content.data() + offset, content.size() - offset,
-                         static_cast<off_t>(offset));
+    ssize_t n =
+        ::write(fd, content.data() + offset, content.size() - offset);
     if (n < 0) {
       if (errno == EINTR)
         continue;
@@ -657,6 +761,107 @@ bool writeAllToPosixFd(int fd, const std::string &content,
       return false;
     }
     offset += static_cast<size_t>(n);
+  }
+  return true;
+}
+
+bool stageNewTempFilePosix(int dirFd, const std::string &base, mode_t modeBits,
+                           const std::string &content,
+                           const std::filesystem::path &mapPath,
+                           std::string &tmpNameOut, std::string &errOut) {
+  const auto pid = static_cast<unsigned long>(::getpid());
+  const int createFlags =
+      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+  for (unsigned attempt = 0; attempt < 64U; ++attempt) {
+    std::string cand = "." + base + ".nsxtmp." + std::to_string(pid) + "." +
+                       std::to_string(attempt);
+    int rawFd = ::openat(dirFd, cand.c_str(), createFlags, modeBits);
+    if (rawFd < 0) {
+      if (errno == EEXIST)
+        continue;
+      errOut = "cannot open file for writing: " + mapPath.string();
+      return false;
+    }
+    ScopedPosixFd tmpFd(rawFd);
+    if (!writeNewPosixFdContent(tmpFd.fd, content, mapPath, errOut)) {
+      (void)::close(tmpFd.release());
+      (void)::unlinkat(dirFd, cand.c_str(), 0);
+      return false;
+    }
+    if (::close(tmpFd.release()) != 0) {
+      (void)::unlinkat(dirFd, cand.c_str(), 0);
+      errOut = "failed closing temporary file: " + mapPath.string();
+      return false;
+    }
+    tmpNameOut = std::move(cand);
+    return true;
+  }
+  errOut = "cannot create temporary file for: " + mapPath.string();
+  return false;
+}
+
+bool verifyExistingInodeUnchangedPosix(int dirFd, const std::string &base,
+                                       const struct stat &origStat,
+                                       const std::filesystem::path &mapPath,
+                                       std::string &errOut) {
+  struct stat curSt {};
+  if (::fstatat(dirFd, base.c_str(), &curSt, AT_SYMLINK_NOFOLLOW) != 0) {
+    errOut = "failed inspecting destination before replacement: " +
+             mapPath.string();
+    return false;
+  }
+  if (S_ISLNK(curSt.st_mode)) {
+    errOut = formatAutoMapRefusal("symlink", mapPath, true);
+    return false;
+  }
+  if (!S_ISREG(curSt.st_mode)) {
+    errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+    return false;
+  }
+  if (curSt.st_nlink > 1) {
+    errOut = formatAutoMapRefusal("multi-linked file", mapPath, true);
+    return false;
+  }
+  if (curSt.st_dev != origStat.st_dev || curSt.st_ino != origStat.st_ino) {
+    errOut = formatAutoMapRefusal("existing non-debug-map file", mapPath, true);
+    return false;
+  }
+  return true;
+}
+
+bool commitAbsentDestinationPosix(int dirFd, const std::string &tmpName,
+                                  const std::string &base,
+                                  const std::filesystem::path &mapPath,
+                                  std::string &errOut) {
+  if (::linkat(dirFd, tmpName.c_str(), dirFd, base.c_str(), 0) == 0) {
+    (void)::unlinkat(dirFd, tmpName.c_str(), 0);
+    return true;
+  }
+  const int linkErr = errno;
+  if (linkErr == EEXIST) {
+    struct stat raceSt {};
+    if (::fstatat(dirFd, base.c_str(), &raceSt, AT_SYMLINK_NOFOLLOW) == 0) {
+      if (S_ISLNK(raceSt.st_mode))
+        errOut = formatAutoMapRefusal("symlink", mapPath, true);
+      else if (!S_ISREG(raceSt.st_mode))
+        errOut = formatAutoMapRefusal("non-regular file", mapPath, false);
+      else
+        errOut =
+            formatAutoMapRefusal("existing non-debug-map file", mapPath, true);
+    } else {
+      errOut = "failed publishing file: " + mapPath.string();
+    }
+    return false;
+  }
+  struct stat chk {};
+  if (::fstatat(dirFd, base.c_str(), &chk, AT_SYMLINK_NOFOLLOW) == 0 ||
+      errno != ENOENT) {
+    errOut = "failed publishing file: " + mapPath.string();
+    return false;
+  }
+  if (::renameat(dirFd, tmpName.c_str(), dirFd, base.c_str()) != 0) {
+    errOut = "failed publishing file: " + mapPath.string();
+    return false;
   }
   return true;
 }
@@ -673,14 +878,32 @@ bool writeAutoDerivedDebugMapFileImpl(const std::filesystem::path &mapPath,
   if (dirFd.fd < 0)
     return false;
   std::string base = fname.string();
-  ScopedPosixFd fileFd(
-      openAndValidateAutoMapFdPosix(dirFd.fd, base.c_str(), mapPath, errOut));
-  if (fileFd.fd < 0)
+  bool existed = false;
+  struct stat origStat {};
+  if (!inspectDestinationBeforeStagePosix(dirFd.fd, base.c_str(), mapPath,
+                                          existed, origStat, errOut)) {
     return false;
-  if (!writeAllToPosixFd(fileFd.fd, content, mapPath, errOut))
+  }
+  const mode_t modeBits = existed ? (origStat.st_mode & 0777) : 0666;
+  std::string tmpName;
+  if (!stageNewTempFilePosix(dirFd.fd, base, modeBits, content, mapPath,
+                             tmpName, errOut)) {
     return false;
-  if (::close(fileFd.release()) != 0) {
-    errOut = "failed writing file: " + mapPath.string();
+  }
+  if (!existed) {
+    if (!commitAbsentDestinationPosix(dirFd.fd, tmpName, base, mapPath,
+                                      errOut)) {
+      (void)::unlinkat(dirFd.fd, tmpName.c_str(), 0);
+      return false;
+    }
+    return true;
+  }
+  if (!verifyExistingInodeUnchangedPosix(dirFd.fd, base, origStat, mapPath,
+                                         errOut) ||
+      ::renameat(dirFd.fd, tmpName.c_str(), dirFd.fd, base.c_str()) != 0) {
+    if (errOut.empty())
+      errOut = "failed replacing file: " + mapPath.string();
+    (void)::unlinkat(dirFd.fd, tmpName.c_str(), 0);
     return false;
   }
   return true;
@@ -927,17 +1150,25 @@ void remapPreprocessedFixIt(const PreprocessResult &pp, FixItEdit &edit) {
   edit.endLine = range.endLine;
 }
 
-std::vector<Token> preprocessAndTokenizeImpl(const std::string &filename,
-                                             const std::string &source,
-                                             const PreprocessorOptions &options,
-                                             ParseFilesContext &ctx) {
+void appendUniqueIncludedFiles(const std::vector<std::string> &from,
+                               std::vector<std::string> *dest) {
+  if (dest == nullptr)
+    return;
+  for (const auto &inc : from) {
+    if (std::find(dest->begin(), dest->end(), inc) == dest->end())
+      dest->push_back(inc);
+  }
+}
+
+std::vector<Token>
+preprocessAndTokenizeWithContext(const std::string &filename,
+                                 const std::string &source,
+                                 const PreprocessorOptions &options,
+                                 ParseFilesContext ctx) {
   auto pp = preprocessSource(filename, source, options, ctx.diag, ctx.reqIds);
+  appendUniqueIncludedFiles(pp.includedFiles, ctx.includedFilesOut);
   if (pp.hadIoError && ctx.ppIoErrOut != nullptr && ctx.ppIoErrOut->empty())
     *ctx.ppIoErrOut = pp.ioErrorMessage;
-  if (ctx.includedFilesOut != nullptr) {
-    for (auto &inc : pp.includedFiles)
-      ctx.includedFilesOut->push_back(std::move(inc));
-  }
   size_t prevDiags = ctx.diag.diags.size();
   auto toks = tokenize(filename, pp.used ? pp.text : source, ctx.diag,
                        ctx.reqIds, options.compatMode);
@@ -960,8 +1191,8 @@ preprocessAndTokenizeSource(const std::string &filename,
                             DiagnosticEngine &diag,
                             std::vector<std::string> &reqIds,
                             std::string *ppIoErrOut) {
-  ParseFilesContext ctx{diag, reqIds, ppIoErrOut, nullptr};
-  return preprocessAndTokenizeImpl(filename, source, options, ctx);
+  return preprocessAndTokenizeWithContext(
+      filename, source, options, {diag, reqIds, ppIoErrOut, nullptr});
 }
 
 SourceUnitAST
@@ -970,8 +1201,8 @@ parseSingleSourceSyntax(const std::string &filename, const std::string &source,
                         DiagnosticEngine &diag,
                         std::vector<std::string> &reqIds) {
   std::vector<std::string> included;
-  ParseFilesContext ctx{diag, reqIds, nullptr, &included};
-  auto toks = preprocessAndTokenizeImpl(filename, source, options, ctx);
+  auto toks = preprocessAndTokenizeWithContext(
+      filename, source, options, {diag, reqIds, nullptr, &included});
   if (diag.hasError)
     return {};
   SourceUnitAST ast =
@@ -992,13 +1223,13 @@ bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
   }
   std::vector<Token> combinedTokens;
   std::vector<std::string> included;
+  std::vector<std::string> *externalInc = ctx.includedFilesOut;
   ctx.includedFilesOut = &included;
   for (const auto &inFile : inputFiles) {
     std::string text;
     if (!readTextFile(inFile, text, ioErrOut))
       return false;
-    auto fileToks =
-        preprocessAndTokenizeImpl(inFile, text, options, ctx);
+    auto fileToks = preprocessAndTokenizeWithContext(inFile, text, options, ctx);
     if (!fileToks.empty() && fileToks.back().kind == TokKind::Eof)
       fileToks.pop_back();
     for (auto &tok : fileToks)
@@ -1007,6 +1238,7 @@ bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
   combinedTokens.push_back(Token{TokKind::Eof, "", {inputFiles.back(), 1, 1}});
   astOut =
       parseSourceUnit(combinedTokens, ctx.diag, ctx.reqIds, options.compatMode);
+  appendUniqueIncludedFiles(included, externalInc);
   astOut.includedFiles = std::move(included);
   return true;
 }
@@ -1019,8 +1251,37 @@ bool parseSourceFiles(const std::vector<std::string> &inputFiles,
                       std::vector<std::string> &reqIds,
                       SourceUnitAST &astOut,
                       std::string &ioErrOut) {
-  return parseSourceFilesImpl(inputFiles, options, {diag, reqIds, nullptr},
-                              astOut, ioErrOut);
+  return parseSourceFilesImpl(inputFiles, options,
+                              {diag, reqIds, nullptr, nullptr}, astOut,
+                              ioErrOut);
+}
+
+bool parseSourceFiles(const std::vector<std::string> &inputFiles,
+                      const PreprocessorOptions &options,
+                      DiagnosticEngine &diag,
+                      std::vector<std::string> &reqIds,
+                      ParsedSourcesOutput &out) {
+  out = ParsedSourcesOutput{};
+  return parseSourceFilesImpl(inputFiles, options,
+                              {diag, reqIds, nullptr, &out.includedFiles},
+                              out.ast, out.ioError);
+}
+
+bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
+                             const PreprocessorOptions &options,
+                             DiagnosticEngine &diag,
+                             std::vector<std::string> &reqIds,
+                             PreprocessBundleOutput &out) {
+  out = PreprocessBundleOutput{};
+  for (const auto &inFile : inputFiles) {
+    std::string text;
+    if (!readTextFile(inFile, text, out.ioError))
+      return false;
+    auto pp = preprocessSource(inFile, text, options, diag, reqIds);
+    appendUniqueIncludedFiles(pp.includedFiles, &out.includedFiles);
+    out.bundle += pp.text;
+  }
+  return true;
 }
 
 bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
@@ -1029,15 +1290,28 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              std::vector<std::string> &reqIds,
                              std::string &bundleOut,
                              std::string &ioErrOut) {
-  bundleOut.clear();
+  PreprocessBundleOutput out;
+  bool ok = preprocessFilesToBundle(inputFiles, options, diag, reqIds, out);
+  bundleOut = std::move(out.bundle);
+  ioErrOut = std::move(out.ioError);
+  return ok;
+}
+
+void collectIncludedFilesBestEffort(
+    const std::vector<std::string> &inputFiles,
+    const PreprocessorOptions &options,
+    std::vector<std::string> &includedFilesOut) {
   for (const auto &inFile : inputFiles) {
     std::string text;
-    if (!readTextFile(inFile, text, ioErrOut))
-      return false;
-    auto pp = preprocessSource(inFile, text, options, diag, reqIds);
-    bundleOut += pp.text;
+    std::string ignoredErr;
+    if (!readTextFile(inFile, text, ignoredErr))
+      continue;
+    DiagnosticEngine scratchDiag;
+    std::vector<std::string> scratchReqs;
+    auto pp =
+        preprocessSource(inFile, text, options, scratchDiag, scratchReqs);
+    appendUniqueIncludedFiles(pp.includedFiles, &includedFilesOut);
   }
-  return true;
 }
 
 namespace {
@@ -1356,10 +1630,14 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   FrontendCompileResult res;
   if (opts.recordCliReqIds)
     recordFrontendCliReqIds(opts, 1, res.reqIds);
+  auto toks = preprocessAndTokenizeWithContext(
+      filename, source, opts.ppOpts,
+      {res.diag, res.reqIds, nullptr, &res.includedFiles});
   SourceUnitAST ast =
-      parseSingleSourceSyntax(filename, source, opts.ppOpts, res.diag,
-                              res.reqIds);
-  res.includedFiles = ast.includedFiles;
+      res.diag.hasError
+          ? SourceUnitAST{}
+          : parseSourceUnit(toks, res.diag, res.reqIds, opts.ppOpts.compatMode);
+  ast.includedFiles = res.includedFiles;
   SemanticIndex *idxPtr = opts.buildSemanticIndex ? &res.index : nullptr;
   if (!hasPreprocOrLexError(res.diag)) {
     res.program =
@@ -1380,8 +1658,9 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
   SourceUnitAST ast;
   std::string ppIoErr;
   if (!parseSourceFilesImpl(inputFiles, opts.ppOpts,
-                            {out.diag, out.reqIds, &ppIoErr, nullptr}, ast,
-                            ioErrOut)) {
+                            {out.diag, out.reqIds, &ppIoErr,
+                             &out.includedFiles},
+                            ast, ioErrOut)) {
     return false;
   }
   out.includedFiles = ast.includedFiles;

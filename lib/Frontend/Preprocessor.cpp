@@ -3,6 +3,7 @@
 
 #include "nsx/Frontend/Diagnostic.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -1463,7 +1464,11 @@ private:
                   "cannot find included file '" + incTarget + "'");
       return;
     }
-    state.out.includedFiles.push_back(resolved);
+    if (std::find(state.out.includedFiles.begin(),
+                  state.out.includedFiles.end(),
+                  resolved) == state.out.includedFiles.end()) {
+      state.out.includedFiles.push_back(resolved);
+    }
     std::string key = canonicalFileKey(resolved);
     if (pragmaOnceSet_.count(key))
       return;

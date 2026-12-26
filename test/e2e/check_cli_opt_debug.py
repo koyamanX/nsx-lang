@@ -187,6 +187,61 @@ def verify_common_debug_map_collisions(
     )
     assert inc_hdr.read_text(encoding="utf-8") == hdr_text
 
+    # Simulation stimulus file (--sim-stim, including literal '-') and --equiv-rhs input collisions
+    stim_text = "tick 1\n"
+    stim_victim = col_dir / "session.stim"
+    stim_victim.write_text(stim_text, encoding="utf-8", newline="\n")
+    assert_rejected(
+        [
+            str(tool_bin),
+            "--sim",
+            "--sim-stim",
+            str(stim_victim),
+            "--emit-debug-map",
+            str(stim_victim),
+            str(src_victim),
+        ],
+        env=env,
+        stderr_substr="must not alias --sim-stim file",
+    )
+    assert stim_victim.read_text(encoding="utf-8") == stim_text
+
+    dash_stim_dir = col_dir / "dash_stim_cwd"
+    dash_stim_dir.mkdir()
+    dash_stim_file = dash_stim_dir / "-"
+    dash_stim_file.write_text(stim_text, encoding="utf-8", newline="\n")
+    assert_rejected(
+        [
+            str(tool_bin),
+            "--sim",
+            "--sim-stim",
+            "-",
+            "--emit-debug-map",
+            "./-",
+            str(src_victim),
+        ],
+        cwd=dash_stim_dir,
+        env=env,
+        stderr_substr="must not alias --sim-stim file",
+    )
+    assert dash_stim_file.read_text(encoding="utf-8") == stim_text
+
+    rhs_victim = col_dir / "rhs_equiv.nsx"
+    rhs_victim.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+    assert_rejected(
+        [
+            str(tool_bin),
+            "--equiv-rhs",
+            str(rhs_victim),
+            "--emit-debug-map",
+            str(rhs_victim),
+            str(src_victim),
+        ],
+        env=env,
+        stderr_substr="must not alias --equiv-rhs file",
+    )
+    assert rhs_victim.read_text(encoding="utf-8") == SAMPLE_CIRCUIT
+
     # Active artifact output collisions (including --verify-json and --wave)
     for idx, (prefix_flags, suffix_ext, expected_role) in enumerate(artifact_flags):
         shared_out = col_dir / f"shared_{idx}{suffix_ext}"
@@ -975,6 +1030,34 @@ def verify_auto_map_unrelated_file_protection(
         expected_opt="O1",
         expected_debug=True,
     )
+
+    # Auto-derived debug map recognizes pre-existing generated map even when module name > 4096 chars
+    long_dir = sandbox / "long_mod_auto_map"
+    long_dir.mkdir()
+    long_mod_name = "LongMod_" + ("A" * 5000)
+    long_src = long_dir / "long_mod.nsx"
+    long_src.write_text(
+        f"declare {long_mod_name} {{ input x; output y; }}\n"
+        f"module {long_mod_name} {{ y = x; }}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    long_sv = long_dir / "long_mod.sv"
+    long_map = long_dir / "long_mod.debug.json"
+    r_seed_long = invoke_binary(
+        [*nsxc_ft, "--check", "--emit-debug-map", str(long_map), str(long_src)],
+        env=env,
+    )
+    assert r_seed_long.returncode == 0, r_seed_long.stderr
+    assert json.loads(long_map.read_text(encoding="utf-8"))["module"] == long_mod_name
+    r_auto_long = invoke_binary(
+        [*nsxc_ft, "--debug", "--output", str(long_sv), str(long_src)],
+        env=env,
+    )
+    assert r_auto_long.returncode == 0, f"Long-module auto-map rejected: {r_auto_long.stderr}"
+    long_map_obj = json.loads(long_map.read_text(encoding="utf-8"))
+    assert long_map_obj["module"] == long_mod_name
+    assert long_map_obj["debug"] is True
 
 
 def verify_nsxc_backend_trace_and_diag_on_map_failure(

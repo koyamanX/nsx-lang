@@ -69,6 +69,12 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             --standalone $<TARGET_FILE:nsx-frontend-standalone>
   )
   add_test(
+    NAME nsx_equiv_miter_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_equiv_miter.py"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+  )
+  add_test(
     NAME nsx_cli_opt_debug_e2e
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/e2e/check_cli_opt_debug.py"
@@ -140,6 +146,15 @@ add_test(
           --nsxc $<TARGET_FILE:nsxc>
           --allow-missing-standalone
           ${_nsx_sim_e2e_firtool_args}
+)
+
+add_test(
+  NAME nsx_equiv_miter_e2e
+  COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_SOURCE_DIR}/test/e2e/check_equiv_miter.py"
+          --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+          --nsxc $<TARGET_FILE:nsxc>
+          --allow-missing-standalone
 )
 
 add_test(

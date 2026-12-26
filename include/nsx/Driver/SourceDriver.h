@@ -50,6 +50,18 @@ struct ArtifactPathEntry {
   std::string path;
 };
 
+struct ParsedSourcesOutput {
+  nsx::fe::SourceUnitAST ast;
+  std::vector<std::string> includedFiles;
+  std::string ioError;
+};
+
+struct PreprocessBundleOutput {
+  std::string bundle;
+  std::vector<std::string> includedFiles;
+  std::string ioError;
+};
+
 /// Reads an entire text file in binary mode into `out`.
 bool readTextFile(const std::filesystem::path &path, std::string &out,
                   std::string &errOut);
@@ -122,6 +134,14 @@ bool parseSourceFiles(const std::vector<std::string> &inputFiles,
                       nsx::fe::SourceUnitAST &astOut,
                       std::string &ioErrOut);
 
+/// Reads, preprocesses, tokenizes, and parses multiple input files, recording
+/// resolved `#include` header paths in `out.includedFiles`.
+bool parseSourceFiles(const std::vector<std::string> &inputFiles,
+                      const nsx::fe::PreprocessorOptions &options,
+                      nsx::fe::DiagnosticEngine &diag,
+                      std::vector<std::string> &reqIds,
+                      ParsedSourcesOutput &out);
+
 /// Reads and preprocesses multiple input files, concatenating output into `bundleOut`.
 bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              const nsx::fe::PreprocessorOptions &options,
@@ -129,6 +149,21 @@ bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
                              std::vector<std::string> &reqIds,
                              std::string &bundleOut,
                              std::string &ioErrOut);
+
+/// Reads and preprocesses multiple input files, recording resolved `#include`
+/// header paths in `out.includedFiles`.
+bool preprocessFilesToBundle(const std::vector<std::string> &inputFiles,
+                             const nsx::fe::PreprocessorOptions &options,
+                             nsx::fe::DiagnosticEngine &diag,
+                             std::vector<std::string> &reqIds,
+                             PreprocessBundleOutput &out);
+
+/// Preprocesses readable `inputFiles` with a scratch diagnostic engine to
+/// collect all resolved `#include` header paths into `includedFilesOut`.
+void collectIncludedFilesBestEffort(
+    const std::vector<std::string> &inputFiles,
+    const nsx::fe::PreprocessorOptions &options,
+    std::vector<std::string> &includedFilesOut);
 
 /// Applies a standalone `-O0` / `-O1` / `-O2` / `--debug` CLI flag with last-flag-wins semantics.
 bool applyOptOrDebugFlag(std::string_view arg, nsx::fe::CompileConfig &cfg);
