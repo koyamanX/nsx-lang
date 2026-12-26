@@ -8,6 +8,7 @@
 #include <iosfwd>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,13 @@ enum class ResetPolarity { ActiveHigh, ActiveLow };
 enum class ResetMode { Async, Sync };
 enum class CompileTarget { Synth, Sim };
 
+struct ReadMemSnapshotEntry {
+  bool exists = false;
+  std::string contents;
+};
+using ReadMemSnapshotCache =
+    std::unordered_map<std::string, ReadMemSnapshotEntry>;
+
 struct CompileConfig {
   ClockEdge clockEdge = ClockEdge::Rising;
   ResetPolarity resetPolarity = ResetPolarity::ActiveHigh;
@@ -26,6 +34,7 @@ struct CompileConfig {
   CompatMode compatMode = CompatMode::Strict;
   std::string clockName = "m_clock";
   std::string resetName = "p_reset";
+  ReadMemSnapshotCache *readMemCache = nullptr;
 };
 
 struct CoreExpr {

@@ -257,6 +257,34 @@ std::filesystem::path resolveReadMemPath(const std::string &fname,
   return p;
 }
 
+bool readReadMemRawText(const CompileConfig &cfg, const std::string &fname,
+                        const std::string &sourceFile, std::string &rawOut) {
+  std::string cacheKey;
+  if (cfg.readMemCache != nullptr) {
+    cacheKey = sourceFile;
+    cacheKey.push_back('\0');
+    cacheKey += fname;
+    auto it = cfg.readMemCache->find(cacheKey);
+    if (it != cfg.readMemCache->end()) {
+      if (!it->second.exists)
+        return false;
+      rawOut = it->second.contents;
+      return true;
+    }
+  }
+  std::ifstream ifs(resolveReadMemPath(fname, sourceFile));
+  if (!ifs.is_open()) {
+    if (cfg.readMemCache != nullptr)
+      (*cfg.readMemCache)[cacheKey] = ReadMemSnapshotEntry{false, ""};
+    return false;
+  }
+  rawOut.assign((std::istreambuf_iterator<char>(ifs)),
+                std::istreambuf_iterator<char>());
+  if (cfg.readMemCache != nullptr)
+    (*cfg.readMemCache)[cacheKey] = ReadMemSnapshotEntry{true, rawOut};
+  return true;
+}
+
 size_t skipLineComment(const std::string &raw, size_t i) {
   while (i < raw.size() && raw[i] != '\n')
     ++i;
@@ -589,14 +617,12 @@ bool ModuleElaborator::evalInitValue(const InitEvalQuery &q,
 
 bool ModuleElaborator::loadReadMemFile(const ReadMemRequest &req,
                                        SymbolEntry &memSym) {
-  std::ifstream ifs(resolveReadMemPath(req.fname, req.sourceFile));
-  if (!ifs.is_open()) {
+  std::string raw;
+  if (!readReadMemRawText(config_, req.fname, req.sourceFile, raw)) {
     diag_.error("E5003", "sema", req.loc,
                 "cannot open memory initialization file '" + req.fname + "'");
     return false;
   }
-  std::string raw((std::istreambuf_iterator<char>(ifs)),
-                  std::istreambuf_iterator<char>());
   std::string stripped = stripMemFileComments(raw);
 
   if (!memSym.regHasInit) {

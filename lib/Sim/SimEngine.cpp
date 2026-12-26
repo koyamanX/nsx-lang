@@ -343,7 +343,7 @@ void SimEngine::initTraceDescriptors() {
 
 void SimEngine::resetToInitialState() {
   cycleCount_ = 0;
-  hasRunNormalTick_ = false;
+  memHasRunNormalTick_.clear();
   stopped_ = false;
   stopReason_ = SimStopReason::Running;
   inputVals_.clear();
@@ -376,11 +376,36 @@ void SimEngine::resetToInitialState() {
     regVals_[r.name] =
         startZero ? Vec4::allZero(r.width) : Vec4::allX(r.width);
   }
-  for (const auto &m : mod_.memories)
+  for (const auto &m : mod_.memories) {
     memVals_[m.name] = makeInitialMemoryWords(m);
+    memHasRunNormalTick_[m.name] = false;
+  }
 
   initTraceDescriptors();
   settleCombinational();
+}
+
+bool SimEngine::hasMemoryRunNormalTick(const std::string &memName) const {
+  auto it = memHasRunNormalTick_.find(memName);
+  return it != memHasRunNormalTick_.end() && it->second;
+}
+
+bool SimEngine::isFiredClock(
+    const std::unordered_map<std::string, bool> &fired,
+    const std::string &clkSignal) const {
+  const std::string &clk =
+      clkSignal.empty() ? mod_.config.clockName : clkSignal;
+  auto fIt = fired.find(clk);
+  return fIt != fired.end() && fIt->second;
+}
+
+void SimEngine::recordTermination(SimStopReason reason) {
+  stopped_ = true;
+  if (stopReason_ == SimStopReason::MemHazard)
+    return;
+  if (stopReason_ == SimStopReason::Stop && reason != SimStopReason::MemHazard)
+    return;
+  stopReason_ = reason;
 }
 
 bool SimEngine::isResetActiveBit(Bit4 rstBit) const {
@@ -416,7 +441,7 @@ bool SimEngine::applySingleAsyncResetPass() {
     }
   }
   for (const auto &m : mod_.memories) {
-    if (!m.hasSimReset || !hasRunNormalTick_)
+    if (!m.hasSimReset || !hasMemoryRunNormalTick(m.name))
       continue;
     const std::string &rstSig =
         m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
@@ -644,8 +669,7 @@ void SimEngine::driveInputBatch(
       regVals_ = std::move(savedRegs);
       memVals_ = std::move(savedMems);
       evaluateWiresAndOutputs();
-      stopped_ = true;
-      stopReason_ = SimStopReason::MaxCycles;
+      recordTermination(SimStopReason::MaxCycles);
       return;
     }
     ++cycleCount_;
@@ -705,16 +729,12 @@ std::unordered_map<std::string, bool> SimEngine::computeTickFiredClocks() {
   return fired;
 }
 
-Vec4 SimEngine::computeRegisterNext(const CoreReg &reg, const Vec4 &curVal,
-                                    bool &anyResetActiveOut) {
+Vec4 SimEngine::computeRegisterNext(const CoreReg &reg, const Vec4 &curVal) {
   const std::string &rstSig =
       reg.resetSignal.empty() ? mod_.config.resetName : reg.resetSignal;
   bool rstActive = reg.hasReset && isSignalResetActive(rstSig);
-  if (rstActive) {
-    anyResetActiveOut = true;
-    if (reg.hasInit)
-      return makeRegInitVec(reg).resizeUnsigned(reg.width);
-  }
+  if (rstActive && reg.hasInit)
+    return makeRegInitVec(reg).resizeUnsigned(reg.width);
 
   enum class AccState { Hold, One, Conflict };
   AccState state = AccState::Hold;
@@ -759,8 +779,9 @@ SimEngine::computeMemoryNext(const CoreMem &mem,
   const std::string &rstSig =
       mem.resetSignal.empty() ? mod_.config.resetName : mem.resetSignal;
   if (mem.hasSimReset && isSignalResetActive(rstSig)) {
-    return hasRunNormalTick_ ? std::vector<Vec4>(mem.depth, Vec4::allX(mem.width))
-                             : curWords;
+    return hasMemoryRunNormalTick(mem.name)
+               ? std::vector<Vec4>(mem.depth, Vec4::allX(mem.width))
+               : curWords;
   }
 
   struct EvalWr {
@@ -820,41 +841,38 @@ void SimEngine::executeClockStep(
   std::unordered_map<std::string, Vec4> nextRegs = regVals_;
   std::unordered_map<std::string, std::vector<Vec4>> nextMems = memVals_;
   std::vector<std::string> hazardousMems;
-  bool anyRstActive = isSignalResetActive(mod_.config.resetName);
+  std::vector<std::string> normalTickMems;
   bool fatalMemHazard = false;
 
   for (const auto &r : mod_.registers) {
-    const std::string &clk =
-        r.clockSignal.empty() ? mod_.config.clockName : r.clockSignal;
-    auto fIt = fired.find(clk);
-    if (fIt != fired.end() && fIt->second)
-      nextRegs[r.name] = computeRegisterNext(r, regVals_[r.name], anyRstActive);
+    if (isFiredClock(fired, r.clockSignal))
+      nextRegs[r.name] = computeRegisterNext(r, regVals_[r.name]);
   }
   for (const auto &m : mod_.memories) {
-    const std::string &clk =
-        m.clockSignal.empty() ? mod_.config.clockName : m.clockSignal;
-    auto fIt = fired.find(clk);
-    if (fIt != fired.end() && fIt->second) {
-      bool thisMemHazard = false;
-      nextMems[m.name] =
-          computeMemoryNext(m, memVals_[m.name], thisMemHazard);
-      if (thisMemHazard) {
-        fatalMemHazard = true;
-        hazardousMems.push_back(m.name);
-      }
+    if (!isFiredClock(fired, m.clockSignal))
+      continue;
+    const std::string &mRstSig =
+        m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
+    if (!m.hasSimReset || !isSignalResetActive(mRstSig))
+      normalTickMems.push_back(m.name);
+    bool thisMemHazard = false;
+    nextMems[m.name] =
+        computeMemoryNext(m, memVals_[m.name], thisMemHazard);
+    if (thisMemHazard) {
+      fatalMemHazard = true;
+      hazardousMems.push_back(m.name);
     }
   }
 
   if (fatalMemHazard) {
     for (const auto &mName : hazardousMems)
       memVals_[mName] = std::move(nextMems[mName]);
-    stopped_ = true;
-    stopReason_ = SimStopReason::MemHazard;
+    recordTermination(SimStopReason::MemHazard);
   } else {
     memVals_ = std::move(nextMems);
     regVals_ = std::move(nextRegs);
-    if (!anyRstActive)
-      hasRunNormalTick_ = true;
+    for (const auto &mName : normalTickMems)
+      memHasRunNormalTick_[mName] = true;
   }
 }
 
@@ -932,9 +950,8 @@ void SimEngine::dispatchSimTask(size_t idx, const CoreSimTask &st,
       stdoutBuf_.push_back('\n');
     }
     events_.push_back(SimEvent{cycleCount_, st.kind, "", "", rendered});
-    stopped_ = true;
-    stopReason_ =
-        (st.kind == "finish") ? SimStopReason::Finish : SimStopReason::Stop;
+    recordTermination((st.kind == "finish") ? SimStopReason::Finish
+                                            : SimStopReason::Stop);
   }
 }
 
@@ -943,11 +960,10 @@ void SimEngine::evaluatePreEdgeSimTasks(
   if (!cfg_.executeSimTasks || mod_.simTasks.empty())
     return;
   for (size_t idx = 0; idx < mod_.simTasks.size(); ++idx) {
+    if (stopped_)
+      break;
     const auto &st = mod_.simTasks[idx];
-    const std::string &clk =
-        st.clockSignal.empty() ? mod_.config.clockName : st.clockSignal;
-    auto fIt = fired.find(clk);
-    if (fIt == fired.end() || !fIt->second)
+    if (!isFiredClock(fired, st.clockSignal))
       continue;
     if (evalExpr(*st.guard).truth() != Bit4::B1)
       continue;
@@ -1026,8 +1042,7 @@ void SimEngine::tick() {
   if (stopped_)
     return;
   if (cycleCount_ >= cfg_.maxCycles) {
-    stopped_ = true;
-    stopReason_ = SimStopReason::MaxCycles;
+    recordTermination(SimStopReason::MaxCycles);
     return;
   }
   ++cycleCount_;
@@ -1084,8 +1099,7 @@ void SimEngine::recordFinalSnapshot() {
 SimRunResult SimEngine::runAuto() {
   resetToInitialState();
   if (cfg_.maxCycles == 0U) {
-    stopped_ = true;
-    stopReason_ = SimStopReason::MaxCycles;
+    recordTermination(SimStopReason::MaxCycles);
     return finalizeResult();
   }
   if (cfg_.resetCycles > 0U &&
@@ -1093,8 +1107,7 @@ SimRunResult SimEngine::runAuto() {
     (void)setReset(true);
     for (uint64_t r = 0; r < cfg_.resetCycles && !stopped_; ++r) {
       if (cycleCount_ >= cfg_.maxCycles) {
-        stopped_ = true;
-        stopReason_ = SimStopReason::MaxCycles;
+        recordTermination(SimStopReason::MaxCycles);
         break;
       }
       tick();
@@ -1104,10 +1117,8 @@ SimRunResult SimEngine::runAuto() {
   }
   while (!stopped_ && cycleCount_ < cfg_.maxCycles)
     tick();
-  if (!stopped_ && cycleCount_ >= cfg_.maxCycles) {
-    stopped_ = true;
-    stopReason_ = SimStopReason::MaxCycles;
-  }
+  if (!stopped_ && cycleCount_ >= cfg_.maxCycles)
+    recordTermination(SimStopReason::MaxCycles);
   recordFinalSnapshot();
   return finalizeResult();
 }
@@ -1224,10 +1235,8 @@ bool SimEngine::runStimulusScript(std::string_view scriptText,
     if (!dispatchStimLine(line, lineNo, errOut))
       return false;
   }
-  if (!stopped_) {
-    stopped_ = true;
-    stopReason_ = SimStopReason::StimulusDone;
-  }
+  if (!stopped_)
+    recordTermination(SimStopReason::StimulusDone);
   recordFinalSnapshot();
   return true;
 }

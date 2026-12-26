@@ -714,9 +714,7 @@ FrontendCompileOptions makeDriverCompileOptions(const CliOptions &opts) {
   feOpts.config = opts.config;
   feOpts.ppOpts = opts.ppOpts;
   feOpts.topName = opts.topName;
-  feOpts.checkOnly = opts.checkOnly ||
-                     (skipSvSynthesis(opts) && opts.emitMLIRPath.empty() &&
-                      opts.emitHWMLIRPath.empty());
+  feOpts.checkOnly = opts.checkOnly || !hasPrimaryArtifactEmission(opts);
   feOpts.recordCliReqIds = true;
   feOpts.usedClockResetFlag = opts.usedClockResetFlag;
   feOpts.usedResetPolarityFlag = opts.usedResetPolarityFlag;
@@ -1173,6 +1171,9 @@ int main(int argc, char **argv) {
     }
   }
 
+  ReadMemSnapshotCache readMemCache;
+  opts.config.readMemCache = &readMemCache;
+
   SemanticIndex semIndex;
   SemanticIndex *indexPtr =
       opts.emitSemanticIndexPath.empty() ? nullptr : &semIndex;
@@ -1205,11 +1206,10 @@ int main(int argc, char **argv) {
 
   if (!emitCoreIRIfRequested(opts, selectedMod))
     return 1;
-  if (opts.simMode) {
-    if (!executeRequestedSimulation(opts, ast, selectedMod, diag)) {
-      flushDiagnostics(diag, opts.diagJsonPath);
-      return 1;
-    }
+  if (opts.simMode &&
+      !executeRequestedSimulation(opts, ast, selectedMod, diag)) {
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return 1;
   }
   if (opts.verifyMode) {
     if (!runVerifyStep(opts, selectedMod, diag)) {

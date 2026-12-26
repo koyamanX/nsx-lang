@@ -491,11 +491,24 @@ WasmVerifyResult wasmVerifySource(const std::string &filename,
   return out;
 }
 
+constexpr unsigned kMaxWasmSimCycles = 100000U;
+constexpr size_t kMaxWasmSimStimulusBytes = 1024U * 1024U;
+
 WasmSimResult wasmSimulateSource(const std::string &filename,
                                  const std::string &source, unsigned maxCycles,
                                  const std::string &stimulusScript,
                                  const std::string &optionsJson) {
   WasmSimResult out;
+  if (maxCycles > kMaxWasmSimCycles) {
+    out.errorMessage = "maxCycles " + std::to_string(maxCycles) +
+                       " exceeds maximum " + std::to_string(kMaxWasmSimCycles);
+    return out;
+  }
+  if (stimulusScript.size() > kMaxWasmSimStimulusBytes) {
+    out.errorMessage = "stimulusScript size exceeds maximum " +
+                       std::to_string(kMaxWasmSimStimulusBytes) + " bytes";
+    return out;
+  }
   FrontendCompileOptions opts;
   if (!parseWasmCompileOptions(optionsJson, opts, out.errorMessage))
     return out;

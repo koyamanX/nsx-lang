@@ -602,13 +602,38 @@ std::filesystem::path resolveOutputTargetPath(const std::filesystem::path &p) {
   return cur.lexically_normal();
 }
 
+#ifdef _WIN32
+bool equalsAsciiCaseInsensitive(std::string_view a, std::string_view b) {
+  if (a.size() != b.size())
+    return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    char ca = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] + 32) : a[i];
+    char cb = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] + 32) : b[i];
+    if (ca != cb)
+      return false;
+  }
+  return true;
+}
+#endif
+
 bool isDiscardDevicePath(const std::string &rawPath,
                          const std::filesystem::path &resolved) {
-  if (rawPath == "/dev/null" || rawPath == "NUL" || rawPath == "nul" ||
-      rawPath == "\\\\.\\NUL" || rawPath == "\\\\.\\nul") {
+#ifdef _WIN32
+  (void)resolved;
+  return equalsAsciiCaseInsensitive(rawPath, "nul") ||
+         equalsAsciiCaseInsensitive(rawPath, "\\\\.\\nul") ||
+         equalsAsciiCaseInsensitive(rawPath, "//./nul");
+#else
+  if (rawPath == "/dev/null" || resolved == std::filesystem::path("/dev/null"))
     return true;
+  std::error_code ec;
+  if (std::filesystem::exists(rawPath, ec) && !ec) {
+    std::error_code eqEc;
+    if (std::filesystem::equivalent(rawPath, "/dev/null", eqEc) && !eqEc)
+      return true;
   }
-  return resolved == std::filesystem::path("/dev/null");
+  return false;
+#endif
 }
 
 bool outputPathsCollide(const OutputDestinationSpec &a,

@@ -137,12 +137,15 @@ private:
                        unsigned width) const;
   bool isResetActiveBit(Bit4 rstBit) const;
   bool isSignalResetActive(const std::string &rstName);
+  bool isFiredClock(const std::unordered_map<std::string, bool> &fired,
+                    const std::string &clkSignal) const;
+  bool hasMemoryRunNormalTick(const std::string &memName) const;
+  void recordTermination(SimStopReason reason);
   Bit4 evalClockTruth(const std::string &clkName);
   std::unordered_map<std::string, bool> computeTickFiredClocks();
   void executeClockStep(const std::unordered_map<std::string, bool> &fired);
   void executeClockCascade(std::unordered_map<std::string, bool> fired);
-  Vec4 computeRegisterNext(const nsx::fe::CoreReg &reg, const Vec4 &curVal,
-                           bool &anyResetActiveOut);
+  Vec4 computeRegisterNext(const nsx::fe::CoreReg &reg, const Vec4 &curVal);
   std::vector<Vec4> computeMemoryNext(const nsx::fe::CoreMem &mem,
                                       const std::vector<Vec4> &curWords,
                                       bool &fatalStopOut);
@@ -167,7 +170,7 @@ private:
   const nsx::fe::CoreModule &mod_;
   SimConfig cfg_;
   uint64_t cycleCount_ = 0;
-  bool hasRunNormalTick_ = false;
+  std::unordered_map<std::string, bool> memHasRunNormalTick_;
   bool stopped_ = false;
   SimStopReason stopReason_ = SimStopReason::Running;
 

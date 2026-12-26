@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1071,11 +1072,26 @@ module DispSmt {
         assert run_sim_bin(exe, [src], ["--sim-stim", str(bad_stim)]).returncode != 0
 
 
-def check_round3_regressions(exe: Path, work: Path) -> None:
+def resolve_firtool(explicit: Path | None, nsxc_exe: Path | None) -> Path | None:
+    if explicit is not None:
+        assert explicit.is_file(), f"Missing --firtool binary: {explicit}"
+        return explicit.resolve()
+    if nsxc_exe is not None:
+        exe_name = "firtool.exe" if os.name == "nt" else "firtool"
+        sibling = nsxc_exe.parent / exe_name
+        if sibling.is_file() and os.access(sibling, os.X_OK):
+            return sibling.resolve()
+    found = shutil.which("firtool")
+    return Path(found).resolve() if found else None
+
+
+def check_round3_regressions(
+    exe: Path, work: Path, firtool_bin: Path | None
+) -> None:
     is_nsxc = exe.name.startswith("nsxc")
 
     # 1. Symlink prefix with '..' (link -> real/inner, link/../out.json == real/out.json != ./out.json)
-    #    and discard device (/dev/null / NUL) exemption + standalone -E --diagnostics-json -
+    #    and discard device (os.devnull) exemption + standalone -E --diagnostics-json -
     simple_nsx = work / "simple_r3.nsx"
     simple_nsx.write_text(
         """\
@@ -1266,11 +1282,13 @@ module ParentTimeDiv {
     ct_core_json = json.loads(ct_core.read_text(encoding="utf-8"))
     assert ct_core_json["sim_tasks"][0]["clock_signal"] == "u__m_clock"
 
-    if is_nsxc:
+    if is_nsxc and firtool_bin is not None:
         ct_sv = work / "child_time_sim.sv"
         p_ct_sv = subprocess.run(
             [
                 str(exe),
+                "--firtool",
+                str(firtool_bin),
                 "--target",
                 "sim",
                 "--top",
@@ -1411,12 +1429,14 @@ module TopChildOnly {
     assert f"0{mclk_code}" in vcd_lines
 
     # 5. nsxc --sim --output hw.sv (without explicit --target) keeps hw.sv synthesis-clean
-    if is_nsxc:
+    if is_nsxc and firtool_bin is not None:
         hw_sv = work / "synth_clean.sv"
         sim_rep = work / "synth_clean.sim.json"
         p_both = subprocess.run(
             [
                 str(exe),
+                "--firtool",
+                str(firtool_bin),
                 "--sim",
                 "--max-cycles",
                 "5",
@@ -1438,6 +1458,245 @@ module TopChildOnly {
         both_rep = json.loads(sim_rep.read_text(encoding="utf-8"))
         assert "SIM_TASK_ONLY_BANNER" in both_rep["stdout"]
         assert both_rep["stop_reason"] == "finish"
+
+
+def check_round4_regressions(exe: Path, work: Path) -> None:
+    is_nsxc = exe.name.startswith("nsxc")
+
+    # 1. _stop followed by _finish (and trailing _display) in the same task batch:
+    #    must halt the batch at _stop, preserve stop_reason == "stop", passed == False,
+    #    and exit non-zero without allowing _finish to overwrite abnormal termination.
+    stop_fin_nsx = work / "stop_then_finish.nsx"
+    stop_fin_nsx.write_text(
+        """\
+declare StopThenFinish simulation {
+    input go;
+    output q;
+}
+module StopThenFinish {
+    q = go;
+    if (go) {
+        _display("BEFORE_STOP");
+        _stop("HALT_NOW");
+        _finish("LATE_FINISH");
+        _display("AFTER_FINISH");
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    stop_fin_stim = work / "stop_then_finish.stim"
+    stop_fin_stim.write_text(
+        "drive go=0\ntick 1\ndrive go=1\ntick 1\ntick 1\n",
+        encoding="utf-8",
+    )
+    stop_fin_rep = work / "stop_then_finish.rep.json"
+    p_sf = run_sim_bin(
+        exe,
+        [stop_fin_nsx],
+        ["--sim-stim", str(stop_fin_stim), "--sim-json", str(stop_fin_rep)],
+    )
+    assert p_sf.returncode != 0, "Expected non-zero exit when _stop fires before _finish"
+    sf_data = json.loads(stop_fin_rep.read_text(encoding="utf-8"))
+    assert sf_data["passed"] is False, sf_data
+    assert sf_data["stop_reason"] == "stop", sf_data
+    assert "BEFORE_STOP" in sf_data["stdout"]
+    assert "HALT_NOW" in sf_data["stdout"]
+    assert "LATE_FINISH" not in sf_data["stdout"], sf_data["stdout"]
+    assert "AFTER_FINISH" not in sf_data["stdout"], sf_data["stdout"]
+    assert [ev["kind"] for ev in sf_data["events"]] == ["display", "stop"], sf_data["events"]
+
+    # 2. Per-memory normal-operation tracking independent of unrelated child resets:
+    #    writing 0x55 to parent memory while child stays in reset must still mark
+    #    parent memory as having run a normal tick so later parent reset invalidates
+    #    parent memory to X (both async and sync), while child memory held in reset
+    #    with zero normal ticks preserves its initial contents until it runs normally.
+    indep_rst_nsx = work / "indep_mem_reset.nsx"
+    indep_rst_nsx.write_text(
+        """\
+declare ChildHeldInReset interface {
+    input m_clock, p_reset, cwe;
+    input cwdata[8];
+    output cr_q[4], cm_q[8];
+}
+module ChildHeldInReset {
+    reg cr[4] = 4'h7;
+    mem cm[2][8] = { 8'hAA, 8'hBB };
+    cr := cr + 4'd1;
+    if (cwe) cm[1'b0] := cwdata;
+    cr_q = cr;
+    cm_q = cm[1'b0];
+}
+declare ParentMemIndep {
+    input child_rst, pwe, cwe;
+    input pwdata[8], cwdata[8];
+    output pm_q[8], cr_q[4], cm_q[8];
+}
+module ParentMemIndep {
+    mem pm[2][8] = { 8'h11, 8'h22 };
+    ChildHeldInReset u;
+    if (pwe) pm[1'b0] := pwdata;
+    u.m_clock = m_clock;
+    u.p_reset = child_rst;
+    u.cwe = cwe;
+    u.cwdata = cwdata;
+    pm_q = pm[1'b0];
+    cr_q = u.cr_q;
+    cm_q = u.cm_q;
+}
+""",
+        encoding="utf-8",
+    )
+    indep_async_stim = work / "indep_mem_async.stim"
+    indep_async_stim.write_text(
+        "drive child_rst=1 pwe=0 pwdata=8'h00 cwe=0 cwdata=8'h00\n"
+        "reset_on\ntick 1\nreset_off\n"
+        "drive pwe=1 pwdata=8'h55\ntick 1\n"
+        "drive pwe=0\nsample pm_q cr_q cm_q\n"
+        "reset_on\nsample pm_q cr_q cm_q\nreset_off\n"
+        "drive child_rst=0 cwe=1 cwdata=8'h77\ntick 1\n"
+        "drive cwe=0\nsample cm_q\n"
+        "drive child_rst=1\nsample cm_q\n",
+        encoding="utf-8",
+    )
+    indep_async_rep = work / "indep_mem_async.rep.json"
+    p_ia = run_sim_bin(
+        exe,
+        [indep_rst_nsx],
+        [
+            "--top",
+            "ParentMemIndep",
+            "--reset-mode",
+            "async",
+            "--sim-stim",
+            str(indep_async_stim),
+            "--sim-json",
+            str(indep_async_rep),
+        ],
+    )
+    assert p_ia.returncode == 0, p_ia.stderr
+    ia_s = json.loads(indep_async_rep.read_text(encoding="utf-8"))["scripted_samples"]
+    assert ia_s[0]["pm_q"]["hex"] == "55"
+    assert ia_s[0]["cr_q"]["hex"] == "7"
+    assert ia_s[0]["cm_q"]["hex"] == "aa"
+    assert ia_s[1]["pm_q"]["bin"] == "xxxxxxxx", ia_s[1]
+    assert ia_s[1]["cm_q"]["hex"] == "aa", ia_s[1]
+    assert ia_s[2]["cm_q"]["hex"] == "77", ia_s[2]
+    assert ia_s[3]["cm_q"]["bin"] == "xxxxxxxx", ia_s[3]
+
+    indep_sync_stim = work / "indep_mem_sync.stim"
+    indep_sync_stim.write_text(
+        "drive child_rst=1 pwe=0 pwdata=8'h00 cwe=0 cwdata=8'h00\n"
+        "reset_on\ntick 1\nreset_off\n"
+        "drive pwe=1 pwdata=8'h55\ntick 1\n"
+        "drive pwe=0\nsample pm_q cr_q cm_q\n"
+        "reset_on\ntick 1\nsample pm_q cr_q cm_q\n",
+        encoding="utf-8",
+    )
+    indep_sync_rep = work / "indep_mem_sync.rep.json"
+    p_is = run_sim_bin(
+        exe,
+        [indep_rst_nsx],
+        [
+            "--top",
+            "ParentMemIndep",
+            "--reset-mode",
+            "sync",
+            "--sim-stim",
+            str(indep_sync_stim),
+            "--sim-json",
+            str(indep_sync_rep),
+        ],
+    )
+    assert p_is.returncode == 0, p_is.stderr
+    is_s = json.loads(indep_sync_rep.read_text(encoding="utf-8"))["scripted_samples"]
+    assert is_s[0]["pm_q"]["hex"] == "55"
+    assert is_s[0]["cm_q"]["hex"] == "aa"
+    assert is_s[1]["pm_q"]["bin"] == "xxxxxxxx", is_s[1]
+    assert is_s[1]["cm_q"]["hex"] == "aa", is_s[1]
+
+    # 3. On POSIX, 'NUL' and 'nul' are ordinary filenames and must be checked for collisions
+    if os.name != "nt":
+        nul_dir = work / "posix_nul_collision"
+        nul_dir.mkdir(parents=True, exist_ok=True)
+        for nul_name in ("NUL", "nul"):
+            p_nul = run_sim_bin(
+                exe,
+                [stop_fin_nsx],
+                [
+                    "--max-cycles",
+                    "1",
+                    "--sim-json",
+                    nul_name,
+                    "--diagnostics-json",
+                    nul_name,
+                ],
+                cwd=nul_dir,
+            )
+            assert p_nul.returncode != 0, f"POSIX {nul_name!r} collision was not rejected"
+            assert "conflicting output destination" in p_nul.stderr
+            assert not (nul_dir / nul_name).exists()
+
+    # 4. nsxc --sim --emit-core-ir core.json (without --target or --output):
+    #    applies synthesis filtering to core.json (selecting R4SynthDut without sim_tasks)
+    #    while executing trailing simulation testbench R4SimTb in NSXSim.
+    if is_nsxc:
+        (work / "r4_rom.mem").write_text("3C A5\n", encoding="utf-8")
+        r4_nsx = work / "r4_coreir_synth_filter.nsx"
+        r4_nsx.write_text(
+            """\
+declare R4SynthDut {
+    input addr;
+    output q[8];
+}
+module R4SynthDut {
+    mem rom[2][8];
+    _readmemh("r4_rom.mem", rom);
+    q = rom[addr];
+    if (~p_reset) _display("DUT_SIM_ONLY_DISPLAY");
+}
+declare R4SimTb simulation {
+    output y[8];
+}
+module R4SimTb {
+    R4SynthDut dut;
+    dut.addr = 1'b1;
+    y = dut.q;
+    if (~p_reset) {
+        _display("R4_TB_OK=%x", dut.q);
+        _finish;
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        r4_core = work / "r4_filtered.core.json"
+        r4_sim = work / "r4_filtered.sim.json"
+        p_r4 = subprocess.run(
+            [
+                str(exe),
+                "--sim",
+                "--max-cycles",
+                "5",
+                "--emit-core-ir",
+                str(r4_core),
+                "--sim-json",
+                str(r4_sim),
+                str(r4_nsx),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert p_r4.returncode == 0, p_r4.stderr
+        r4_core_data = json.loads(r4_core.read_text(encoding="utf-8"))
+        assert r4_core_data["module"] == "R4SynthDut", r4_core_data["module"]
+        assert r4_core_data.get("sim_tasks", []) == [], r4_core_data
+        assert r4_core_data["memories"][0]["init_hex"] == ["3C", "A5"]
+        r4_sim_data = json.loads(r4_sim.read_text(encoding="utf-8"))
+        assert r4_sim_data["module"] == "R4SimTb", r4_sim_data["module"]
+        assert r4_sim_data["stop_reason"] == "finish"
+        assert r4_sim_data["passed"] is True
+        assert "R4_TB_OK=a5" in r4_sim_data["stdout"], r4_sim_data["stdout"]
 
 
 def _decode_sim_sample_entry(entry: dict) -> int | str:
@@ -1653,10 +1912,12 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--standalone", type=Path, default=None)
     ap.add_argument("--nsxc", type=Path, default=None)
+    ap.add_argument("--firtool", type=Path, default=None)
     ap.add_argument("--allow-missing-standalone", action="store_true")
     args = ap.parse_args()
 
     runners: list[Path] = []
+    nsxc_resolved: Path | None = None
     if args.standalone is not None:
         if args.standalone.is_file():
             runners.append(args.standalone.resolve())
@@ -1664,8 +1925,10 @@ def main() -> None:
             raise AssertionError(f"Missing standalone binary: {args.standalone}")
     if args.nsxc is not None:
         assert args.nsxc.is_file(), f"Missing nsxc binary: {args.nsxc}"
-        runners.append(args.nsxc.resolve())
+        nsxc_resolved = args.nsxc.resolve()
+        runners.append(nsxc_resolved)
     assert runners, "No simulation runner executable provided"
+    firtool_bin = resolve_firtool(args.firtool, nsxc_resolved)
 
     with tempfile.TemporaryDirectory(prefix="nsx_sim_e2e_") as td:
         root = Path(td)
@@ -1676,7 +1939,8 @@ def main() -> None:
             check_reset_modes_and_readmem(exe, sub)
             check_sim_tasks_and_runtime_hazards(exe, sub)
             check_hierarchical_waveforms_and_cli_errors(exe, sub)
-            check_round3_regressions(exe, sub)
+            check_round3_regressions(exe, sub, firtool_bin)
+            check_round4_regressions(exe, sub)
 
     check_full_compliance_suite(runners[0])
     print("check_sim_engine: all 4-state, task, hazard, waveform, and compliance suite E2E checks passed")

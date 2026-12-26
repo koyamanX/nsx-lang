@@ -122,6 +122,10 @@ add_test(
           --nsxc $<TARGET_FILE:nsxc>
 )
 
+set(_nsx_sim_e2e_firtool_args)
+if(NSX_FIRTOOL_EXE)
+  list(APPEND _nsx_sim_e2e_firtool_args --firtool "${NSX_FIRTOOL_EXE}")
+endif()
 add_test(
   NAME nsx_sim_engine_e2e
   COMMAND "${Python3_EXECUTABLE}"
@@ -129,6 +133,7 @@ add_test(
           --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
           --nsxc $<TARGET_FILE:nsxc>
           --allow-missing-standalone
+          ${_nsx_sim_e2e_firtool_args}
 )
 
 add_test(

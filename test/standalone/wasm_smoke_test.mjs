@@ -413,6 +413,9 @@ assert.ok(simWasmRes.stdoutText.includes("c1=5"));
 assert.ok(simWasmRes.stdoutText.includes("WASM_SIM_OK"));
 assert.ok(simWasmRes.vcd.includes("$scope module WasmSimTb $end"));
 assert.equal(JSON.parse(simWasmRes.waveformJson).schema_version, "1.0");
+const badWasmSimCycles = nsx.simulateSource("sim_tb.nsx", wasmSimSrc, 200000, "", "{}");
+assert.equal(badWasmSimCycles.ok, false);
+assert.ok(badWasmSimCycles.errorMessage.includes("exceeds maximum"));
 
 const wasmRound2Src = `
 declare WasmRound2 {
