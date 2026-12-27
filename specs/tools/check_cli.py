@@ -1948,6 +1948,156 @@ def test_nsx_lec_codegen_lean_backend(nsx: Path, nsxc: Path) -> None:
         assert payload["passed"] is True
 
 
+def test_nsx_diagram_views_formats_and_errors(nsx: Path, nsxc: Path) -> None:
+    _ = nsxc
+    nsx = nsx.resolve()
+    import xml.etree.ElementTree as ET
+
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_diagram_") as tmp:
+        work = Path(tmp)
+        # CLI-1.0-007: nsx.toml が存在しないディレクトリで入力省略時は終了コード 2 でエラーを報告する。
+        no_manifest = _run([str(nsx), "diagram"], cwd=work)
+        assert no_manifest.returncode == 2
+        assert no_manifest.stderr.strip() != ""
+
+        pkg = work / "diag_suite"
+        nested = pkg / "src" / "sub"
+        inc = pkg / "hdr"
+        nested.mkdir(parents=True)
+        inc.mkdir(parents=True)
+        (inc / "cfg.nsxh").write_text("#ifndef W\n#define W 8\n#endif\n", encoding="utf-8")
+
+        unit_src_text = (
+            '#include "cfg.nsxh"\n'
+            "declare SubUnit {\n"
+            "    input din[W];\n"
+            "    input arg_v[W];\n"
+            "    output dout[W];\n"
+            "    output ret_v[W];\n"
+            "    func_in run_op(arg_v) : ret_v;\n"
+            "    func_out done_cb();\n"
+            "}\n"
+            "module SubUnit {\n"
+            "    reg hold[W] = 0;\n"
+            "    dout = hold ^ din;\n"
+            "    func run_op {\n"
+            "        hold := arg_v;\n"
+            "        done_cb();\n"
+            "        return arg_v;\n"
+            "    }\n"
+            "}\n"
+        )
+        sys_src_text = (
+            '#include "cfg.nsxh"\n'
+            "declare SysTop {\n"
+            "    input go;\n"
+            "    input bus_in[W];\n"
+            "    output bus_out[W];\n"
+            "    func_in trigger(bus_in) : bus_out;\n"
+            "    func_out finished();\n"
+            "}\n"
+            "module SysTop {\n"
+            "    SubUnit u_core;\n"
+            "    reg st_cnt[W] = 0;\n"
+            "    proc_name p_kick(st_cnt), p_end(st_cnt);\n"
+            "    state_name ST_A, ST_B;\n"
+            "    first_state ST_A;\n"
+            "    u_core.din = bus_in;\n"
+            "    func trigger { return u_core.run_op(bus_in); }\n"
+            "    func u_core.done_cb { finished(); }\n"
+            "    state ST_A {\n"
+            "        if (go && (st_cnt < 4)) { p_kick(bus_in); goto ST_B; }\n"
+            "    }\n"
+            "    state ST_B { goto ST_A; }\n"
+            "    proc p_kick { p_end(st_cnt + 1); }\n"
+            "    proc p_end {\n"
+            "        seq { st_cnt := st_cnt + 1; finish; }\n"
+            "    }\n"
+            "}\n"
+        )
+        (pkg / "src" / "unit.nsx").write_text(unit_src_text, encoding="utf-8")
+        (pkg / "src" / "system.nsx").write_text(sys_src_text, encoding="utf-8")
+        (pkg / "nsx.toml").write_text(
+            '[package]\nname = "diag_suite"\n\n'
+            '[build]\nsources = ["src/unit.nsx", "src/system.nsx"]\n'
+            'top = "SysTop"\noptions = ["--compat", "strict"]\n',
+            encoding="utf-8",
+        )
+
+        def find_line(text: str, snippet: str) -> int:
+            return next(i for i, ln in enumerate(text.splitlines(), 1) if snippet in ln)
+
+        # CLI-1.7-001 / CLI-1.7-002 / CLI-1.7-003: サブディレクトリからマニフェストを解決し既定 block/json を標準出力へ出す。
+        blk_res = _run([str(nsx), "diagram", "-I", str(inc), "-D", "W=12"], cwd=nested)
+        assert blk_res.returncode == 0, blk_res.stderr
+        blk = json.loads(blk_res.stdout)
+        assert blk["kind"] == "block" and blk["module"] == "SysTop"
+        assert blk["loc"]["line"] == find_line(sys_src_text, "module SysTop {")
+        blk_nodes = {n["id"]: n for n in blk["nodes"]}
+        assert "port_trigger" not in blk_nodes and "port_finished" not in blk_nodes
+        assert blk_nodes["inst_u_core"]["loc"]["line"] == find_line(sys_src_text, "SubUnit u_core;")
+        assert blk_nodes["ctrl_in_trigger"]["loc"]["line"] == find_line(
+            sys_src_text, "func_in trigger(bus_in) : bus_out;"
+        )
+        din_port = next(p for p in blk_nodes["inst_u_core"]["ports"] if p["name"] == "din")
+        assert din_port["loc"]["line"] == find_line(unit_src_text, "input din[W];")
+        din_edge = next(
+            e
+            for e in blk["edges"]
+            if e["edge_kind"] == "data"
+            and e["source_node"] == "port_bus_in"
+            and e["target_port"] == "inst_u_core.port.din"
+        )
+        assert din_edge["style"] == "solid" and din_edge["bit_width"] == 12
+        assert din_edge["loc"]["line"] == find_line(sys_src_text, "u_core.din = bus_in;")
+        assert any(e["edge_kind"] == "control" and e["style"] == "dashed" for e in blk["edges"])
+
+        # CLI-1.7-002 / CLI-1.7-003: 出力拡張子 (.svg / .mermaid) から形式を推論し、FSM・Flow の整形式出力を検証する。
+        fsm_svg_path = work / "fsm_view.svg"
+        fsm_res = _run(
+            [str(nsx), "diagram", "--kind", "fsm", "-I", str(inc), "--output", str(fsm_svg_path)],
+            cwd=pkg,
+        )
+        assert fsm_res.returncode == 0, fsm_res.stderr
+        fsm_svg_root = ET.fromstring(fsm_svg_path.read_text(encoding="utf-8"))
+        assert int(fsm_svg_root.attrib["data-source-line"]) == find_line(
+            sys_src_text, "module SysTop {"
+        )
+        svg_by_id = {el.attrib["id"]: el for el in fsm_svg_root.iter() if "id" in el.attrib}
+        assert int(svg_by_id["state_ST_A"].attrib["data-source-line"]) == find_line(
+            sys_src_text, "state ST_A {"
+        )
+        assert int(svg_by_id["state_ST_B"].attrib["data-source-line"]) == find_line(
+            sys_src_text, "state ST_B {"
+        )
+
+        flow_mmd_path = work / "flow_view.mermaid"
+        flow_res = _run(
+            [
+                str(nsx), "diagram", "--kind", "flow", "-I", str(inc),
+                "--output", str(flow_mmd_path),
+                str(pkg / "src" / "unit.nsx"), str(pkg / "src" / "system.nsx"),
+            ],
+            cwd=work,
+        )
+        assert flow_res.returncode == 0, flow_res.stderr
+        assert flow_mmd_path.read_text(encoding="utf-8").startswith("flowchart TD\n")
+
+        # CLI-1.7-004 / CLI-3.0-004: コンパイルエラー時は既存の出力ファイルを書き換えずに終了コード 1 を返す。
+        bad_src = work / "err.nsx"
+        bad_src.write_text("declare E { output y; }\nmodule E { y = nope; }\n", encoding="utf-8")
+        keep_file = work / "keep.json"
+        keep_file.write_text("KEEP\n", encoding="utf-8")
+        c_err = _run([str(nsx), "diagram", "--output", str(keep_file), str(bad_src)], cwd=work)
+        assert c_err.returncode == 1 and c_err.stderr.strip() != ""
+        assert keep_file.read_text(encoding="utf-8") == "KEEP\n"
+
+        # CLI-1.7-004 / CLI-3.0-002: 不正オプション・推論不能拡張子・入力衝突は終了コード 2 で拒否する。
+        assert _run([str(nsx), "diagram", "--kind", "bad", str(bad_src)], cwd=work).returncode == 2
+        assert _run([str(nsx), "diagram", "--output", str(work / "out.bin"), str(bad_src)], cwd=work).returncode == 2
+        assert _run([str(nsx), "diagram", "--format", "json", "--output", str(bad_src), str(bad_src)], cwd=work).returncode == 2
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -2060,6 +2210,15 @@ CLI_CASES = [
             "CLI-1.6-004", "CLI-1.6-006", "CLI-1.6-007",
         ],
         test_nsx_lec_codegen_lean_backend,
+    ),
+    (
+        "nsx_diagram_views_formats_and_errors",
+        [
+            "CLI-1.0-007",
+            "CLI-1.7-001", "CLI-1.7-002", "CLI-1.7-003", "CLI-1.7-004",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003", "CLI-3.0-004",
+        ],
+        test_nsx_diagram_views_formats_and_errors,
     ),
 ]
 

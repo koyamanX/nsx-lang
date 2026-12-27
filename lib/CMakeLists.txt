@@ -3,6 +3,7 @@
 # `-DBUILD_SHARED_LIBS=ON` does not produce un-installed shared libraries.
 set(BUILD_SHARED_LIBS OFF)
 add_subdirectory(Frontend)
+add_subdirectory(Diagram)
 add_subdirectory(Format)
 add_subdirectory(Lint)
 add_subdirectory(Driver)

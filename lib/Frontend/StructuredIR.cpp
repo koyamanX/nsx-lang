@@ -1814,6 +1814,26 @@ private:
     outList.push_back(std::move(node));
   }
 
+  static StructuredStmt::InvokeKind
+  mapCallKindToInvokeKind(StructuredExpr::CallKind ck) {
+    switch (ck) {
+    case StructuredExpr::CallKind::FuncIn:
+      return StructuredStmt::InvokeKind::FuncIn;
+    case StructuredExpr::CallKind::FuncOut:
+      return StructuredStmt::InvokeKind::FuncOut;
+    case StructuredExpr::CallKind::SubmoduleFuncIn:
+      return StructuredStmt::InvokeKind::SubmoduleFuncIn;
+    case StructuredExpr::CallKind::ProcCall:
+      return StructuredStmt::InvokeKind::ProcCall;
+    case StructuredExpr::CallKind::ProcInvoke:
+      return StructuredStmt::InvokeKind::ProcInvoke;
+    case StructuredExpr::CallKind::StateTransition:
+      return StructuredStmt::InvokeKind::StateCall;
+    default:
+      return StructuredStmt::InvokeKind::FuncSelf;
+    }
+  }
+
   void translateSeqForHeader(const StmtAST *st, StructuredSeqStage &stage) {
     for (const auto &fi : st->forInits) {
       if (fi.isAssign && !fi.name.empty()) {
@@ -1833,6 +1853,7 @@ private:
         if (exprCopy && exprCopy->kind == StructuredExpr::Kind::Call) {
           auto inv = std::make_shared<StructuredStmt>();
           inv->kind = StructuredStmt::Kind::InvokeStmt;
+          inv->invokeKind = mapCallKindToInvokeKind(exprCopy->callKind);
           inv->calleeName = exprCopy->name;
           inv->instanceName = exprCopy->instanceName;
           inv->callArgs = exprCopy->callArgs;

@@ -9,6 +9,7 @@ endif()
 
 target_link_libraries(nsx-frontend-standalone
   PRIVATE
+  NSXDiagram
   NSXDriver
   NSXFormat
   NSXLint
