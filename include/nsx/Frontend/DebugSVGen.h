@@ -2,8 +2,11 @@
 #ifndef NSX_FRONTEND_DEBUGSVGEN_H
 #define NSX_FRONTEND_DEBUGSVGEN_H
 
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/StructuredIR.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -15,7 +18,16 @@ namespace nsx::fe {
 struct DebugSVOptions {
   bool emitHeaderComment = true;
   bool emitInitComments = true;
+  bool emitSourceLocComments = true;
+  std::optional<ClockEdge> clockEdge;
+  std::optional<ResetPolarity> resetPolarity;
+  std::optional<ResetMode> resetMode;
+  CompileTarget target = CompileTarget::Synth;
+  CompatMode compatMode = CompatMode::Strict;
 };
+
+/// Builds `DebugSVOptions` from a frontend `CompileConfig`.
+DebugSVOptions makeDebugSVOptions(const CompileConfig &cfg);
 
 struct DebugSVFsmNaming {
   std::string fsmName;
@@ -75,6 +87,17 @@ std::string emitDebugSVModuleDeclarations(
 /// blackbox stubs, module hierarchies, ports, signals, and FSM state enums.
 std::string emitDebugSVDeclarations(const StructuredProgram &prog,
                                     const DebugSVOptions &opts = {});
+
+/// Emits 1:1 behavioral SystemVerilog-2012 (declarations, hierarchy,
+/// `always_comb`, `always_ff`, and 4-state conflict guards) for `mod`.
+std::string emitDebugSVModule(const StructuredModule &mod,
+                              const DebugSVOptions &opts = {},
+                              const StructuredProgram *prog = nullptr);
+
+/// Emits deterministic, CIRCT-free 1:1 behavioral SystemVerilog-2012 for all
+/// modules in `prog`.
+std::string emitDebugSV(const StructuredProgram &prog,
+                        const DebugSVOptions &opts = {});
 
 } // namespace nsx::fe
 

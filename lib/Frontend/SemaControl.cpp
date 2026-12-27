@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "SemaInternal.h"
 
+#include <array>
+
 namespace nsx::fe::sema_detail {
 
 std::string ModuleElaborator::allocCtrlWire(const std::string &display, const SourceLoc &loc,
@@ -919,48 +921,162 @@ void ModuleElaborator::collectExprRegReads(const ExprAST *e, unsigned scopeId,
     collectExprRegReads(ca.expr.get(), scopeId, regsOut);
 }
 
-bool ModuleElaborator::assignStmtWritesAnyRegInSet(
-    const StmtAST *st, unsigned scopeId,
-    const std::set<std::string> &regs) const {
-  if (!st->isSync || st->lhsName.empty())
-    return false;
-  std::string fq = qualify(scopeId, st->lhsName);
+bool ModuleElaborator::regFqMatchesAnyInSet(
+    const std::string &fq, const std::set<std::string> &regs) const {
   if (regs.count(fq) > 0)
     return true;
   auto it = syms_.find(fq);
   if (it == syms_.end() || it->second.kind != SymbolEntry::Kind::StructVar ||
-      !it->second.structIsReg || it->second.structArrayLen != 0)
+      !it->second.structIsReg || it->second.structArrayLen != 0) {
     return false;
+  }
   const auto &members = structDefs_.at(it->second.structName).members;
   return std::any_of(members.begin(), members.end(), [&](const auto &ml) {
     return regs.count(fq + "__m__" + ml.name) > 0;
   });
 }
 
+namespace {
+
+const ExprAST *extractBaseIdentExpr(const ExprAST *e) {
+  const ExprAST *cur = e;
+  while (cur && (cur->kind == ExprAST::Kind::MemberAccess ||
+                 cur->kind == ExprAST::Kind::BitSelect ||
+                 cur->kind == ExprAST::Kind::Slice) &&
+         !cur->children.empty()) {
+    cur = cur->children[0].get();
+  }
+  return (cur && cur->kind == ExprAST::Kind::Ident) ? cur : nullptr;
+}
+
+std::string extractCallTargetProcName(const ExprAST &e) {
+  if (!e.callee)
+    return {};
+  if (e.callee->kind == ExprAST::Kind::Ident)
+    return e.callee->name;
+  if (e.callee->kind == ExprAST::Kind::MemberAccess &&
+      e.callee->name == "invoke" && !e.callee->children.empty() &&
+      e.callee->children[0]->kind == ExprAST::Kind::Ident) {
+    return e.callee->children[0]->name;
+  }
+  return {};
+}
+
+} // namespace
+
+bool ModuleElaborator::exprWritesAnyRegInSet(
+    const ExprAST *e, unsigned scopeId,
+    const std::set<std::string> &regs) const {
+  if (!e || regs.empty())
+    return false;
+  if (e->kind == ExprAST::Kind::IncDec &&
+      regFqMatchesAnyInSet(qualify(scopeId, e->name), regs)) {
+    return true;
+  }
+  if (e->kind == ExprAST::Kind::Call) {
+    std::string procName = extractCallTargetProcName(*e);
+    if (!procName.empty()) {
+      auto pit = syms_.find(qualify(scopeId, procName));
+      if (pit != syms_.end() && pit->second.kind == SymbolEntry::Kind::ProcName &&
+          std::any_of(pit->second.procFormalRegs.begin(),
+                      pit->second.procFormalRegs.end(), [&](const auto &pFq) {
+                        return regFqMatchesAnyInSet(pFq, regs);
+                      })) {
+        return true;
+      }
+    }
+  }
+  if (std::any_of(e->children.begin(), e->children.end(), [&](const auto &ch) {
+        return exprWritesAnyRegInSet(ch.get(), scopeId, regs);
+      })) {
+    return true;
+  }
+  return std::any_of(e->callArgs.begin(), e->callArgs.end(),
+                     [&](const auto &ca) {
+                       return exprWritesAnyRegInSet(ca.expr.get(), scopeId,
+                                                    regs);
+                     });
+}
+
+bool ModuleElaborator::assignStmtWritesAnyRegInSet(
+    const StmtAST *st, unsigned scopeId,
+    const std::set<std::string> &regs) const {
+  if (!st->isSync)
+    return false;
+  if (st->isLhsUnpack) {
+    return std::any_of(
+        st->lhsUnpackTargets.begin(), st->lhsUnpackTargets.end(),
+        [&](const auto &te) {
+          const ExprAST *id = extractBaseIdentExpr(te.get());
+          return id &&
+                 regFqMatchesAnyInSet(qualify(scopeId, id->name), regs);
+        });
+  }
+  if (!st->lhsName.empty() &&
+      regFqMatchesAnyInSet(qualify(scopeId, st->lhsName), regs)) {
+    return true;
+  }
+  if (st->lhsExpr && st->lhsExpr->kind == ExprAST::Kind::MemberAccess) {
+    const ExprAST *id = extractBaseIdentExpr(st->lhsExpr.get());
+    if (id) {
+      std::string baseFq = qualify(scopeId, id->name);
+      if (regs.count(baseFq + "__m__" + st->lhsExpr->name) > 0)
+        return true;
+    }
+  }
+  const ExprAST *baseId = extractBaseIdentExpr(st->lhsExpr.get());
+  return baseId && regFqMatchesAnyInSet(qualify(scopeId, baseId->name), regs);
+}
+
 bool ModuleElaborator::stmtWritesAnyRegInSet(const StmtAST *st, unsigned scopeId,
                            const std::set<std::string> &regs) const {
   if (!st || regs.empty())
     return false;
-  switch (st->kind) {
-  case StmtAST::Kind::Assign:
-    return assignStmtWritesAnyRegInSet(st, scopeId, regs);
-  case StmtAST::Kind::Block:
-    for (const auto &s : st->stmts)
-      if (stmtWritesAnyRegInSet(s.get(), scopeId, regs))
-        return true;
-    return false;
-  case StmtAST::Kind::If:
-    return stmtWritesAnyRegInSet(st->thenBranch.get(), scopeId, regs) ||
-           stmtWritesAnyRegInSet(st->elseBranch.get(), scopeId, regs);
-  case StmtAST::Kind::Alt:
-  case StmtAST::Kind::Any:
-    for (const auto &br : st->branches)
-      if (stmtWritesAnyRegInSet(br.body.get(), scopeId, regs))
-        return true;
-    return stmtWritesAnyRegInSet(st->elseBranch.get(), scopeId, regs);
-  default:
-    return false;
+  const std::array<const ExprAST *, 6> directExprs = {
+      st->lhsExpr.get(), st->lhsIndex.get(),  st->rhs.get(),
+      st->cond.get(),    st->incDecExpr.get(), st->callExpr.get()};
+  if (std::any_of(directExprs.begin(), directExprs.end(),
+                  [&](const ExprAST *ex) {
+                    return exprWritesAnyRegInSet(ex, scopeId, regs);
+                  })) {
+    return true;
   }
+  if (std::any_of(st->simArgs.begin(), st->simArgs.end(), [&](const auto &sa) {
+        return exprWritesAnyRegInSet(sa.get(), scopeId, regs);
+      })) {
+    return true;
+  }
+  if (st->kind == StmtAST::Kind::Assign &&
+      assignStmtWritesAnyRegInSet(st, scopeId, regs)) {
+    return true;
+  }
+  const std::array<const StmtAST *, 3> childStmts = {
+      st->thenBranch.get(), st->elseBranch.get(), st->forUpdateStmt.get()};
+  if (std::any_of(childStmts.begin(), childStmts.end(),
+                  [&](const StmtAST *cs) {
+                    return stmtWritesAnyRegInSet(cs, scopeId, regs);
+                  })) {
+    return true;
+  }
+  if (std::any_of(st->branches.begin(), st->branches.end(),
+                  [&](const auto &br) {
+                    return exprWritesAnyRegInSet(br.cond.get(), scopeId, regs) ||
+                           stmtWritesAnyRegInSet(br.body.get(), scopeId, regs);
+                  })) {
+    return true;
+  }
+  if (std::any_of(st->forInits.begin(), st->forInits.end(),
+                  [&](const auto &fi) {
+                    return (fi.isAssign &&
+                            regFqMatchesAnyInSet(qualify(scopeId, fi.name),
+                                                 regs)) ||
+                           exprWritesAnyRegInSet(fi.expr.get(), scopeId, regs);
+                  })) {
+    return true;
+  }
+  return std::any_of(st->stmts.begin(), st->stmts.end(), [&](const auto &s) {
+    return stmtWritesAnyRegInSet(s.get(), scopeId, regs);
+  });
 }
 
 static bool isConstOneExpr(const std::shared_ptr<CoreExpr> &e) {
@@ -1303,10 +1419,17 @@ void ModuleElaborator::emitSeqForUpdateAndLoopBack(
               {flow.scopeId, uc, uk, flow.isDeadBranch, false});
 
   if (st->forUpdateStmt->kind == StmtAST::Kind::IncDec && st->cond) {
+    std::set<std::string> condRegs;
+    collectExprRegReads(st->cond.get(), flow.scopeId, condRegs);
+    const bool concurrentBodyWritesCond =
+        !st->stmts.empty() &&
+        !stmtMayJumpSeqLabel(st->stmts.back().get(), flow.sctx) &&
+        stmtWritesAnyRegInSet(st->stmts.back().get(), flow.scopeId, condRegs);
     const ExprAST *incE = st->forUpdateStmt->incDecExpr.get();
     std::string rFq = qualify(flow.scopeId, incE->name);
     auto rit = syms_.find(rFq);
-    if (rit != syms_.end() && rit->second.kind == SymbolEntry::Kind::Reg) {
+    if (!concurrentBodyWritesCond && rit != syms_.end() &&
+        rit->second.kind == SymbolEntry::Kind::Reg) {
       int delta = (incE->incDecOp == IncDecKind::PreInc ||
                    incE->incDecOp == IncDecKind::PostInc)
                       ? 1
@@ -1428,14 +1551,75 @@ void ModuleElaborator::buildSeqForItem(
   flow.ffIncoming = std::move(loopExits);
 }
 
-void ModuleElaborator::buildSeqSimDelayItem(const StmtAST *st,
-                                            SeqChainCtx &flow) {
+void ModuleElaborator::emitSeqDelayShiftChunks(
+    const SourceLoc &loc, uint64_t rem, std::shared_ptr<CoreExpr> &prevBit,
+    SeqChainCtx &flow) {
+  while (rem > 0ULL) {
+    if (rem == 1ULL) {
+      std::string d1 =
+          allocCtrlReg("__seq_delay", loc, flow.scopeId,
+                       {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
+      seqStepFFs_.push_back(
+          SeqStepFFInfo{d1, flow.sctx.ownerProcFq, false, {prevBit}, loc});
+      prevBit = makeRegRef(d1, loc, 1);
+      return;
+    }
+    const auto chunkW = static_cast<unsigned>(std::min<uint64_t>(rem, 64ULL));
+    std::string sr =
+        allocCtrlReg("__seq_delay_sr", loc, flow.scopeId,
+                     {chunkW, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
+    auto srRef = makeRegRef(sr, loc, chunkW);
+    auto loSlice = std::make_shared<CoreExpr>();
+    loSlice->kind = CoreExpr::Kind::Slice;
+    loSlice->width = chunkW - 1U;
+    loSlice->msbIdx = chunkW - 2U;
+    loSlice->lsbIdx = 0U;
+    loSlice->loc = loc;
+    loSlice->args = {srRef};
+    auto shifted = std::make_shared<CoreExpr>();
+    shifted->kind = CoreExpr::Kind::Concat;
+    shifted->width = chunkW;
+    shifted->loc = loc;
+    shifted->args = {std::move(loSlice), prevBit};
+
+    if (!flow.sctx.ownerProcFq.empty()) {
+      const auto &pr = procs_.at(flow.sctx.ownerProcFq);
+      auto keepOld =
+          makeLogicAnd(makeRegRef(pr.activeRegFq, loc, 1),
+                       makeLogicNot(makeWireRef(pr.finishWireFq, loc, 1), loc),
+                       loc);
+      auto muxNxt = std::make_shared<CoreExpr>();
+      muxNxt->kind = CoreExpr::Kind::Mux;
+      muxNxt->width = chunkW;
+      muxNxt->loc = loc;
+      muxNxt->args = {std::move(keepOld), std::move(shifted),
+                      makeConst(chunkW, FeAPInt(256, 0), loc)};
+      addUncondCtrlRegWrite(sr, std::move(muxNxt), loc);
+    } else {
+      addUncondCtrlRegWrite(sr, std::move(shifted), loc);
+    }
+
+    auto hiBit = std::make_shared<CoreExpr>();
+    hiBit->kind = CoreExpr::Kind::Slice;
+    hiBit->width = 1U;
+    hiBit->msbIdx = chunkW - 1U;
+    hiBit->lsbIdx = chunkW - 1U;
+    hiBit->loc = loc;
+    hiBit->args = {std::move(srRef)};
+    prevBit = std::move(hiBit);
+    rem -= chunkW;
+  }
+}
+
+bool ModuleElaborator::buildSeqSimDelayItem(
+    const StmtAST *st, bool isEntryCandidate,
+    const std::vector<std::string> &attachedLabels, SeqChainCtx &flow) {
   if (!decl_.isSimulation) {
     addReq("NSX-6.3-027");
     addReq("NSX-6.3-032");
     diag_.error("E5001", "sema", st->loc,
                 "'_delay' requires 'declare ... simulation'");
-    return;
+    return false;
   }
   // @req NSX-6.3-024
   // @req NSX-6.3-025
@@ -1450,70 +1634,35 @@ void ModuleElaborator::buildSeqSimDelayItem(const StmtAST *st,
     if (!hadDelayErr)
       diag_.error("E4010", "sema", st->loc,
                   "'_delay' argument must be a non-negative constant integer");
-    return;
+    return false;
   }
   int64_t nCyc = *dv;
   if (nCyc == 0)
-    return;
+    return false;
+
   std::vector<std::shared_ptr<CoreExpr>> delayIn = std::move(flow.ffIncoming);
   delayIn.reserve(delayIn.size() + flow.combEntryConds.size());
   for (const auto &ce : flow.combEntryConds)
     delayIn.push_back(ce);
   flow.ffIncoming.clear();
   flow.combEntryConds.clear();
-  if (nCyc <= 32) {
-    for (int64_t k = 0; k < nCyc; ++k) {
-      std::string dff =
-          allocCtrlReg("__seq_delay", st->loc, flow.scopeId,
-                       {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
-      seqStepFFs_.push_back(SeqStepFFInfo{dff, flow.sctx.ownerProcFq, false,
-                                          std::move(delayIn), st->loc});
-      delayIn = {makeRegRef(dff, st->loc, 1)};
-    }
-    flow.ffIncoming = std::move(delayIn);
-    return;
-  }
 
-  std::string cntReg =
-      allocCtrlReg("__seq_delay_cnt", st->loc, flow.scopeId,
-                   {32, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
-  auto cntRef = makeRegRef(cntReg, st->loc, 32);
-  auto startE = makeOrList(delayIn, st->loc);
-  auto oneC = makeConst(32, FeAPInt(256, 1), st->loc);
-  auto zeroC = makeConst(32, FeAPInt(256, 0), st->loc);
-  auto isZero = std::make_shared<CoreExpr>();
-  isZero->kind = CoreExpr::Kind::Cmp;
-  isZero->width = 1;
-  isZero->opAttr = "eq";
-  isZero->loc = st->loc;
-  isZero->args = {cntRef, zeroC};
-  auto isOne = std::make_shared<CoreExpr>();
-  isOne->kind = CoreExpr::Kind::Cmp;
-  isOne->width = 1;
-  isOne->opAttr = "eq";
-  isOne->loc = st->loc;
-  isOne->args = {cntRef, oneC};
-  auto decVal = std::make_shared<CoreExpr>();
-  decVal->kind = CoreExpr::Kind::Sub;
-  decVal->width = 32;
-  decVal->loc = st->loc;
-  decVal->args = {cntRef, oneC};
-  auto loadVal =
-      makeConst(32, FeAPInt(256, static_cast<uint64_t>(nCyc)), st->loc);
-  auto loadEn = makeLogicAnd(startE, isZero, st->loc);
-  auto runEn = makeLogicNot(isZero, st->loc);
-  auto nxtMux = std::make_shared<CoreExpr>();
-  nxtMux->kind = CoreExpr::Kind::Mux;
-  nxtMux->width = 32;
-  nxtMux->loc = st->loc;
-  nxtMux->args = {loadEn, loadVal, decVal};
-  RawGuardedStmt gs;
-  gs.loc = st->loc;
-  gs.conds.push_back(CondTerm{nullptr, flow.scopeId, "", false, false,
-                              makeLogicOr(loadEn, runEn, st->loc)});
-  gs.preLoweredRhs = std::move(nxtMux);
-  regWrites_[cntReg].push_back(std::move(gs));
-  flow.ffIncoming = {std::move(isOne)};
+  std::string d0 =
+      allocCtrlReg("__seq_delay", st->loc, flow.scopeId,
+                   {1, "0", !flow.sctx.isSimInit, flow.sctx.isSimInit});
+  size_t d0Idx = seqStepFFs_.size();
+  seqStepFFs_.push_back(
+      SeqStepFFInfo{d0, flow.sctx.ownerProcFq,
+                    isEntryCandidate && flow.sctx.isProcOwned,
+                    std::move(delayIn), st->loc});
+  for (const auto &lbl : attachedLabels)
+    flow.sctx.labelStepWire[lbl] = std::to_string(d0Idx);
+  std::shared_ptr<CoreExpr> prevBit = makeRegRef(d0, st->loc, 1);
+
+  emitSeqDelayShiftChunks(st->loc, static_cast<uint64_t>(nCyc) - 1ULL, prevBit,
+                          flow);
+  flow.ffIncoming = {std::move(prevBit)};
+  return true;
 }
 
 void ModuleElaborator::buildSeqSingleStepItem(
@@ -1662,8 +1811,8 @@ std::vector<std::shared_ptr<CoreExpr>> ModuleElaborator::buildSeqChain(
     bool isTopEntryChain) {
   SeqChainCtx flow{env.scopeId, env.outerConds, env.outerPath, env.isDeadBranch,
                    env.sctx,    combEntryConds, ffIncoming};
-  for (size_t idx = 0; idx < items.size(); ++idx) {
-    const StmtAST *st = items[idx];
+  bool pendingEntry = isTopEntryChain;
+  for (const StmtAST *st : items) {
     if (!st)
       continue;
     if (st->kind == StmtAST::Kind::Decl) {
@@ -1676,18 +1825,20 @@ std::vector<std::shared_ptr<CoreExpr>> ModuleElaborator::buildSeqChain(
     }
 
     auto attachedLabels = collectPendingSeqLabels(env.sctx);
-    bool isEntryCandidate = isTopEntryChain && idx == 0;
+    const bool isEntryCandidate = pendingEntry;
 
+    if (st->kind == StmtAST::Kind::SimDelay) {
+      if (buildSeqSimDelayItem(st, isEntryCandidate, attachedLabels, flow))
+        pendingEntry = false;
+      continue;
+    }
+    pendingEntry = false;
     if (st->kind == StmtAST::Kind::While) {
       buildSeqWhileItem(st, isEntryCandidate, attachedLabels, flow);
       continue;
     }
     if (st->kind == StmtAST::Kind::For) {
       buildSeqForItem(st, isEntryCandidate, attachedLabels, flow);
-      continue;
-    }
-    if (st->kind == StmtAST::Kind::SimDelay) {
-      buildSeqSimDelayItem(st, flow);
       continue;
     }
     buildSeqSingleStepItem(st, isEntryCandidate, attachedLabels, flow);

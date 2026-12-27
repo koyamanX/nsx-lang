@@ -7,6 +7,9 @@ set(NSX_FRONTEND_SOURCES
   CoreIR.cpp
   StructuredIR.cpp
   DebugSVGen.cpp
+  DebugSVSeq.cpp
+  DebugSVBehavior.cpp
+  DebugSVEmit.cpp
   SemanticIndex.cpp
   Sema.cpp
   SemaConstEval.cpp
