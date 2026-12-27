@@ -5,6 +5,7 @@
 #include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Preprocessor.h" // IWYU pragma: keep
 #include "nsx/Frontend/SemanticIndex.h"
 
 #include <string>
