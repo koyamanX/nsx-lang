@@ -216,6 +216,22 @@ def assert_svg_self_loop_in_bounds(root: ET.Element, edge_id: str) -> None:
             f"self-loop label x={tx} (text={text_el.text!r}) exceeds width {svg_w}"
         )
         assert 10.0 <= ty <= svg_h, f"self-loop label y={ty} outside height {svg_h}"
+        nodes_grp = root.find("{http://www.w3.org/2000/svg}g[@class='nsx-nodes']")
+        assert nodes_grp is not None
+        for node_g in nodes_grp.findall("{http://www.w3.org/2000/svg}g"):
+            rect_el = node_g.find("{http://www.w3.org/2000/svg}rect")
+            if rect_el is None:
+                continue
+            rx = float(rect_el.attrib["x"])
+            ry = float(rect_el.attrib["y"])
+            rw = float(rect_el.attrib["width"])
+            rh = float(rect_el.attrib["height"])
+            x_overlaps = (tx + half_est > rx) and (tx - half_est < rx + rw)
+            y_overlaps = (ty + 3.0 > ry) and (ty - 11.0 < ry + rh)
+            assert not (x_overlaps and y_overlaps), (
+                f"self-loop label ({tx}, {ty}) on {edge_id} overlaps node "
+                f"{node_g.attrib.get('id')} rect ({rx}, {ry}, {rw}, {rh})"
+            )
 
 
 def check_loc_fields(loc: object, expected_suffix: str, ctx: str) -> None:
@@ -937,6 +953,241 @@ def verify_review_regressions(
         assert "invalid --top" in strict_reject.stderr
 
 
+def verify_round2_regressions(
+    work: Path, nsx_bin: Path | None, standalone_bin: Path | None
+) -> None:
+    # 1. Parent func_out return signal tracing (`func_out f() : va; q = f();`)
+    fout_ret_src = work / "func_out_return.nsx"
+    fout_ret_src.write_text(
+        "declare FuncOutRet {\n"
+        "    input en, va[8], vb[8];\n"
+        "    output q1[8], q2[8], q3[8];\n"
+        "    func_out f() : va;\n"
+        "    func_out g() : vb;\n"
+        "}\n"
+        "module FuncOutRet {\n"
+        "    wire mid[8];\n"
+        "    q1 = f();\n"
+        "    mid = g();\n"
+        "    q2 = mid;\n"
+        "    q3 = if (en) f() else g();\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    fout_blk = json.loads(emit_diagram_text(nsx_bin, standalone_bin, fout_ret_src, "block", "json"))
+    fout_data = [
+        (e["source_node"], e["target_node"], e["label"])
+        for e in fout_blk["edges"]
+        if e["edge_kind"] == "data"
+    ]
+    assert ("port_va", "port_q1", "[8]") in fout_data, fout_data
+    assert ("port_vb", "port_q2", "mid[8]") in fout_data, fout_data
+    assert ("port_va", "port_q3", "[8]") in fout_data, fout_data
+    assert ("port_vb", "port_q3", "[8]") in fout_data, fout_data
+
+    # 2 & 6. FSM diamond helper memoization/dedup + multi-row non-top self-loop SVG clearance
+    fsm_r2_src = work / "fsm_round2.nsx"
+    fsm_r2_src.write_text(
+        "declare FsmRound2 {\n"
+        "    input go_top, go_bot, stay_bot, step_next;\n"
+        "    output flag_o;\n"
+        "}\n"
+        "module FsmRound2 {\n"
+        "    state_name S0, S_TOP, S_BOT;\n"
+        "    first_state S0;\n"
+        "    func_self h0();\n"
+        "    func_self h1();\n"
+        "    func_self h2();\n"
+        "    flag_o = go_top;\n"
+        "    func h2 { goto S_TOP; }\n"
+        "    func h1 { h2(); h2(); }\n"
+        "    func h0 { h1(); h1(); }\n"
+        "    state S0 {\n"
+        "        if (go_top) {\n"
+        "            h0();\n"
+        "            h0();\n"
+        "        }\n"
+        "        if (go_bot) {\n"
+        "            goto S_BOT;\n"
+        "            goto S_BOT;\n"
+        "        }\n"
+        "    }\n"
+        "    state S_TOP {\n"
+        "        if (step_next) goto S0;\n"
+        "    }\n"
+        "    state S_BOT {\n"
+        "        if (stay_bot) goto S_BOT;\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    fsm_r2 = json.loads(emit_diagram_text(nsx_bin, standalone_bin, fsm_r2_src, "fsm", "json"))
+    s0_to_top = [
+        e
+        for e in fsm_r2["edges"]
+        if e["source_node"] == "state_S0" and e["target_node"] == "state_S_TOP"
+    ]
+    assert len(s0_to_top) == 1 and s0_to_top[0]["label"] == "go_top", s0_to_top
+    s0_to_bot = [
+        e
+        for e in fsm_r2["edges"]
+        if e["source_node"] == "state_S0" and e["target_node"] == "state_S_BOT"
+    ]
+    assert len(s0_to_bot) == 1 and s0_to_bot[0]["label"] == "go_bot", s0_to_bot
+
+    nodes_by_id = {n["id"]: n for n in fsm_r2["nodes"]}
+    s_top_node = nodes_by_id["state_S_TOP"]
+    s_bot_node = nodes_by_id["state_S_BOT"]
+    assert s_top_node["x"] == s_bot_node["x"] and s_top_node["y"] < s_bot_node["y"]
+
+    bot_self = next(
+        e
+        for e in fsm_r2["edges"]
+        if e["source_node"] == "state_S_BOT" and e["target_node"] == "state_S_BOT"
+    )
+    fsm_r2_svg = verify_svg_xml(
+        emit_diagram_text(nsx_bin, standalone_bin, fsm_r2_src, "fsm", "svg"),
+        "fsm",
+        "FsmRound2",
+    )
+    assert_svg_self_loop_in_bounds(fsm_r2_svg, bot_self["id"])
+    bot_self_grp = svg_elem_by_id(fsm_r2_svg, bot_self["id"])
+    bot_label_el = bot_self_grp.find("{http://www.w3.org/2000/svg}text")
+    assert bot_label_el is not None
+    bot_label_y = float(bot_label_el.attrib["y"])
+    upper_bottom_y = float(s_top_node["y"]) + float(s_top_node["height"])
+    assert upper_bottom_y < bot_label_y < float(s_bot_node["y"]), (
+        f"expected {upper_bottom_y} < {bot_label_y} < {s_bot_node['y']}"
+    )
+
+    # 3, 4 & 5. Flow seq loop-header calls, proc termination stop-fallthrough, func_self inline guards
+    flow_r2_src = work / "flow_round2.nsx"
+    flow_r2_src.write_text(
+        "declare FlowRound2 {\n"
+        "    input go, rdy;\n"
+        "    output out_v[4];\n"
+        "}\n"
+        "module FlowRound2 {\n"
+        "    reg cnt[4] = 4'd0;\n"
+        "    reg flag_r[4] = 4'd0;\n"
+        "    wire h_ret;\n"
+        "    wire upd_ret[4];\n"
+        "    func_self launch();\n"
+        "    func_self launch_d1();\n"
+        "    func_self cond_launch() : h_ret;\n"
+        "    func_self upd_launch() : upd_ret;\n"
+        "    func_self uncalled_helper();\n"
+        "    proc_name p_entry(), p_target(), p_init(), p_upd(), p_cond();\n"
+        "    proc_name p_seq_fin(), p_seq_handoff(), p_seq_cont();\n"
+        "    out_v = cnt ^ flag_r;\n"
+        "    func launch { if (rdy) p_target.invoke(); }\n"
+        "    func launch_d1 { launch(); launch(); }\n"
+        "    func cond_launch { p_cond.invoke(); return cnt < 4'd2; }\n"
+        "    func upd_launch { p_upd.invoke(); return cnt + 4'd1; }\n"
+        "    func uncalled_helper { p_target.invoke(); }\n"
+        "    proc p_entry {\n"
+        "        if (go) {\n"
+        "            launch_d1();\n"
+        "            launch_d1();\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_target {\n"
+        "        seq {\n"
+        "            for (p_init.invoke(); cond_launch(); cnt := upd_launch()) {\n"
+        "                flag_r := cnt;\n"
+        "            }\n"
+        "            finish;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_init { finish; }\n"
+        "    proc p_upd { finish; }\n"
+        "    proc p_cond { finish; }\n"
+        "    proc p_seq_fin {\n"
+        "        seq {\n"
+        "            finish;\n"
+        "            flag_r := 4'd1;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_seq_handoff {\n"
+        "        seq {\n"
+        "            p_init();\n"
+        "            flag_r := 4'd2;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_seq_cont {\n"
+        "        seq {\n"
+        "            p_init.invoke();\n"
+        "            finish p_upd;\n"
+        "            flag_r := 4'd3;\n"
+        "        }\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    flow_r2 = json.loads(emit_diagram_text(nsx_bin, standalone_bin, flow_r2_src, "flow", "json"))
+    flow_node_ids = {n["id"] for n in flow_r2["nodes"]}
+    assert not any(nid.startswith("trigger_func_") for nid in flow_node_ids), flow_node_ids
+
+    # Finding 5: `proc p_entry { if (go) launch_d1(); }` -> single deduplicated `go && rdy` edge
+    entry_to_tgt = [
+        e
+        for e in flow_r2["edges"]
+        if e["source_node"] == "proc_p_entry" and e["target_node"] == "proc_p_target"
+    ]
+    assert len(entry_to_tgt) == 1 and entry_to_tgt[0]["label"] == "go && rdy", entry_to_tgt
+
+    # Finding 3: `for (p_init.invoke(); cond_launch(); p_upd.invoke())` emits header activations
+    for_stages = [
+        n["id"]
+        for n in flow_r2["nodes"]
+        if n["kind"] == "seq_stage" and n["properties"].get("stage_kind") == "for"
+    ]
+    assert len(for_stages) == 1, for_stages
+    for_id = for_stages[0]
+    for_callees = {
+        e["target_node"]
+        for e in flow_r2["edges"]
+        if e["source_node"] == for_id and e["style"] == "solid"
+    }
+    assert {"proc_p_init", "proc_p_cond", "proc_p_upd"}.issubset(for_callees), for_callees
+
+    # Finding 4: unconditional self-finish or ProcCall stops seq fallthrough; invoke/other-finish keeps it
+    edges_set = {(e["source_node"], e["target_node"]) for e in flow_r2["edges"]}
+
+    def stages_of_proc(proc_node_id: str) -> list[dict]:
+        entry_stage_id = next(
+            e["target_node"]
+            for e in flow_r2["edges"]
+            if e["source_node"] == proc_node_id and e["target_node"].startswith("seq_stage_")
+        )
+        seq_id = next(
+            n["properties"]["seq_id"]
+            for n in flow_r2["nodes"]
+            if n["id"] == entry_stage_id
+        )
+        stgs = [
+            n
+            for n in flow_r2["nodes"]
+            if n["kind"] == "seq_stage" and n["properties"].get("seq_id") == seq_id
+        ]
+        stgs.sort(key=lambda item: int(item["properties"]["stage_index"]))
+        return stgs
+
+    fin_stgs = stages_of_proc("proc_p_seq_fin")
+    assert len(fin_stgs) == 2
+    assert (fin_stgs[0]["id"], fin_stgs[1]["id"]) not in edges_set
+
+    handoff_stgs = stages_of_proc("proc_p_seq_handoff")
+    assert len(handoff_stgs) == 2
+    assert (handoff_stgs[0]["id"], "proc_p_init") in edges_set
+    assert (handoff_stgs[0]["id"], handoff_stgs[1]["id"]) not in edges_set
+
+    cont_stgs = stages_of_proc("proc_p_seq_cont")
+    assert len(cont_stgs) == 3
+    assert (cont_stgs[0]["id"], cont_stgs[1]["id"]) in edges_set
+    assert (cont_stgs[1]["id"], cont_stgs[2]["id"]) in edges_set
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsx", type=Path, default=None)
@@ -960,6 +1211,7 @@ def main() -> int:
         verify_flow_views(work, nsx_bin, standalone_bin)
         verify_cli_modes_and_errors(work, nsx_bin, standalone_bin)
         verify_review_regressions(work, nsx_bin, standalone_bin)
+        verify_round2_regressions(work, nsx_bin, standalone_bin)
 
     print("[nsx_diagram_e2e] ALL checks passed.")
     return 0
