@@ -334,6 +334,14 @@ add_test(
           ${_nsx_opt_dbg_firtool_args}
 )
 
+add_test(
+  NAME nsx_lec_refactoring_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_lec_refactoring.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          ${_nsx_opt_dbg_firtool_args}
+)
+
 set(_nsx_stdlib_e2e_extra_args ${_nsx_opt_dbg_firtool_args})
 if(NSX_CIRCT_VERILOG_EXE)
   list(APPEND _nsx_stdlib_e2e_extra_args --circt-verilog "${NSX_CIRCT_VERILOG_EXE}")
