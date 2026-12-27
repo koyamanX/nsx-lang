@@ -959,6 +959,18 @@ def verify_review_regressions(
         assert strict_reject.returncode == 2
         assert "invalid --top" in strict_reject.stderr
 
+        warn_src = work / "warn_diag.nsx"
+        warn_src.write_text(
+            '#pragma nsx warning "diagram pragma warning"\n'
+            "declare WarnMod { input a; output b; }\n"
+            "module WarnMod { b = a; }\n",
+            encoding="utf-8",
+        )
+        warn_ok = invoke_cmd([str(nsx_bin), "diagram", str(warn_src)])
+        assert warn_ok.returncode == 0, warn_ok.stderr
+        assert json.loads(warn_ok.stdout)["module"] == "WarnMod"
+        assert "W1010" in warn_ok.stderr and "diagram pragma warning" in warn_ok.stderr
+
 
 def verify_round2_regressions(
     work: Path, nsx_bin: Path | None, standalone_bin: Path | None

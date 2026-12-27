@@ -397,10 +397,10 @@ int cmdDiagram(const std::vector<std::string> &args) {
   if (!verifyDiagramOutputDestination(cfg, callerCwd, postCands))
     return 2;
 
-  if (feRes.diag.hasError) {
+  if (!feRes.diag.diags.empty())
     emitRichCliDiagnostics(prep.diagBaseDir, feRes.diag.diags);
+  if (feRes.diag.hasError)
     return 1;
-  }
 
   DiagramGraph graph;
   std::string buildErr;
