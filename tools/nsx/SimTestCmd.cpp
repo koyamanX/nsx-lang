@@ -9,6 +9,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Sim/FourState.h"
+#include "nsx/Sim/SimCoverage.h"
 #include "nsx/Sim/SimEngine.h"
 #include "nsx/Sim/SimWaveform.h"
 
@@ -20,12 +21,14 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <unordered_map> // IWYU pragma: keep
 #include <utility>
 #include <vector>
 
@@ -330,20 +333,48 @@ bool parseSimArgs(const std::vector<std::string> &args, SimCmdConfig &cfg) {
   return true;
 }
 
+struct OutputAliasTarget {
+  const char *cmdPrefix = "";
+  const char *flagLabel = "";
+  const fs::path &outAbsPath;
+  const std::string &rawOutArg;
+};
+
+bool checkOutputNotAliasingPath(const OutputAliasTarget &outTarget,
+                                const fs::path &candidatePath,
+                                const char *candidateLabel) {
+  if (outTarget.outAbsPath.empty() || candidatePath.empty())
+    return true;
+  if (pathsAliasSameFile(outTarget.outAbsPath, candidatePath)) {
+    // @req CLI-1.5-003
+    // @req CLI-1.5-007
+    std::cerr << outTarget.cmdPrefix << ": " << outTarget.flagLabel
+              << " output '" << outTarget.rawOutArg << "' must not alias "
+              << candidateLabel << " '" << candidatePath.string() << "'\n";
+    return false;
+  }
+  return true;
+}
+
+bool checkOutputNotAliasingList(const OutputAliasTarget &outTarget,
+                                const fs::path &baseDir,
+                                const std::vector<std::string> &paths,
+                                const char *label) {
+  if (outTarget.outAbsPath.empty())
+    return true;
+  return std::all_of(paths.begin(), paths.end(), [&](const std::string &item) {
+    return checkOutputNotAliasingPath(outTarget,
+                                      resolveRelativeTo(baseDir, item), label);
+  });
+}
+
 bool checkWaveNotAliasingPath(const fs::path &waveAbsPath,
                               const std::string &rawWaveArg,
                               const fs::path &candidatePath,
                               const char *candidateLabel) {
-  if (waveAbsPath.empty() || candidatePath.empty())
-    return true;
-  if (pathsAliasSameFile(waveAbsPath, candidatePath)) {
-    // @req CLI-1.5-003
-    std::cerr << "nsx sim: --wave output '" << rawWaveArg
-              << "' must not alias " << candidateLabel << " '"
-              << candidatePath.string() << "'\n";
-    return false;
-  }
-  return true;
+  return checkOutputNotAliasingPath(
+      {"nsx sim", "--wave", waveAbsPath, rawWaveArg}, candidatePath,
+      candidateLabel);
 }
 
 bool checkWaveNotAliasingList(const fs::path &waveAbsPath,
@@ -351,12 +382,8 @@ bool checkWaveNotAliasingList(const fs::path &waveAbsPath,
                               const fs::path &baseDir,
                               const std::vector<std::string> &paths,
                               const char *label) {
-  if (waveAbsPath.empty())
-    return true;
-  return std::all_of(paths.begin(), paths.end(), [&](const std::string &item) {
-    return checkWaveNotAliasingPath(waveAbsPath, rawWaveArg,
-                                    resolveRelativeTo(baseDir, item), label);
-  });
+  return checkOutputNotAliasingList(
+      {"nsx sim", "--wave", waveAbsPath, rawWaveArg}, baseDir, paths, label);
 }
 
 struct SimCompileSetup {
@@ -537,7 +564,25 @@ struct TestCmdConfig {
   uint64_t resetCycles = 1;
   unsigned explicitJobs = 0;
   bool jsonStdout = false;
+  bool showCoverageTerminal = false;
+  std::string coverageJsonPath;
+
+  bool collectCoverage() const {
+    return showCoverageTerminal || !coverageJsonPath.empty();
+  }
 };
+
+bool applyTestCoverageJsonValue(const std::string &raw, TestCmdConfig &cfg) {
+  if (raw.empty()) {
+    // @req CLI-1.5-007
+    // @req CLI-1.5-008
+    // @req CLI-3.0-002
+    std::cerr << "nsx test: empty --coverage-json file path\n";
+    return false;
+  }
+  cfg.coverageJsonPath = raw;
+  return true;
+}
 
 bool applyTestJobsValue(const std::string &raw, unsigned &jobsOut) {
   uint64_t parsed = 0;
@@ -583,6 +628,8 @@ bool tryParseAttachedTestFlag(const std::string &a, TestCmdConfig &cfg,
     return applyTestJobsValue(a.substr(7), cfg.explicitJobs);
   if (a.rfind("-j", 0) == 0 && a.size() > 2U)
     return applyTestJobsValue(a.substr(2), cfg.explicitJobs);
+  if (a.rfind("--coverage-json=", 0) == 0)
+    return applyTestCoverageJsonValue(a.substr(16), cfg);
   handled = false;
   return true;
 }
@@ -609,6 +656,10 @@ bool tryParseSpacedTestFlag(const std::vector<std::string> &args, size_t &idx,
     return consumeNextCliValue(args, idx, "nsx test", a.c_str(), val) &&
            applyTestJobsValue(val, cfg.explicitJobs);
   }
+  if (a == "--coverage-json") {
+    return consumeNextCliValue(args, idx, "nsx test", "--coverage-json", val) &&
+           applyTestCoverageJsonValue(val, cfg);
+  }
   handled = false;
   return true;
 }
@@ -616,12 +667,17 @@ bool tryParseSpacedTestFlag(const std::vector<std::string> &args, size_t &idx,
 // @req CLI-1.5-004
 // @req CLI-1.5-006
 // @req CLI-1.5-007
+// @req CLI-1.5-008
 bool parseTestArgs(const std::vector<std::string> &args, TestCmdConfig &cfg) {
   cfg = TestCmdConfig{};
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &a = args[i];
     if (a == "--json") {
       cfg.jsonStdout = true;
+      continue;
+    }
+    if (a == "--coverage") {
+      cfg.showCoverageTerminal = true;
       continue;
     }
     bool handled = false;
@@ -650,6 +706,7 @@ struct TestModuleOutcome {
   std::string stdoutText;
   std::vector<std::string> warnings;
   std::vector<std::string> errors;
+  nsx::sim::SimModuleCoverage coverage;
 };
 
 std::string classifyTestFailureLabel(nsx::sim::SimStopReason reason) {
@@ -666,9 +723,11 @@ std::string classifyTestFailureLabel(nsx::sim::SimStopReason reason) {
 }
 
 // @req CLI-1.5-005
+// @req CLI-1.5-008
 TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
                                        uint64_t maxCycles,
-                                       uint64_t resetCycles) {
+                                       uint64_t resetCycles,
+                                       bool collectCoverage) {
   const auto t0 = std::chrono::steady_clock::now();
   TestModuleOutcome out;
   out.moduleName = mod.name;
@@ -688,6 +747,7 @@ TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
     simCfg.recordWaveform = false;
     simCfg.enableRuntimeChecks = true;
     simCfg.executeSimTasks = true;
+    simCfg.collectCoverage = collectCoverage;
 
     nsx::sim::SimEngine engine(mod, simCfg);
     nsx::sim::SimRunResult res = engine.runAuto();
@@ -700,6 +760,7 @@ TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
     out.stdoutText = std::move(res.stdoutText);
     out.warnings = std::move(res.warnings);
     out.errors = std::move(res.errors);
+    out.coverage = std::move(res.coverage);
   }
 
   const auto elapsed = std::chrono::steady_clock::now() - t0;
@@ -757,14 +818,15 @@ executeTestsInThreadPool(const std::vector<const CoreModule *> &modules,
   if (modules.empty())
     return outcomes;
 
+  const bool collectCov = cfg.collectCoverage();
   std::atomic<size_t> nextIndex{0};
   auto workerFn = [&]() {
     for (;;) {
       size_t idx = nextIndex.fetch_add(1U, std::memory_order_relaxed);
       if (idx >= modules.size())
         break;
-      outcomes[idx] =
-          runOneSimulationTest(*modules[idx], cfg.maxCycles, cfg.resetCycles);
+      outcomes[idx] = runOneSimulationTest(*modules[idx], cfg.maxCycles,
+                                           cfg.resetCycles, collectCov);
     }
   };
 
@@ -810,9 +872,11 @@ struct TestSuiteSummary {
 };
 
 // @req CLI-1.5-006
-void renderTestSuiteJson(const TestCmdConfig &cfg,
-                         const TestSuiteSummary &sum,
-                         const std::vector<TestModuleOutcome> &outcomes) {
+// @req CLI-1.5-008
+void renderTestSuiteJson(
+    const TestCmdConfig &cfg, const TestSuiteSummary &sum,
+    const std::vector<TestModuleOutcome> &outcomes,
+    const std::optional<nsx::sim::SimCoverageReport> &covRep) {
   const bool allPassed = (sum.failedCount == 0U);
   std::ostringstream os;
   os << "{"
@@ -844,13 +908,19 @@ void renderTestSuiteJson(const TestCmdConfig &cfg,
     writeJsonStrList(os, t.errors);
     os << "}";
   }
-  os << "]}\n";
+  os << "]";
+  if (covRep.has_value()) {
+    os << ",\"coverage\":";
+    nsx::sim::writeSimCoverageObjectJson(os, *covRep);
+  }
+  os << "}\n";
   std::cout << os.str();
 }
 
-void emitTestSuiteOutputs(const TestCmdConfig &cfg,
-                          const TestSuiteSummary &sum,
-                          const std::vector<TestModuleOutcome> &outcomes) {
+void emitTestSuiteOutputs(
+    const TestCmdConfig &cfg, const TestSuiteSummary &sum,
+    const std::vector<TestModuleOutcome> &outcomes,
+    const std::optional<nsx::sim::SimCoverageReport> &covRep) {
   for (const auto &t : outcomes) {
     for (const auto &w : t.warnings)
       std::cerr << w << "\n";
@@ -864,7 +934,7 @@ void emitTestSuiteOutputs(const TestCmdConfig &cfg,
   }
 
   if (cfg.jsonStdout) {
-    renderTestSuiteJson(cfg, sum, outcomes);
+    renderTestSuiteJson(cfg, sum, outcomes, covRep);
     return;
   }
 
@@ -882,6 +952,174 @@ void emitTestSuiteOutputs(const TestCmdConfig &cfg,
   std::cout << "nsx test: " << sum.passedCount << " passed, "
             << sum.failedCount << " failed, " << outcomes.size() << " total ("
             << sum.suiteDurationMs << " ms)\n";
+  if (cfg.showCoverageTerminal && covRep.has_value())
+    std::cout << "\n" << nsx::sim::renderSimCoverageText(*covRep);
+}
+
+struct AstModuleSpanEntry {
+  std::string name;
+  int startLine = 1;
+  int endLine = 1;
+  bool isSimulation = false;
+};
+
+struct TestCoverageResolverCtx {
+  fs::path rootDir;
+  PackageOwnershipIndex ownIdx;
+  std::set<std::string> testOnlyCanonFiles;
+  std::map<std::string, std::vector<AstModuleSpanEntry>> spansByFile;
+  bool allowSimulationScopes = false;
+
+  nsx::sim::SimResolvedSourceLoc resolve(const SourceLoc &loc) const {
+    nsx::sim::SimResolvedSourceLoc out;
+    if (loc.file.empty() || loc.line <= 0)
+      return out;
+    if (!ownIdx.isOwnSource(rootDir, loc.file))
+      return out;
+
+    fs::path canon = canonicalizeAgainstBase(rootDir, loc.file);
+    out.canonicalFileKey = canon.generic_string();
+
+    std::error_code ec;
+    fs::path rel = fs::relative(canon, ownIdx.ownRoot, ec);
+    std::string relStr = ec ? "" : rel.generic_string();
+    if (!relStr.empty() && relStr.rfind("..", 0) != 0)
+      out.displayFile = std::move(relStr);
+    else
+      out.displayFile = out.canonicalFileKey;
+
+    bool inSimMod = false;
+    auto sIt = spansByFile.find(out.canonicalFileKey);
+    if (sIt != spansByFile.end()) {
+      for (const auto &sp : sIt->second) {
+        if (loc.line >= sp.startLine && loc.line <= sp.endLine) {
+          out.owningModule = sp.name;
+          inSimMod = sp.isSimulation;
+          break;
+        }
+      }
+    }
+
+    const bool isTestOnlyFile =
+        testOnlyCanonFiles.count(out.canonicalFileKey) > 0U;
+    if (!allowSimulationScopes && (inSimMod || isTestOnlyFile))
+      return out;
+    out.include = true;
+    return out;
+  }
+};
+
+nsx::sim::SimResolvedSourceLoc
+resolveTestCoverageLocThunk(const void *ctx, const SourceLoc &loc) {
+  return static_cast<const TestCoverageResolverCtx *>(ctx)->resolve(loc);
+}
+
+TestCoverageResolverCtx
+buildTestCoverageResolverCtx(const Manifest &m, const ResolvedBuildPlan &plan,
+                             const FrontendCompileResult &feRes) {
+  TestCoverageResolverCtx ctx;
+  ctx.rootDir = m.rootDir;
+  ctx.ownIdx = buildOwnershipIndex(m, plan, /*includeTestSources=*/true);
+
+  std::set<std::string> buildCanonFiles;
+  for (const auto &bSrc : m.sources) {
+    buildCanonFiles.insert(
+        canonicalizeAgainstBase(m.rootDir, bSrc).generic_string());
+  }
+  for (const auto &tSrc : m.testSources) {
+    std::string tc = canonicalizeAgainstBase(m.rootDir, tSrc).generic_string();
+    if (buildCanonFiles.count(tc) == 0U)
+      ctx.testOnlyCanonFiles.insert(std::move(tc));
+  }
+
+  std::map<std::string, bool> simDeclByName;
+  for (const auto &decl : feRes.ast.declares)
+    simDeclByName[decl.name] = decl.isSimulation;
+  for (const auto &cm : feRes.program.modules)
+    simDeclByName[cm.name] = cm.isSimulation;
+
+  for (const auto &astMod : feRes.ast.modules) {
+    if (astMod.loc.file.empty())
+      continue;
+    std::string fileKey =
+        canonicalizeAgainstBase(m.rootDir, astMod.loc.file).generic_string();
+    int endLn =
+        (astMod.endLoc.line >= astMod.loc.line) ? astMod.endLoc.line : 2147483647;
+    auto dIt = simDeclByName.find(astMod.name);
+    bool isSim = (dIt != simDeclByName.end()) && dIt->second;
+    ctx.spansByFile[fileKey].push_back(
+        AstModuleSpanEntry{astMod.name, astMod.loc.line, endLn, isSim});
+  }
+  return ctx;
+}
+
+// @req CLI-1.5-008
+nsx::sim::SimCoverageReport
+aggregatePackageTestCoverage(const Manifest &m, const ResolvedBuildPlan &plan,
+                             const FrontendCompileResult &feRes,
+                             const std::vector<TestModuleOutcome> &outcomes) {
+  TestCoverageResolverCtx ctx = buildTestCoverageResolverCtx(m, plan, feRes);
+  auto runPass = [&](bool allowSimScopes) {
+    ctx.allowSimulationScopes = allowSimScopes;
+    nsx::sim::SimLocResolver resolver{&ctx, &resolveTestCoverageLocThunk};
+    nsx::sim::SimCoverageAggregator agg;
+    for (const auto &cm : feRes.program.modules) {
+      if (!cm.isSimulation || allowSimScopes)
+        agg.seedBaselineModule(cm, resolver);
+    }
+    for (const auto &out : outcomes)
+      agg.addModuleCoverage(out.coverage, resolver);
+    return agg;
+  };
+
+  nsx::sim::SimCoverageAggregator designAgg = runPass(/*allowSimScopes=*/false);
+  if (designAgg.hasAnyItems())
+    return designAgg.finalize();
+  return runPass(/*allowSimScopes=*/true).finalize();
+}
+
+bool validateCoverageJsonPreCompile(const TestCmdConfig &cfg,
+                                    const fs::path &covAbsPath,
+                                    const Manifest &m,
+                                    const ResolvedBuildPlan &plan) {
+  if (covAbsPath.empty())
+    return true;
+  std::error_code ec;
+  const std::string &raw = cfg.coverageJsonPath;
+  if (raw.back() == '/' || raw.back() == '\\' ||
+      fs::is_directory(covAbsPath, ec)) {
+    // @req CLI-1.5-007
+    std::cerr << "nsx test: --coverage-json path '" << raw
+              << "' must not be a directory\n";
+    return false;
+  }
+  const OutputAliasTarget outTarget{"nsx test", "--coverage-json", covAbsPath,
+                                    raw};
+  if (!checkOutputNotAliasingPath(outTarget, m.manifestPath, "manifest file"))
+    return false;
+  for (const auto &pkg : plan.packages) {
+    if (!checkOutputNotAliasingPath(outTarget, pkg.manifestPath,
+                                    "manifest file")) {
+      return false;
+    }
+  }
+  std::vector<std::string> allSources = collectSimAndTestCompileSources(m, plan);
+  return checkOutputNotAliasingList(outTarget, m.rootDir, allSources,
+                                    "input file");
+}
+
+bool validateCoverageJsonPostCompile(const TestCmdConfig &cfg,
+                                     const fs::path &covAbsPath,
+                                     const fs::path &baseDir,
+                                     const FrontendCompileResult &feRes) {
+  if (covAbsPath.empty())
+    return true;
+  const OutputAliasTarget outTarget{"nsx test", "--coverage-json", covAbsPath,
+                                    cfg.coverageJsonPath};
+  return checkOutputNotAliasingList(outTarget, baseDir, feRes.includedFiles,
+                                    "included file") &&
+         checkOutputNotAliasingList(outTarget, baseDir, feRes.readMemFiles,
+                                    "$readmemh/$readmemb file");
 }
 
 int compileSimSources(const SimCmdConfig &cfg, const SimCompileSetup &setup,
@@ -1084,11 +1322,23 @@ int cmdSim(const std::vector<std::string> &args) {
 // @req CLI-1.5-005
 // @req CLI-1.5-006
 // @req CLI-1.5-007
+// @req CLI-1.5-008
 int cmdTest(const std::vector<std::string> &args) {
   const auto suiteStart = std::chrono::steady_clock::now();
   TestCmdConfig cfg;
   if (!parseTestArgs(args, cfg))
     return 2;
+
+  std::error_code ec;
+  fs::path callerCwd = fs::current_path(ec);
+  if (ec) {
+    std::cerr << "nsx test: " << ec.message() << "\n";
+    return 2;
+  }
+  fs::path covAbsPath =
+      cfg.coverageJsonPath.empty()
+          ? fs::path{}
+          : resolveRelativeTo(callerCwd, cfg.coverageJsonPath);
 
   Manifest m;
   std::string err;
@@ -1101,11 +1351,15 @@ int cmdTest(const std::vector<std::string> &args) {
     std::cerr << "nsx test: " << err << "\n";
     return 2;
   }
+  if (!validateCoverageJsonPreCompile(cfg, covAbsPath, m, plan))
+    return 2;
 
   FrontendCompileResult feRes;
   int compRc = compileTestProject(m, plan, feRes);
   if (compRc != 0)
     return compRc;
+  if (!validateCoverageJsonPostCompile(cfg, covAbsPath, m.rootDir, feRes))
+    return 2;
 
   std::vector<Diagnostic> emittedDiags =
       filterAndEmitTestCompileDiags(m, plan, feRes.diag.diags);
@@ -1132,6 +1386,20 @@ int cmdTest(const std::vector<std::string> &args) {
   std::vector<TestModuleOutcome> outcomes =
       executeTestsInThreadPool(selected, cfg, workerCount);
 
+  std::optional<nsx::sim::SimCoverageReport> covRep;
+  if (cfg.collectCoverage())
+    covRep = aggregatePackageTestCoverage(m, plan, feRes, outcomes);
+
+  if (!covAbsPath.empty() && covRep.has_value()) {
+    std::string writeErr;
+    if (!writeTextFile(covAbsPath, nsx::sim::renderSimCoverageJson(*covRep),
+                       writeErr)) {
+      // @req CLI-1.5-007
+      std::cerr << "nsx test: " << writeErr << "\n";
+      return 2;
+    }
+  }
+
   TestSuiteSummary sum;
   sum.workerCount = workerCount;
   for (const auto &t : outcomes) {
@@ -1145,7 +1413,7 @@ int cmdTest(const std::vector<std::string> &args) {
              std::chrono::steady_clock::now() - suiteStart)
              .count()));
 
-  emitTestSuiteOutputs(cfg, sum, outcomes);
+  emitTestSuiteOutputs(cfg, sum, outcomes, covRep);
   // @req CLI-1.5-007
   // @req CLI-3.0-003
   return (sum.failedCount == 0U) ? 0 : 1;

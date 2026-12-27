@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0",
   "summary": {
-    "total_ids": 884,
+    "total_ids": 885,
     "nsx_ids": 731,
     "ebnf_ids": 86,
-    "cli_ids": 67,
-    "with_compliance_cases": 842,
+    "cli_ids": 68,
+    "with_compliance_cases": 843,
     "with_quint": 425,
-    "with_compiler": 884,
+    "with_compiler": 885,
     "with_lean": 366,
     "with_traces": 0
   },
@@ -30781,7 +30781,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 167,
+          "line": 168,
           "via": "req-tag"
         }
       ],
@@ -30812,7 +30812,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 522,
+          "line": 523,
           "via": "req-tag"
         }
       ],
@@ -30838,7 +30838,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 278,
+          "line": 279,
           "via": "req-tag"
         }
       ],
@@ -30864,7 +30864,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 514,
+          "line": 515,
           "via": "req-tag"
         }
       ],
@@ -30892,17 +30892,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 78,
+          "line": 79,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 702,
+          "line": 703,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 771,
+          "line": 772,
           "via": "req-tag"
         }
       ],
@@ -30931,17 +30931,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 79,
+          "line": 80,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 703,
+          "line": 704,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 772,
+          "line": 773,
           "via": "req-tag"
         }
       ],
@@ -30980,22 +30980,22 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 369,
+          "line": 396,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1082,
+          "line": 1320,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 587,
+          "line": 588,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 945,
+          "line": 946,
           "via": "req-tag"
         }
       ],
@@ -31031,7 +31031,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 130,
+          "line": 131,
           "via": "req-tag"
         }
       ],
@@ -31061,7 +31061,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 348,
+          "line": 349,
           "via": "req-tag"
         }
       ],
@@ -31255,12 +31255,12 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 83,
+          "line": 84,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 957,
+          "line": 958,
           "via": "req-tag"
         }
       ],
@@ -31357,17 +31357,17 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 99,
+          "line": 100,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 766,
+          "line": 767,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 951,
+          "line": 952,
           "via": "req-tag"
         }
       ],
@@ -31398,7 +31398,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 454,
+          "line": 455,
           "via": "req-tag"
         }
       ],
@@ -31429,7 +31429,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 455,
+          "line": 456,
           "via": "req-tag"
         }
       ],
@@ -31455,7 +31455,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 349,
+          "line": 350,
           "via": "req-tag"
         }
       ],
@@ -31481,7 +31481,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 365,
+          "line": 366,
           "via": "req-tag"
         }
       ],
@@ -31506,7 +31506,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 517,
+          "line": 518,
           "via": "req-tag"
         }
       ],
@@ -31531,7 +31531,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 518,
+          "line": 519,
           "via": "req-tag"
         }
       ],
@@ -31557,7 +31557,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 383,
+          "line": 384,
           "via": "req-tag"
         }
       ],
@@ -31587,7 +31587,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 588,
+          "line": 589,
           "via": "req-tag"
         }
       ],
@@ -31617,7 +31617,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 589,
+          "line": 590,
           "via": "req-tag"
         }
       ],
@@ -31642,7 +31642,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 590,
+          "line": 591,
           "via": "req-tag"
         }
       ],
@@ -31667,7 +31667,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 591,
+          "line": 592,
           "via": "req-tag"
         }
       ],
@@ -31692,7 +31692,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 592,
+          "line": 593,
           "via": "req-tag"
         }
       ],
@@ -31717,22 +31717,22 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 548,
+          "line": 549,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 559,
+          "line": 560,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 567,
+          "line": 568,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 593,
+          "line": 594,
           "via": "req-tag"
         }
       ],
@@ -31757,7 +31757,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 930,
+          "line": 931,
           "via": "req-tag"
         }
       ],
@@ -31782,7 +31782,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 910,
+          "line": 911,
           "via": "req-tag"
         }
       ],
@@ -31817,17 +31817,17 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 978,
+          "line": 979,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1045,
+          "line": 1046,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1063,
+          "line": 1064,
           "via": "req-tag"
         }
       ],
@@ -31852,12 +31852,12 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 911,
+          "line": 912,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 972,
+          "line": 973,
           "via": "req-tag"
         }
       ],
@@ -31882,7 +31882,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1011,
+          "line": 1012,
           "via": "req-tag"
         }
       ],
@@ -31907,37 +31907,37 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 791,
+          "line": 792,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 803,
+          "line": 804,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 816,
+          "line": 817,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 827,
+          "line": 828,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 912,
+          "line": 913,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 921,
+          "line": 922,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1036,
+          "line": 1037,
           "via": "req-tag"
         }
       ],
@@ -31962,17 +31962,17 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 370,
+          "line": 397,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 415,
+          "line": 442,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1025,
+          "line": 1263,
           "via": "req-tag"
         }
       ],
@@ -31997,27 +31997,27 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 216,
+          "line": 219,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 291,
+          "line": 294,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 322,
+          "line": 325,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 518,
+          "line": 545,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1026,
+          "line": 1264,
           "via": "req-tag"
         }
       ],
@@ -32042,47 +32042,47 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 205,
+          "line": 208,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 217,
+          "line": 220,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 229,
+          "line": 232,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 292,
+          "line": 295,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 323,
+          "line": 326,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 340,
+          "line": 349,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 494,
+          "line": 521,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 524,
+          "line": 551,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1027,
+          "line": 1265,
           "via": "req-tag"
         }
       ],
@@ -32107,17 +32107,17 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 616,
+          "line": 667,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 713,
+          "line": 774,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1083,
+          "line": 1321,
           "via": "req-tag"
         }
       ],
@@ -32142,12 +32142,12 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 668,
+          "line": 725,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1084,
+          "line": 1322,
           "via": "req-tag"
         }
       ],
@@ -32172,27 +32172,27 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 546,
+          "line": 591,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 617,
+          "line": 668,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 752,
+          "line": 813,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 812,
+          "line": 874,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1085,
+          "line": 1323,
           "via": "req-tag"
         }
       ],
@@ -32212,32 +32212,133 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands"
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands",
+        "specs/tools/check_cli.py::nsx_test_coverage_and_json_report"
       ],
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 547,
+          "line": 350,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 559,
+          "line": 577,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 618,
+          "line": 592,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1086,
+          "line": 604,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1149,
+          "line": 669,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1091,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1324,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1397,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1417,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.5-008",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 166,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx test` は、`--coverage` または `--coverage-json FILE`（`--coverage-json=FILE` 形式も受理）が指定されたとき、選択された全 `simulation`"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_test_coverage_and_json_report"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Sim/SimCoverage.cpp",
+          "line": 388,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Sim/SimCoverage.cpp",
+          "line": 484,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Sim/SimCoverage.cpp",
+          "line": 687,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Sim/SimCoverage.cpp",
+          "line": 746,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Sim/SimCoverage.cpp",
+          "line": 819,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Sim/SimCoverage.cpp",
+          "line": 852,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 578,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 670,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 726,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 875,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1056,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1325,
           "via": "req-tag"
         }
       ],
@@ -32251,7 +32352,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 180,
+        "line": 181,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec <LHS> <RHS>` は、左辺 `<LHS>` と右辺 `<RHS>` の各入力ファイル（カンマ区切りの複数ファイル指定を含む）について、各辺の `--compat` または `--rhs-comp"
       },
@@ -32276,7 +32377,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 181,
+        "line": 182,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec <LHS> <RHS>` は、`--bound K`（省略時は `20`）で指定された非負整数の展開サイクル数 `K` までリセット初期状態からの有界等価性検査を実行し、`--prove` が併せて指定"
       },
@@ -32301,7 +32402,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 182,
+        "line": 183,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec --codegen` は、入力ファイル引数が省略されたときは依存グラフから解決した `build.sources` 列・`build.top`・および `build.options`（コマンドラインの "
       },
@@ -32336,7 +32437,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 183,
+        "line": 184,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec --codegen` は、`--backend smt|lean`（省略時は `smt`）を受け付け、`smt` 指定時は内蔵 SMT ソルバによる1サイクル普遍等価検証を、`lean` 指定時は外部翻"
       },
@@ -32372,7 +32473,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 184,
+        "line": 185,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec` は、等価性不一致が検出されたときに不一致となった外部出力または状態要素を示す診断を標準エラー出力に報告し、回路間等価検証で `--wave FILE` が指定されているときは最短不一致サイクルまでの差"
       },
@@ -32407,7 +32508,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 185,
+        "line": 186,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec` は、コンパイルエラーがなく比較対象が有界等価（回路間検証で `--prove` 未指定時）または等価証明済み（回路間検証の `--prove` 指定時および `--codegen` 指定時）となったと"
       },
@@ -32438,7 +32539,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 186,
+        "line": 187,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec` は、未知または併用不可のオプション・引数の欠落または過剰・不正な `--bound` 値や `--backend` 値・`.vcd` および `.json` 以外の `--wave` 拡張子・入力ファ"
       },
@@ -32564,7 +32665,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 235,
+        "line": 236,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、コマンドラインで指定された1個以上の入力ファイルを指定順に1つのコンパイル単位として処理し、通常のコンパイルでは対象モジュールを1個の SystemVerilog ファイルに出力しなければならない。"
       },
@@ -32589,7 +32690,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 236,
+        "line": 237,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--output FILE` 指定時に出力先を `FILE` とし、入力が1個で `--output` 省略時は入力と同じディレクトリで拡張子を `.sv` に置き換えたパスを用い、複数入力から HD"
       },
@@ -32614,7 +32715,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 237,
+        "line": 238,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc --check` は、構文・意味検査のみを実行して HDL ファイルを生成せず、`--output` と併用された場合はエラーを報告しなければならない。"
       },
@@ -32639,7 +32740,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 238,
+        "line": 239,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc -E` は、前処理のみを実行し、前処理済みソースを `--output` 指定先または標準出力へ出力しなければならない。"
       },
@@ -32664,7 +32765,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 239,
+        "line": 240,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`-I DIR`、`-D NAME[=VALUE]`（`=VALUE` 省略時は `1`）、および `-U NAME` を各入力ファイルの前処理に適用しなければならない。"
       },
@@ -32699,7 +32800,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 240,
+        "line": 241,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--top NAME` で対象トップモジュールを指定でき、省略時は最終モジュールを対象とし、指定した名前のモジュールが存在しない場合はエラーを報告しなければならない。"
       },
@@ -32724,7 +32825,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 241,
+        "line": 242,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--target synth|sim`（既定値 `synth`）を受け付け、`synth` では `simulation` モジュールと表示・終了タスクを除外しつつ `_readmemb`/`_rea"
       },
@@ -32749,7 +32850,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 242,
+        "line": 243,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--clock-edge rising|falling`（既定値 `rising`）、`--reset-polarity active-high|active-low`（既定値 `active-hig"
       },
@@ -32794,7 +32895,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 243,
+        "line": 244,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--emit-debug-map "
       },
@@ -32855,7 +32956,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 244,
+        "line": 245,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--help` で使用法を、`--version` でバージョン情報を表示して終了コード `0` で終了しなければならない。"
       },
@@ -32885,7 +32986,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 245,
+        "line": 246,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--compat strict|nsl`（`--compat=strict` および `--compat=nsl` 形式も受理、既定値 `strict`）を受け付け、`strict` では本仕様の全制"
       },
@@ -32920,7 +33021,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 246,
+        "line": 247,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、最適化レベル `-O0`・`-O1`・`-O2`（既定値 `-O2`）および `--debug`（デバッグ出力モードを有効化し最適化レベルを `-O0` に設定）を引数順の後勝ち規則で受け付け、`--e"
       },
@@ -32951,12 +33052,12 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 80,
+          "line": 81,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 704,
+          "line": 705,
           "via": "req-tag"
         },
         {
@@ -33000,7 +33101,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 250,
+        "line": 251,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、診断メッセージを標準エラー出力に出力しなければならない。"
       },
@@ -33012,6 +33113,7 @@
         "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
         "specs/tools/check_cli.py::nsx_sim_and_test_subcommands",
+        "specs/tools/check_cli.py::nsx_test_coverage_and_json_report",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs",
         "specs/tools/check_cli.py::upward_manifest_and_relative_paths"
@@ -33024,32 +33126,32 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 512,
+          "line": 539,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 860,
+          "line": 930,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1000,
+          "line": 1238,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 384,
+          "line": 385,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 760,
+          "line": 761,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 767,
+          "line": 768,
           "via": "req-tag"
         },
         {
@@ -33068,7 +33170,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 251,
+        "line": 252,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、未知のオプション、引数値の欠落、または規定外のオプション値をエラーとして拒否しなければならない。"
       },
@@ -33080,6 +33182,7 @@
         "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
         "specs/tools/check_cli.py::nsx_sim_and_test_subcommands",
+        "specs/tools/check_cli.py::nsx_test_coverage_and_json_report",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs",
         "specs/tools/check_cli.py::nsxc_compat_nsl_mode"
@@ -33137,142 +33240,147 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 168,
+          "line": 171,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 179,
+          "line": 182,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 206,
+          "line": 209,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 218,
+          "line": 221,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 230,
+          "line": 233,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 311,
+          "line": 314,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 324,
+          "line": 327,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 548,
+          "line": 579,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 560,
+          "line": 593,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 636,
+          "line": 605,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 692,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 248,
+          "line": 249,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 259,
+          "line": 260,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 264,
+          "line": 265,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 284,
+          "line": 285,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 298,
+          "line": 299,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 306,
+          "line": 307,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 549,
+          "line": 550,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 560,
+          "line": 561,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 568,
+          "line": 569,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 710,
+          "line": 711,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 722,
+          "line": 723,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 731,
+          "line": 732,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 792,
+          "line": 793,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 804,
+          "line": 805,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 817,
+          "line": 818,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 828,
+          "line": 829,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 902,
+          "line": 903,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 922,
+          "line": 923,
           "via": "req-tag"
         },
         {
@@ -33306,7 +33414,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 252,
+        "line": 253,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、第1.5節の `ns"
       },
@@ -33318,28 +33426,29 @@
         "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
         "specs/tools/check_cli.py::nsx_sim_and_test_subcommands",
+        "specs/tools/check_cli.py::nsx_test_coverage_and_json_report",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs"
       ],
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 525,
+          "line": 552,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1150,
+          "line": 1418,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 168,
+          "line": 169,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 529,
+          "line": 530,
           "via": "req-tag"
         },
         {
@@ -33358,7 +33467,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 253,
+        "line": 254,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイルまたは整形の検査に失敗した場合、`nsx` と `nsxc` は既存の出力ファイルおよび対象ファイルを書き換えずに保持しなければならない。"
       },
@@ -33370,12 +33479,12 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 385,
+          "line": 386,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 773,
+          "line": 774,
           "via": "req-tag"
         },
         {

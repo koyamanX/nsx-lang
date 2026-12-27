@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""E2E binary tests for `nsx test --coverage` and `--coverage-json` (#165)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _run_nsx(
+    nsx_bin: Path,
+    argv: list[str],
+    cwd: Path,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(nsx_bin), *argv],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+
+
+def check_help_flags(nsx_bin: Path, work: Path) -> None:
+    res = _run_nsx(nsx_bin, ["--help"], cwd=work)
+    assert res.returncode == 0, res.stderr
+    assert "--coverage" in res.stdout
+    assert "--coverage-json FILE" in res.stdout
+
+
+def check_partial_fsm_and_alt_branch_coverage(nsx_bin: Path, work: Path) -> None:
+    # Scenario 1 & 3: Circuit with unreached FSM state (S_ERR), unfired if/alt branches,
+    # memory writes, and external [dependencies] package excluded from root coverage.
+    ext_pkg = work / "ext_ip"
+    (ext_pkg / "src").mkdir(parents=True)
+    (ext_pkg / "nsx.toml").write_text(
+        '[package]\nname = "ext_ip"\n[build]\nsources = ["src/codec.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (ext_pkg / "src" / "codec.nsx").write_text(
+        "declare ByteInv { input d[8]; output q[8]; }\n"
+        "module ByteInv {\n"
+        "    if (d == 8'hAA) q = 8'h55;\n"
+        "    else q = ~d;\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    app = work / "fsm_cov_app"
+    (app / "src").mkdir(parents=True)
+    (app / "tests").mkdir(parents=True)
+    (app / "nsx.toml").write_text(
+        '[package]\nname = "fsm_cov_app"\n'
+        '[build]\nsources = ["src/pkt_ctrl.nsx"]\ntop = "PktCtrl"\n'
+        '[test]\nsources = ["tests/tb_pkt.nsx"]\n'
+        '[dependencies]\next_ip = { path = "../ext_ip" }\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    # Line numbers in src/pkt_ctrl.nsx are deterministic (1-indexed):
+    #  1: declare PktCtrl { input start, fault; input mode[2]; output out_y[8]; }
+    #  2: module PktCtrl {
+    #  3:     ByteInv inv_u;
+    #  4:     mem log_mem[4][8];
+    #  5:     reg data_r[8] = 8'h00;
+    #  6:     wire mux_w[8];
+    #  7:     state_name IDLE, WORK, S_ERR;
+    #  8:     alt {
+    #  9:         (mode == 2'd0): mux_w = 8'h11;
+    # 10:         (mode == 2'd1): mux_w = 8'h22;
+    # 11:         else:           mux_w = 8'hFF;
+    # 12:     }
+    # 13:     inv_u.d = data_r;
+    # 14:     out_y = inv_u.q ^ mux_w;
+    # 15:     state IDLE {
+    # 16:         if (start) goto WORK;
+    # 17:         if (fault) goto S_ERR;
+    # 18:     }
+    # 19:     state WORK {
+    # 20:         data_r := 8'h0F;
+    # 21:         log_mem[2'd0] := mux_w;
+    # 22:         goto IDLE;
+    # 23:     }
+    # 24:     state S_ERR {
+    # 25:         data_r := 8'hDE;
+    # 26:         log_mem[2'd3] := 8'hEE;
+    # 27:         goto IDLE;
+    # 28:     }
+    # 29: }
+    (app / "src" / "pkt_ctrl.nsx").write_text(
+        "declare PktCtrl { input start, fault; input mode[2]; output out_y[8]; }\n"
+        "module PktCtrl {\n"
+        "    ByteInv inv_u;\n"
+        "    mem log_mem[4][8];\n"
+        "    reg data_r[8] = 8'h00;\n"
+        "    wire mux_w[8];\n"
+        "    state_name IDLE, WORK, S_ERR;\n"
+        "    alt {\n"
+        "        (mode == 2'd0): mux_w = 8'h11;\n"
+        "        (mode == 2'd1): mux_w = 8'h22;\n"
+        "        else:           mux_w = 8'hFF;\n"
+        "    }\n"
+        "    inv_u.d = data_r;\n"
+        "    out_y = inv_u.q ^ mux_w;\n"
+        "    state IDLE {\n"
+        "        if (start) goto WORK;\n"
+        "        if (fault) goto S_ERR;\n"
+        "    }\n"
+        "    state WORK {\n"
+        "        data_r := 8'h0F;\n"
+        "        log_mem[2'd0] := mux_w;\n"
+        "        goto IDLE;\n"
+        "    }\n"
+        "    state S_ERR {\n"
+        "        data_r := 8'hDE;\n"
+        "        log_mem[2'd3] := 8'hEE;\n"
+        "        goto IDLE;\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    # Testbench exercises mode==2'd0 ONLY, start==1 (IDLE -> WORK -> IDLE), fault==0 (S_ERR unreached).
+    # Trackable user guards in src/pkt_ctrl.nsx:
+    #   Covered (7): lines 9, 13, 14, 16, 20, 21, 22
+    #   Uncovered (6): lines 10, 11 (alt branches), 17 (goto S_ERR), 25, 26, 27 (S_ERR body)
+    #   Total guards = 13 -> 7/13 = 53.85%
+    #   FSM states: IDLE, WORK visited (2/3 = 66.67%), unvisited = ["S_ERR"]
+    #   FSM transitions: IDLE->WORK (hit), IDLE->S_ERR (0), WORK->IDLE (hit), S_ERR->IDLE (0) -> 2/4 = 50.00%
+    (app / "tests" / "tb_pkt.nsx").write_text(
+        "declare TbNominal simulation { output ok; }\n"
+        "module TbNominal {\n"
+        "    PktCtrl dut;\n"
+        "    reg cyc[3] = 3'd0;\n"
+        "    reg tb_never_taken = 1'b0;\n"
+        "    dut.start = (cyc == 3'd0);\n"
+        "    dut.fault = 1'b0;\n"
+        "    dut.mode = 2'd0;\n"
+        "    cyc := cyc + 3'd1;\n"
+        "    if (cyc == 3'd7) tb_never_taken := 1'b1;\n"
+        "    ok = (dut.out_y == 8'hE1);\n"
+        "    if (cyc == 3'd3) {\n"
+        "        if (dut.out_y == 8'hE1) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    cov_json_path = work / "pkt_cov.json"
+    res = _run_nsx(
+        nsx_bin,
+        ["test", "--coverage", "--coverage-json", str(cov_json_path)],
+        cwd=app,
+    )
+    assert res.returncode == 0, res.stderr
+
+    # Verify terminal table output
+    assert "Coverage Summary:" in res.stdout
+    assert "Guards          : 7/13 (53.85%)" in res.stdout, res.stdout
+    assert "Lines           : 7/13 (53.85%)" in res.stdout, res.stdout
+    assert "FSM States      : 2/3 (66.67%)" in res.stdout, res.stdout
+    assert "FSM Transitions : 2/4 (50.00%)" in res.stdout, res.stdout
+    assert "src/pkt_ctrl.nsx" in res.stdout
+    assert "codec.nsx" not in res.stdout and "tb_pkt.nsx" not in res.stdout
+    assert "uncovered lines: 10, 11, 17, 25, 26, 27" in res.stdout, res.stdout
+    assert "unvisited states: S_ERR" in res.stdout, res.stdout
+
+    # Verify --coverage-json schema 1.0
+    rep = json.loads(cov_json_path.read_text(encoding="utf-8"))
+    assert rep["schema_version"] == "1.0"
+    assert rep["summary"]["guards"] == {"covered": 7, "total": 13, "percent": 53.85}
+    assert rep["summary"]["lines"] == {"covered": 7, "total": 13, "percent": 53.85}
+    assert rep["summary"]["fsm_states"] == {"covered": 2, "total": 3, "percent": 66.67}
+    assert rep["summary"]["fsm_transitions"] == {"covered": 2, "total": 4, "percent": 50.0}
+
+    assert len(rep["files"]) == 1
+    f0 = rep["files"][0]
+    assert f0["file"] == "src/pkt_ctrl.nsx"
+    assert f0["covered_lines"] == [9, 13, 14, 16, 20, 21, 22]
+    assert f0["uncovered_lines"] == [10, 11, 17, 25, 26, 27]
+
+    assert len(rep["fsms"]) == 1
+    fsm0 = rep["fsms"][0]
+    assert fsm0["name"] == "PktCtrl"
+    assert fsm0["file"] == "src/pkt_ctrl.nsx"
+    assert fsm0["visited_states"] == ["IDLE", "WORK"]
+    assert fsm0["unvisited_states"] == ["S_ERR"]
+    assert [(t["from_state"], t["to_state"], t["hits"] > 0) for t in fsm0["transitions"]] == [
+        ("IDLE", "WORK", True),
+        ("IDLE", "S_ERR", False),
+        ("WORK", "IDLE", True),
+        ("S_ERR", "IDLE", False),
+    ]
+
+    # Scenario 4: --coverage combined with --json keeps stdout valid JSON and embeds coverage
+    cov_only_file = work / "pkt_implicit_cov.json"
+    res_j = _run_nsx(
+        nsx_bin,
+        ["test", "--coverage", "--json", f"--coverage-json={cov_only_file}"],
+        cwd=app,
+    )
+    assert res_j.returncode == 0, res_j.stderr
+    stdout_payload = json.loads(res_j.stdout)
+    assert stdout_payload["passed"] is True
+    assert stdout_payload["coverage"] == rep
+    assert json.loads(cov_only_file.read_text(encoding="utf-8")) == rep
+
+    # Implicit collection when only --coverage-json FILE is passed (no terminal table spam)
+    cov_quiet = work / "pkt_quiet.json"
+    res_q = _run_nsx(nsx_bin, ["test", "--coverage-json", str(cov_quiet)], cwd=app)
+    assert res_q.returncode == 0, res_q.stderr
+    assert "Coverage Summary:" not in res_q.stdout
+    assert json.loads(cov_quiet.read_text(encoding="utf-8")) == rep
+
+
+def check_parallel_multi_testbench_union(nsx_bin: Path, work: Path) -> None:
+    # Scenario 2: Two testbenches (TbPathA, TbPathB) run in parallel (`nsx test -j 2 --coverage`):
+    # individual `--filter TbPathA` or `--filter TbPathB` has <100% coverage;
+    # combined parallel run unions hits across instances `u_a` and `u_b` to 100%!
+    proj = work / "union_proj"
+    (proj / "src").mkdir(parents=True)
+    (proj / "tests").mkdir(parents=True)
+    (proj / "nsx.toml").write_text(
+        '[package]\nname = "union_proj"\n'
+        '[build]\nsources = ["src/dual_path.nsx"]\ntop = "DualPath"\n'
+        '[test]\nsources = ["tests/tb_a.nsx", "tests/tb_b.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (proj / "src" / "dual_path.nsx").write_text(
+        "declare DualPath { input sel_b, go; output res[8]; }\n"
+        "module DualPath {\n"
+        "    reg r[8] = 8'h00;\n"
+        "    state_name IDLE, S_A, S_B;\n"
+        "    if (sel_b) res = r + 8'h02;\n"
+        "    else       res = r + 8'h01;\n"
+        "    state IDLE {\n"
+        "        if (go & ~sel_b) goto S_A;\n"
+        "        if (go & sel_b)  goto S_B;\n"
+        "    }\n"
+        "    state S_A {\n"
+        "        r := 8'h10;\n"
+        "        goto IDLE;\n"
+        "    }\n"
+        "    state S_B {\n"
+        "        r := 8'h20;\n"
+        "        goto IDLE;\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    # Note different instance names (`u_a` vs `u_b`) to verify canonical SourceLoc aggregation!
+    (proj / "tests" / "tb_a.nsx").write_text(
+        "declare TbPathA simulation { output ok; }\n"
+        "module TbPathA {\n"
+        "    DualPath u_a;\n"
+        "    reg c[3] = 3'd0;\n"
+        "    u_a.sel_b = 1'b0;\n"
+        "    u_a.go = (c == 3'd0);\n"
+        "    c := c + 3'd1;\n"
+        "    ok = (u_a.res == 8'h11);\n"
+        "    if (c == 3'd3) {\n"
+        "        if (u_a.res == 8'h11) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (proj / "tests" / "tb_b.nsx").write_text(
+        "declare TbPathB simulation { output ok; }\n"
+        "module TbPathB {\n"
+        "    DualPath u_b;\n"
+        "    reg c[3] = 3'd0;\n"
+        "    u_b.sel_b = 1'b1;\n"
+        "    u_b.go = (c == 3'd0);\n"
+        "    c := c + 3'd1;\n"
+        "    ok = (u_b.res == 8'h22);\n"
+        "    if (c == 3'd3) {\n"
+        "        if (u_b.res == 8'h22) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    cov_a = work / "only_a.json"
+    r_a = _run_nsx(
+        nsx_bin,
+        ["test", "--filter", "TbPathA", "--coverage-json", str(cov_a)],
+        cwd=proj,
+    )
+    assert r_a.returncode == 0, r_a.stderr
+    ja = json.loads(cov_a.read_text(encoding="utf-8"))
+    assert ja["summary"]["guards"]["percent"] == 50.0
+    assert ja["summary"]["lines"]["percent"] == 50.0
+    assert ja["summary"]["fsm_states"]["percent"] == 66.67
+    assert ja["summary"]["fsm_transitions"]["percent"] == 50.0
+    assert ja["fsms"][0]["unvisited_states"] == ["S_B"]
+
+    cov_all = work / "combined_ab.json"
+    r_all = _run_nsx(
+        nsx_bin,
+        ["test", "-j", "2", "--coverage", "--coverage-json", str(cov_all)],
+        cwd=proj,
+    )
+    assert r_all.returncode == 0, r_all.stderr
+    assert "Guards          : 8/8 (100.00%)" in r_all.stdout, r_all.stdout
+    assert "Lines           : 8/8 (100.00%)" in r_all.stdout, r_all.stdout
+    assert "FSM States      : 3/3 (100.00%)" in r_all.stdout, r_all.stdout
+    assert "FSM Transitions : 4/4 (100.00%)" in r_all.stdout, r_all.stdout
+    assert "uncovered lines: none" in r_all.stdout
+    assert "unvisited states: none" in r_all.stdout
+
+    jall = json.loads(cov_all.read_text(encoding="utf-8"))
+    assert jall["summary"]["guards"] == {"covered": 8, "total": 8, "percent": 100.0}
+    assert jall["summary"]["lines"] == {"covered": 8, "total": 8, "percent": 100.0}
+    assert jall["summary"]["fsm_states"] == {"covered": 3, "total": 3, "percent": 100.0}
+    assert jall["summary"]["fsm_transitions"] == {"covered": 4, "total": 4, "percent": 100.0}
+    assert jall["files"][0]["uncovered_lines"] == []
+    assert jall["fsms"][0]["unvisited_states"] == []
+
+
+def check_invalid_coverage_json_and_collisions(nsx_bin: Path, work: Path) -> None:
+    # Scenario 5: Invalid --coverage-json arguments and input/include/readmem/manifest
+    # path collisions exit with code 2 without modifying existing files!
+    proj = work / "err_proj"
+    (proj / "include").mkdir(parents=True)
+    (proj / "src").mkdir(parents=True)
+    (proj / "tests").mkdir(parents=True)
+
+    toml_p = proj / "nsx.toml"
+    hdr_p = proj / "include" / "cfg.nsxh"
+    mem_p = proj / "rom_init.hex"
+    src_p = proj / "src" / "dut.nsx"
+    tb_p = proj / "tests" / "tb.nsx"
+
+    toml_p.write_text(
+        '[package]\nname = "err_proj"\n'
+        '[build]\nsources = ["src/dut.nsx"]\n'
+        '[test]\nsources = ["tests/tb.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    hdr_p.write_text("#define BIAS_VAL 8'h05\n", encoding="utf-8", newline="\n")
+    mem_p.write_text("10\n20\n", encoding="utf-8", newline="\n")
+    src_p.write_text(
+        '#include "cfg.nsxh"\n'
+        "declare RomDut { input idx; output y[8]; }\n"
+        "module RomDut {\n"
+        "    mem rom[2][8];\n"
+        '    _readmemh("rom_init.hex", rom);\n'
+        "    y = rom[idx] + BIAS_VAL;\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    tb_p.write_text(
+        "declare TbRom simulation { output ok; }\n"
+        "module TbRom {\n"
+        "    RomDut u;\n"
+        "    reg done = 1'b0;\n"
+        "    u.idx = 1'b0;\n"
+        "    done := 1'b1;\n"
+        "    ok = (u.y == 8'h15);\n"
+        "    if (done) { if (u.y == 8'h15) _finish(); else _stop(); }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # First ensure the project itself passes when given a valid output path (note -I include via relative path? Put cfg.nsxh in src/)
+    (proj / "src" / "cfg.nsxh").write_text(hdr_p.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    inc_p = proj / "src" / "cfg.nsxh"
+    ok_cov = work / "ok_cov.json"
+    r_ok = _run_nsx(nsx_bin, ["test", "--coverage-json", str(ok_cov)], cwd=proj)
+    assert r_ok.returncode == 0, r_ok.stderr
+
+    # Missing value / empty path / directory path -> exit 2
+    assert _run_nsx(nsx_bin, ["test", "--coverage-json"], cwd=proj).returncode == 2
+    assert _run_nsx(nsx_bin, ["test", "--coverage-json="], cwd=proj).returncode == 2
+    assert _run_nsx(nsx_bin, ["test", "--coverage-json", ""], cwd=proj).returncode == 2
+    assert _run_nsx(nsx_bin, ["test", "--coverage-json", str(proj / "src")], cwd=proj).returncode == 2
+    assert _run_nsx(nsx_bin, ["test", "--coverage-json", str(work / "no_parent_dir" / "c.json")], cwd=proj).returncode == 2
+
+    # Collisions with nsx.toml, build.sources, test.sources, #include header, and _readmemh file -> exit 2 & untouched!
+    protected = [toml_p, src_p, tb_p, inc_p, mem_p]
+    snapshots = {p: p.read_text(encoding="utf-8") for p in protected}
+    for target in protected:
+        rc = _run_nsx(nsx_bin, ["test", "--coverage-json", str(target)], cwd=proj)
+        assert rc.returncode == 2, f"expected exit 2 for collision {target}, got {rc.returncode}"
+        assert target.read_text(encoding="utf-8") == snapshots[target], f"corrupted {target}"
+
+    if os.name == "posix":
+        sym_alias = work / "symlink_to_src.json"
+        sym_alias.symlink_to(src_p)
+        rc_sym = _run_nsx(nsx_bin, ["test", "--coverage-json", str(sym_alias)], cwd=proj)
+        assert rc_sym.returncode == 2
+        assert src_p.read_text(encoding="utf-8") == snapshots[src_p]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--nsx", type=Path, default=REPO_ROOT / "build" / "nsx")
+    args = parser.parse_args()
+
+    nsx_bin = args.nsx.resolve()
+    assert nsx_bin.is_file(), f"nsx binary not found: {nsx_bin}"
+
+    with tempfile.TemporaryDirectory(prefix="nsx_coverage_e2e_") as td:
+        work = Path(td)
+        check_help_flags(nsx_bin, work)
+        check_partial_fsm_and_alt_branch_coverage(nsx_bin, work)
+        check_parallel_multi_testbench_union(nsx_bin, work)
+        check_invalid_coverage_json_and_collisions(nsx_bin, work)
+
+    print("[e2e] check_nsx_coverage.py: ALL PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

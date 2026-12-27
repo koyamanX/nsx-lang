@@ -4,6 +4,7 @@
 
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Sim/FourState.h"
+#include "nsx/Sim/SimCoverage.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -75,6 +76,7 @@ struct SimConfig {
   bool recordWaveform = false;
   bool enableRuntimeChecks = true;
   bool executeSimTasks = true;
+  bool collectCoverage = false;
 };
 
 struct SimRunResult {
@@ -88,6 +90,7 @@ struct SimRunResult {
   std::unordered_map<std::string, Vec4> finalSamples;
   std::vector<std::unordered_map<std::string, Vec4>> scriptedSamples;
   SimTraceData trace;
+  SimModuleCoverage coverage;
 
   bool passed() const {
     return errors.empty() && stopReason != SimStopReason::Stop &&
@@ -137,12 +140,27 @@ private:
                        unsigned width) const;
   bool isResetActiveBit(Bit4 rstBit) const;
   bool isSignalResetActive(const std::string &rstName);
+  bool isTopResetActive();
+  SimExprTruthEval makeExprTruthEval() const;
+  static Bit4 evalExprTruthThunk(const void *ctx,
+                                 const nsx::fe::CoreExpr &expr);
   bool isFiredClock(const std::unordered_map<std::string, bool> &fired,
                     const std::string &clkSignal) const;
   bool hasMemoryRunNormalTick(const std::string &memName) const;
   void recordTermination(SimStopReason reason);
   Bit4 evalClockTruth(const std::string &clkName);
   std::unordered_map<std::string, bool> computeTickFiredClocks();
+  void stepFiredRegisters(const std::unordered_map<std::string, bool> &fired,
+                          std::unordered_map<std::string, Vec4> &nextRegs,
+                          std::vector<size_t> &activeNonResetRegs);
+  bool stepFiredMemories(
+      const std::unordered_map<std::string, bool> &fired,
+      std::unordered_map<std::string, std::vector<Vec4>> &nextMems,
+      std::vector<std::string> &hazardousMems,
+      std::vector<std::string> &normalTickMems);
+  void commitTerminalFsmCoverage(
+      const std::vector<size_t> &activeNonResetRegs,
+      const std::unordered_map<std::string, Vec4> &nextRegs);
   void executeClockStep(const std::unordered_map<std::string, bool> &fired);
   void executeClockCascade(std::unordered_map<std::string, bool> fired);
   Vec4 computeRegisterNext(const nsx::fe::CoreReg &reg, const Vec4 &curVal);
@@ -192,6 +210,7 @@ private:
   std::vector<SimEvent> events_;
   std::vector<std::unordered_map<std::string, Vec4>> scriptedSamples_;
   SimTraceData trace_;
+  SimCoverageTracker coverageTracker_;
 };
 
 } // namespace nsx::sim

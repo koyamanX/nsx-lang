@@ -3,6 +3,7 @@
 
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Sim/FourState.h"
+#include "nsx/Sim/SimCoverage.h"
 
 #include <algorithm>
 #include <cctype>
@@ -382,6 +383,7 @@ void SimEngine::resetToInitialState() {
   }
 
   initTraceDescriptors();
+  coverageTracker_.reset(mod_, cfg_.collectCoverage);
   settleCombinational();
 }
 
@@ -422,6 +424,21 @@ bool SimEngine::isSignalResetActive(const std::string &rstName) {
   if (wIt != wireVals_.end())
     return isResetActiveBit(wIt->second.bit(0));
   return false;
+}
+
+bool SimEngine::isTopResetActive() {
+  if (mod_.config.resetName.empty())
+    return false;
+  return isSignalResetActive(mod_.config.resetName);
+}
+
+Bit4 SimEngine::evalExprTruthThunk(const void *ctx, const CoreExpr &expr) {
+  const auto *self = static_cast<const SimEngine *>(ctx);
+  return self->evalExpr(expr).truth();
+}
+
+SimExprTruthEval SimEngine::makeExprTruthEval() const {
+  return SimExprTruthEval{this, &SimEngine::evalExprTruthThunk};
 }
 
 bool SimEngine::applySingleAsyncResetPass() {
@@ -836,44 +853,94 @@ SimEngine::computeMemoryNext(const CoreMem &mem,
   return nextWords;
 }
 
+void SimEngine::stepFiredRegisters(
+    const std::unordered_map<std::string, bool> &fired,
+    std::unordered_map<std::string, Vec4> &nextRegs,
+    std::vector<size_t> &activeNonResetRegs) {
+  for (size_t regIdx = 0; regIdx < mod_.registers.size(); ++regIdx) {
+    const auto &r = mod_.registers[regIdx];
+    if (!isFiredClock(fired, r.clockSignal))
+      continue;
+    const std::string &rstSig =
+        r.resetSignal.empty() ? mod_.config.resetName : r.resetSignal;
+    const bool rstActive = r.hasReset && isSignalResetActive(rstSig);
+    if (cfg_.collectCoverage && !rstActive) {
+      coverageTracker_.sampleRegisterStep(regIdx, regVals_[r.name],
+                                          makeExprTruthEval());
+      activeNonResetRegs.push_back(regIdx);
+    }
+    nextRegs[r.name] = computeRegisterNext(r, regVals_[r.name]);
+  }
+}
+
+bool SimEngine::stepFiredMemories(
+    const std::unordered_map<std::string, bool> &fired,
+    std::unordered_map<std::string, std::vector<Vec4>> &nextMems,
+    std::vector<std::string> &hazardousMems,
+    std::vector<std::string> &normalTickMems) {
+  bool fatalMemHazard = false;
+  for (size_t memIdx = 0; memIdx < mod_.memories.size(); ++memIdx) {
+    const auto &m = mod_.memories[memIdx];
+    if (!isFiredClock(fired, m.clockSignal))
+      continue;
+    const std::string &mRstSig =
+        m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
+    const bool mRstActive = m.hasReset && isSignalResetActive(mRstSig);
+    if (cfg_.collectCoverage && !mRstActive)
+      coverageTracker_.sampleMemoryStep(memIdx, makeExprTruthEval());
+    if (!m.hasSimReset || !isSignalResetActive(mRstSig))
+      normalTickMems.push_back(m.name);
+    bool thisMemHazard = false;
+    nextMems[m.name] = computeMemoryNext(m, memVals_[m.name], thisMemHazard);
+    if (thisMemHazard) {
+      fatalMemHazard = true;
+      hazardousMems.push_back(m.name);
+    }
+  }
+  return fatalMemHazard;
+}
+
+void SimEngine::commitTerminalFsmCoverage(
+    const std::vector<size_t> &activeNonResetRegs,
+    const std::unordered_map<std::string, Vec4> &nextRegs) {
+  if (!cfg_.collectCoverage || !stopped_)
+    return;
+  for (size_t regIdx : activeNonResetRegs) {
+    const auto &r = mod_.registers[regIdx];
+    if (!r.isFsmState)
+      continue;
+    auto nIt = nextRegs.find(r.name);
+    if (nIt != nextRegs.end()) {
+      coverageTracker_.recordTerminalFsmNextState(regIdx, regVals_[r.name],
+                                                  nIt->second);
+    }
+  }
+}
+
 void SimEngine::executeClockStep(
     const std::unordered_map<std::string, bool> &fired) {
   std::unordered_map<std::string, Vec4> nextRegs = regVals_;
   std::unordered_map<std::string, std::vector<Vec4>> nextMems = memVals_;
   std::vector<std::string> hazardousMems;
   std::vector<std::string> normalTickMems;
-  bool fatalMemHazard = false;
+  std::vector<size_t> activeNonResetRegs;
 
-  for (const auto &r : mod_.registers) {
-    if (isFiredClock(fired, r.clockSignal))
-      nextRegs[r.name] = computeRegisterNext(r, regVals_[r.name]);
-  }
-  for (const auto &m : mod_.memories) {
-    if (!isFiredClock(fired, m.clockSignal))
-      continue;
-    const std::string &mRstSig =
-        m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
-    if (!m.hasSimReset || !isSignalResetActive(mRstSig))
-      normalTickMems.push_back(m.name);
-    bool thisMemHazard = false;
-    nextMems[m.name] =
-        computeMemoryNext(m, memVals_[m.name], thisMemHazard);
-    if (thisMemHazard) {
-      fatalMemHazard = true;
-      hazardousMems.push_back(m.name);
-    }
-  }
+  stepFiredRegisters(fired, nextRegs, activeNonResetRegs);
+  const bool fatalMemHazard =
+      stepFiredMemories(fired, nextMems, hazardousMems, normalTickMems);
 
   if (fatalMemHazard) {
     for (const auto &mName : hazardousMems)
       memVals_[mName] = std::move(nextMems[mName]);
     recordTermination(SimStopReason::MemHazard);
-  } else {
-    memVals_ = std::move(nextMems);
-    regVals_ = std::move(nextRegs);
-    for (const auto &mName : normalTickMems)
-      memHasRunNormalTick_[mName] = true;
+    return;
   }
+
+  commitTerminalFsmCoverage(activeNonResetRegs, nextRegs);
+  memVals_ = std::move(nextMems);
+  regVals_ = std::move(nextRegs);
+  for (const auto &mName : normalTickMems)
+    memHasRunNormalTick_[mName] = true;
 }
 
 void SimEngine::executeClockCascade(
@@ -890,6 +957,8 @@ void SimEngine::executeClockCascade(
 
   size_t maxRounds = std::max<size_t>(1U, distinctClocks_.size());
   for (size_t round = 0; round < maxRounds; ++round) {
+    if (round == 0U && cfg_.collectCoverage && !isTopResetActive())
+      coverageTracker_.sampleCombinational(makeExprTruthEval());
     std::unordered_map<std::string, Bit4> preStepClks;
     for (const auto &c : distinctClocks_)
       preStepClks[c] = evalClockTruth(c);
@@ -1243,6 +1312,11 @@ bool SimEngine::runStimulusScript(std::string_view scriptText,
 
 SimRunResult SimEngine::finalizeResult() {
   settleCombinational();
+  if (cfg_.collectCoverage && stopReason_ == SimStopReason::StimulusDone &&
+      cycleCount_ == 0U && coverageTracker_.sampledCycles() == 0U &&
+      !isTopResetActive()) {
+    coverageTracker_.sampleCombinational(makeExprTruthEval());
+  }
   SimRunResult res;
   res.moduleName = mod_.name;
   res.stopReason = stopReason_;
@@ -1253,6 +1327,7 @@ SimRunResult SimEngine::finalizeResult() {
   res.events = events_;
   res.scriptedSamples = scriptedSamples_;
   res.trace = trace_;
+  res.coverage = coverageTracker_.exportCoverage();
   for (const auto &p : mod_.ports) {
     if (p.dir == CorePort::Dir::Output || p.dir == CorePort::Dir::Inout)
       res.finalSamples[p.name] = sampleSignal(p.name);
