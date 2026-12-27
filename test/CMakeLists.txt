@@ -215,6 +215,14 @@ add_test(
 )
 
 add_test(
+  NAME nsx_lec_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_lec.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          ${_nsx_opt_dbg_firtool_args}
+)
+
+add_test(
   NAME nsx_error_recovery_semantic_index_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_error_recovery_index.py"
           --nsxc $<TARGET_FILE:nsxc>
