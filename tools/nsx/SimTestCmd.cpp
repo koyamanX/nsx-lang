@@ -740,12 +740,13 @@ discoverSelectedTestModules(const Manifest &m, const ResolvedBuildPlan &plan,
 
 struct ScopedWorkerThreads {
   std::vector<std::thread> threads;
-  ~ScopedWorkerThreads() {
+  void joinAll() {
     for (auto &th : threads) {
       if (th.joinable())
         th.join();
     }
   }
+  ~ScopedWorkerThreads() { joinAll(); }
 };
 
 // @req CLI-1.5-006
@@ -783,6 +784,7 @@ executeTestsInThreadPool(const std::vector<const CoreModule *> &modules,
     }
   }
   workerFn();
+  workers.joinAll();
   return outcomes;
 }
 
