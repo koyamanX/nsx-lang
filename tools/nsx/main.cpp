@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "LecCmd.h"
 #include "SimTestCmd.h"
-
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
@@ -15,12 +15,10 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/Support/ErrorOr.h"
-#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Program.h"
 
 #include <algorithm>
-#include <cstdlib>
+#include <cstddef> // IWYU pragma: keep
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -30,6 +28,7 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+using namespace nsx::cli;
 using namespace nsx::driver;
 using namespace nsx::fe;
 using namespace nsx::format;
@@ -55,44 +54,13 @@ void printHelp() {
             << "  test [options]  Discover and run package simulation testbenches in parallel\n"
             << "                  (--filter PATTERN, --max-cycles N, --reset-cycles N,\n"
             << "                   -j/--jobs N, --json)\n"
+            << "  lec [options]   Run circuit equivalence (<lhs> <rhs>) or SV translation\n"
+            << "                  validation (--codegen [--backend smt|lean] [FILE...])\n"
             << "  build [options] Compile project sources to target/<package.name>.sv\n"
             << "                  (-O0, -O1, -O2, --debug, --emit-debug-map FILE)\n\n"
             << "Options:\n"
             << "  --help, -h      Show this help message\n"
             << "  --version       Show version information\n";
-}
-
-#ifdef _WIN32
-constexpr const char *kNsxcExeName = "nsxc.exe";
-#else
-constexpr const char *kNsxcExeName = "nsxc";
-#endif
-
-std::string findNsxc(const char *argv0) {
-  if (const char *envPath = std::getenv("NSXC")) {
-    if (envPath[0] != '\0' && llvm::sys::fs::can_execute(envPath))
-      return envPath;
-  }
-  void *mainAddr = reinterpret_cast<void *>(&findNsxc);
-  std::string selfExe = llvm::sys::fs::getMainExecutable(argv0, mainAddr);
-  if (!selfExe.empty()) {
-    fs::path sibling = fs::path(selfExe).parent_path() / kNsxcExeName;
-    if (llvm::sys::fs::can_execute(sibling.string()))
-      return sibling.string();
-  }
-  if (selfExe.empty() && argv0) {
-    fs::path argvPath(argv0);
-    if (argvPath.has_parent_path()) {
-      std::error_code ec;
-      fs::path argvSibling =
-          fs::weakly_canonical(argvPath, ec).parent_path() / kNsxcExeName;
-      if (!ec && llvm::sys::fs::can_execute(argvSibling.string()))
-        return argvSibling.string();
-    }
-  }
-  if (auto found = llvm::sys::findProgramByName("nsxc"))
-    return *found;
-  return "";
 }
 
 struct BuildInvokeOptions {
@@ -136,7 +104,7 @@ void buildNsxcInvocationArgs(const std::string &nsxc, const Manifest &m,
 int runNsxcWithManifest(const char *argv0, const Manifest &m,
                         const ResolvedBuildPlan &plan,
                         const BuildInvokeOptions &invokeOpts) {
-  std::string nsxc = findNsxc(argv0);
+  std::string nsxc = findNsxcExecutable(argv0);
   if (nsxc.empty()) {
     std::cerr << "nsx: could not locate nsxc executable\n";
     return 1;
@@ -265,37 +233,14 @@ struct FmtOptions {
   std::string targetFile;
 };
 
-bool parseSignedInt(const std::string &s, int &out) {
-  if (s.empty())
-    return false;
-  size_t idx = 0;
-  bool neg = false;
-  if (s[idx] == '-' || s[idx] == '+') {
-    neg = (s[idx] == '-');
-    ++idx;
-  }
-  if (idx >= s.size())
-    return false;
-  long long acc = 0;
-  for (; idx < s.size(); ++idx) {
-    if (s[idx] < '0' || s[idx] > '9')
-      return false;
-    acc = (acc * 10) + (s[idx] - '0');
-    if (acc > 100000000LL)
-      return false;
-  }
-  out = static_cast<int>(neg ? -acc : acc);
-  return true;
-}
-
 bool parseLineRangeSpec(const std::string &spec, int &startOut, int &endOut) {
   size_t colon = spec.find(':');
   if (colon == std::string::npos ||
       spec.find(':', colon + 1) != std::string::npos) {
     return false;
   }
-  return parseSignedInt(spec.substr(0, colon), startOut) &&
-         parseSignedInt(spec.substr(colon + 1), endOut);
+  return parseSignedIntArg(spec.substr(0, colon), startOut) &&
+         parseSignedIntArg(spec.substr(colon + 1), endOut);
 }
 
 bool applyLinesOption(const std::string &spec, FmtOptions &opts) {
@@ -842,7 +787,7 @@ struct VerifyCmdConfig {
 
 bool applyBoundArg(const std::string &raw, unsigned &boundOut) {
   int val = 0;
-  if (!parseSignedInt(raw, val) || val < 0 || val > 10000) {
+  if (!parseSignedIntArg(raw, val) || val < 0 || val > 10000) {
     // @req CLI-1.4-006
     // @req CLI-3.0-002
     std::cerr << "nsx verify: invalid --bound '" << raw
@@ -982,33 +927,6 @@ bool parseVerifyArgs(const std::vector<std::string> &args,
   return true;
 }
 
-fs::path resolveCallerPath(const fs::path &callerCwd, const std::string &raw) {
-  fs::path p(raw);
-  return p.is_absolute() ? p : (callerCwd / p).lexically_normal();
-}
-
-bool writeVerifyArtifact(const fs::path &callerCwd, const std::string &rawDest,
-                         const std::string &payload) {
-  if (rawDest.empty())
-    return true;
-  if (rawDest == "-") {
-    std::cout << payload;
-    std::cout.flush();
-    return static_cast<bool>(std::cout);
-  }
-  fs::path dst = resolveCallerPath(callerCwd, rawDest);
-  if (dst.has_parent_path()) {
-    std::error_code ec;
-    fs::create_directories(dst.parent_path(), ec);
-  }
-  std::string err;
-  if (!writeTextFile(dst, payload, err)) {
-    std::cerr << "nsx verify: " << err << "\n";
-    return false;
-  }
-  return true;
-}
-
 // @req CLI-1.4-001
 int loadVerifyInputs(const VerifyCmdConfig &cfg,
                      nsx::cli::ScopedWorkDir &cwdGuard,
@@ -1052,8 +970,10 @@ int loadVerifyInputs(const VerifyCmdConfig &cfg,
 bool emitVerifyArtifacts(const fs::path &callerCwd, const VerifyCmdConfig &cfg,
                          const nsx::verify::ModuleVerificationResult &vRes) {
   // @req CLI-1.4-004
-  if (!writeVerifyArtifact(callerCwd, cfg.emitSmt2Path, vRes.smt2))
+  if (!writeCliArtifactFile("nsx verify", callerCwd, cfg.emitSmt2Path,
+                            vRes.smt2)) {
     return false;
+  }
 
   // @req CLI-1.4-003
   if (!cfg.wavePath.empty()) {
@@ -1062,13 +982,14 @@ bool emitVerifyArtifacts(const fs::path &callerCwd, const VerifyCmdConfig &cfg,
       std::string wavePayload;
       if (!nsx::verify::renderCounterexampleWaveform(vRes, cfg.waveFmt,
                                                      wavePayload, waveErr) ||
-          !writeVerifyArtifact(callerCwd, cfg.wavePath, wavePayload)) {
+          !writeCliArtifactFile("nsx verify", callerCwd, cfg.wavePath,
+                                wavePayload)) {
         if (!waveErr.empty())
           std::cerr << "nsx verify: " << waveErr << "\n";
         return false;
       }
     } else if (!nsx::verify::removeStaleWaveformFile(
-                   resolveCallerPath(callerCwd, cfg.wavePath).string(),
+                   resolveAgainstCallerCwd(callerCwd, cfg.wavePath).string(),
                    waveErr)) {
       std::cerr << "nsx verify: " << waveErr << "\n";
       return false;
@@ -1191,6 +1112,8 @@ int main(int argc, char **argv) {
     return nsx::cli::cmdSim(subArgs);
   if (cmd == "test")
     return nsx::cli::cmdTest(subArgs);
+  if (cmd == "lec")
+    return cmdLec(argv[0], subArgs);
   if (cmd == "build")
     return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/false);
 

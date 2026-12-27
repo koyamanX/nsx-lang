@@ -93,6 +93,12 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             --standalone $<TARGET_FILE:nsx-frontend-standalone>
   )
   add_test(
+    NAME nsx_structured_ir_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_structured_ir.py"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+  )
+  add_test(
     NAME nsx_standalone_compliance_check
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/standalone/verify_standalone_parity.py"
@@ -217,6 +223,27 @@ add_test(
           --nsxc $<TARGET_FILE:nsxc>
           --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
           --allow-missing-standalone
+          ${_nsx_opt_dbg_firtool_args}
+)
+
+set(_nsx_structured_ir_firtool_args)
+if(NSX_FIRTOOL_EXE)
+  list(APPEND _nsx_structured_ir_firtool_args --firtool "${NSX_FIRTOOL_EXE}")
+endif()
+add_test(
+  NAME nsx_structured_ir_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_structured_ir.py"
+          --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+          --nsxc $<TARGET_FILE:nsxc>
+          --allow-missing-standalone
+          ${_nsx_structured_ir_firtool_args}
+)
+
+add_test(
+  NAME nsx_lec_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_lec.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
           ${_nsx_opt_dbg_firtool_args}
 )
 

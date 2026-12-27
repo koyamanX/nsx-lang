@@ -12,6 +12,7 @@
 namespace nsx::fe {
 
 class SemanticIndex;
+struct StructuredProgram;
 
 CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                               const CompileConfig &config,
@@ -22,7 +23,8 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                               const CompileConfig &config,
                               DiagnosticEngine &diag,
                               std::vector<std::string> &reqIds,
-                              SemanticIndex *indexOut);
+                              SemanticIndex *indexOut,
+                              StructuredProgram *structuredOut = nullptr);
 
 } // namespace nsx::fe
 

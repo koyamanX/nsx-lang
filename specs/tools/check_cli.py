@@ -79,6 +79,8 @@ def test_upward_manifest_and_relative_paths(nsx: Path, nsxc: Path) -> None:
         assert _run([str(nsx), "lint"], cwd=missing_dir, env=env).returncode == 2
         assert _run([str(nsx), "sim"], cwd=missing_dir, env=env).returncode == 2
         assert _run([str(nsx), "test"], cwd=missing_dir, env=env).returncode == 2
+        lec_cg_missing = _run([str(nsx), "lec", "--codegen"], cwd=missing_dir, env=env)
+        assert lec_cg_missing.returncode == 2 and lec_cg_missing.stderr.strip()
 
         assert _run([str(nsx), "new", "subproj"], cwd=root, env=env).returncode == 0
         proj = root / "subproj"
@@ -1579,6 +1581,239 @@ def test_nsx_sim_and_test_subcommands(nsx: Path, nsxc: Path) -> None:
         assert _run([str(nsx), "test", "-j", "0"], cwd=proj).returncode == 2
 
 
+def test_nsx_lec_circuits_and_codegen(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.6-001..007: nsx lec 回路間等価検証および --codegen SystemVerilog 翻訳等価検証。"""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_lec_") as tmp:
+        root = Path(tmp)
+        env = os.environ.copy()
+        env["NSXC"] = str(nsxc)
+
+        inc_dir = root / "inc"
+        inc_dir.mkdir()
+        (inc_dir / "ofs.nsxh").write_text("#define STEP_INC 8'd1\n", encoding="utf-8", newline="\n")
+
+        # .nsl 拡張子による nsl 互換モード自動適用（NSX 予約語 do・ビット展開 .{...} を含む旧資産）と移行後 .nsx の k-帰納法証明を確認する。
+        legacy_nsl = root / "legacy.nsl"
+        migrated_nsx = root / "migrated.nsx"
+        legacy_nsl.write_text(
+            '#include "ofs.nsxh"\n'
+            "declare LegacyAcc {\n"
+            "    input x[8], en;\n"
+            "    output y[8];\n"
+            "}\n"
+            "module LegacyAcc {\n"
+            "    reg hi[4] = 0, lo[4] = 0;\n"
+            "    wire do_in[8];\n"
+            "    func_self do(do_in);\n"
+            "    func do { .{hi, lo} := do_in + STEP_INC; }\n"
+            "    if (en) do(x);\n"
+            "    y = {hi, lo} ^ MASK_BYTE;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        migrated_nsx.write_text(
+            '#include "ofs.nsxh"\n'
+            "declare HelperIgn { input a; output b; }\n"
+            "module HelperIgn { b = a; }\n"
+            "declare MigratedAcc {\n"
+            "    input x[8], en;\n"
+            "    output y[8];\n"
+            "}\n"
+            "module MigratedAcc {\n"
+            "    reg acc[8] = 8'd0;\n"
+            "    wire nxt[8];\n"
+            "    nxt = x + STEP_INC;\n"
+            "    if (en) acc := nxt;\n"
+            "    y = acc ^ MASK_BYTE;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        r_prv = _run(
+            [
+                str(nsx), "lec", str(legacy_nsl), str(migrated_nsx),
+                "-I", str(inc_dir), "-DMASK_BYTE=8'h5A",
+                "--top", "LegacyAcc", "--rhs-top", "MigratedAcc",
+                "--bound", "6", "--prove", "--json",
+            ],
+            cwd=root,
+            env=env,
+        )
+        assert r_prv.returncode == 0, r_prv.stderr
+        j_prv = json.loads(r_prv.stdout)
+        assert j_prv["passed"] is True and j_prv["status"] == "PROVED"
+
+        # カンマ区切り複数ファイル指定での有界等価性検査（EQUIVALENT・終了コード 0）を確認する。
+        sub_p = root / "sub_u.nsx"
+        top_p = root / "top_u.nsx"
+        flat_p = root / "flat_u.nsx"
+        sub_p.write_text("declare SubU { input d[4]; output q[4]; }\nmodule SubU { q = d + 4'd3; }\n", encoding="utf-8")
+        top_p.write_text(
+            "declare TopU { input a[4]; output y[4]; }\n"
+            "module TopU { SubU u; u.d = a; y = u.q; }\n",
+            encoding="utf-8",
+        )
+        flat_p.write_text(
+            "declare FlatU { input a[4]; output y[4]; }\nmodule FlatU { y = a + 4'd3; }\n",
+            encoding="utf-8",
+        )
+        r_bundle = _run([str(nsx), "lec", f"{sub_p},{top_p}", str(flat_p), "--bound", "3", "--json"], cwd=root, env=env)
+        assert r_bundle.returncode == 0 and json.loads(r_bundle.stdout)["status"] == "EQUIVALENT"
+
+        # 非等価回路で終了コード 1・標準エラー診断・VCD/JSON 反例波形が出力されることを確認する。
+        buggy_p = root / "buggy_u.nsx"
+        buggy_p.write_text(
+            "declare BugU { input a[4]; output y[4]; }\nmodule BugU { y = a ^ 4'd3; }\n",
+            encoding="utf-8",
+        )
+        cex_vcd = root / "lec_diff.vcd"
+        cex_json = root / "lec_diff.json"
+        r_neq = _run([str(nsx), "lec", str(flat_p), str(buggy_p), "--wave", str(cex_vcd), "--json"], cwd=root, env=env)
+        assert r_neq.returncode == 1 and "V6103" in r_neq.stderr
+        assert json.loads(r_neq.stdout)["status"] == "NOT_EQUIVALENT"
+        assert cex_vcd.is_file() and "$scope module lhs $end" in cex_vcd.read_text(encoding="utf-8")
+
+        r_neq_j = _run([str(nsx), "lec", str(flat_p), str(buggy_p), f"--wave={cex_json}"], cwd=root, env=env)
+        assert r_neq_j.returncode == 1 and json.loads(cex_json.read_text(encoding="utf-8"))["status"] == "NOT_EQUIVALENT"
+
+        # 外部端子不一致およびコンパイルエラーで終了コード 1 が返ることを確認する。
+        bad_port = root / "bad_port.nsx"
+        bad_port.write_text("declare BadP { input a[8]; output y[4]; }\nmodule BadP { y = a[3:0]; }\n", encoding="utf-8")
+        assert _run([str(nsx), "lec", str(flat_p), str(bad_port)], cwd=root, env=env).returncode == 1
+
+        broken_p = root / "broken_lec.nsx"
+        broken_p.write_text("declare Brk { output y; }\nmodule Brk { y = ; }\n", encoding="utf-8")
+        assert _run([str(nsx), "lec", str(flat_p), str(broken_p)], cwd=root, env=env).returncode == 1
+
+        # nsx lec --codegen: マニフェスト解決（-O2 既定および --debug）と単体ファイル指定で SMT 翻訳等価証明（終了コード 0）を確認する。
+        cg_proj = root / "cg_proj"
+        (cg_proj / "src").mkdir(parents=True)
+        (cg_proj / "nsx.toml").write_text(
+            '[package]\nname = "cg_proj"\n[build]\nsources = ["src/main.nsx"]\ntop = "CgMod"\n',
+            encoding="utf-8",
+        )
+        (cg_proj / "src" / "main.nsx").write_text(
+            "declare CgMod { input go, d[8]; output q[8]; }\n"
+            "module CgMod {\n"
+            "    reg r[8] = 8'd0;\n"
+            "    state_name S0, S1;\n"
+            "    state S0 { if (go) { r := d + 8'd1; goto S1; } }\n"
+            "    state S1 { r := r ^ d; goto S0; }\n"
+            "    q = r;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        r_cg_proj = _run([str(nsx), "lec", "--codegen", "--json"], cwd=cg_proj / "src", env=env)
+        assert r_cg_proj.returncode == 0, r_cg_proj.stderr
+        j_cg = json.loads(r_cg_proj.stdout)
+        assert j_cg["mode"] == "codegen" and j_cg["backend"] == "smt" and j_cg["status"] == "PROVED"
+
+        r_cg_dbg = _run([str(nsx), "lec", "--codegen", "--debug", "--backend=smt"], cwd=cg_proj, env=env)
+        assert r_cg_dbg.returncode == 0, r_cg_dbg.stderr
+
+        r_cg_nsl = _run(
+            [str(nsx), "lec", "--codegen", "-I", str(inc_dir), "-DMASK_BYTE=8'h5A", str(legacy_nsl)],
+            cwd=root,
+            env=env,
+        )
+        assert r_cg_nsl.returncode == 0, r_cg_nsl.stderr
+
+        # オプション不正・有効な波形拡張子 (.json/.vcd) を持つ入力ファイル衝突・存在しない外部検証器指定で終了コード 2 が返ることを確認する。
+        flat_orig = flat_p.read_text(encoding="utf-8")
+        collide_json = root / "collide_input.json"
+        collide_vcd = root / "collide_input.vcd"
+        collide_json.write_text(flat_orig, encoding="utf-8")
+        collide_vcd.write_text(flat_orig, encoding="utf-8")
+        for collide_dst in (collide_json, collide_vcd):
+            col_r = _run(
+                [str(nsx), "lec", "--wave", str(collide_dst), str(collide_json), str(collide_vcd)],
+                cwd=root,
+                env=env,
+            )
+            assert col_r.returncode == 2 and "must not overwrite" in col_r.stderr, col_r.stderr
+        assert collide_json.read_text(encoding="utf-8") == flat_orig
+        assert collide_vcd.read_text(encoding="utf-8") == flat_orig
+
+        for bad_args in (
+            ["lec", "--no-such-opt", str(flat_p), str(flat_p)],
+            ["lec", str(flat_p)],
+            ["lec", "--bound", "-2", str(flat_p), str(flat_p)],
+            ["lec", "--wave", "bad.txt", str(flat_p), str(flat_p)],
+            ["lec", "--codegen", "--backend", "invalid", str(flat_p)],
+            ["lec", "--codegen", "--prove", str(flat_p)],
+            ["lec", "--codegen", "--backend", "lean", "--nsx-tv", str(root / "no_tv_bin"), str(flat_p)],
+        ):
+            bad_r = _run([str(nsx), *bad_args], cwd=root, env=env)
+            assert bad_r.returncode == 2 and bad_r.stderr.strip(), f"{bad_args} -> {bad_r.returncode}"
+
+
+class _SkipCliCase(Exception):
+    """任意の外部前提（Lean ツールチェイン等）が未導入の構成で未検証のまま PASS と誤認させないためのスキップ例外。"""
+
+
+def test_nsx_lec_codegen_lean_backend(nsx: Path, nsxc: Path) -> None:
+    nsx = nsx.resolve()
+    nsxc = nsxc.resolve()
+    tv_exe_name = "nsx-tv.exe" if os.name == "nt" else "nsx-tv"
+    tv_bin = REPO_ROOT / "specs" / "lean" / ".lake" / "build" / "bin" / tv_exe_name
+    lake_exe_name = "lake.exe" if os.name == "nt" else "lake"
+    lake_bin = shutil.which("lake") or (
+        str(Path.home() / ".elan" / "bin" / lake_exe_name)
+        if (Path.home() / ".elan" / "bin" / lake_exe_name).is_file()
+        else None
+    )
+    if not tv_bin.is_file() or not lake_bin:
+        raise _SkipCliCase("nsx-tv / lake prerequisites not built in this environment")
+
+    ft_name = "firtool.exe" if os.name == "nt" else "firtool"
+    ft_bin = shutil.which("firtool")
+    if not ft_bin and (nsxc.parent / ft_name).is_file():
+        ft_bin = str(nsxc.parent / ft_name)
+    if not ft_bin and (REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0" / "bin" / ft_name).is_file():
+        ft_bin = str(REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0" / "bin" / ft_name)
+    if not ft_bin:
+        raise _SkipCliCase("firtool not available")
+
+    probe = subprocess.run(
+        [lake_bin, "env", "lean", "--version"],
+        cwd=REPO_ROOT / "specs" / "lean",
+        capture_output=True,
+        text=True,
+    )
+    if probe.returncode != 0:
+        raise _SkipCliCase("Lean toolchain inactive under lake env")
+
+    env = os.environ.copy()
+    env["NSXC"] = str(nsxc)
+    env["NSX_FIRTOOL"] = ft_bin
+
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_lec_lean_") as tmp:
+        work = Path(tmp)
+        src = work / "lean_cli_case.nsx"
+        src.write_text(
+            "declare LeanCliAcc { input go, d[8]; output q[8]; }\n"
+            "module LeanCliAcc {\n"
+            "    reg acc[8] = 8'd0;\n"
+            "    if (go) acc := acc + d; else acc := acc;\n"
+            "    q = acc ^ 8'h3C;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        res = _run(
+            [str(nsx), "lec", "--codegen", "--backend", "lean", "--nsx-tv", str(tv_bin), "--json", str(src)],
+            cwd=work,
+            env=env,
+        )
+        assert res.returncode == 0, f"{res.stderr}\n{res.stdout}"
+        payload = json.loads(res.stdout)
+        assert payload["mode"] == "codegen"
+        assert payload["backend"] == "lean"
+        assert payload["status"] == "PROVED"
+        assert payload["passed"] is True
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -1667,6 +1902,23 @@ CLI_CASES = [
         ],
         test_nsx_sim_and_test_subcommands,
     ),
+    (
+        "nsx_lec_circuits_and_codegen",
+        [
+            "CLI-1.0-007",
+            "CLI-1.6-001", "CLI-1.6-002", "CLI-1.6-003", "CLI-1.6-004",
+            "CLI-1.6-005", "CLI-1.6-006", "CLI-1.6-007",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_nsx_lec_circuits_and_codegen,
+    ),
+    (
+        "nsx_lec_codegen_lean_backend",
+        [
+            "CLI-1.6-004", "CLI-1.6-006", "CLI-1.6-007",
+        ],
+        test_nsx_lec_codegen_lean_backend,
+    ),
 ]
 
 
@@ -1686,12 +1938,20 @@ def main() -> int:
             print(f"{cid}: {', '.join(reqs)}")
         return 0
 
+    passed_count = 0
+    skipped_count = 0
     for cid, _, fn in CLI_CASES:
         print(f"[cli-check] running {cid}...", flush=True)
-        fn(args.nsx, args.nsxc)
+        try:
+            fn(args.nsx, args.nsxc)
+        except _SkipCliCase as sk:
+            skipped_count += 1
+            print(f"[cli-check] SKIP {cid} ({sk})", flush=True)
+            continue
+        passed_count += 1
         print(f"[cli-check] PASS {cid}", flush=True)
 
-    print(f"{len(CLI_CASES)} CLI case(s) passed, 0 failed")
+    print(f"{passed_count} CLI case(s) passed, {skipped_count} skipped, 0 failed")
     return 0
 
 

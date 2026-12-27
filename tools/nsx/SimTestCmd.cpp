@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "SimTestCmd.h"
+#include "LecCmd.h"
 
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
@@ -978,54 +979,6 @@ unsigned computeTestWorkerCount(size_t selectedCount, unsigned explicitJobs) {
 // ============================================================================
 // Shared CLI Utilities
 // ============================================================================
-
-bool ScopedWorkDir::enter(const fs::path &target, std::string &errOut) {
-  std::error_code ec;
-  prev = fs::current_path(ec);
-  if (ec) {
-    errOut = ec.message();
-    return false;
-  }
-  fs::current_path(target, ec);
-  if (ec) {
-    errOut =
-        "cannot enter directory '" + target.string() + "': " + ec.message();
-    return false;
-  }
-  active = true;
-  return true;
-}
-
-ScopedWorkDir::~ScopedWorkDir() {
-  if (active) {
-    std::error_code ec;
-    fs::current_path(prev, ec);
-  }
-}
-
-bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
-                                 FrontendCompileOptions &feOpts,
-                                 std::string &errOut) {
-  for (size_t i = 0; i < manifestOpts.size(); ++i) {
-    const std::string &tok = manifestOpts[i];
-    if (applyOptOrDebugFlag(tok, feOpts.config)) {
-      feOpts.usedOptOrDebugFlag = true;
-      continue;
-    }
-    if (tok.rfind("--compat=", 0) == 0) {
-      if (!applyFrontendSetting("compat", tok.substr(9), feOpts, errOut))
-        return false;
-      continue;
-    }
-    if (tok.rfind("--", 0) != 0 || i + 1U >= manifestOpts.size()) {
-      errOut = "invalid build.options entry '" + tok + "'";
-      return false;
-    }
-    if (!applyFrontendSetting(tok.substr(2), manifestOpts[++i], feOpts, errOut))
-      return false;
-  }
-  return true;
-}
 
 std::vector<bool>
 classifyOwnPackageFiles(const Manifest &m, const ResolvedBuildPlan &plan,

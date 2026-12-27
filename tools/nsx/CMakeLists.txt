@@ -2,6 +2,7 @@
 find_package(Threads REQUIRED)
 
 add_llvm_executable(nsx
+  LecCmd.cpp
   main.cpp
   SimTestCmd.cpp
 )

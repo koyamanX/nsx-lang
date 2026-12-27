@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""NSX・CLI全仕様項目（877件：`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 60件）の Requirement Traceability Matrix (RTM) を生成・検証する。"""
+"""NSX・CLI全仕様項目（884件：`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 67件）の Requirement Traceability Matrix (RTM) を生成・検証する。"""
 import argparse
 import json
 from pathlib import Path

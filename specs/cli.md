@@ -15,6 +15,8 @@
 | `nsx verify [OPTIONS] [FILE...]` | テストベンチ不要で対象モジュールの暗黙安全性5項目に対する有界モデル検査または k-帰納法証明を実行し、違反時は該当箇所診断および反例波形を出力する。 |
 | `nsx sim [OPTIONS] [FILE...]` | 対象モジュールの4値サイクルシミュレーションを実行し、表示出力・波形・JSONレポートを生成する。 |
 | `nsx test [OPTIONS]` | 自パッケージの `simulation` モジュールを自動検出して並列実行し、テストの合否を集計する。 |
+| `nsx lec <LHS> <RHS> [OPTIONS]` | 2つの NSX・NSL 回路間の有界等価性検査または k-帰納法等価性証明を実行し、不一致時は差分箇所診断および反例波形を出力する。 |
+| `nsx lec --codegen [OPTIONS] [FILE...]` | NSX・NSL ソース（省略時は `nsx.toml`）と生成 SystemVerilog の翻訳等価検証を内蔵 SMT ソルバまたは Lean 4 翻訳検証器で実行する。 |
 | `nsx build [OPTIONS]` | `nsx check` と同じソース順・回路設定（コマンドラインの `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` で上書き・追加可）でコンパイルし、`target/<package.name>.sv` を生成する。 |
 
 - <a id="cli-1.0-001"></a>**CLI-1.0-001** `[SHALL]` `nsx new NAME` は、`package.name` を `NAME`、`build.sources` を `["src/main.nsx"]` とした `NAME/nsx.toml` および `NAME/src/main.nsx` を生成し、生成直後に `nsx build` が成功するプロジェクトを作成しなければならない。
@@ -23,7 +25,7 @@
 - <a id="cli-1.0-004"></a>**CLI-1.0-004** `[SHALL NOT]` `nsx fmt --check` は、対象ファイルを書き換えてはならない。
 - <a id="cli-1.0-005"></a>**CLI-1.0-005** `[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug` が指定された場合は `build.options` の後に適用）を用いて `nsxc --check` 相当の構文・意味検査を実行しなければならない。
 - <a id="cli-1.0-006"></a>**CLI-1.0-006** `[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` が指定された場合は `build.options` の後に適用）でコンパイルし、`target/<package.name>.sv` を生成しなければならない。
-- <a id="cli-1.0-007"></a>**CLI-1.0-007** `[SHALL]` `nsx` の `fmt`・`lint`・`check`・`test`・`build`、および入力ファイル引数を省略した `nsx verify`・`nsx sim` は、カレントディレクトリから親方向に探索して最初に見つけた `nsx.toml` を使用し、見つからない場合はエラーを報告しなければならない。
+- <a id="cli-1.0-007"></a>**CLI-1.0-007** `[SHALL]` `nsx` の `fmt`・`lint`・`check`・`test`・`build`、ならびに入力ファイル引数を省略した `nsx verify`・`nsx sim`・および `nsx lec --codegen` は、カレントディレクトリから親方向に探索して最初に見つけた `nsx.toml` を使用し、見つからない場合はエラーを報告しなければならない。
 - <a id="cli-1.0-008"></a>**CLI-1.0-008** `[SHALL]` `nsx` は、各マニフェスト内の相対パスをその `nsx.toml` のあるディレクトリを基準として解決し、`target/` 出力先をルートパッケージの `nsx.toml` のあるディレクトリを基準として解決しなければならない。
 - <a id="cli-1.0-009"></a>**CLI-1.0-009** `[SHALL NOT]` `nsx fmt` および `nsx fmt --check` は、`dependencies` で参照された外部依存パッケージのファイルを検査または書き換えてはならない。
 
@@ -162,6 +164,27 @@ nsx test [--filter PATTERN] [--max-cycles N] [--reset-cycles N] [-j N | --jobs N
 - <a id="cli-1.5-006"></a>**CLI-1.5-006** `[SHALL]` `nsx test` は、`-j N` または `--jobs N`（`N` は1以上の整数）で指定された並列ワーカー数で選択された `simulation` モジュールを並列実行し、完了順にかかわらずテストの宣言順で各テストの結果を集計し、`--json` 指定時はテスト一覧と集計結果を含む JSON レポートを標準出力に出力しなければならない。
 - <a id="cli-1.5-007"></a>**CLI-1.5-007** `[SHALL]` `nsx test` は、コンパイルエラーがなく選択された全 `simulation` テストが合格したとき（選択されたテストが0件の場合を含む）終了コード `0` を返し、コンパイルエラーがあるか1件以上のテストが不合格のとき終了コード `1` を返し、未知のオプション・引数値の欠落・0以下または不正な並列数・負または不正なサイクル数・マニフェスト不正・依存解決失敗・または入出力エラーによって実行を完了できないとき終了コード `2` を返さなければならない。
 
+### 1.6 等価検証
+
+```text
+nsx lec <LHS> <RHS> [--top NAME] [--rhs-top NAME] [--compat strict|nsl] [--rhs-compat strict|nsl] [-I DIR] [-D NAME[=VALUE]] [--bound K] [--prove] [--wave FILE] [--json]
+nsx lec --codegen [--top NAME] [--backend smt|lean] [--nsx-tv PATH] [-O0|-O1|-O2|--debug] [--compat strict|nsl] [-I DIR] [-D NAME[=VALUE]] [--json] [FILE...]
+```
+
+| `nsx lec` の終了コード | 意味 |
+| --- | --- |
+| `0` | コンパイルエラーがなく、比較対象が等価（回路間の有界等価・k-帰納法証明済み、または `--codegen` の翻訳等価証明済み） |
+| `1` | コンパイルエラー・出力または次状態の不一致・外部端子の不一致・または証明未確定がある |
+| `2` | オプション不正・マニフェスト不正・依存解決失敗・外部検証ツール未検出・出力先衝突・または入出力エラー等で検証を完了できない |
+
+- <a id="cli-1.6-001"></a>**CLI-1.6-001** `[SHALL]` `nsx lec <LHS> <RHS>` は、左辺 `<LHS>` と右辺 `<RHS>` の各入力ファイル（カンマ区切りの複数ファイル指定を含む）について、各辺の `--compat` または `--rhs-compat` が省略され当該辺の全入力ファイルが `.nsl` 拡張子を持つ場合は `nsl` 互換モード、それ以外は指定された互換モード（既定値 `strict`）、ならびに `-I DIR`・`-D NAME[=VALUE]`・`--top NAME`・`--rhs-top NAME` を適用して CoreIR へ解析し、両対象モジュール間の論理等価検証を実行しなければならない。
+- <a id="cli-1.6-002"></a>**CLI-1.6-002** `[SHALL]` `nsx lec <LHS> <RHS>` は、`--bound K`（省略時は `20`）で指定された非負整数の展開サイクル数 `K` までリセット初期状態からの有界等価性検査を実行し、`--prove` が併せて指定されたときは深さ `K` までの k-帰納法による非有界等価性証明を実行し、`--json` が指定されたときは等価検証結果の JSON レポートを標準出力に出力しなければならない。
+- <a id="cli-1.6-003"></a>**CLI-1.6-003** `[SHALL]` `nsx lec --codegen` は、入力ファイル引数が省略されたときは依存グラフから解決した `build.sources` 列・`build.top`・および `build.options`（コマンドラインの `-O0`・`-O1`・`-O2`・`--debug`・`--compat`・`--top` で上書き可）を用い、1個以上の入力ファイル引数が指定されたときはそれらを1つのコンパイル単位として `nsxc` で生成した SystemVerilog と対象モジュールの CoreIR との翻訳等価検証を実行し、`--json` 指定時は翻訳等価検証結果の JSON レポートを標準出力に出力しなければならない。
+- <a id="cli-1.6-004"></a>**CLI-1.6-004** `[SHALL]` `nsx lec --codegen` は、`--backend smt|lean`（省略時は `smt`）を受け付け、`smt` 指定時は内蔵 SMT ソルバによる1サイクル普遍等価検証を、`lean` 指定時は外部翻訳検証器 `nsx-tv`（`--nsx-tv PATH` または環境・既定パスから解決）による Lean 4 カーネル証明を実行しなければならない。
+- <a id="cli-1.6-005"></a>**CLI-1.6-005** `[SHALL]` `nsx lec` は、等価性不一致が検出されたときに不一致となった外部出力または状態要素を示す診断を標準エラー出力に報告し、回路間等価検証で `--wave FILE` が指定されているときは最短不一致サイクルまでの差分反例波形を `FILE` の拡張子に応じて VCD（`.vcd`）または JSON（`.json`）形式で `FILE` に書き出さなければならない。
+- <a id="cli-1.6-006"></a>**CLI-1.6-006** `[SHALL]` `nsx lec` は、コンパイルエラーがなく比較対象が有界等価（回路間検証で `--prove` 未指定時）または等価証明済み（回路間検証の `--prove` 指定時および `--codegen` 指定時）となったとき終了コード `0` を返し、コンパイルエラー・非等価・外部端子不一致・または証明未確定があるとき終了コード `1` を返さなければならない。
+- <a id="cli-1.6-007"></a>**CLI-1.6-007** `[SHALL]` `nsx lec` は、未知または併用不可のオプション・引数の欠落または過剰・不正な `--bound` 値や `--backend` 値・`.vcd` および `.json` 以外の `--wave` 拡張子・入力ファイルと `--wave` 出力先の衝突・マニフェスト不正・必要な外部ツール（`nsxc` または `lean` バックエンド時の `nsx-tv` および Lean 実行環境）の未検出・または入出力エラーによって検証を完了できないとき終了コード `2` を返さなければならない。
+
 ## 2. コンパイラ `nsxc`
 
 ```text
@@ -226,5 +249,5 @@ nsxc [OPTIONS] FILE...
 
 - <a id="cli-3.0-001"></a>**CLI-3.0-001** `[SHALL]` `nsx` と `nsxc` は、診断メッセージを標準エラー出力に出力しなければならない。
 - <a id="cli-3.0-002"></a>**CLI-3.0-002** `[SHALL]` `nsx` と `nsxc` は、未知のオプション、引数値の欠落、または規定外のオプション値をエラーとして拒否しなければならない。
-- <a id="cli-3.0-003"></a>**CLI-3.0-003** `[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、および第1.5節の `nsx sim`・`nsx test` の終了コード（`0`/`1`/`2`）に従いつつ、エラー終了時に非ゼロの終了コードを返さなければならない。
+- <a id="cli-3.0-003"></a>**CLI-3.0-003** `[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、第1.5節の `nsx sim`・`nsx test`、および第1.6節の `nsx lec` の終了コード（`0`/`1`/`2`）に従いつつ、エラー終了時に非ゼロの終了コードを返さなければならない。
 - <a id="cli-3.0-004"></a>**CLI-3.0-004** `[SHALL]` コンパイルまたは整形の検査に失敗した場合、`nsx` と `nsxc` は既存の出力ファイルおよび対象ファイルを書き換えずに保持しなければならない。

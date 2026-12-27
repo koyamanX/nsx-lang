@@ -465,11 +465,48 @@ private def runProve (corePath svPath tracePath outLeanPath : System.FilePath)
 
   let absOut ← IO.FS.realPath outLeanPath
   let leanDir ← resolveLeanRootDir leanRoot?
-  let res ← IO.Process.output {
-    cmd := "lake"
-    args := #["env", "lean", absOut.toString]
-    cwd := some leanDir
-  }
+  let hasLakefile :=
+    (← System.FilePath.pathExists (leanDir / "lakefile.toml")) ||
+    (← System.FilePath.pathExists (leanDir / "lakefile.lean"))
+  if !hasLakefile then
+    IO.eprintln s!"nsx-tv: Lean project root unavailable at {leanDir} (missing lakefile)"
+    return 2
+
+  let envProbe ← try
+    let chk ← IO.Process.output {
+      cmd := "lake"
+      args := #["env", "lean", "--version"]
+      cwd := some leanDir
+    }
+    pure (some chk)
+  catch e =>
+    IO.eprintln s!"nsx-tv: failed invoking lake/lean toolchain: {e}"
+    pure none
+
+  match envProbe with
+  | none => return 2
+  | some chk =>
+    if chk.exitCode != 0 then
+      IO.eprintln s!"nsx-tv: Lean toolchain execution environment unavailable in {leanDir}:"
+      IO.eprintln chk.stdout
+      IO.eprintln chk.stderr
+      return 2
+
+  let resOpt ← try
+    let out ← IO.Process.output {
+      cmd := "lake"
+      args := #["env", "lean", absOut.toString]
+      cwd := some leanDir
+    }
+    pure (some out)
+  catch e =>
+    IO.eprintln s!"nsx-tv: failed spawning Lean proof check: {e}"
+    pure none
+
+  let res ← match resOpt with
+    | some r => pure r
+    | none => return 2
+
   if res.exitCode != 0 then
     IO.eprintln s!"nsx-tv: Lean proof verification FAILED for {outLeanPath}:"
     IO.eprintln res.stdout
