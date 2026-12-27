@@ -644,6 +644,7 @@ private:
     if (!expect(TokKind::LBrace, "expected '{' after module name")) {
       d.hasParseError = true;
       d.failedOpenBrace = true;
+      d.endLoc = d.loc;
       return d;
     }
 
@@ -654,8 +655,14 @@ private:
         advance();
     }
     // @req NSX-1.1-015
-    if (expect(TokKind::RBrace, "expected '}' to close 'declare'"))
+    SourceLoc closeLoc = peek().loc;
+    if (expect(TokKind::RBrace, "expected '}' to close 'declare'")) {
       addReq("NSX-1.1-015");
+      d.endLoc = closeLoc;
+      d.hasCloseBrace = true;
+    } else if (!atEnd()) {
+      d.endLoc = peek().loc;
+    }
     d.hasParseError = (diag_.diags.size() > diagBefore);
     return d;
   }
@@ -744,6 +751,7 @@ private:
       m.loc = nameLoc;
     if (!expect(TokKind::LBrace, "expected '{' after module name")) {
       m.hasParseError = true;
+      m.endLoc = m.loc;
       return m;
     }
 
@@ -760,8 +768,14 @@ private:
     activePoisonedNames_ = prevPoisoned;
 
     // @req NSX-1.1-015
-    if (expect(TokKind::RBrace, "expected '}' to close 'module'"))
+    SourceLoc closeLoc = peek().loc;
+    if (expect(TokKind::RBrace, "expected '}' to close 'module'")) {
       addReq("NSX-1.1-015");
+      m.endLoc = closeLoc;
+      m.hasCloseBrace = true;
+    } else if (!atEnd()) {
+      m.endLoc = peek().loc;
+    }
     m.hasParseError = (diag_.diags.size() > diagBefore);
     return m;
   }

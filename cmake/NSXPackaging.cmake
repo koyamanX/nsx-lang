@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 if(NOT NSX_EMBED_BUILD_PATHS)
-  foreach(_nsx_tgt IN ITEMS nsx nsxc nsx-opt)
+  foreach(_nsx_tgt IN ITEMS nsx nsxc nsx-opt nsxd)
     if(TARGET ${_nsx_tgt})
       set_target_properties(${_nsx_tgt} PROPERTIES
         BUILD_RPATH ""

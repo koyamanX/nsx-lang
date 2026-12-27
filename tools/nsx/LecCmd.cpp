@@ -30,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map> // IWYU pragma: keep
 #include <utility>
 #include <vector>
 

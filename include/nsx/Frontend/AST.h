@@ -346,6 +346,7 @@ struct StmtAST {
 struct DeclareAST {
   std::string name;
   SourceLoc loc;
+  SourceLoc endLoc;
   std::vector<PortDeclAST> ports;
   std::vector<ControlPortDeclAST> controlPorts;
   std::vector<ParamDeclAST> params;
@@ -354,15 +355,18 @@ struct DeclareAST {
   bool isSimulation = false;
   bool hasParseError = false;
   bool failedOpenBrace = false;
+  bool hasCloseBrace = false;
 };
 
 struct ModuleAST {
   std::string name;
   SourceLoc loc;
+  SourceLoc endLoc;
   std::vector<DeclItemAST> decls;
   std::vector<std::unique_ptr<StmtAST>> stmts;
   std::vector<std::string> poisonedNames;
   bool hasParseError = false;
+  bool hasCloseBrace = false;
 };
 
 struct SourceUnitAST {

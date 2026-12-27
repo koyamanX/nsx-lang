@@ -22,6 +22,7 @@ if(NSX_STANDALONE_FRONTEND)
   if(COMMAND llvm_update_compile_flags)
     llvm_update_compile_flags(NSXFrontend)
   endif()
+  add_library(NSXFrontendStandalone ALIAS NSXFrontend)
 else()
   add_mlir_library(NSXFrontend
     ${NSX_FRONTEND_SOURCES}
@@ -31,4 +32,10 @@ else()
     LINK_LIBS PUBLIC
     LLVMSupport
   )
+  add_library(NSXFrontendStandalone STATIC ${NSX_FRONTEND_SOURCES})
+  target_compile_definitions(NSXFrontendStandalone PRIVATE NSX_STANDALONE_FRONTEND=1)
+  set_target_properties(NSXFrontendStandalone PROPERTIES EXPORT_COMPILE_COMMANDS OFF)
+  if(COMMAND llvm_update_compile_flags)
+    llvm_update_compile_flags(NSXFrontendStandalone)
+  endif()
 endif()

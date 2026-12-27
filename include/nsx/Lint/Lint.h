@@ -8,6 +8,7 @@
 #include "nsx/Frontend/SemanticIndex.h"
 
 #include <string>
+#include <unordered_map> // IWYU pragma: keep
 #include <unordered_set>
 #include <utility>
 #include <vector>
