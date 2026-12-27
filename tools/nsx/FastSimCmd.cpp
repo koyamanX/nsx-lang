@@ -1426,7 +1426,7 @@ bool parsePositiveDecimalAt(std::string_view sv, size_t &pos, int &valOut) {
   uint64_t acc = 0;
   while (pos < sv.size() &&
          std::isdigit(static_cast<unsigned char>(sv[pos])) != 0) {
-    acc = acc * 10ULL + static_cast<uint64_t>(sv[pos] - '0');
+    acc = (acc * 10ULL) + static_cast<uint64_t>(sv[pos] - '0');
     if (acc > 0x7FFFFFFFULL)
       return false;
     ++pos;
