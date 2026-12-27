@@ -757,6 +757,17 @@ def verify_deep_hierarchy_dual_mem_and_specializations(
     assert multi_mods["ParamPipe_W32"]["ff_bits"] == 32 and multi_mods["ParamPipe_W32"]["memory_bits"] == 256
     assert multi_mods["ParamPipe_W32"]["comb_cells"] > multi_mods["ParamPipe_W16"]["comb_cells"]
 
+    # --top ParamPipe (Child declared before Parent instantiating W=16 and W=32) must only report default ParamPipe (W=8)
+    r_child_top = invoke_ppa(nsx_bin, ["--top", "ParamPipe", "--json", str(param_spec_file)], cwd=work, env=env)
+    assert r_child_top.returncode == 0, r_child_top.stderr
+    j_child_top = json.loads(r_child_top.stdout)
+    assert [m["module"] for m in j_child_top["modules"]] == ["ParamPipe"], j_child_top["modules"]
+    assert j_child_top["modules"][0]["ff_bits"] == 8
+    assert j_child_top["modules"][0]["memory_bits"] == 64
+    r_child_tbl = invoke_ppa(nsx_bin, ["--top", "ParamPipe", str(param_spec_file)], cwd=work, env=env)
+    assert r_child_tbl.returncode == 0, r_child_tbl.stderr
+    assert_human_report_matches_json(r_child_tbl.stdout, j_child_top)
+
     # 4. ライブ Yosys 環境でも simulation モジュール指定は 1、存在しない --firtool は 2、末尾 simulation 併記で --top 省略時は RTL 側が自動選択され 0 となることを確認する。
     rtl_and_tb = work / "rtl_and_tb.nsx"
     rtl_and_tb.write_text(

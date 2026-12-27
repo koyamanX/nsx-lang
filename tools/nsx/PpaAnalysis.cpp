@@ -116,6 +116,18 @@ findStructuredModuleByName(const StructuredProgram &prog,
   return nullptr;
 }
 
+const StructuredModule *
+resolveRootStructuredModule(const StructuredProgram &prog,
+                            std::string_view topName) {
+  if (const auto *exact = findStructuredModuleByName(prog, topName))
+    return exact;
+  for (const auto &sm : prog.modules) {
+    if (sm.isTop)
+      return &sm;
+  }
+  return nullptr;
+}
+
 std::string formatInstNsxSegment(const StructuredInstance &inst) {
   if (!inst.instanceName.empty())
     return inst.instanceName;
@@ -183,13 +195,7 @@ void walkHierarchyPrefixes(const StructuredProgram &prog,
 HierarchyPrefixTables buildPrefixTables(const StructuredProgram &prog,
                                         std::string_view topName) {
   HierarchyPrefixTables tables;
-  const StructuredModule *topSm = nullptr;
-  for (const auto &sm : prog.modules) {
-    if (sm.isTop || sm.specializedName == topName) {
-      topSm = &sm;
-      break;
-    }
-  }
+  const StructuredModule *topSm = resolveRootStructuredModule(prog, topName);
   if (topSm != nullptr) {
     std::unordered_set<std::string> ancestorSpecs;
     walkHierarchyPrefixes(prog, *topSm, "", "", ancestorSpecs, tables);
@@ -1101,13 +1107,8 @@ collectReachablePpaModules(const CoreProgram &coreProg,
                            const CoreModule &topMod) {
   ReachableWalkCtx ctx{coreProg, structProg, topMod, {}, {}, {}};
   std::string rootSpec = topMod.name;
-  for (const auto &sm : structProg.modules) {
-    if (sm.isTop || sm.specializedName == topMod.name) {
-      rootSpec = sm.specializedName;
-      if (sm.isTop)
-        break;
-    }
-  }
+  if (const auto *rootSm = resolveRootStructuredModule(structProg, topMod.name))
+    rootSpec = rootSm->specializedName;
   walkReachableModulesDfs(rootSpec, ctx);
   if (ctx.seenSpecNames.insert(topMod.name).second)
     ctx.ordered.push_back({topMod.name, nullptr, &topMod});
