@@ -203,66 +203,58 @@ struct CanonicalGuardSiteKey {
 struct InstanceGuardDedupKey {
   std::string instPrefix;
   CanonicalGuardSiteKey site;
-  std::string guardSig;
+  size_t guardExprId = 0;
 
   bool operator<(const InstanceGuardDedupKey &o) const {
-    return std::tie(instPrefix, site, guardSig) <
-           std::tie(o.instPrefix, o.site, o.guardSig);
+    return std::tie(instPrefix, site, guardExprId) <
+           std::tie(o.instPrefix, o.site, o.guardExprId);
   }
 };
 
-void appendCoreExprSignature(const CoreExpr *e, std::string &out) {
-  if (e == nullptr) {
-    out += "null";
-    return;
-  }
-  out += std::to_string(static_cast<int>(e->kind));
+std::string buildShallowCoreExprNodeKey(const CoreExpr &e,
+                                        const std::vector<size_t> &childIds) {
+  std::string out = std::to_string(static_cast<int>(e.kind));
   out.push_back(':');
-  out += std::to_string(e->width);
+  out += std::to_string(e.width);
   out.push_back(':');
-  out.push_back(e->isSigned ? 's' : 'u');
-  if (e->kind == CoreExpr::Kind::Const) {
+  out.push_back(e.isSigned ? 's' : 'u');
+  if (e.kind == CoreExpr::Kind::Const) {
     out.push_back('#');
-    out += e->hexVal;
-    if (e->hasZ) {
+    out += e.hexVal;
+    if (e.hasZ) {
       out += "|z:";
-      out += e->zMaskHex;
+      out += e.zMaskHex;
     }
-    if (e->hasX) {
+    if (e.hasX) {
       out += "|x:";
-      out += e->xMaskHex;
+      out += e.xMaskHex;
     }
   } else {
-    if (!e->name.empty()) {
+    if (!e.name.empty()) {
       out.push_back('@');
-      out += e->name;
+      out += e.name;
     }
-    if (!e->opAttr.empty()) {
+    if (!e.opAttr.empty()) {
       out.push_back('!');
-      out += e->opAttr;
+      out += e.opAttr;
     }
-    if (e->kind == CoreExpr::Kind::Slice) {
+    if (e.kind == CoreExpr::Kind::Slice) {
       out.push_back('[');
-      out += std::to_string(e->msbIdx);
+      out += std::to_string(e.msbIdx);
       out.push_back(':');
-      out += std::to_string(e->lsbIdx);
+      out += std::to_string(e.lsbIdx);
       out.push_back(']');
     }
   }
-  if (!e->args.empty()) {
+  if (!childIds.empty()) {
     out.push_back('(');
-    for (size_t i = 0; i < e->args.size(); ++i) {
+    for (size_t i = 0; i < childIds.size(); ++i) {
       if (i > 0U)
         out.push_back(',');
-      appendCoreExprSignature(e->args[i].get(), out);
+      out += std::to_string(childIds[i]);
     }
     out.push_back(')');
   }
-}
-
-std::string serializeCoreExprSignature(const CoreExpr *e) {
-  std::string out;
-  appendCoreExprSignature(e, out);
   return out;
 }
 
@@ -438,9 +430,30 @@ void writeJoinedStrListOrNone(std::ostream &os,
 struct SimCoverageTracker::BuildContext {
   std::map<CanonicalGuardSiteKey, size_t> guardIdxBySite;
   std::set<InstanceGuardDedupKey> seenInstGuards;
+  std::unordered_map<const CoreExpr *, size_t> exprIdByPtr;
+  std::unordered_map<std::string, size_t> exprIdByNodeKey;
   std::map<CanonicalFsmSiteKey, size_t> fsmIdxBySite;
   std::unordered_map<size_t, std::map<CanonicalFsmTransKey, size_t>>
       fsmTransIdxByFsm;
+
+  size_t internStructuralExprId(const CoreExpr *e) {
+    if (e == nullptr)
+      return 0U;
+    auto pIt = exprIdByPtr.find(e);
+    if (pIt != exprIdByPtr.end())
+      return pIt->second;
+    std::vector<size_t> childIds;
+    childIds.reserve(e->args.size());
+    for (const auto &ch : e->args)
+      childIds.push_back(internStructuralExprId(ch.get()));
+    std::string nodeKey = buildShallowCoreExprNodeKey(*e, childIds);
+    auto [kIt, inserted] =
+        exprIdByNodeKey.emplace(std::move(nodeKey), exprIdByNodeKey.size() + 1U);
+    (void)inserted;
+    const size_t id = kIt->second;
+    exprIdByPtr.emplace(e, id);
+    return id;
+  }
 
   static CanonicalGuardSiteKey makeGuardSiteKey(const SourceLoc &loc,
                                                 const std::string &kind,
@@ -477,7 +490,7 @@ struct SimCoverageTracker::BuildContext {
                               const std::string &logicalTarget = {}) {
     InstanceGuardDedupKey key{instPrefix,
                               makeGuardSiteKey(loc, kind, logicalTarget),
-                              serializeCoreExprSignature(guardExpr)};
+                              internStructuralExprId(guardExpr)};
     return seenInstGuards.insert(std::move(key)).second;
   }
 

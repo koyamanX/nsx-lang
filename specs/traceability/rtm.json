@@ -32283,32 +32283,32 @@
       "compiler": [
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 514,
+          "line": 527,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 628,
+          "line": 641,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 876,
+          "line": 889,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 935,
+          "line": 948,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 1008,
+          "line": 1021,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 1041,
+          "line": 1054,
           "via": "req-tag"
         },
         {

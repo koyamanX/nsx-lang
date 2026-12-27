@@ -1114,6 +1114,41 @@ def check_round4_generate_mem_cascade_and_test_source_dut(
     assert reported_files["tests/tb_local_dut.nsx"]["covered_lines"] == [3], reported_files
     assert reported_files["tests/tb_local_dut.nsx"]["uncovered_lines"] == [4], reported_files
 
+    # 4. Shared expression DAG guard (`v = v ^ v;` 30x) must hash-cons in O(|V|) without O(2^N) string blowup!
+    dag_assigns = "".join("    v = v ^ v;\n" for _ in range(30))
+    dag_proj = _create_single_dut_project(
+        work,
+        "shared_dag_guard_proj",
+        "DagGuardDut",
+        "src/dag_guard.nsx",
+        "declare DagGuardDut { input seed; output q; }\n"
+        "module DagGuardDut {\n"
+        "    variable v;\n"
+        "    reg r = 1'b0;\n"
+        "    v = seed;\n"
+        f"{dag_assigns}"
+        "    if (~v) r := 1'b1;\n"
+        "    q = r;\n"
+        "}\n",
+        "declare TbDagGuard simulation { output ok; }\n"
+        "module TbDagGuard {\n"
+        "    DagGuardDut dut;\n"
+        "    dut.seed = 1'b1;\n"
+        "    ok = 1'b1;\n"
+        "}\n",
+    )
+    # Use `--max-cycles 0` or `--filter NoMatch` so baseline seeding runs `SimCoverageTracker::reset`
+    # over the 30-deep shared `CoreExpr` DAG instantly without running exponential tree eval!
+    dag_cov_p = work / "dag_guard_cov.json"
+    r_dag = _run_nsx(
+        nsx_bin,
+        ["test", "--filter", "NoMatch", "--coverage-json", str(dag_cov_p)],
+        cwd=dag_proj,
+    )
+    assert r_dag.returncode == 0, r_dag.stderr
+    rep_dag = json.loads(dag_cov_p.read_text(encoding="utf-8"))
+    assert rep_dag["summary"]["guards"]["total"] == 2, rep_dag
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
