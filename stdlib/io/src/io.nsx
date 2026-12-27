@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "../include/io.nsxh"
+
+// 8N1 UART serial transmitter (1 start bit, 8 LSB-first data bits, 1 stop bit).
+// Returns to TX_IDLE after TX_STOP (1 idle high clock between back-to-back frames).
+// Enforces CLKS_PER_BIT >= 1, DIV_W >= 1, and CLKS_PER_BIT <= (1 << DIV_W) at elaboration.
+module UartTx {
+    reg clk_cnt[DIV_W] = 0;
+    reg bit_idx[3] = 3'd0;
+    reg shifter[8] = 8'h00;
+    reg tx_r = 1'b1;
+    reg busy_r = 1'b0;
+    reg done_r = 1'b0;
+    state_name TX_IDLE, TX_START, TX_DATA, TX_STOP;
+    first_state TX_IDLE;
+
+    state TX_IDLE {
+        done_r := 1'b0;
+        clk_cnt := 0;
+        bit_idx := 3'd0;
+        if (start) {
+            shifter := tx_data;
+            tx_r := 1'b0;
+            busy_r := 1'b1;
+            goto TX_START;
+        } else {
+            tx_r := 1'b1;
+            busy_r := 1'b0;
+        }
+    }
+
+    state TX_START {
+        done_r := 1'b0;
+        if (clk_cnt == (CLKS_PER_BIT - 1)) {
+            clk_cnt := 0;
+            tx_r := shifter[0];
+            shifter := { 1'b0, shifter[7 : 1] };
+            bit_idx := 3'd0;
+            goto TX_DATA;
+        } else {
+            clk_cnt := clk_cnt + 1;
+            tx_r := 1'b0;
+        }
+    }
+
+    state TX_DATA {
+        done_r := 1'b0;
+        if (clk_cnt == (CLKS_PER_BIT - 1)) {
+            clk_cnt := 0;
+            if (bit_idx == 3'd7) {
+                tx_r := 1'b1;
+                goto TX_STOP;
+            } else {
+                tx_r := shifter[0];
+                shifter := { 1'b0, shifter[7 : 1] };
+                bit_idx := bit_idx + 3'd1;
+            }
+        } else {
+            clk_cnt := clk_cnt + 1;
+        }
+    }
+
+    state TX_STOP {
+        tx_r := 1'b1;
+        if (clk_cnt == (CLKS_PER_BIT - 1)) {
+            clk_cnt := 0;
+            busy_r := 1'b0;
+            done_r := 1'b1;
+            goto TX_IDLE;
+        } else {
+            clk_cnt := clk_cnt + 1;
+            done_r := 1'b0;
+        }
+    }
+
+    tx = tx_r;
+    busy = busy_r;
+    done = done_r | ((CLKS_PER_BIT >= 1) && (DIV_W >= 1) && (((CLKS_PER_BIT -
+        1) >> (if (DIV_W >= 1) DIV_W else 1)) == 0))'(1'b0);
+}
+
+// 8N1 UART serial receiver with 2-FF input synchronization and mid-bit oversampling.
+// Enforces CLKS_PER_BIT >= 2, DIV_W >= 1, and CLKS_PER_BIT <= (1 << DIV_W) at elaboration.
+module UartRx {
+    reg rx_s0 = 1'b1;
+    reg rx_s1 = 1'b1;
+    reg clk_cnt[DIV_W] = 0;
+    reg bit_idx[3] = 3'd0;
+    reg shifter[8] = 8'h00;
+    reg rx_data_r[8] = 8'h00;
+    reg rx_valid_r = 1'b0;
+    reg busy_r = 1'b0;
+    reg frame_err_r = 1'b0;
+    state_name RX_IDLE, RX_START, RX_DATA, RX_STOP;
+    first_state RX_IDLE;
+
+    rx_s0 := rx;
+    rx_s1 := rx_s0;
+
+    state RX_IDLE {
+        rx_valid_r := 1'b0;
+        frame_err_r := 1'b0;
+        clk_cnt := 0;
+        bit_idx := 3'd0;
+        if (~rx_s1) {
+            busy_r := 1'b1;
+            goto RX_START;
+        } else {
+            busy_r := 1'b0;
+        }
+    }
+
+    state RX_START {
+        rx_valid_r := 1'b0;
+        frame_err_r := 1'b0;
+        if (clk_cnt == ((CLKS_PER_BIT / 2) - 1)) {
+            clk_cnt := 0;
+            if (~rx_s1) {
+                bit_idx := 3'd0;
+                goto RX_DATA;
+            } else {
+                busy_r := 1'b0;
+                goto RX_IDLE;
+            }
+        } else {
+            clk_cnt := clk_cnt + 1;
+        }
+    }
+
+    state RX_DATA {
+        rx_valid_r := 1'b0;
+        frame_err_r := 1'b0;
+        if (clk_cnt == (CLKS_PER_BIT - 1)) {
+            clk_cnt := 0;
+            shifter := { rx_s1, shifter[7 : 1] };
+            if (bit_idx == 3'd7) {
+                goto RX_STOP;
+            } else {
+                bit_idx := bit_idx + 3'd1;
+            }
+        } else {
+            clk_cnt := clk_cnt + 1;
+        }
+    }
+
+    state RX_STOP {
+        if (clk_cnt == (CLKS_PER_BIT - 1)) {
+            clk_cnt := 0;
+            busy_r := 1'b0;
+            if (rx_s1) {
+                rx_data_r := shifter;
+                rx_valid_r := 1'b1;
+                frame_err_r := 1'b0;
+            } else {
+                rx_valid_r := 1'b0;
+                frame_err_r := 1'b1;
+            }
+            goto RX_IDLE;
+        } else {
+            clk_cnt := clk_cnt + 1;
+            rx_valid_r := 1'b0;
+            frame_err_r := 1'b0;
+        }
+    }
+
+    rx_data = rx_data_r;
+    rx_valid = rx_valid_r | ((CLKS_PER_BIT >= 2) && (DIV_W >= 1) && (((CLKS_PER_BIT -
+        1) >> (if (DIV_W >= 1) DIV_W else 1)) == 0))'(1'b0);
+    busy = busy_r;
+    frame_err = frame_err_r;
+}
+
+// SPI Mode 0 (CPOL = 0, CPHA = 0) 8-bit MSB-first full-duplex master.
+// Enforces CLK_DIV >= 1, DIV_W >= 1, and CLK_DIV <= (1 << DIV_W) at elaboration.
+module SpiMaster {
+    reg div_cnt[DIV_W] = 0;
+    reg bit_cnt[3] = 3'd0;
+    reg tx_shift[8] = 8'h00;
+    reg rx_shift[8] = 8'h00;
+    reg rx_data_r[8] = 8'h00;
+    reg cs_n_r = 1'b1;
+    reg sclk_r = 1'b0;
+    reg mosi_r = 1'b0;
+    reg busy_r = 1'b0;
+    reg done_r = 1'b0;
+    state_name SPI_IDLE, SPI_LEAD, SPI_TRAIL, SPI_HOLD;
+    first_state SPI_IDLE;
+
+    state SPI_IDLE {
+        done_r := 1'b0;
+        sclk_r := 1'b0;
+        div_cnt := 0;
+        bit_cnt := 3'd0;
+        if (start) {
+            cs_n_r := 1'b0;
+            busy_r := 1'b1;
+            mosi_r := tx_data[7];
+            tx_shift := { tx_data[6 : 0], 1'b0 };
+            goto SPI_LEAD;
+        } else {
+            cs_n_r := 1'b1;
+            busy_r := 1'b0;
+        }
+    }
+
+    state SPI_LEAD {
+        done_r := 1'b0;
+        if (div_cnt == (CLK_DIV - 1)) {
+            div_cnt := 0;
+            sclk_r := 1'b1;
+            rx_shift := { rx_shift[6 : 0], miso };
+            goto SPI_TRAIL;
+        } else {
+            div_cnt := div_cnt + 1;
+        }
+    }
+
+    state SPI_TRAIL {
+        done_r := 1'b0;
+        if (div_cnt == (CLK_DIV - 1)) {
+            div_cnt := 0;
+            sclk_r := 1'b0;
+            if (bit_cnt == 3'd7) {
+                rx_data_r := rx_shift;
+                goto SPI_HOLD;
+            } else {
+                mosi_r := tx_shift[7];
+                tx_shift := { tx_shift[6 : 0], 1'b0 };
+                bit_cnt := bit_cnt + 3'd1;
+                goto SPI_LEAD;
+            }
+        } else {
+            div_cnt := div_cnt + 1;
+        }
+    }
+
+    state SPI_HOLD {
+        if (div_cnt == (CLK_DIV - 1)) {
+            div_cnt := 0;
+            cs_n_r := 1'b1;
+            busy_r := 1'b0;
+            done_r := 1'b1;
+            goto SPI_IDLE;
+        } else {
+            div_cnt := div_cnt + 1;
+            done_r := 1'b0;
+        }
+    }
+
+    rx_data = rx_data_r;
+    busy = busy_r;
+    done = done_r | ((CLK_DIV >= 1) && (DIV_W >= 1) && (((CLK_DIV - 1) >> (if (DIV_W >= 1) DIV_W
+        else 1)) == 0))'(1'b0);
+    cs_n = cs_n_r;
+    sclk = sclk_r;
+    mosi = mosi_r;
+}

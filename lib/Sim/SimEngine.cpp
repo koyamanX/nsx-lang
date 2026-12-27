@@ -346,6 +346,7 @@ void SimEngine::resetToInitialState() {
   cycleCount_ = 0;
   memHasRunNormalTick_.clear();
   stopped_ = false;
+  combSampledSinceSettle_ = false;
   stopReason_ = SimStopReason::Running;
   inputVals_.clear();
   regVals_.clear();
@@ -510,6 +511,7 @@ void SimEngine::evaluateWiresAndOutputs() {
 void SimEngine::settleCombinational() {
   applyAsyncReset();
   evaluateWiresAndOutputs();
+  combSampledSinceSettle_ = false;
 }
 
 Vec4 SimEngine::evalExpr(const CoreExpr &expr) const {
@@ -670,6 +672,7 @@ void SimEngine::driveInputBatch(
   for (const auto &c : distinctClocks_)
     preClks[c] = evalClockTruth(c);
   const bool atCycleLimit = (cycleCount_ >= cfg_.maxCycles);
+  const bool savedCombSampled = combSampledSinceSettle_;
   std::unordered_map<std::string, Vec4> savedInputs;
   std::unordered_map<std::string, Vec4> savedRegs;
   std::unordered_map<std::string, std::vector<Vec4>> savedMems;
@@ -700,6 +703,7 @@ void SimEngine::driveInputBatch(
       regVals_ = std::move(savedRegs);
       memVals_ = std::move(savedMems);
       evaluateWiresAndOutputs();
+      combSampledSinceSettle_ = savedCombSampled;
       recordTermination(SimStopReason::MaxCycles);
       return;
     }
@@ -976,8 +980,10 @@ void SimEngine::executeClockCascade(
 
   size_t maxRounds = std::max<size_t>(1U, distinctClocks_.size());
   for (size_t round = 0; round < maxRounds; ++round) {
-    if (round == 0U && cfg_.collectCoverage && !isTopResetActive())
+    if (round == 0U && cfg_.collectCoverage && !isTopResetActive()) {
       coverageTracker_.sampleCombinational(makeExprTruthEval());
+      combSampledSinceSettle_ = true;
+    }
     std::unordered_map<std::string, Bit4> preStepClks;
     for (const auto &c : distinctClocks_)
       preStepClks[c] = evalClockTruth(c);
@@ -1330,11 +1336,12 @@ bool SimEngine::runStimulusScript(std::string_view scriptText,
 }
 
 SimRunResult SimEngine::finalizeResult() {
+  const bool needFinalCombSample =
+      cfg_.collectCoverage && !combSampledSinceSettle_;
   settleCombinational();
-  if (cfg_.collectCoverage && stopReason_ == SimStopReason::StimulusDone &&
-      cycleCount_ == 0U && coverageTracker_.sampledCycles() == 0U &&
-      !isTopResetActive()) {
+  if (needFinalCombSample && !isTopResetActive()) {
     coverageTracker_.sampleCombinational(makeExprTruthEval());
+    combSampledSinceSettle_ = true;
   }
   SimRunResult res;
   res.moduleName = mod_.name;

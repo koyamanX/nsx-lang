@@ -226,7 +226,8 @@ private:
     std::string fileKey;
     int line = 1;
     int column = 1;
-    std::string target;
+    std::string kindGroup;
+    std::string subTarget;
 
     bool operator<(const GuardKey &o) const;
   };

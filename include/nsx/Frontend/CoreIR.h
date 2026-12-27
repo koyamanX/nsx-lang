@@ -99,6 +99,7 @@ struct CoreExpr {
 struct CoreGuardedValue {
   std::shared_ptr<CoreExpr> guard; // 1-bit expression
   std::shared_ptr<CoreExpr> value; // same width as target
+  std::shared_ptr<CoreExpr> coverageGuard;
   SourceLoc loc;
 };
 

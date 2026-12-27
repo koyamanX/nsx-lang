@@ -162,6 +162,13 @@ SymbolSpan makeIdentifierSpan(const SourceLoc &loc, const std::string &ident) {
                     loc.column + spanLen};
 }
 
+SemanticIndex::SemanticIndex() = default;
+SemanticIndex::~SemanticIndex() = default;
+SemanticIndex::SemanticIndex(const SemanticIndex &) = default;
+SemanticIndex &SemanticIndex::operator=(const SemanticIndex &) = default;
+SemanticIndex::SemanticIndex(SemanticIndex &&) noexcept = default;
+SemanticIndex &SemanticIndex::operator=(SemanticIndex &&) noexcept = default;
+
 void SemanticIndex::clear() {
   symbols_.clear();
   references_.clear();

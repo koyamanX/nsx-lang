@@ -192,6 +192,7 @@ private:
   uint64_t cycleCount_ = 0;
   std::unordered_map<std::string, bool> memHasRunNormalTick_;
   bool stopped_ = false;
+  bool combSampledSinceSettle_ = false;
   SimStopReason stopReason_ = SimStopReason::Running;
 
   std::unordered_map<std::string, unsigned> inputWidths_;

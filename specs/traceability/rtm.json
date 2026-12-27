@@ -69,7 +69,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1486,
+          "line": 1527,
           "via": "req-tag"
         }
       ],
@@ -1513,7 +1513,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2002,
+          "line": 2008,
           "via": "req-tag"
         }
       ],
@@ -1538,7 +1538,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2033,
+          "line": 2039,
           "via": "req-tag"
         }
       ],
@@ -1563,7 +1563,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2038,
+          "line": 2044,
           "via": "req-tag"
         }
       ],
@@ -1588,7 +1588,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2049,
+          "line": 2055,
           "via": "req-tag"
         }
       ],
@@ -1773,7 +1773,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1890,
+          "line": 1896,
           "via": "req-tag"
         },
         {
@@ -2074,7 +2074,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2112,
+          "line": 2118,
           "via": "req-tag"
         }
       ],
@@ -2125,17 +2125,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1904,
+          "line": 1910,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1960,
+          "line": 1966,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2006,
+          "line": 2012,
           "via": "req-tag"
         }
       ],
@@ -2951,7 +2951,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 398,
+          "line": 399,
           "via": "req-tag"
         }
       ],
@@ -2976,7 +2976,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 427,
+          "line": 428,
           "via": "req-tag"
         }
       ],
@@ -3001,7 +3001,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 458,
+          "line": 459,
           "via": "req-tag"
         }
       ],
@@ -3026,7 +3026,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 430,
+          "line": 431,
           "via": "req-tag"
         }
       ],
@@ -3481,7 +3481,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 515,
+          "line": 516,
           "via": "req-tag"
         }
       ],
@@ -3517,7 +3517,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 508,
+          "line": 509,
           "via": "req-tag"
         }
       ],
@@ -3558,7 +3558,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 509,
+          "line": 510,
           "via": "req-tag"
         }
       ],
@@ -3587,7 +3587,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 510,
+          "line": 511,
           "via": "req-tag"
         }
       ],
@@ -3953,7 +3953,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1954,
+          "line": 1960,
           "via": "req-tag"
         }
       ],
@@ -4081,7 +4081,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1916,
+          "line": 1922,
           "via": "req-tag"
         }
       ],
@@ -4106,7 +4106,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1917,
+          "line": 1923,
           "via": "req-tag"
         }
       ],
@@ -8333,7 +8333,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1395,
+          "line": 1401,
           "via": "req-tag"
         }
       ],
@@ -8400,7 +8400,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1396,
+          "line": 1402,
           "via": "req-tag"
         }
       ],
@@ -8439,7 +8439,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1414,
+          "line": 1420,
           "via": "req-tag"
         }
       ],
@@ -8488,7 +8488,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1415,
+          "line": 1421,
           "via": "req-tag"
         }
       ],
@@ -8656,7 +8656,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1416,
+          "line": 1422,
           "via": "req-tag"
         }
       ],
@@ -10491,7 +10491,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2146,
+          "line": 2152,
           "via": "req-tag"
         }
       ],
@@ -10528,7 +10528,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2147,
+          "line": 2153,
           "via": "req-tag"
         }
       ],
@@ -10680,7 +10680,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 399,
+          "line": 400,
           "via": "req-tag"
         }
       ],
@@ -10806,7 +10806,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 450,
+          "line": 451,
           "via": "req-tag"
         }
       ],
@@ -10894,7 +10894,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 451,
+          "line": 452,
           "via": "req-tag"
         }
       ],
@@ -10977,7 +10977,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 452,
+          "line": 453,
           "via": "req-tag"
         }
       ],
@@ -11119,7 +11119,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 535,
+          "line": 536,
           "via": "req-tag"
         },
         {
@@ -13234,7 +13234,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 459,
+          "line": 460,
           "via": "req-tag"
         }
       ],
@@ -13272,7 +13272,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 465,
+          "line": 466,
           "via": "req-tag"
         }
       ],
@@ -15581,7 +15581,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 580,
+          "line": 581,
           "via": "req-tag"
         }
       ],
@@ -19802,7 +19802,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 474,
+          "line": 480,
           "via": "req-tag"
         }
       ],
@@ -19921,7 +19921,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 460,
+          "line": 466,
           "via": "req-tag"
         }
       ],
@@ -20291,7 +20291,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 453,
+          "line": 459,
           "via": "req-tag"
         }
       ],
@@ -21027,7 +21027,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 642,
+          "line": 644,
           "via": "req-tag"
         }
       ],
@@ -21981,7 +21981,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1137,
+          "line": 1178,
           "via": "req-tag"
         }
       ],
@@ -22016,7 +22016,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1138,
+          "line": 1179,
           "via": "req-tag"
         }
       ],
@@ -22051,7 +22051,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1614,
+          "line": 1655,
           "via": "req-tag"
         }
       ],
@@ -22156,7 +22156,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1610,
+          "line": 1651,
           "via": "req-tag"
         }
       ],
@@ -22191,7 +22191,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1611,
+          "line": 1652,
           "via": "req-tag"
         }
       ],
@@ -22226,7 +22226,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1612,
+          "line": 1653,
           "via": "req-tag"
         }
       ],
@@ -22261,7 +22261,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1613,
+          "line": 1654,
           "via": "req-tag"
         }
       ],
@@ -22296,7 +22296,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1626,
+          "line": 1667,
           "via": "req-tag"
         }
       ],
@@ -25245,7 +25245,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 489,
+          "line": 490,
           "via": "req-tag"
         }
       ],
@@ -25292,7 +25292,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 490,
+          "line": 491,
           "via": "req-tag"
         }
       ],
@@ -25339,7 +25339,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 491,
+          "line": 492,
           "via": "req-tag"
         }
       ],
@@ -25387,7 +25387,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 492,
+          "line": 493,
           "via": "req-tag"
         }
       ],
@@ -25434,7 +25434,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 493,
+          "line": 494,
           "via": "req-tag"
         }
       ],
@@ -25471,7 +25471,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 495,
+          "line": 496,
           "via": "req-tag"
         }
       ],
@@ -25518,7 +25518,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 496,
+          "line": 497,
           "via": "req-tag"
         }
       ],
@@ -25555,7 +25555,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 497,
+          "line": 498,
           "via": "req-tag"
         }
       ],
@@ -25602,7 +25602,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 498,
+          "line": 499,
           "via": "req-tag"
         }
       ],
@@ -25649,7 +25649,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 499,
+          "line": 500,
           "via": "req-tag"
         }
       ],
@@ -25696,7 +25696,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 501,
+          "line": 502,
           "via": "req-tag"
         }
       ],
@@ -25743,7 +25743,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 502,
+          "line": 503,
           "via": "req-tag"
         }
       ],
@@ -25790,7 +25790,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 503,
+          "line": 504,
           "via": "req-tag"
         }
       ],
@@ -25837,7 +25837,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 504,
+          "line": 505,
           "via": "req-tag"
         }
       ],
@@ -25884,7 +25884,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 505,
+          "line": 506,
           "via": "req-tag"
         }
       ],
@@ -26377,7 +26377,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1618,
+          "line": 1659,
           "via": "req-tag"
         }
       ],
@@ -26412,7 +26412,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1627,
+          "line": 1668,
           "via": "req-tag"
         }
       ],
@@ -26447,7 +26447,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1628,
+          "line": 1669,
           "via": "req-tag"
         }
       ],
@@ -27879,7 +27879,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2039,
+          "line": 2045,
           "via": "req-tag"
         }
       ],
@@ -28015,7 +28015,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2013,
+          "line": 2019,
           "via": "req-tag"
         },
         {
@@ -30470,7 +30470,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1616,
+          "line": 1657,
           "via": "req-tag"
         }
       ],
@@ -30505,7 +30505,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1453,
+          "line": 1494,
           "via": "req-tag"
         }
       ],
@@ -30540,7 +30540,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1619,
+          "line": 1660,
           "via": "req-tag"
         }
       ],
@@ -30575,7 +30575,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1620,
+          "line": 1661,
           "via": "req-tag"
         }
       ],
@@ -30610,7 +30610,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1622,
+          "line": 1663,
           "via": "req-tag"
         }
       ],
@@ -30645,7 +30645,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1617,
+          "line": 1658,
           "via": "req-tag"
         }
       ],
@@ -30680,7 +30680,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1624,
+          "line": 1665,
           "via": "req-tag"
         }
       ],
@@ -30715,7 +30715,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1621,
+          "line": 1662,
           "via": "req-tag"
         }
       ],
@@ -30750,7 +30750,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1623,
+          "line": 1664,
           "via": "req-tag"
         }
       ],
@@ -30980,12 +30980,12 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 404,
+          "line": 412,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1575,
+          "line": 1808,
           "via": "req-tag"
         },
         {
@@ -31962,17 +31962,17 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 405,
+          "line": 413,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 450,
+          "line": 458,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1518,
+          "line": 1751,
           "via": "req-tag"
         }
       ],
@@ -31997,27 +31997,27 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 227,
+          "line": 235,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 302,
+          "line": 310,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 333,
+          "line": 341,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 553,
+          "line": 561,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1519,
+          "line": 1752,
           "via": "req-tag"
         }
       ],
@@ -32042,47 +32042,47 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 216,
+          "line": 224,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 228,
+          "line": 236,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 240,
+          "line": 248,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 303,
+          "line": 311,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 334,
+          "line": 342,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 357,
+          "line": 365,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 529,
+          "line": 537,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 559,
+          "line": 567,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1520,
+          "line": 1753,
           "via": "req-tag"
         }
       ],
@@ -32107,17 +32107,17 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 675,
+          "line": 683,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 782,
+          "line": 790,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1576,
+          "line": 1809,
           "via": "req-tag"
         }
       ],
@@ -32142,12 +32142,12 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 733,
+          "line": 741,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1577,
+          "line": 1810,
           "via": "req-tag"
         }
       ],
@@ -32172,27 +32172,27 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 599,
+          "line": 607,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 676,
+          "line": 684,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 821,
+          "line": 829,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 882,
+          "line": 890,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1578,
+          "line": 1811,
           "via": "req-tag"
         }
       ],
@@ -32218,47 +32218,47 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 358,
+          "line": 366,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 585,
+          "line": 593,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 600,
+          "line": 608,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 612,
+          "line": 620,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 677,
+          "line": 685,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1099,
+          "line": 1107,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1579,
+          "line": 1812,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1655,
+          "line": 1888,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1675,
+          "line": 1908,
           "via": "req-tag"
         }
       ],
@@ -32283,62 +32283,62 @@
       "compiler": [
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 432,
+          "line": 455,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 546,
+          "line": 569,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 787,
+          "line": 817,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 846,
+          "line": 876,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 919,
+          "line": 949,
           "via": "req-tag"
         },
         {
           "file": "lib/Sim/SimCoverage.cpp",
-          "line": 952,
+          "line": 982,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 586,
+          "line": 594,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 678,
+          "line": 686,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 734,
+          "line": 742,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 883,
+          "line": 891,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1064,
+          "line": 1072,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1580,
+          "line": 1813,
           "via": "req-tag"
         }
       ],
@@ -32701,7 +32701,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 355,
+          "line": 361,
           "via": "req-tag"
         }
       ],
@@ -32726,7 +32726,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 350,
+          "line": 356,
           "via": "req-tag"
         }
       ],
@@ -32751,7 +32751,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 406,
+          "line": 412,
           "via": "req-tag"
         }
       ],
@@ -32776,17 +32776,17 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 411,
+          "line": 417,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 423,
+          "line": 429,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 435,
+          "line": 441,
           "via": "req-tag"
         }
       ],
@@ -32811,7 +32811,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 381,
+          "line": 387,
           "via": "req-tag"
         }
       ],
@@ -32836,7 +32836,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 364,
+          "line": 370,
           "via": "req-tag"
         }
       ],
@@ -32861,17 +32861,12 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 452,
+          "line": 458,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 459,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
-          "line": 467,
+          "line": 465,
           "via": "req-tag"
         },
         {
@@ -32881,7 +32876,12 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 482,
+          "line": 479,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 488,
           "via": "req-tag"
         }
       ],
@@ -32907,42 +32907,42 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 557,
+          "line": 569,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 568,
+          "line": 584,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 573,
+          "line": 589,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 578,
+          "line": 594,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 583,
+          "line": 599,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 592,
+          "line": 608,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 610,
+          "line": 626,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 615,
+          "line": 631,
           "via": "req-tag"
         }
       ],
@@ -32967,12 +32967,12 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 339,
+          "line": 345,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 345,
+          "line": 351,
           "via": "req-tag"
         }
       ],
@@ -33002,12 +33002,12 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 370,
+          "line": 376,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 376,
+          "line": 382,
           "via": "req-tag"
         }
       ],
@@ -33062,32 +33062,32 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 390,
+          "line": 396,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 558,
+          "line": 570,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1026,
+          "line": 1056,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1252,
+          "line": 1293,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1580,
+          "line": 1621,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1590,
+          "line": 1631,
           "via": "req-tag"
         }
       ],
@@ -33126,17 +33126,17 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 547,
+          "line": 555,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 938,
+          "line": 946,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1493,
+          "line": 1726,
           "via": "req-tag"
         },
         {
@@ -33156,7 +33156,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1144,
+          "line": 1185,
           "via": "req-tag"
         }
       ],
@@ -33240,57 +33240,57 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 179,
+          "line": 187,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 190,
+          "line": 198,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 217,
+          "line": 225,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 229,
+          "line": 237,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 241,
+          "line": 249,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 322,
+          "line": 330,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 335,
+          "line": 343,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 587,
+          "line": 595,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 601,
+          "line": 609,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 613,
+          "line": 621,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 700,
+          "line": 708,
           "via": "req-tag"
         },
         {
@@ -33385,22 +33385,22 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 395,
+          "line": 401,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 783,
+          "line": 799,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1049,
+          "line": 1091,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1060,
+          "line": 1100,
           "via": "req-tag"
         }
       ],
@@ -33433,12 +33433,12 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 560,
+          "line": 568,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1676,
+          "line": 1909,
           "via": "req-tag"
         },
         {
@@ -33453,7 +33453,7 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 340,
+          "line": 346,
           "via": "req-tag"
         }
       ],
@@ -33489,7 +33489,12 @@
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1837,
+          "line": 1814,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 1893,
           "via": "req-tag"
         }
       ],

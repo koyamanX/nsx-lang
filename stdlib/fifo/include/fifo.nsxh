@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_STD_FIFO_NSXH
+#define NSX_STD_FIFO_NSXH
+
+declare SyncFifo {
+    param_int DATA_W = 8;
+    param_int ADDR_W = 2;
+    input enq, deq;
+    input wdata[DATA_W];
+    output rdata[DATA_W];
+    output full, empty;
+    output count[ADDR_W + 1];
+}
+
+#endif

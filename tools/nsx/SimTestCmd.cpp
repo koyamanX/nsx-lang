@@ -32,7 +32,15 @@
 #include <utility>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -1130,7 +1138,220 @@ bool validateCoverageJsonPostCompile(const TestCmdConfig &cfg,
                                     "$readmemh/$readmemb file");
 }
 
-#ifndef _WIN32
+std::vector<fs::path>
+collectProtectedCoveragePaths(const Manifest &m, const ResolvedBuildPlan &plan,
+                              const FrontendCompileResult &feRes) {
+  std::vector<fs::path> out;
+  if (!m.manifestPath.empty())
+    out.push_back(m.manifestPath);
+  for (const auto &pkg : plan.packages) {
+    if (!pkg.manifestPath.empty())
+      out.push_back(pkg.manifestPath);
+  }
+  const auto appendList = [&](const std::vector<std::string> &items) {
+    for (const auto &item : items) {
+      fs::path p = resolveRelativeTo(m.rootDir, item);
+      if (!p.empty())
+        out.push_back(std::move(p));
+    }
+  };
+  appendList(collectSimAndTestCompileSources(m, plan));
+  appendList(feRes.includedFiles);
+  appendList(feRes.readMemFiles);
+  return out;
+}
+
+bool hasCoverageDirectoryRawForm(const std::string &rawPath) {
+  if (rawPath.empty() || rawPath.back() == '/' || rawPath.back() == '\\')
+    return true;
+  size_t sep = rawPath.find_last_of("/\\");
+  std::string_view leaf = (sep == std::string::npos)
+                              ? std::string_view(rawPath)
+                              : std::string_view(rawPath).substr(sep + 1U);
+  return leaf.empty() || leaf == "." || leaf == "..";
+}
+
+#ifdef _WIN32
+std::string win32ErrorMessage(DWORD errCode) {
+  return std::error_code(static_cast<int>(errCode), std::system_category())
+      .message();
+}
+
+struct OwnedWinHandle {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  OwnedWinHandle() = default;
+  explicit OwnedWinHandle(HANDLE init) : h(init) {}
+  OwnedWinHandle(const OwnedWinHandle &) = delete;
+  OwnedWinHandle &operator=(const OwnedWinHandle &) = delete;
+  ~OwnedWinHandle() { reset(); }
+  bool valid() const { return h != INVALID_HANDLE_VALUE && h != nullptr; }
+  void reset(HANDLE next = INVALID_HANDLE_VALUE) {
+    if (valid())
+      (void)::CloseHandle(h);
+    h = next;
+  }
+  bool closeChecked(const std::string &rawPath, std::string &errOut) {
+    if (!valid())
+      return true;
+    HANDLE toClose = h;
+    h = INVALID_HANDLE_VALUE;
+    if (!::CloseHandle(toClose)) {
+      errOut = "failed closing '" + rawPath +
+               "': " + win32ErrorMessage(::GetLastError());
+      return false;
+    }
+    return true;
+  }
+};
+
+struct WinFileIdKey {
+  DWORD volumeSerial = 0;
+  DWORD indexHigh = 0;
+  DWORD indexLow = 0;
+
+  bool operator<(const WinFileIdKey &o) const {
+    if (volumeSerial != o.volumeSerial)
+      return volumeSerial < o.volumeSerial;
+    if (indexHigh != o.indexHigh)
+      return indexHigh < o.indexHigh;
+    return indexLow < o.indexLow;
+  }
+};
+
+std::set<WinFileIdKey>
+collectForbiddenCoverageWinFileIds(const Manifest &m,
+                                   const ResolvedBuildPlan &plan,
+                                   const FrontendCompileResult &feRes) {
+  std::set<WinFileIdKey> out;
+  for (const auto &p : collectProtectedCoveragePaths(m, plan, feRes)) {
+    std::wstring wp = p.wstring();
+    OwnedWinHandle fh(::CreateFileW(
+        wp.c_str(), 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!fh.valid())
+      continue;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileInformationByHandle(fh.h, &info)) {
+      out.insert(WinFileIdKey{info.dwVolumeSerialNumber, info.nFileIndexHigh,
+                              info.nFileIndexLow});
+    }
+  }
+  return out;
+}
+
+bool checkSingleWinCoverageDirStep(const fs::path &dirPath,
+                                   const std::string &rawPath,
+                                   std::string &errOut) {
+  std::wstring wDir = dirPath.wstring();
+  OwnedWinHandle dh(::CreateFileW(
+      wDir.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!dh.valid()) {
+    errOut = "cannot open parent directory for --coverage-json '" + rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!::GetFileInformationByHandle(dh.h, &info)) {
+    errOut = "cannot inspect parent directory for --coverage-json '" + rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+    errOut = "parent path for --coverage-json '" + rawPath +
+             "' must be a real non-reparse directory";
+    return false;
+  }
+  return true;
+}
+
+bool verifyWinCoverageParentChain(const std::string &rawPath,
+                                  const fs::path &covAbsPath,
+                                  fs::path &targetOut, std::string &errOut) {
+  if (hasCoverageDirectoryRawForm(rawPath) || rawPath.back() == ':') {
+    errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
+    return false;
+  }
+  fs::path rel = covAbsPath.relative_path();
+  std::vector<fs::path> comps;
+  for (const auto &part : rel) {
+    if (!part.empty())
+      comps.push_back(part);
+  }
+  if (comps.empty() || comps.back() == "." || comps.back() == "..") {
+    errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
+    return false;
+  }
+  fs::path cur = covAbsPath.root_path();
+  for (size_t i = 0; i + 1U < comps.size(); ++i) {
+    if (comps[i] == ".")
+      continue;
+    cur /= comps[i];
+    if (!checkSingleWinCoverageDirStep(cur, rawPath, errOut))
+      return false;
+  }
+  targetOut = cur / comps.back();
+  return true;
+}
+
+bool verifyAndTruncateCoverageHandleWin(
+    HANDLE h, const std::string &rawPath,
+    const std::set<WinFileIdKey> &forbidden, std::string &errOut) {
+  if (::GetFileType(h) != FILE_TYPE_DISK) {
+    errOut = "--coverage-json output '" + rawPath + "' must be a regular file";
+    return false;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!::GetFileInformationByHandle(h, &info)) {
+    errOut = "cannot stat --coverage-json output '" + rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  if ((info.dwFileAttributes &
+       (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0U) {
+    errOut = "--coverage-json output '" + rawPath + "' must be a regular file";
+    return false;
+  }
+  WinFileIdKey id{info.dwVolumeSerialNumber, info.nFileIndexHigh,
+                  info.nFileIndexLow};
+  if (forbidden.count(id) > 0U) {
+    errOut = "--coverage-json output '" + rawPath +
+             "' must not alias an input, manifest, included, or readmem file";
+    return false;
+  }
+  LARGE_INTEGER zero{};
+  if (!::SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) ||
+      !::SetEndOfFile(h)) {
+    errOut = "failed truncating '" + rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  return true;
+}
+
+bool writeAllPayloadWin(HANDLE h, const std::string &payload,
+                        const std::string &rawPath, std::string &errOut) {
+  size_t written = 0;
+  while (written < payload.size()) {
+    const size_t rem = payload.size() - written;
+    const auto chunk = static_cast<DWORD>(
+        std::min<size_t>(rem, static_cast<size_t>(0x40000000U)));
+    DWORD actual = 0;
+    if (!::WriteFile(h, payload.data() + written, chunk, &actual, nullptr) ||
+        actual == 0U) {
+      errOut = "failed writing '" + rawPath +
+               "': " + win32ErrorMessage(::GetLastError());
+      return false;
+    }
+    written += static_cast<size_t>(actual);
+  }
+  return true;
+}
+#else
 struct OwnedCoverageFd {
   int fd = -1;
   explicit OwnedCoverageFd(int raw = -1) : fd(raw) {}
@@ -1161,32 +1382,15 @@ struct OwnedCoverageFd {
 
 using PosixInodeKey = std::pair<dev_t, ino_t>;
 
-void recordForbiddenInode(const fs::path &p, std::set<PosixInodeKey> &out) {
-  if (p.empty())
-    return;
-  struct stat st {};
-  if (::stat(p.c_str(), &st) == 0)
-    out.emplace(st.st_dev, st.st_ino);
-}
-
-void recordForbiddenInodeList(const fs::path &baseDir,
-                              const std::vector<std::string> &items,
-                              std::set<PosixInodeKey> &out) {
-  for (const auto &item : items)
-    recordForbiddenInode(resolveRelativeTo(baseDir, item), out);
-}
-
 std::set<PosixInodeKey>
 collectForbiddenCoverageInodes(const Manifest &m, const ResolvedBuildPlan &plan,
                                const FrontendCompileResult &feRes) {
   std::set<PosixInodeKey> out;
-  recordForbiddenInode(m.manifestPath, out);
-  for (const auto &pkg : plan.packages)
-    recordForbiddenInode(pkg.manifestPath, out);
-  recordForbiddenInodeList(m.rootDir, collectSimAndTestCompileSources(m, plan),
-                           out);
-  recordForbiddenInodeList(m.rootDir, feRes.includedFiles, out);
-  recordForbiddenInodeList(m.rootDir, feRes.readMemFiles, out);
+  for (const auto &p : collectProtectedCoveragePaths(m, plan, feRes)) {
+    struct stat st {};
+    if (::stat(p.c_str(), &st) == 0)
+      out.emplace(st.st_dev, st.st_ino);
+  }
   return out;
 }
 
@@ -1199,7 +1403,7 @@ struct PosixCoveragePathParts {
 bool splitPosixCoveragePath(const std::string &rawPath,
                             PosixCoveragePathParts &partsOut,
                             std::string &errOut) {
-  if (rawPath.empty() || rawPath.back() == '/' || rawPath.back() == '\\') {
+  if (hasCoverageDirectoryRawForm(rawPath)) {
     errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
     return false;
   }
@@ -1232,24 +1436,28 @@ bool splitPosixCoveragePath(const std::string &rawPath,
 }
 
 bool isTrustedSystemSymlinkStepPosix(int dirFd, const std::string &comp) {
-  struct stat dirSt {};
-  const int dirStatRc =
-      (dirFd >= 0) ? ::fstat(dirFd, &dirSt) : ::stat(".", &dirSt);
-  if (dirStatRc != 0 || dirSt.st_uid != 0 || (dirSt.st_mode & 0022) != 0)
+  if (dirFd < 0)
     return false;
+  struct stat dirSt {};
+  if (::fstat(dirFd, &dirSt) != 0 || dirSt.st_uid != 0 ||
+      (dirSt.st_mode & 0022) != 0) {
+    return false;
+  }
   struct stat linkSt {};
   if (::fstatat(dirFd, comp.c_str(), &linkSt, AT_SYMLINK_NOFOLLOW) != 0)
     return false;
   return S_ISLNK(linkSt.st_mode) && linkSt.st_uid == 0;
 }
 
-int openSingleCoverageDirStepPosix(int curDirFd, const std::string &comp) {
+int openSingleCoverageDirStepPosix(int curDirFd, const std::string &comp,
+                                   bool allowRootSystemSymlink) {
   int nextFd = ::openat(curDirFd, comp.c_str(),
                         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (nextFd >= 0)
     return nextFd;
   const int savedErr = errno;
-  if (isTrustedSystemSymlinkStepPosix(curDirFd, comp)) {
+  if (allowRootSystemSymlink &&
+      isTrustedSystemSymlinkStepPosix(curDirFd, comp)) {
     return ::openat(curDirFd, comp.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   }
   errno = savedErr;
@@ -1273,8 +1481,10 @@ bool openCoverageParentChainPosix(const std::string &rawPath,
   } else {
     dirFdOut = AT_FDCWD;
   }
-  for (const auto &comp : parts.dirComps) {
-    int nextFd = openSingleCoverageDirStepPosix(dirFdOut, comp);
+  for (size_t stepIdx = 0; stepIdx < parts.dirComps.size(); ++stepIdx) {
+    const bool allowRootSystemSymlink = (parts.isAbs && stepIdx == 0U);
+    int nextFd = openSingleCoverageDirStepPosix(
+        dirFdOut, parts.dirComps[stepIdx], allowRootSystemSymlink);
     if (nextFd < 0) {
       errOut = "cannot open parent directory for --coverage-json '" + rawPath +
                "': " +
@@ -1344,7 +1554,30 @@ struct SafeCoverageWriteRequest {
 bool writeCoverageJsonSafely(const SafeCoverageWriteRequest &req,
                              std::string &errOut) {
 #ifdef _WIN32
-  return writeTextFile(req.covAbsPath, req.payload, errOut);
+  const std::set<WinFileIdKey> forbidden = collectForbiddenCoverageWinFileIds(
+      req.manifest, req.plan, req.feRes);
+  fs::path verifiedTarget;
+  if (!verifyWinCoverageParentChain(req.rawPath, req.covAbsPath, verifiedTarget,
+                                    errOut)) {
+    return false;
+  }
+  std::wstring wTarget = verifiedTarget.wstring();
+  OwnedWinHandle outH(::CreateFileW(
+      wTarget.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+      nullptr, OPEN_ALWAYS,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!outH.valid()) {
+    errOut = "cannot open --coverage-json output '" + req.rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  if (!verifyAndTruncateCoverageHandleWin(outH.h, req.rawPath, forbidden,
+                                          errOut)) {
+    return false;
+  }
+  if (!writeAllPayloadWin(outH.h, req.payload, req.rawPath, errOut))
+    return false;
+  return outH.closeChecked(req.rawPath, errOut);
 #else
   const std::set<PosixInodeKey> forbidden =
       collectForbiddenCoverageInodes(req.manifest, req.plan, req.feRes);

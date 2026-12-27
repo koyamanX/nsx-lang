@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_STD_IO_NSXH
+#define NSX_STD_IO_NSXH
+
+// 8N1 UART transmitter (1 idle clock in TX_IDLE between consecutive frames).
+// Requires: CLKS_PER_BIT >= 1, DIV_W >= 1, and CLKS_PER_BIT <= (1 << DIV_W).
+declare UartTx {
+    param_int CLKS_PER_BIT = 4;
+    param_int DIV_W = 16;
+    input start;
+    input tx_data[8];
+    output tx;
+    output busy, done;
+}
+
+// 8N1 UART receiver with 2-FF input synchronization and mid-bit oversampling.
+// Requires: CLKS_PER_BIT >= 2, DIV_W >= 1, and CLKS_PER_BIT <= (1 << DIV_W).
+declare UartRx {
+    param_int CLKS_PER_BIT = 4;
+    param_int DIV_W = 16;
+    input rx;
+    output rx_data[8];
+    output rx_valid, busy, frame_err;
+}
+
+// SPI Mode 0 (CPOL = 0, CPHA = 0) 8-bit MSB-first full-duplex master.
+// Requires: CLK_DIV >= 1, DIV_W >= 1, and CLK_DIV <= (1 << DIV_W).
+declare SpiMaster {
+    param_int CLK_DIV = 2;
+    param_int DIV_W = 8;
+    input start;
+    input tx_data[8];
+    input miso;
+    output rx_data[8];
+    output busy, done;
+    output cs_n, sclk, mosi;
+}
+
+#endif

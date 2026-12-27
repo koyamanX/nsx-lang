@@ -5,6 +5,7 @@
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/DebugSVGen.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
@@ -83,6 +84,7 @@ void printHelp() {
       << "  --debug                      Enable debug mode (sets -O0 and emits .debug.json)\n"
       << "  --emit-debug-map FILE        Emit debug symbol map JSON to FILE\n"
       << "  --emit-structured-ir FILE    Emit unflattened post-Sema StructuredIR JSON ('-' stdout)\n"
+      << "  --emit-debug-sv-decl FILE    Emit -O0 1:1 debug SystemVerilog declarations ('-' stdout)\n"
       << "  --emit-core-ir FILE          Emit finalized CoreIR JSON\n"
       << "  --emit-mlir FILE             Emit pre-lowering NSX MLIR\n"
       << "  --emit-hw-mlir FILE          Emit lowered CIRCT HW/Comb/Seq MLIR\n"
@@ -167,6 +169,7 @@ struct CliOptions {
   bool usedEmitFlag = false;
   std::string topName;
   std::string emitStructuredIRPath;
+  std::string emitDebugSVDeclPath;
   std::string emitCoreIRPath;
   std::string emitMLIRPath;
   std::string emitHWMLIRPath;
@@ -208,6 +211,9 @@ struct CliOptions {
   bool isSafetyVerifyMode() const {
     return explicitVerifyFlag ||
            (!isEquivMode() && (proveMode || !wavePath.empty()));
+  }
+  bool needsStructuredIR() const {
+    return !emitStructuredIRPath.empty() || !emitDebugSVDeclPath.empty();
   }
 };
 
@@ -513,13 +519,19 @@ bool parseSemanticCursorQuery(const char *raw, SemanticCursorQuery &out) {
   return true;
 }
 
+std::string &selectNonEmptyEmitDest(llvm::StringRef flagSv, CliOptions &opts) {
+  if (flagSv == "--emit-debug-map")
+    return opts.config.emitDebugMapPath;
+  if (flagSv == "--emit-debug-sv-decl")
+    return opts.emitDebugSVDeclPath;
+  return opts.emitStructuredIRPath;
+}
+
 ArgAction parseNonEmptyEmitFlag(const std::string &arg, int argc, char **argv,
                                 int &index, const char *flagName,
                                 CliOptions &opts) {
   llvm::StringRef flagSv(flagName);
-  std::string &dest = (flagSv == "--emit-debug-map")
-                          ? opts.config.emitDebugMapPath
-                          : opts.emitStructuredIRPath;
+  std::string &dest = selectNonEmptyEmitDest(flagSv, opts);
   auto markDebugIfNeeded = [&]() {
     if (flagSv == "--emit-debug-map") {
       opts.usedOptOrDebugFlag = true;
@@ -561,6 +573,10 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
   if (act != ArgAction::Unhandled)
     return act;
   act = parseNonEmptyEmitFlag(arg, argc, argv, index, "--emit-structured-ir",
+                              opts);
+  if (act != ArgAction::Unhandled)
+    return act;
+  act = parseNonEmptyEmitFlag(arg, argc, argv, index, "--emit-debug-sv-decl",
                               opts);
   if (act != ArgAction::Unhandled)
     return act;
@@ -800,7 +816,7 @@ bool hasPrimaryArtifactEmission(const CliOptions &opts) {
 }
 
 bool nsxcHasOtherStdoutOutput(const CliOptions &opts) {
-  if (opts.emitStructuredIRPath == "-")
+  if (opts.emitStructuredIRPath == "-" || opts.emitDebugSVDeclPath == "-")
     return true;
   if (opts.preprocessOnly && (!opts.hasOutputFlag || opts.outputPath.empty()))
     return true;
@@ -856,6 +872,8 @@ collectActiveNsxcOutputs(const CliOptions &opts) {
        StdoutClaim::None},
       makeStdoutCapableDestination("--emit-structured-ir",
                                    opts.emitStructuredIRPath),
+      makeStdoutCapableDestination("--emit-debug-sv-decl",
+                                   opts.emitDebugSVDeclPath),
       {"--emit-core-ir", opts.emitCoreIRPath, StdoutClaim::None},
       {"--emit-mlir", opts.emitMLIRPath, StdoutClaim::None},
       {"--emit-hw-mlir", opts.emitHWMLIRPath, StdoutClaim::None},
@@ -960,6 +978,8 @@ bool checkNsxcDebugMapNoCollisions(const CliOptions &opts,
   addNsxcFileCandidate(cands, "--emit-core-ir output", opts.emitCoreIRPath);
   addNsxcStdoutAwareCandidate(cands, "--emit-structured-ir output",
                               opts.emitStructuredIRPath);
+  addNsxcStdoutAwareCandidate(cands, "--emit-debug-sv-decl output",
+                              opts.emitDebugSVDeclPath);
   addNsxcFileCandidate(cands, "--emit-mlir output", opts.emitMLIRPath);
   addNsxcFileCandidate(cands, "--emit-hw-mlir output", opts.emitHWMLIRPath);
   addNsxcFileCandidate(cands, "--emit-trace output", opts.emitTracePath);
@@ -995,19 +1015,29 @@ bool checkNsxcDebugMapNoCollisions(const CliOptions &opts,
   return true;
 }
 
-bool checkNsxcStructuredIrNoCollisions(const CliOptions &opts,
-                                       const NsxcDebugMapInputs &extra = {}) {
-  if (opts.emitStructuredIRPath.empty() || opts.emitStructuredIRPath == "-")
+bool checkSingleNsxcArtifactPath(
+    const char *label, const std::string &path,
+    const std::vector<ArtifactPathEntry> &cands) {
+  if (path.empty() || path == "-")
     return true;
-  std::vector<ArtifactPathEntry> cands;
-  appendNsxcInputCandidates(opts, extra, cands);
   std::string err;
-  if (!checkArtifactNoPathCollisions("--emit-structured-ir path",
-                                     opts.emitStructuredIRPath, cands, err)) {
+  if (!checkArtifactNoPathCollisions(label, path, cands, err)) {
     std::cerr << "nsxc: " << err << "\n";
     return false;
   }
   return true;
+}
+
+bool checkNsxcStructuredIrNoCollisions(const CliOptions &opts,
+                                       const NsxcDebugMapInputs &extra = {}) {
+  if (!opts.needsStructuredIR())
+    return true;
+  std::vector<ArtifactPathEntry> cands;
+  appendNsxcInputCandidates(opts, extra, cands);
+  return checkSingleNsxcArtifactPath("--emit-structured-ir path",
+                                     opts.emitStructuredIRPath, cands) &&
+         checkSingleNsxcArtifactPath("--emit-debug-sv-decl path",
+                                     opts.emitDebugSVDeclPath, cands);
 }
 
 bool finalizeSvAndDebugMapPaths(CliOptions &opts) {
@@ -1030,6 +1060,18 @@ bool finalizeSvAndDebugMapPaths(CliOptions &opts) {
   }
   return checkAutoDerivedDebugMapSafe(opts);
 }
+bool validateNsxcStructuredEmitDistinctness(const CliOptions &opts) {
+  if (opts.preprocessOnly && !opts.emitStructuredIRPath.empty()) {
+    std::cerr << "nsxc: --emit-structured-ir cannot be combined with -E\n";
+    return false;
+  }
+  if (opts.preprocessOnly && !opts.emitDebugSVDeclPath.empty()) {
+    std::cerr << "nsxc: --emit-debug-sv-decl cannot be combined with -E\n";
+    return false;
+  }
+  return true;
+}
+
 bool validateAndFinalizeOptions(CliOptions &opts) {
   if (!validateModeCombinations(opts))
     return false;
@@ -1050,10 +1092,8 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     std::cerr << "nsxc: --emit-debug-map cannot be combined with -E\n";
     return false;
   }
-  if (opts.preprocessOnly && !opts.emitStructuredIRPath.empty()) {
-    std::cerr << "nsxc: --emit-structured-ir cannot be combined with -E\n";
+  if (!validateNsxcStructuredEmitDistinctness(opts))
     return false;
-  }
   if (!finalizeSvAndDebugMapPaths(opts))
     return false;
   if (opts.config.emitDebugMapPath == "-" && nsxcHasOtherStdoutOutput(opts)) {
@@ -1073,9 +1113,10 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     std::cerr << "nsxc: " << outErr << "\n";
     return false;
   }
-  if (!opts.emitStructuredIRPath.empty()) {
+  if (opts.needsStructuredIR()) {
     std::vector<OutputDestinationSpec> specs = {
         {"--emit-structured-ir", opts.emitStructuredIRPath, true},
+        {"--emit-debug-sv-decl", opts.emitDebugSVDeclPath, true},
         {"--emit-debug-map", opts.config.emitDebugMapPath, true},
         {"--output", skipSvSynthesis(opts) ? std::string() : opts.outputPath,
          false},
@@ -1113,7 +1154,7 @@ FrontendCompileOptions makeDriverCompileOptions(const CliOptions &opts) {
   feOpts.ppOpts = opts.ppOpts;
   feOpts.topName = opts.topName;
   feOpts.checkOnly = opts.checkOnly || !hasPrimaryArtifactEmission(opts);
-  feOpts.buildStructuredIR = !opts.emitStructuredIRPath.empty();
+  feOpts.buildStructuredIR = opts.needsStructuredIR();
   feOpts.recordCliReqIds = true;
   feOpts.usedClockResetFlag = opts.usedClockResetFlag;
   feOpts.usedResetPolarityFlag = opts.usedResetPolarityFlag;
@@ -1349,7 +1390,7 @@ bool runSimStep(CliOptions &opts, const CoreModule *selectedMod) {
   }
   bool hasStdoutPayload =
       (opts.config.emitDebugMapPath == "-" ||
-       opts.emitStructuredIRPath == "-" ||
+       opts.emitStructuredIRPath == "-" || opts.emitDebugSVDeclPath == "-" ||
        opts.simInv.reportJsonPath == "-" || opts.simInv.wavePath == "-" ||
        opts.equivJsonPath == "-" ||
        (opts.isSafetyVerifyMode() &&
@@ -1766,6 +1807,21 @@ bool executeNsxcSimAndFormalSteps(CliOptions &opts,
                         equivState.preparedRhs, diag);
 }
 
+bool emitPostCodegenDebugArtifacts(const CliOptions &opts,
+                                   const CoreModule *selectedMod,
+                                   const StructuredProgram &structuredProg,
+                                   const NsxcDebugMapInputs &extra) {
+  // @req CLI-3.0-004
+  if (!opts.emitDebugSVDeclPath.empty()) {
+    if (!checkNsxcStructuredIrNoCollisions(opts, extra) ||
+        !emitVerifyOutput(opts.emitDebugSVDeclPath,
+                          emitDebugSVDeclarations(structuredProg))) {
+      return false;
+    }
+  }
+  return emitDebugMapIfRequested(opts, selectedMod, extra);
+}
+
 bool checkNsxcArtifactCollisions(const CliOptions &opts,
                                  const NsxcDebugMapInputs &extra = {}) {
   return checkNsxcDebugMapNoCollisions(opts, extra) &&
@@ -1811,7 +1867,7 @@ int main(int argc, char **argv) {
   feRes.diag = std::move(diag);
   feRes.reqIds = std::move(reqIds);
   StructuredProgram *structPtr = nullptr;
-  if (!opts.emitStructuredIRPath.empty()) {
+  if (opts.needsStructuredIR()) {
     feRes.structuredProgram.topModule = opts.topName;
     structPtr = &feRes.structuredProgram;
   }
@@ -1858,18 +1914,20 @@ int main(int argc, char **argv) {
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
   if (isCheckOnlyWithoutBackendEmissions(opts)) {
-    const bool mapOk = emitDebugMapIfRequested(opts, selectedMod, mapInputs);
+    const bool debugOk = emitPostCodegenDebugArtifacts(
+        opts, selectedMod, feRes.structuredProgram, mapInputs);
     flushDiagnostics(diag, opts.diagJsonPath);
-    return mapOk ? 0 : 1;
+    return debugOk ? 0 : 1;
   }
 
   std::string svText;
   if (!dispatchBackendCodegen(argv[0], opts, prog, reqIds, svText))
     return 1;
-  const bool debugMapOk = emitDebugMapIfRequested(opts, selectedMod, mapInputs);
+  const bool debugOk = emitPostCodegenDebugArtifacts(
+      opts, selectedMod, feRes.structuredProgram, mapInputs);
   const bool traceOk =
       emitFinalTraceIfRequested(opts, diag, selectedMod, svText, reqIds);
 
   flushDiagnostics(diag, opts.diagJsonPath);
-  return (debugMapOk && traceOk) ? 0 : 1;
+  return (debugOk && traceOk) ? 0 : 1;
 }

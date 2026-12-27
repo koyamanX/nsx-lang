@@ -145,14 +145,29 @@ std::string resolveFsmToState(const CoreReg &r, const CoreGuardedValue &gv) {
   return "?";
 }
 
+bool isConstAllZ(const CoreExpr &e) {
+  if (e.kind != CoreExpr::Kind::Const || !e.hasZ || e.hasX || e.width == 0U)
+    return false;
+  HexMaskLiteral lit{e.width, e.hexVal,   e.zMaskHex,
+                     e.hasZ,  e.xMaskHex, e.hasX};
+  return Vec4::fromHexMasks(lit) == Vec4::allZ(e.width);
+}
+
 const CoreExpr *resolveInoutDriverGuard(const CoreGuardedValue &gv) {
+  if (gv.coverageGuard)
+    return gv.coverageGuard.get();
   if (gv.value && gv.value->kind == CoreExpr::Kind::Mux &&
       gv.value->args.size() == 3U && gv.value->args[0] && gv.value->args[2] &&
-      gv.value->args[2]->kind == CoreExpr::Kind::Const &&
-      gv.value->args[2]->hasZ) {
+      isConstAllZ(*gv.value->args[2])) {
     return gv.value->args[0].get();
   }
   return gv.guard.get();
+}
+
+std::string canonicalGuardKindGroup(const std::string &kind) {
+  if (kind == "wire" || kind == "output" || kind == "inout")
+    return "comb";
+  return kind;
 }
 
 bool isTrackableCombDrive(const CoreGuardedValue &gv, const SourceLoc &declLoc,
@@ -375,7 +390,8 @@ struct SimCoverageTracker::BuildContext {
                                                 const std::string &logicalTarget) {
     std::string sub = (kind == "fsm_transition") ? logicalTarget : std::string{};
     return CanonicalGuardSiteKey{normalizeLocFileKey(loc.file), loc.line,
-                                 loc.column, kind, std::move(sub)};
+                                 loc.column, canonicalGuardKindGroup(kind),
+                                 std::move(sub)};
   }
 
   size_t internGuardSite(std::vector<SimGuardHitEntry> &guardsOut,
@@ -383,8 +399,15 @@ struct SimCoverageTracker::BuildContext {
                          const std::string &logicalTarget) {
     CanonicalGuardSiteKey key = makeGuardSiteKey(loc, kind, logicalTarget);
     auto it = guardIdxBySite.find(key);
-    if (it != guardIdxBySite.end())
+    if (it != guardIdxBySite.end()) {
+      auto &existing = guardsOut[it->second];
+      if (kind != "fsm_transition" && !logicalTarget.empty() &&
+          (existing.targetLogicalName.empty() ||
+           logicalTarget < existing.targetLogicalName)) {
+        existing.targetLogicalName = logicalTarget;
+      }
       return it->second;
+    }
     size_t idx = guardsOut.size();
     guardsOut.push_back(SimGuardHitEntry{loc, kind, logicalTarget, 0});
     guardIdxBySite.emplace(std::move(key), idx);
@@ -693,8 +716,8 @@ SimModuleCoverage SimCoverageTracker::exportCoverage() const {
 }
 
 bool SimCoverageAggregator::GuardKey::operator<(const GuardKey &o) const {
-  return std::tie(fileKey, line, column, target) <
-         std::tie(o.fileKey, o.line, o.column, o.target);
+  return std::tie(fileKey, line, column, kindGroup, subTarget) <
+         std::tie(o.fileKey, o.line, o.column, o.kindGroup, o.subTarget);
 }
 
 bool SimCoverageAggregator::FsmKey::operator<(const FsmKey &o) const {
@@ -711,8 +734,11 @@ void SimCoverageAggregator::mergeSingleGuard(const SimGuardHitEntry &g,
   SimResolvedSourceLoc rLoc = resolver(g.loc);
   if (!rLoc.include)
     return;
+  std::string subTarget = (g.targetKind == "fsm_transition")
+                              ? g.targetLogicalName
+                              : std::string{};
   GuardKey key{rLoc.canonicalFileKey, g.loc.line, g.loc.column,
-               g.targetLogicalName};
+               canonicalGuardKindGroup(g.targetKind), std::move(subTarget)};
   auto it = std::find_if(
       guardsByKey_.begin(), guardsByKey_.end(),
       [&](const auto &kv) { return !(kv.first < key) && !(key < kv.first); });
@@ -726,6 +752,10 @@ void SimCoverageAggregator::mergeSingleGuard(const SimGuardHitEntry &g,
   if (it->second.kind == "wire" &&
       (g.targetKind == "output" || g.targetKind == "inout")) {
     it->second.kind = g.targetKind;
+  }
+  if (g.targetKind != "fsm_transition" && !g.targetLogicalName.empty() &&
+      (it->second.target.empty() || g.targetLogicalName < it->second.target)) {
+    it->second.target = g.targetLogicalName;
   }
   it->second.hits += g.hits;
 }

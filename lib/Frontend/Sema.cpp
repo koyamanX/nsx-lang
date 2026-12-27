@@ -380,6 +380,7 @@ CoreWire ModuleElaborator::buildCoreWire(
         drvGv.loc = ws.loc;
         drvGv.guard = makeConst(1, FeAPInt(256, 1), ws.loc);
         drvGv.value = drvExpr;
+        drvGv.coverageGuard = buildGuardExpr(ws.conds, ws.loc);
         cw.resolvedInoutDrivers.push_back(std::move(drvGv));
       }
       resNode->args.push_back(std::move(drvExpr));
@@ -598,6 +599,7 @@ void ModuleElaborator::emitCoreOutputsAndInouts(
       gv.loc = ws.loc;
       gv.guard = makeConst(1, FeAPInt(256, 1), ws.loc);
       gv.value = buildInoutDriverExpr(ws, sym.width);
+      gv.coverageGuard = buildGuardExpr(ws.conds, ws.loc);
       cio.drives.push_back(std::move(gv));
     }
     out.inouts.push_back(std::move(cio));
@@ -706,6 +708,7 @@ void ModuleElaborator::remapGuardedList(std::vector<CoreGuardedValue> &list) {
   for (auto &d : list) {
     remapCoreExpr(d.guard);
     remapCoreExpr(d.value);
+    remapCoreExpr(d.coverageGuard);
   }
 }
 
@@ -716,8 +719,11 @@ void ModuleElaborator::remapOutputShadowInModule(CoreModule &out) {
     remapGuardedList(w.drives);
     remapGuardedList(w.resolvedInoutDrivers);
   }
-  for (auto &r : out.registers)
+  for (auto &r : out.registers) {
     remapGuardedList(r.writes);
+    remapGuardedList(r.rawFsmTransitions);
+    remapGuardedList(r.deadFsmTransitions);
+  }
   for (auto &m : out.memories)
     for (auto &w : m.writes) {
       remapCoreExpr(w.guard);

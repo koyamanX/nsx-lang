@@ -407,10 +407,15 @@ def check_invalid_coverage_json_and_collisions(nsx_bin: Path, work: Path) -> Non
         assert rc_sym.returncode == 2
         assert src_p.read_text(encoding="utf-8") == snapshots[src_p]
 
-        # Intermediate directory symlink (direct and via `..` traversal) -> exit 2
+        # Intermediate directory symlink (direct and via `..` traversal) -> exit 2.
+        # Place inside a dedicated 0o775 (S_IWGRP) untrusted parent directory AND also
+        # verify direct child symlink under 0o700 `work` (covers uid==0 container runs).
         real_out_dir = work / "real_out_dir"
         real_out_dir.mkdir(parents=True, exist_ok=True)
-        sym_dir = work / "sym_out_dir"
+        untrusted_parent = work / "untrusted_sym_parent"
+        untrusted_parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(untrusted_parent, 0o775)
+        sym_dir = untrusted_parent / "sym_out_dir"
         sym_dir.symlink_to(real_out_dir)
         rc_sym_dir = _run_nsx(
             nsx_bin,
@@ -426,7 +431,18 @@ def check_invalid_coverage_json_and_collisions(nsx_bin: Path, work: Path) -> Non
             cwd=proj,
         )
         assert rc_sym_dotdot.returncode == 2
+        assert not (untrusted_parent / "via_sym_dotdot.json").exists()
         assert not (work / "via_sym_dotdot.json").exists()
+
+        direct_sym_dir = work / "direct_sym_out_dir"
+        direct_sym_dir.symlink_to(real_out_dir)
+        rc_direct_sym = _run_nsx(
+            nsx_bin,
+            ["test", "--coverage-json", str(direct_sym_dir / "cov2.json")],
+            cwd=proj,
+        )
+        assert rc_direct_sym.returncode == 2
+        assert not (real_out_dir / "cov2.json").exists()
 
         # Hardlink to protected source file -> rejected by (st_dev, st_ino) check before ftruncate!
         hard_alias = work / "hardlink_to_src.json"
@@ -750,6 +766,194 @@ def check_max_cycles_terminal_fsm_state(nsx_bin: Path, work: Path) -> None:
     assert fsm_1["unvisited_states"] == ["IDLE", "DONE"], fsm_1
 
 
+def _create_single_dut_project(
+    work: Path,
+    pkg_name: str,
+    top_name: str,
+    src_rel: str,
+    src_code: str,
+    tb_code: str,
+) -> Path:
+    proj = work / pkg_name
+    (proj / "src").mkdir(parents=True)
+    (proj / "tests").mkdir(parents=True)
+    (proj / "nsx.toml").write_text(
+        f'[package]\nname = "{pkg_name}"\n'
+        f'[build]\nsources = ["{src_rel}"]\ntop = "{top_name}"\n'
+        '[test]\nsources = ["tests/tb.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (proj / src_rel).write_text(src_code, encoding="utf-8", newline="\n")
+    (proj / "tests" / "tb.nsx").write_text(tb_code, encoding="utf-8", newline="\n")
+    return proj
+
+
+def check_fsm_transition_reading_output_port(nsx_bin: Path, work: Path) -> None:
+    # Regression for output shadow remapping in rawFsmTransitions:
+    # FSM transition condition `if (ready) goto DONE;` reads output port `ready`.
+    proj = _create_single_dut_project(
+        work,
+        "fsm_out_shadow_proj",
+        "OutShadowFsm",
+        "src/out_fsm.nsx",
+        "declare OutShadowFsm { input trig; output ready, finished; }\n"
+        "module OutShadowFsm {\n"
+        "    state_name IDLE, DONE;\n"
+        "    ready = trig;\n"
+        "    state IDLE {\n"
+        "        finished = 1'b0;\n"
+        "        if (ready) goto DONE;\n"
+        "    }\n"
+        "    state DONE {\n"
+        "        finished = 1'b1;\n"
+        "    }\n"
+        "}\n",
+        "declare TbOutFsm simulation { output ok; }\n"
+        "module TbOutFsm {\n"
+        "    OutShadowFsm dut;\n"
+        "    reg c[2] = 2'd0;\n"
+        "    dut.trig = 1'b1;\n"
+        "    c := c + 2'd1;\n"
+        "    ok = dut.finished;\n"
+        "    if (c == 2'd1) {\n"
+        "        if (dut.finished) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+    )
+    cov_p = work / "fsm_out_shadow_cov.json"
+    res = _run_nsx(nsx_bin, ["test", "--coverage-json", str(cov_p)], cwd=proj)
+    assert res.returncode == 0, res.stderr
+    rep = json.loads(cov_p.read_text(encoding="utf-8"))
+    fsm0 = rep["fsms"][0]
+    assert fsm0["visited_states"] == ["IDLE", "DONE"], fsm0
+    assert fsm0["transitions_covered"] == 1 and fsm0["transitions_total"] == 1, fsm0
+    assert fsm0["transitions"][0]["from_state"] == "IDLE"
+    assert fsm0["transitions"][0]["to_state"] == "DONE"
+    assert fsm0["transitions"][0]["hits"] >= 1, fsm0
+    assert rep["summary"]["guards"]["percent"] == 100.0, rep["summary"]
+
+
+def check_partial_z_ternary_inout_driver(nsx_bin: Path, work: Path) -> None:
+    # Regression for unconditional conditional-expr inout driver with partial-Z false branch:
+    # `bus = if (sel) 8'hFF else 8'hZ0;` drives low nibble 0 even when `sel == 0`, so it
+    # is an active unconditional driver and must be counted as covered with sel == 0.
+    proj = _create_single_dut_project(
+        work,
+        "partial_z_inout_proj",
+        "PartialZBidir",
+        "src/p_bidir.nsx",
+        "declare PartialZBidir { input sel; inout bus[8]; output obs[8]; }\n"
+        "module PartialZBidir {\n"
+        "    bus = if (sel) 8'hFF else 8'hZ0;\n"
+        "    obs = bus;\n"
+        "}\n",
+        "declare TbPartialZ simulation { output ok; }\n"
+        "module TbPartialZ {\n"
+        "    PartialZBidir dut;\n"
+        "    reg step = 1'b0;\n"
+        "    dut.sel = 1'b0;\n"
+        "    dut.bus = 8'hAZ;\n"
+        "    step := 1'b1;\n"
+        "    ok = (dut.obs == 8'hA0);\n"
+        "    if (step) {\n"
+        "        if (dut.obs == 8'hA0) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+    )
+    cov_p = work / "partial_z_inout_cov.json"
+    res = _run_nsx(nsx_bin, ["test", "--coverage-json", str(cov_p)], cwd=proj)
+    assert res.returncode == 0, res.stderr
+    rep = json.loads(cov_p.read_text(encoding="utf-8"))
+    assert rep["summary"]["guards"] == {"covered": 2, "total": 2, "percent": 100.0}, rep
+    f0 = rep["files"][0]
+    assert f0["uncovered_lines"] == [], f0
+    g_line3 = [g for g in f0["guards"] if g["line"] == 3]
+    assert len(g_line3) == 1 and g_line3[0]["hits"] >= 1, g_line3
+
+
+def check_whole_struct_partial_member_exposure(nsx_bin: Path, work: Path) -> None:
+    # Regression for whole-struct assignment guard deduplication across standalone
+    # baseline elaboration and child runtime elaboration when only the second struct
+    # member (`lo`) is exposed to an output port.
+    proj = _create_single_dut_project(
+        work,
+        "struct_merge_proj",
+        "StructChild",
+        "src/s_child.nsx",
+        "struct SplitByte { hi[4]; lo[4]; };\n"
+        "declare StructChild { input en; output out_lo[4]; }\n"
+        "module StructChild {\n"
+        "    SplitByte wire p;\n"
+        "    if (en) p = 8'hA5;\n"
+        "    out_lo = p.lo;\n"
+        "}\n",
+        "declare TbStructChild simulation { output ok; }\n"
+        "module TbStructChild {\n"
+        "    StructChild dut;\n"
+        "    reg step = 1'b0;\n"
+        "    dut.en = 1'b1;\n"
+        "    step := 1'b1;\n"
+        "    ok = (dut.out_lo == 4'h5);\n"
+        "    if (step) {\n"
+        "        if (dut.out_lo == 4'h5) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+    )
+    cov_p = work / "struct_merge_cov.json"
+    res = _run_nsx(nsx_bin, ["test", "--coverage-json", str(cov_p)], cwd=proj)
+    assert res.returncode == 0, res.stderr
+    rep = json.loads(cov_p.read_text(encoding="utf-8"))
+    assert rep["summary"]["guards"] == {"covered": 2, "total": 2, "percent": 100.0}, rep
+    f0 = rep["files"][0]
+    assert f0["covered_lines"] == [5, 6], f0
+    assert f0["uncovered_lines"] == [], f0
+    line5_guards = [g for g in f0["guards"] if g["line"] == 5]
+    assert len(line5_guards) == 1 and line5_guards[0]["hits"] >= 1, line5_guards
+
+
+def check_final_settled_combinational_coverage(nsx_bin: Path, work: Path) -> None:
+    # Regression for sampling the final settled combinational state without
+    # double-counting when the final clock edge before `_finish()` commits a
+    # register value that enables a combinational output branch.
+    proj = _create_single_dut_project(
+        work,
+        "final_comb_proj",
+        "FinalCombDut",
+        "src/final_comb.nsx",
+        "declare FinalCombDut { input commit; output y[8]; }\n"
+        "module FinalCombDut {\n"
+        "    reg armed = 1'b0;\n"
+        "    if (commit) armed := 1'b1;\n"
+        "    if (armed) y = 8'hAA;\n"
+        "    else       y = 8'h11;\n"
+        "}\n",
+        "declare TbFinalComb simulation { output ok; }\n"
+        "module TbFinalComb {\n"
+        "    FinalCombDut dut;\n"
+        "    reg cyc = 1'b0;\n"
+        "    cyc := 1'b1;\n"
+        "    dut.commit = cyc;\n"
+        "    ok = (dut.y == 8'h11);\n"
+        "    if (cyc) _finish();\n"
+        "}\n",
+    )
+    cov_p = work / "final_comb_cov.json"
+    res = _run_nsx(nsx_bin, ["test", "--coverage-json", str(cov_p)], cwd=proj)
+    assert res.returncode == 0, res.stderr
+    rep = json.loads(cov_p.read_text(encoding="utf-8"))
+    assert rep["summary"]["guards"] == {"covered": 3, "total": 3, "percent": 100.0}, rep
+    f0 = rep["files"][0]
+    assert f0["uncovered_lines"] == [], f0
+    hits_by_line = {g["line"]: g["hits"] for g in f0["guards"]}
+    # Pre-edge of the 2 active cycles hits line 6 (`else y = 8'h11`) twice;
+    # the final clock edge commits `armed := 1'b1` (line 4: 1 hit) and the final
+    # settled combinational sample hits line 5 (`if (armed) y = 8'hAA`) once.
+    assert hits_by_line[4] == 1, hits_by_line
+    assert hits_by_line[5] == 1, hits_by_line
+    assert hits_by_line[6] == 2, hits_by_line
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsx", type=Path, default=REPO_ROOT / "build" / "nsx")
@@ -768,6 +972,10 @@ def main() -> int:
         check_dead_and_parameterized_fsm_transitions(nsx_bin, work)
         check_reset_time_noinit_reg_and_readmem_suppression(nsx_bin, work)
         check_max_cycles_terminal_fsm_state(nsx_bin, work)
+        check_fsm_transition_reading_output_port(nsx_bin, work)
+        check_partial_z_ternary_inout_driver(nsx_bin, work)
+        check_whole_struct_partial_member_exposure(nsx_bin, work)
+        check_final_settled_combinational_coverage(nsx_bin, work)
 
     print("[e2e] check_nsx_coverage.py: ALL PASSED")
     return 0
