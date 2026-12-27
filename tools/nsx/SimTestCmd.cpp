@@ -802,10 +802,11 @@ int executeFastCompiledSimModule(const FastSimModuleSession &sess,
                                  std::string_view stimText,
                                  const fs::path &waveAbsPath) {
   std::string normStim;
+  bool requiresFourStateStim = false;
   if (!sess.cfg.stimPath.empty()) {
     std::string stimErr;
     if (!validateAndNormalizeFastStimulus(sess.selectedMod, stimText, normStim,
-                                          stimErr)) {
+                                          requiresFourStateStim, stimErr)) {
       // @req CLI-1.5-003
       // @req CLI-1.5-009
       std::cerr << "nsx sim: " << stimErr << "\n";
@@ -846,6 +847,11 @@ int executeFastCompiledSimModule(const FastSimModuleSession &sess,
       std::cerr << "nsx sim: " << err << "\n";
       return 2;
     }
+  }
+
+  if (requiresFourStateStim) {
+    return executeCompiledSimModule(sess.cfg, sess.selectedMod,
+                                    std::string(stimText), waveAbsPath);
   }
 
   FastSimRunRequest runReq;

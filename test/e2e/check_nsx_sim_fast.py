@@ -8,10 +8,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def call_nsx(
@@ -565,6 +568,355 @@ def verify_parallel_test_fast_parity(
     assert "Value =   0, Hex = 00" in r_nsl_fast.stdout, r_nsl_fast.stdout
 
 
+def assert_fast_matches_ref_json(
+    nsx_bin: Path,
+    common_args: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    expected_rc: int = 0,
+) -> dict:
+    r_fast = call_nsx(nsx_bin, ["sim", "--fast", "--json", *common_args], cwd, env)
+    r_ref = call_nsx(nsx_bin, ["sim", "--json", *common_args], cwd, env)
+    assert r_fast.returncode == expected_rc, f"fast rc={r_fast.returncode}: {r_fast.stderr}"
+    assert r_ref.returncode == expected_rc, f"ref rc={r_ref.returncode}: {r_ref.stderr}"
+    j_fast = json.loads(r_fast.stdout)
+    j_ref = json.loads(r_ref.stdout)
+    assert j_fast == j_ref, f"Fast/ref JSON mismatch:\nFAST={j_fast}\nREF={j_ref}"
+    return j_fast
+
+
+def verify_adapter_and_cli_skip_regressions(
+    nsx_bin: Path,
+    nsxc_bin: Path,
+    work: Path,
+) -> None:
+    """Verify check_cli skip reporting and nsx_sim_adapter relative/failure handling."""
+    # 1. check_cli.py raises _SkipCliCase instead of returning PASS when Verilator/firtool missing
+    skip_probe = (
+        "import importlib.util, pathlib, sys\n"
+        f"spec = importlib.util.spec_from_file_location('cc', {str(REPO_ROOT / 'specs/tools/check_cli.py')!r})\n"
+        "mod = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(mod)\n"
+        "mod._locate_cli_verilator_and_firtool = lambda _p: ('', '')\n"
+        "try:\n"
+        f"    mod.test_nsx_sim_and_test_fast_verilator(pathlib.Path({str(nsx_bin)!r}), pathlib.Path({str(nsxc_bin)!r}))\n"
+        "except mod._SkipCliCase as ex:\n"
+        "    assert 'verilator' in str(ex) and 'firtool' in str(ex), str(ex)\n"
+        "    sys.exit(0)\n"
+        "sys.exit(1)\n"
+    )
+    r_skip = subprocess.run(
+        [sys.executable, "-c", skip_probe],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert r_skip.returncode == 0, r_skip.stderr
+
+    # 2. nsx_sim_adapter.py resolves relative NSX_SIM_ADAPTER_BIN before changing to tmp_dir
+    adapter_py = REPO_ROOT / "specs" / "tools" / "nsx_sim_adapter.py"
+    rel_driver = os.path.relpath(nsxc_bin, REPO_ROOT)
+    ad_env = os.environ.copy()
+    ad_env["NSX_SIM_ADAPTER_BIN"] = rel_driver
+    ok_req = json.dumps(
+        {
+            "source": "declare P { input a[4]; output y[4]; }\nmodule P { y = a; }\n",
+            "observe": ["samples"],
+            "actions": [
+                {"op": "drive", "signals": {"a": 9}},
+                {"op": "sample", "signals": ["y"]},
+            ],
+        }
+    )
+    r_rel = subprocess.run(
+        [sys.executable, str(adapter_py)],
+        input=ok_req + "\n",
+        cwd=REPO_ROOT,
+        env=ad_env,
+        capture_output=True,
+        text=True,
+    )
+    assert r_rel.returncode == 0, r_rel.stderr
+    rel_rep = json.loads(r_rel.stdout)
+    assert rel_rep["status"] == "accept" and rel_rep["samples"] == [{"y": 9}], rel_rep
+
+    # 3. nsx_sim_adapter.py rejects abnormal/signal/non-diagnostic exits and keeps error rejections
+    if os.name != "nt":
+        fake_drv = work / "fake_sim_driver.py"
+        fake_drv.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, signal, sys\n"
+            "mode = os.environ['FAKE_DRV_MODE']\n"
+            "argv = sys.argv[1:]\n"
+            "diag_p = pathlib.Path(argv[argv.index('--diagnostics-json') + 1])\n"
+            "sim_p = pathlib.Path(argv[argv.index('--sim-json') + 1]) if '--sim-json' in argv else None\n"
+            "if mode == 'crash_no_diag':\n"
+            "    os.kill(os.getpid(), signal.SIGABRT)\n"
+            "if mode == 'exit_no_diag':\n"
+            "    sys.exit(1)\n"
+            "if mode == 'signal_after_sim_json':\n"
+            "    diag_p.write_text('[]', encoding='utf-8')\n"
+            "    if sim_p:\n"
+            "        sim_p.write_text(json.dumps({'scripted_samples': [], 'events': []}), encoding='utf-8')\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "if mode == 'compile_reject':\n"
+            "    diag_p.write_text(json.dumps([{'code': 'E1001', 'severity': 'error', 'file': 'in.nsx', 'line': 1, 'column': 1, 'reason': 'bad', 'stage': 'parse'}]), encoding='utf-8')\n"
+            "    sys.exit(1)\n"
+            "if mode == 'normal_sim_stop':\n"
+            "    diag_p.write_text('[]', encoding='utf-8')\n"
+            "    sim_p.write_text(json.dumps({'scripted_samples': [{'y': {'bin': '0001'}}], 'events': [{'cycle': 1, 'kind': 'stop', 'text': ''}]}), encoding='utf-8')\n"
+            "    sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        fake_drv.chmod(0o700)
+
+        check_req = json.dumps({"source": "declare P { output y; }\nmodule P { y = 1'b0; }\n"})
+        for fail_mode, payload in (
+            ("crash_no_diag", check_req),
+            ("exit_no_diag", check_req),
+            ("signal_after_sim_json", ok_req),
+        ):
+            f_env = os.environ.copy()
+            f_env["NSX_SIM_ADAPTER_BIN"] = str(fake_drv)
+            f_env["FAKE_DRV_MODE"] = fail_mode
+            rf = subprocess.run(
+                [sys.executable, str(adapter_py)],
+                input=payload + "\n",
+                cwd=REPO_ROOT,
+                env=f_env,
+                capture_output=True,
+                text=True,
+            )
+            assert rf.returncode == 1, f"Expected adapter failure for {fail_mode}, got {rf.stdout}"
+
+        rej_env = os.environ.copy()
+        rej_env["NSX_SIM_ADAPTER_BIN"] = str(fake_drv)
+        rej_env["FAKE_DRV_MODE"] = "compile_reject"
+        r_rej = subprocess.run(
+            [sys.executable, str(adapter_py)],
+            input=check_req + "\n",
+            cwd=REPO_ROOT,
+            env=rej_env,
+            capture_output=True,
+            text=True,
+        )
+        assert r_rej.returncode == 0 and json.loads(r_rej.stdout)["status"] == "reject"
+
+        stop_env = os.environ.copy()
+        stop_env["NSX_SIM_ADAPTER_BIN"] = str(fake_drv)
+        stop_env["FAKE_DRV_MODE"] = "normal_sim_stop"
+        r_stop = subprocess.run(
+            [sys.executable, str(adapter_py)],
+            input=ok_req + "\n",
+            cwd=REPO_ROOT,
+            env=stop_env,
+            capture_output=True,
+            text=True,
+        )
+        assert r_stop.returncode == 0 and json.loads(r_stop.stdout)["status"] == "accept"
+
+
+def verify_fast_sim_semantics_and_security_regressions(
+    nsx_bin: Path,
+    nsxc_bin: Path,
+    verilator_bin: Path,
+    base_env: dict[str, str],
+    work: Path,
+) -> None:
+    """Verify X/Z stimulus, _stop halting, clock edges, monitor/task events, firtool key, and private cache."""
+    env = base_env.copy()
+    env["NSX_VERILATOR"] = str(verilator_bin)
+    sem_dir = work / "sem_regressions"
+    sem_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Four-state X/Z stimulus bits are preserved (never silently converted to zero)
+    xz_src = sem_dir / "pass_xz.nsx"
+    xz_src.write_text(
+        "declare PassXZ { input a[4]; output y[4]; }\n"
+        "module PassXZ { y = a; }\n",
+        encoding="utf-8",
+    )
+    xz_stim = sem_dir / "pass_xz.stim"
+    xz_stim.write_text(
+        "drive a=x\nsample y\ndrive a=4'b10xz\nsample y\ndrive a=z\nsample y\n",
+        encoding="utf-8",
+    )
+    j_xz = assert_fast_matches_ref_json(
+        nsx_bin, ["--sim-stim", str(xz_stim), str(xz_src)], sem_dir, env
+    )
+    assert j_xz["scripted_samples"][0]["y"]["bin"] == "xxxx"
+    assert j_xz["scripted_samples"][1]["y"]["bin"] == "10xz"
+    assert j_xz["scripted_samples"][2]["y"]["bin"] == "zzzz"
+
+    # 2. _stop prevents subsequent simulation tasks on the same edge
+    stop_src = sem_dir / "stop_guard.nsx"
+    stop_src.write_text(
+        "declare TbStopGuard simulation { output q; }\n"
+        "module TbStopGuard {\n"
+        "    q = 1'b1;\n"
+        '    _write("PRE;");\n'
+        '    _stop("HALTED");\n'
+        '    _display("AFTER_STOP");\n'
+        '    _write("AFTER_WRITE");\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    j_stop = assert_fast_matches_ref_json(
+        nsx_bin, [str(stop_src)], sem_dir, env, expected_rc=1
+    )
+    assert "AFTER_STOP" not in j_stop["stdout"] and "AFTER_WRITE" not in j_stop["stdout"]
+    assert [e["kind"] for e in j_stop["events"]] == ["write", "stop"], j_stop["events"]
+
+    # 3. Explicit active-level clock drive before tick still generates an active edge & preserves clock input
+    clk_src = sem_dir / "clk_drive_tick.nsx"
+    clk_src.write_text(
+        "declare ClkDriveTick { output cnt[4]; output clk_echo; }\n"
+        "module ClkDriveTick {\n"
+        "    reg c[4] = 4'd0;\n"
+        "    c := c + 4'd1;\n"
+        "    cnt = c;\n"
+        "    clk_echo = m_clock;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    clk_stim = sem_dir / "clk_drive_tick.stim"
+    clk_stim.write_text(
+        "reset_on\ntick 1\nreset_off\n"
+        "drive m_clock=1\nsample cnt clk_echo\n"
+        "tick 1\nsample cnt clk_echo\n"
+        "drive m_clock=1\nsample cnt clk_echo\n"
+        "tick 1\nsample cnt clk_echo\n",
+        encoding="utf-8",
+    )
+    j_clk = assert_fast_matches_ref_json(
+        nsx_bin, ["--sim-stim", str(clk_stim), str(clk_src)], sem_dir, env
+    )
+    assert [s["cnt"]["hex"] for s in j_clk["scripted_samples"]] == ["1", "2", "2", "3"]
+    assert [s["clk_echo"]["bin"] for s in j_clk["scripted_samples"]] == ["1", "1", "1", "1"]
+
+    # 4. Drive without clock edge keeps monitor timestamp at current cycle, and multi-task boundaries match
+    ev_src = sem_dir / "events_boundary.nsx"
+    ev_src.write_text(
+        "declare EvBoundary { input d[4]; output q[4]; }\n"
+        "module EvBoundary {\n"
+        "    reg r[4] = 4'd0;\n"
+        "    r := r + 4'd1;\n"
+        "    q = d;\n"
+        '    _monitor("m=%d", d);\n'
+        "    if (r == 4'd1) {\n"
+        '        _write("a");\n'
+        '        _display("b");\n'
+        "        _finish();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    ev_stim_mon = sem_dir / "ev_mon_only.stim"
+    ev_stim_mon.write_text("reset_on\ntick 1\nreset_off\ndrive d=4'd7\nsample q\n", encoding="utf-8")
+    j_mon = assert_fast_matches_ref_json(
+        nsx_bin, ["--sim-stim", str(ev_stim_mon), str(ev_src)], sem_dir, env
+    )
+    assert j_mon["cycles_executed"] == 1
+    assert j_mon["events"] == [
+        {"cycle": 1, "kind": "monitor", "text": "m=0\n"},
+        {"cycle": 1, "kind": "monitor", "text": "m=7\n"},
+    ], j_mon["events"]
+
+    ev_stim_all = sem_dir / "ev_all.stim"
+    ev_stim_all.write_text(
+        "reset_on\ntick 1\nreset_off\ndrive d=4'd5\ntick 2\n",
+        encoding="utf-8",
+    )
+    j_all = assert_fast_matches_ref_json(
+        nsx_bin, ["--sim-stim", str(ev_stim_all), str(ev_src)], sem_dir, env
+    )
+    assert j_all["stdout"] == "m=0\nm=5\nab\n", j_all
+    assert j_all["events"] == [
+        {"cycle": 1, "kind": "monitor", "text": "m=0\n"},
+        {"cycle": 1, "kind": "monitor", "text": "m=5\n"},
+        {"cycle": 3, "kind": "write", "text": "a"},
+        {"cycle": 3, "kind": "display", "text": "b\n"},
+        {"cycle": 3, "kind": "finish", "text": ""},
+    ], j_all["events"]
+
+    if os.name != "nt":
+        # 5. Effective PATH firtool identity is hashed when NSX_FIRTOOL is unset
+        real_ft = env.get("NSX_FIRTOOL", "").strip() or shutil.which("firtool")
+        assert real_ft, "Expected firtool for fast-sim regression test"
+        isolated_nsxc_dir = work / "isolated_nsxc"
+        isolated_nsxc_dir.mkdir(parents=True, exist_ok=True)
+        nsxc_wrap = isolated_nsxc_dir / "nsxc"
+        nsxc_wrap.write_text(f'#!/bin/sh\nexec "{nsxc_bin}" "$@"\n', encoding="utf-8")
+        nsxc_wrap.chmod(0o700)
+
+        ft_dir1 = work / "ft_path_1"
+        ft_dir2 = work / "ft_path_2"
+        ft_dir1.mkdir()
+        ft_dir2.mkdir()
+        (ft_dir1 / "firtool").write_text(f'#!/bin/sh\nexec "{real_ft}" "$@"\n', encoding="utf-8")
+        (ft_dir2 / "firtool").write_text(
+            f'#!/bin/sh\n# distinct-firtool-wrapper-v2\nexec "{real_ft}" "$@"\n',
+            encoding="utf-8",
+        )
+        (ft_dir1 / "firtool").chmod(0o700)
+        (ft_dir2 / "firtool").chmod(0o700)
+
+        ft_proj = work / "ft_key_ws"
+        ft_proj.mkdir()
+        ft_nsx = ft_proj / "ft_t.nsx"
+        ft_nsx.write_text(
+            "declare FtT simulation { output y; }\nmodule FtT { y = 1'b1; _finish(); }\n",
+            encoding="utf-8",
+        )
+        env1 = env.copy()
+        env1.pop("NSX_FIRTOOL", None)
+        env1["NSXC"] = str(nsxc_wrap)
+        env1["PATH"] = f"{ft_dir1}:{env1.get('PATH', '')}"
+        r_ft1 = call_nsx(nsx_bin, ["sim", "--fast", str(ft_nsx)], ft_proj, env1)
+        assert r_ft1.returncode == 0, r_ft1.stderr
+        assert len(list_cache_entries(ft_proj)) == 1
+
+        env2 = env1.copy()
+        env2["PATH"] = f"{ft_dir2}:{env.get('PATH', '')}"
+        r_ft2 = call_nsx(nsx_bin, ["sim", "--fast", str(ft_nsx)], ft_proj, env2)
+        assert r_ft2.returncode == 0, r_ft2.stderr
+        assert len(list_cache_entries(ft_proj)) == 2
+
+        # 6. Read-only cwd uses private 0700 per-user fallback cache & rejects loose permissions
+        ro_cwd = work / "readonly_cwd"
+        ro_cwd.mkdir()
+        xdg_root = work / "private_xdg_cache"
+        xdg_root.mkdir(mode=0o700)
+        ro_cwd.chmod(0o555)
+        try:
+            priv_env = env.copy()
+            priv_env["XDG_CACHE_HOME"] = str(xdg_root)
+            r_priv1 = call_nsx(nsx_bin, ["sim", "--fast", str(ft_nsx)], ro_cwd, priv_env)
+            assert r_priv1.returncode == 0, r_priv1.stderr
+            fb_cache = xdg_root / "nsx" / "fast-sim"
+            assert fb_cache.is_dir()
+            assert (stat.S_IMODE(fb_cache.lstat().st_mode) & 0o077) == 0
+            fb_entries = [p for p in fb_cache.iterdir() if p.is_dir() and not p.name.startswith(".")]
+            assert len(fb_entries) == 1
+            fb_bin = fb_entries[0] / "nsx_fast_sim"
+            assert (stat.S_IMODE(fb_entries[0].lstat().st_mode) & 0o077) == 0
+            assert (stat.S_IMODE(fb_bin.lstat().st_mode) & 0o077) == 0
+
+            mtime_ok = fb_bin.stat().st_mtime_ns
+            r_priv_hit = call_nsx(nsx_bin, ["sim", "--fast", str(ft_nsx)], ro_cwd, priv_env)
+            assert r_priv_hit.returncode == 0 and fb_bin.stat().st_mtime_ns == mtime_ok
+
+            # Loosen binary permissions to 0777 -> cache check rejects & rebuilds with 0700
+            time.sleep(0.02)
+            fb_bin.chmod(0o777)
+            r_priv_rebuilt = call_nsx(nsx_bin, ["sim", "--fast", str(ft_nsx)], ro_cwd, priv_env)
+            assert r_priv_rebuilt.returncode == 0, r_priv_rebuilt.stderr
+            assert (stat.S_IMODE(fb_bin.lstat().st_mode) & 0o077) == 0
+            assert fb_bin.stat().st_mtime_ns != mtime_ok
+        finally:
+            ro_cwd.chmod(0o755)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--nsx", type=Path, required=True)
@@ -594,9 +946,13 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="nsx_sim_fast_e2e_") as td:
         work = Path(td)
         verify_platform_independent_cli_rejections(nsx_bin, nsxc_bin, work)
+        verify_adapter_and_cli_skip_regressions(nsx_bin, nsxc_bin, work)
         if verilator_bin is not None:
             verify_sim_fast_parity_and_caching(nsx_bin, verilator_bin, base_env, work)
             verify_parallel_test_fast_parity(nsx_bin, verilator_bin, base_env, work)
+            verify_fast_sim_semantics_and_security_regressions(
+                nsx_bin, nsxc_bin, verilator_bin, base_env, work
+            )
             print(f"[e2e] check_nsx_sim_fast.py: ALL PASSED (with Verilator: {verilator_bin})")
         else:
             print("[e2e] check_nsx_sim_fast.py: CLI validation PASSED (Verilator not installed)")

@@ -74,6 +74,7 @@ resolveFastSimCacheRoot(const std::filesystem::path &preferredBaseDir,
 bool validateAndNormalizeFastStimulus(const nsx::fe::CoreModule &mod,
                                       std::string_view stimText,
                                       std::string &normalizedOut,
+                                      bool &requiresFourStateOut,
                                       std::string &errOut);
 
 bool compileSharedFastSimUnitSv(const FastSimBuildContext &bctx,

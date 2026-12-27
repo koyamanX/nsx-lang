@@ -30991,7 +30991,7 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2549,
+          "line": 2555,
           "via": "req-tag"
         },
         {
@@ -31038,7 +31038,7 @@
         },
         {
           "file": "tools/nsx/FastSimCmd.cpp",
-          "line": 1583,
+          "line": 2264,
           "via": "req-tag"
         },
         {
@@ -31984,7 +31984,7 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2490,
+          "line": 2496,
           "via": "req-tag"
         }
       ],
@@ -32029,7 +32029,7 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2491,
+          "line": 2497,
           "via": "req-tag"
         }
       ],
@@ -32104,12 +32104,12 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 809,
+          "line": 810,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2492,
+          "line": 2498,
           "via": "req-tag"
         }
       ],
@@ -32134,17 +32134,17 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 993,
+          "line": 999,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1133,
+          "line": 1139,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2550,
+          "line": 2556,
           "via": "req-tag"
         }
       ],
@@ -32169,12 +32169,12 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1106,
+          "line": 1112,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2551,
+          "line": 2557,
           "via": "req-tag"
         }
       ],
@@ -32199,32 +32199,32 @@
       "compiler": [
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 909,
+          "line": 915,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 994,
+          "line": 1000,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1193,
+          "line": 1199,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1278,
+          "line": 1284,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1360,
+          "line": 1366,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2552,
+          "line": 2558,
           "via": "req-tag"
         }
       ],
@@ -32255,42 +32255,42 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 895,
+          "line": 901,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 910,
+          "line": 916,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 922,
+          "line": 928,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 995,
+          "line": 1001,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1760,
+          "line": 1766,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2459,
+          "line": 2465,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2479,
+          "line": 2485,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2553,
+          "line": 2559,
           "via": "req-tag"
         }
       ],
@@ -32345,32 +32345,32 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 896,
+          "line": 902,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 996,
+          "line": 1002,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1107,
+          "line": 1113,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1361,
+          "line": 1367,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1725,
+          "line": 1731,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2554,
+          "line": 2560,
           "via": "req-tag"
         }
       ],
@@ -32395,32 +32395,32 @@
       "compiler": [
         {
           "file": "tools/nsx/FastSimCmd.cpp",
-          "line": 1535,
+          "line": 2218,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/FastSimCmd.cpp",
-          "line": 1584,
+          "line": 2265,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/FastSimCmd.cpp",
-          "line": 1642,
+          "line": 2336,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/FastSimCmd.cpp",
-          "line": 1663,
+          "line": 2365,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/FastSimCmd.cpp",
-          "line": 1706,
+          "line": 2416,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/FastSimCmd.cpp",
-          "line": 1778,
+          "line": 2506,
           "via": "req-tag"
         },
         {
@@ -32465,17 +32465,12 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 810,
+          "line": 811,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 997,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1028,
+          "line": 1003,
           "via": "req-tag"
         },
         {
@@ -32485,17 +32480,22 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1279,
+          "line": 1040,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2493,
+          "line": 1285,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2555,
+          "line": 2499,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 2561,
           "via": "req-tag"
         }
       ],
@@ -33480,12 +33480,12 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1416,
+          "line": 1422,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2379,
+          "line": 2385,
           "via": "req-tag"
         },
         {
@@ -33691,22 +33691,17 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 897,
+          "line": 903,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 911,
+          "line": 917,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 923,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 1023,
+          "line": 929,
           "via": "req-tag"
         },
         {
@@ -33717,6 +33712,11 @@
         {
           "file": "tools/nsx/SimTestCmd.cpp",
           "line": 1035,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1041,
           "via": "req-tag"
         },
         {
@@ -33871,7 +33871,7 @@
         },
         {
           "file": "tools/nsx/SimTestCmd.cpp",
-          "line": 2480,
+          "line": 2486,
           "via": "req-tag"
         },
         {

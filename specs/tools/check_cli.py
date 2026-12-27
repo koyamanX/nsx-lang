@@ -16,6 +16,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CASES_DIR = REPO_ROOT / "specs" / "compliance" / "cases"
 
 
+class _SkipCliCase(Exception):
+    """任意の外部前提（Lean・Verilator・firtool 等）が未導入の構成で未検証のまま PASS と誤認させないためのスキップ例外。"""
+
+
 def _run(cmd, cwd=None, env=None):
     return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
 
@@ -1795,7 +1799,12 @@ def test_nsx_sim_and_test_fast_verilator(nsx: Path, nsxc: Path) -> None:
 
         v_bin, ft_bin = _locate_cli_verilator_and_firtool(nsxc.resolve())
         if not v_bin or not ft_bin:
-            return
+            missing = [
+                label
+                for label, resolved in (("verilator", v_bin), ("firtool", ft_bin))
+                if not resolved
+            ]
+            raise _SkipCliCase(f"{', '.join(missing)} not available")
         env["NSX_FIRTOOL"] = ft_bin
 
         # サブディレクトリ実行時もルート nsx.toml 基準の target/.cache/fast-sim/<sha256>/ にキャッシュし、再実行時は再ビルドしないことを確認する。
@@ -2000,10 +2009,6 @@ def test_nsx_lec_circuits_and_codegen(nsx: Path, nsxc: Path) -> None:
         ):
             bad_r = _run([str(nsx), *bad_args], cwd=root, env=env)
             assert bad_r.returncode == 2 and bad_r.stderr.strip(), f"{bad_args} -> {bad_r.returncode}"
-
-
-class _SkipCliCase(Exception):
-    """任意の外部前提（Lean ツールチェイン等）が未導入の構成で未検証のまま PASS と誤認させないためのスキップ例外。"""
 
 
 def test_nsx_lec_codegen_lean_backend(nsx: Path, nsxc: Path) -> None:

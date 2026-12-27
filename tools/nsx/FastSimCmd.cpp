@@ -35,9 +35,15 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <unordered_map> // IWYU pragma: keep
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -50,12 +56,14 @@ namespace {
 
 #ifdef _WIN32
 constexpr const char *kFastSimBinName = "nsx_fast_sim.exe";
+constexpr const char *kFastSimFirtoolName = "firtool.exe";
 #else
 constexpr const char *kFastSimBinName = "nsx_fast_sim";
+constexpr const char *kFastSimFirtoolName = "firtool";
 #endif
 
 constexpr const char *kFastSimReadyMarker = "ready.ok";
-constexpr const char *kFastSimCacheSchema = "nsx-fast-sim-cache-v1";
+constexpr const char *kFastSimCacheSchema = "nsx-fast-sim-cache-v2";
 
 std::atomic<uint64_t> g_stagingCounter{1};
 
@@ -65,6 +73,116 @@ bool isExecutableRegularFile(const std::string &pathStr) {
   if (llvm::sys::fs::is_directory(pathStr))
     return false;
   return llvm::sys::fs::can_execute(pathStr);
+}
+
+std::string canonicalNativePath(const fs::path &p) {
+  std::error_code ec;
+  fs::path canon = fs::weakly_canonical(p, ec);
+  if (ec || canon.empty())
+    return p.lexically_normal().string();
+  return canon.string();
+}
+
+bool isValidFastSimCacheKey(std::string_view key) {
+  if (key.size() != 64U)
+    return false;
+  return std::all_of(key.begin(), key.end(), [](char ch) {
+    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+  });
+}
+
+#ifndef _WIN32
+bool isSafePosixOwnedMode(const fs::path &p, bool expectDir,
+                          bool requireExec) {
+  struct stat st {};
+  if (::lstat(p.c_str(), &st) != 0 || S_ISLNK(st.st_mode))
+    return false;
+  if (expectDir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))
+    return false;
+  if (st.st_uid != ::geteuid() || (st.st_mode & 0077) != 0)
+    return false;
+  return !requireExec || (st.st_mode & S_IXUSR) != 0;
+}
+
+bool isSafeDirectPrimaryBasePosix(const fs::path &baseDir) {
+  struct stat st {};
+  if (::lstat(baseDir.c_str(), &st) != 0 || S_ISLNK(st.st_mode) ||
+      !S_ISDIR(st.st_mode)) {
+    return false;
+  }
+  return st.st_uid == ::geteuid() && (st.st_mode & S_IWOTH) == 0;
+}
+
+bool ensurePrivatePosixCacheDir(const fs::path &dirPath) {
+  std::error_code ec;
+  fs::create_directories(dirPath, ec);
+  if (ec)
+    return false;
+  struct stat st {};
+  if (::lstat(dirPath.c_str(), &st) != 0 || S_ISLNK(st.st_mode) ||
+      !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid()) {
+    return false;
+  }
+  if ((st.st_mode & 0077) != 0 && ::chmod(dirPath.c_str(), S_IRWXU) != 0)
+    return false;
+  return isSafePosixOwnedMode(dirPath, true, true);
+}
+#endif
+
+bool tryPrepareEnvCacheDir(const char *envName, const fs::path &subPath,
+                           fs::path &outDir) {
+  const char *raw = std::getenv(envName);
+  if (raw == nullptr || raw[0] == '\0')
+    return false;
+  fs::path base(raw);
+  if (!base.is_absolute())
+    return false;
+#ifndef _WIN32
+  if (!isSafeDirectPrimaryBasePosix(base))
+    return false;
+  fs::path cand = base / subPath;
+  if (!ensurePrivatePosixCacheDir(cand))
+    return false;
+#else
+  std::error_code ec;
+  fs::path cand = base / subPath;
+  fs::create_directories(cand, ec);
+  if (ec || !fs::is_directory(cand, ec))
+    return false;
+#endif
+  outDir = std::move(cand);
+  return true;
+}
+
+fs::path resolvePrivateFallbackCacheRoot(const fs::path &fallbackDefault) {
+  fs::path chosen;
+#ifdef _WIN32
+  if (tryPrepareEnvCacheDir("LOCALAPPDATA", fs::path("nsx") / "fast-sim",
+                            chosen) ||
+      tryPrepareEnvCacheDir("USERPROFILE",
+                            fs::path(".cache") / "nsx" / "fast-sim", chosen)) {
+    return chosen;
+  }
+  std::error_code ec;
+  fs::path tmpDir = fs::temp_directory_path(ec);
+  return ec ? fallbackDefault : (tmpDir / "nsx-fast-sim-cache");
+#else
+  if (tryPrepareEnvCacheDir("XDG_CACHE_HOME", fs::path("nsx") / "fast-sim",
+                            chosen) ||
+      tryPrepareEnvCacheDir("HOME", fs::path(".cache") / "nsx" / "fast-sim",
+                            chosen)) {
+    return chosen;
+  }
+  std::error_code ec;
+  fs::path tmpBase = fs::temp_directory_path(ec);
+  if (ec)
+    return fallbackDefault;
+  fs::path uidFallback =
+      tmpBase / ("nsx-fast-sim-cache-" +
+                 std::to_string(static_cast<unsigned long long>(::geteuid())));
+  (void)ensurePrivatePosixCacheDir(uidFallback);
+  return uidFallback;
+#endif
 }
 
 fs::path resolveRelative(const fs::path &baseDir, const std::string &raw) {
@@ -208,15 +326,18 @@ std::string stripStimCommentText(std::string raw) {
   return trimAscii(raw);
 }
 
-std::vector<uint32_t> packVec4ToWords(const nsx::sim::Vec4 &v) {
+bool packTwoStateVec4ToWords(const nsx::sim::Vec4 &v,
+                             std::vector<uint32_t> &wordsOut) {
+  if (v.hasXZ())
+    return false;
   const unsigned width = std::max(1U, v.width());
   const unsigned nw = (width + 31U) / 32U;
-  std::vector<uint32_t> words(nw, 0U);
+  wordsOut.assign(nw, 0U);
   for (unsigned bitIdx = 0; bitIdx < width; ++bitIdx) {
     if (v.bit(bitIdx) == nsx::sim::Bit4::B1)
-      words[bitIdx / 32U] |= (1U << (bitIdx % 32U));
+      wordsOut[bitIdx / 32U] |= (1U << (bitIdx % 32U));
   }
-  return words;
+  return true;
 }
 
 nsx::sim::Vec4 unpackWordsToVec4(unsigned width,
@@ -252,41 +373,60 @@ bool normalizeStimTickCmd(std::istringstream &ls, unsigned lineNo,
   return true;
 }
 
-bool normalizeStimDriveCmd(
-    std::istringstream &ls, unsigned lineNo,
-    const std::unordered_map<std::string, unsigned> &inWidths,
-    std::ostringstream &normOut, std::string &errOut) {
-  struct DrivenItem {
-    std::string port;
-    std::vector<uint32_t> words;
-  };
-  std::vector<DrivenItem> items;
+struct DrivenStimItem {
+  std::string port;
+  std::vector<uint32_t> words;
+};
+
+struct StimDriveParseCtx {
+  unsigned lineNo = 0;
+  const std::unordered_map<std::string, unsigned> &inWidths;
+  bool &requiresFourState;
+};
+
+bool parseSingleDriveToken(const std::string &kv, const StimDriveParseCtx &ctx,
+                           std::vector<DrivenStimItem> &itemsOut,
+                           std::string &errOut) {
+  size_t eq = kv.find('=');
+  if (eq == std::string::npos || eq == 0U || eq + 1U >= kv.size()) {
+    errOut = "stimulus line " + std::to_string(ctx.lineNo) +
+             ": expected NAME=VALUE in drive, got '" + kv + "'";
+    return false;
+  }
+  std::string port = kv.substr(0, eq);
+  auto wIt = ctx.inWidths.find(port);
+  if (wIt == ctx.inWidths.end()) {
+    errOut = "stimulus line " + std::to_string(ctx.lineNo) +
+             ": unknown input/inout port '" + port + "'";
+    return false;
+  }
+  nsx::sim::Vec4 parsed;
+  if (!nsx::sim::Vec4::parseLiteral(wIt->second, kv.substr(eq + 1U), parsed)) {
+    errOut = "stimulus line " + std::to_string(ctx.lineNo) +
+             ": invalid 4-state literal '" + kv.substr(eq + 1U) +
+             "' for port '" + port + "'";
+    return false;
+  }
+  std::vector<uint32_t> words;
+  if (!packTwoStateVec4ToWords(parsed, words)) {
+    ctx.requiresFourState = true;
+    words.assign(1U, 0U);
+  }
+  itemsOut.push_back({std::move(port), std::move(words)});
+  return true;
+}
+
+bool normalizeStimDriveCmd(std::istringstream &ls,
+                           const StimDriveParseCtx &ctx,
+                           std::ostringstream &normOut, std::string &errOut) {
+  std::vector<DrivenStimItem> items;
   std::string kv;
   while (ls >> kv) {
-    size_t eq = kv.find('=');
-    if (eq == std::string::npos || eq == 0U || eq + 1U >= kv.size()) {
-      errOut = "stimulus line " + std::to_string(lineNo) +
-               ": expected NAME=VALUE in drive, got '" + kv + "'";
+    if (!parseSingleDriveToken(kv, ctx, items, errOut))
       return false;
-    }
-    std::string port = kv.substr(0, eq);
-    auto wIt = inWidths.find(port);
-    if (wIt == inWidths.end()) {
-      errOut = "stimulus line " + std::to_string(lineNo) +
-               ": unknown input/inout port '" + port + "'";
-      return false;
-    }
-    nsx::sim::Vec4 parsed;
-    if (!nsx::sim::Vec4::parseLiteral(wIt->second, kv.substr(eq + 1U), parsed)) {
-      errOut = "stimulus line " + std::to_string(lineNo) +
-               ": invalid 4-state literal '" + kv.substr(eq + 1U) +
-               "' for port '" + port + "'";
-      return false;
-    }
-    items.push_back({std::move(port), packVec4ToWords(parsed)});
   }
   if (items.empty()) {
-    errOut = "stimulus line " + std::to_string(lineNo) +
+    errOut = "stimulus line " + std::to_string(ctx.lineNo) +
              ": 'drive' expects at least one NAME=VALUE";
     return false;
   }
@@ -511,14 +651,30 @@ void emitHarnessPreamble(std::ostringstream &os) {
      << "#include <string>\n"
      << "#include <vector>\n\n"
      << "static bool g_nsxSawFinish = false;\n"
-     << "static bool g_nsxSawStop = false;\n\n"
+     << "static bool g_nsxSawStop = false;\n"
+     << "static bool g_nsxMarkEvents = false;\n\n"
+     << "extern \"C\" unsigned char __nsx_fast_halted() {\n"
+     << "  return (g_nsxSawStop || g_nsxSawFinish) ? 1U : 0U;\n"
+     << "}\n\n"
+     << "extern \"C\" void __nsx_fast_ev_open(char kind) {\n"
+     << "  if (g_nsxMarkEvents) {\n"
+     << "    std::printf(\"\\x1d%c\\x02\", kind);\n"
+     << "    std::fflush(stdout);\n"
+     << "  }\n"
+     << "}\n\n"
+     << "extern \"C\" void __nsx_fast_ev_close() {\n"
+     << "  if (g_nsxMarkEvents) {\n"
+     << "    std::printf(\"\\x03\");\n"
+     << "    std::fflush(stdout);\n"
+     << "  }\n"
+     << "}\n\n"
      << "void vl_finish(const char *, int, const char *) VL_MT_UNSAFE {\n"
-     << "  if (!g_nsxSawStop) g_nsxSawFinish = true;\n"
+     << "  if (!g_nsxSawStop && !g_nsxSawFinish) g_nsxSawFinish = true;\n"
      << "  Verilated::threadContextp()->gotFinish(true);\n"
      << "}\n\n"
      << "void vl_stop(const char *, int, const char *) VL_MT_UNSAFE {\n"
+     << "  if (g_nsxSawStop || g_nsxSawFinish) return;\n"
      << "  g_nsxSawStop = true;\n"
-     << "  g_nsxSawFinish = false;\n"
      << "  Verilated::threadContextp()->gotError(true);\n"
      << "  Verilated::threadContextp()->gotFinish(true);\n"
      << "}\n\n"
@@ -552,15 +708,19 @@ void emitHarnessPreamble(std::ostringstream &os) {
 
 std::string findInputPortMember(const CoreModule &mod,
                                 const VerilatorSignalMap &vmap,
-                                const std::string &wantPort) {
+                                const std::string &wantPort,
+                                unsigned *widthOut = nullptr) {
   if (wantPort.empty())
     return "";
   for (const auto &p : mod.ports) {
     if (p.dir != CorePort::Dir::Input || p.name != wantPort)
       continue;
     auto it = vmap.topPorts.find(p.name);
-    if (it != vmap.topPorts.end())
+    if (it != vmap.topPorts.end()) {
+      if (widthOut != nullptr)
+        *widthOut = std::max(1U, p.width);
       return it->second;
+    }
   }
   return "";
 }
@@ -570,8 +730,9 @@ void emitHarnessClockResetHelpers(std::ostringstream &os,
                                   const VerilatorSignalMap &vmap) {
   const bool rising = (mod.config.clockEdge == ClockEdge::Rising);
   const bool rstHigh = (mod.config.resetPolarity == ResetPolarity::ActiveHigh);
+  unsigned clkWidth = 1U;
   const std::string clkMember =
-      findInputPortMember(mod, vmap, mod.config.clockName);
+      findInputPortMember(mod, vmap, mod.config.clockName, &clkWidth);
   const std::string rstMember =
       findInputPortMember(mod, vmap, mod.config.resetName);
 
@@ -587,6 +748,16 @@ void emitHarnessClockResetHelpers(std::ostringstream &os,
     os << "  writeSigWords(top." << clkMember << ", {bit});\n";
   else
     os << "  (void)top; (void)bit;\n";
+  os << "}\n\nvoid saveClockPort(const Vnsx_dut &top, std::vector<uint32_t> &out) {\n";
+  if (!clkMember.empty())
+    os << "  readSigWords(top." << clkMember << ", " << clkWidth << "U, out);\n";
+  else
+    os << "  (void)top; out.assign(1U, 0U);\n";
+  os << "}\n\nvoid restoreClockPort(Vnsx_dut &top, const std::vector<uint32_t> &words) {\n";
+  if (!clkMember.empty())
+    os << "  writeSigWords(top." << clkMember << ", words);\n";
+  else
+    os << "  (void)top; (void)words;\n";
   os << "}\n\nvoid setResetActive(Vnsx_dut &top, bool active) {\n";
   if (!rstMember.empty()) {
     os << "  writeSigWords(top." << rstMember
@@ -720,6 +891,13 @@ void emitHarnessAutoMethods(std::ostringstream &os) {
     vcdTime += uint64_t{10};
     ++cyclesExecuted;
     recordWaveStep(true);
+    std::vector<uint32_t> savedClk;
+    if (kHasClockPort) {
+      saveClockPort(*top, savedClk);
+      setClockLevel(*top, kEdgePrevBit);
+      top->eval();
+      std::fflush(stdout);
+    }
     if (markCycles) {
       std::printf("\x1e%llu\x1f", static_cast<unsigned long long>(cyclesExecuted));
       std::fflush(stdout);
@@ -732,7 +910,7 @@ void emitHarnessAutoMethods(std::ostringstream &os) {
     if (!ctx->gotFinish()) {
       const uint64_t fallT = baseT + uint64_t{5};
       ctx->time(fallT);
-      if (kHasClockPort) setClockLevel(*top, kEdgePrevBit);
+      if (kHasClockPort) restoreClockPort(*top, savedClk);
       top->eval();
       std::fflush(stdout);
       if (tfp) tfp->dump(fallT);
@@ -834,7 +1012,7 @@ void emitHarnessStimCommitAndSample(std::ostringstream &os) {
           continue;
         }
         if (markCycles) {
-          std::printf("\x1e%llu\x1f", static_cast<unsigned long long>(cyclesExecuted + 1ULL));
+          std::printf("\x1e?\x1f");
           std::fflush(stdout);
         }
         for (const auto &up : updates) (void)setDrivenPort(*top, up.first, up.second);
@@ -854,6 +1032,10 @@ void emitHarnessStimCommitAndSample(std::ostringstream &os) {
             ++cyclesExecuted;
             recordWaveStep(false);
           }
+        }
+        if (markCycles) {
+          std::printf("\x1e=%llu\x1f", static_cast<unsigned long long>(cyclesExecuted));
+          std::fflush(stdout);
         }
       } else if (op == "SAMPLE") {
         size_t nSigs = 0;
@@ -902,6 +1084,7 @@ int main(int argc, char **argv) {
       sess.markCycles = true;
   }
   if (resultPath.empty()) return 2;
+  g_nsxMarkEvents = sess.markCycles;
 
   sess.ctx = std::make_unique<VerilatedContext>();
   sess.ctx->fatalOnError(false);
@@ -917,7 +1100,7 @@ int main(int argc, char **argv) {
     if (!sess.waveTraceOs) return 2;
     sess.waveTraceActive = true;
   }
-  if (kHasClockPort) setClockLevel(*sess.top, kEdgePrevBit);
+  if (kHasClockPort) setClockLevel(*sess.top, 0U);
   if (kHasResetPort) setResetActive(*sess.top, false);
   sess.ctx->time(0);
   sess.top->eval();
@@ -1139,42 +1322,400 @@ bool runVerilatorExeBuild(const FastSimBuildContext &bctx,
   return true;
 }
 
-bool publishBuiltCacheBinary(const fs::path &stageDir,
-                             const fs::path &entryDir, fs::path &binPathOut,
-                             std::string &errOut) {
-  fs::path builtBin = stageDir / "obj" / kFastSimBinName;
-  fs::path pubDir = stageDir / "pub";
+struct FormattedTermKey {
+  std::string modName;
+  int line = 0;
+  int col = 0;
+  bool isStop = false;
+
+  bool operator<(const FormattedTermKey &o) const {
+    return std::tie(modName, line, col, isStop) <
+           std::tie(o.modName, o.line, o.col, o.isStop);
+  }
+};
+
+std::set<FormattedTermKey> collectFormattedTermKeys(const CoreProgram &prog) {
+  std::set<FormattedTermKey> out;
+  for (const auto &cm : prog.modules) {
+    for (const auto &st : cm.simTasks) {
+      if ((st.kind == "finish" || st.kind == "stop") && st.hasFormat) {
+        out.insert({cm.name, st.loc.line, st.loc.column, st.kind == "stop"});
+      }
+    }
+  }
+  return out;
+}
+
+void splitSvCodeAndComment(std::string_view line, std::string_view &codeOut,
+                           std::string_view &commentOut) {
+  bool inStr = false;
+  for (size_t i = 0; i < line.size(); ++i) {
+    if (inStr) {
+      if (line[i] == '\\' && i + 1U < line.size())
+        ++i;
+      else if (line[i] == '"')
+        inStr = false;
+      continue;
+    }
+    if (line[i] == '"') {
+      inStr = true;
+    } else if (i + 1U < line.size() && line[i] == '/' && line[i + 1U] == '/') {
+      codeOut = line.substr(0, i);
+      commentOut = line.substr(i);
+      return;
+    }
+  }
+  codeOut = line;
+  commentOut = {};
+}
+
+int scanSvParenDelta(std::string_view code, bool &inStr) {
+  int delta = 0;
+  for (size_t i = 0; i < code.size(); ++i) {
+    if (inStr) {
+      if (code[i] == '\\' && i + 1U < code.size())
+        ++i;
+      else if (code[i] == '"')
+        inStr = false;
+      continue;
+    }
+    if (code[i] == '"')
+      inStr = true;
+    else if (code[i] == '(')
+      ++delta;
+    else if (code[i] == ')')
+      --delta;
+  }
+  return delta;
+}
+
+struct SvCallSpan {
+  size_t endIdx = 0;
+  std::string stmt;
+  std::string trail;
+};
+
+bool collectSvSystemCallSpan(const std::vector<std::string> &lines,
+                             size_t startIdx, SvCallSpan &out) {
+  int depth = 0;
+  bool sawOpen = false;
+  bool inStr = false;
+  std::string acc;
+  for (size_t i = startIdx; i < lines.size(); ++i) {
+    std::string_view code;
+    std::string_view comment;
+    splitSvCodeAndComment(lines[i], code, comment);
+    if (code.find('(') != std::string_view::npos)
+      sawOpen = true;
+    depth += scanSvParenDelta(code, inStr);
+    std::string piece = (i == startIdx) ? trimAscii(code) : std::string(code);
+    if (!acc.empty())
+      acc.push_back('\n');
+    acc.append(trimAscii(piece));
+    if (sawOpen && depth <= 0 && !acc.empty() && acc.back() == ';') {
+      out = {i, std::move(acc), std::string(comment)};
+      return true;
+    }
+  }
+  return false;
+}
+
+bool parsePositiveDecimalAt(std::string_view sv, size_t &pos, int &valOut) {
+  if (pos >= sv.size() || std::isdigit(static_cast<unsigned char>(sv[pos])) == 0)
+    return false;
+  uint64_t acc = 0;
+  while (pos < sv.size() &&
+         std::isdigit(static_cast<unsigned char>(sv[pos])) != 0) {
+    acc = acc * 10ULL + static_cast<uint64_t>(sv[pos] - '0');
+    if (acc > 0x7FFFFFFFULL)
+      return false;
+    ++pos;
+  }
+  valOut = static_cast<int>(acc);
+  return true;
+}
+
+bool matchFormattedColsAt(std::string_view comment, size_t &pos, int lineNo,
+                          const FormattedTermKey &proto,
+                          const std::set<FormattedTermKey> &fmtTerms) {
+  auto checkCol = [&](int colNo) {
+    return fmtTerms.count({proto.modName, lineNo, colNo, proto.isStop}) > 0U;
+  };
+  if (pos < comment.size() && comment[pos] == '{') {
+    ++pos;
+    while (pos < comment.size()) {
+      int colNo = 0;
+      if (!parsePositiveDecimalAt(comment, pos, colNo))
+        return false;
+      if (checkCol(colNo))
+        return true;
+      if (pos < comment.size() && comment[pos] == ',') {
+        ++pos;
+        continue;
+      }
+      return false;
+    }
+    return false;
+  }
+  int colNo = 0;
+  return parsePositiveDecimalAt(comment, pos, colNo) && checkCol(colNo);
+}
+
+bool commentMatchesFormattedTerm(std::string_view comment,
+                                 const std::string &modName, bool isStop,
+                                 const std::set<FormattedTermKey> &fmtTerms) {
+  FormattedTermKey proto{modName, 0, 0, isStop};
+  for (size_t i = 0; i < comment.size(); ++i) {
+    if (comment[i] != ':')
+      continue;
+    size_t pos = i + 1U;
+    int lineNo = 0;
+    if (!parsePositiveDecimalAt(comment, pos, lineNo))
+      continue;
+    if (pos < comment.size() && comment[pos] == ':') {
+      ++pos;
+      if (matchFormattedColsAt(comment, pos, lineNo, proto, fmtTerms))
+        return true;
+    }
+  }
+  return false;
+}
+
+bool tryDetectSvTermLine(std::string_view line, bool &isStopOut,
+                         std::string_view &commentOut) {
+  std::string_view code;
+  splitSvCodeAndComment(line, code, commentOut);
+  std::string trimmed = trimAscii(code);
+  if (trimmed == "$stop;") {
+    isStopOut = true;
+    return true;
+  }
+  if (trimmed == "$finish;") {
+    isStopOut = false;
+    return true;
+  }
+  return false;
+}
+
+std::string extractSvModuleDeclName(std::string_view trimmed) {
+  if (trimmed.rfind("module ", 0) != 0)
+    return "";
+  size_t pos = 7U;
+  while (pos < trimmed.size() &&
+         std::isspace(static_cast<unsigned char>(trimmed[pos])) != 0) {
+    ++pos;
+  }
+  size_t start = pos;
+  while (pos < trimmed.size() && trimmed[pos] != '(' && trimmed[pos] != ';' &&
+         trimmed[pos] != '#' &&
+         std::isspace(static_cast<unsigned char>(trimmed[pos])) == 0) {
+    ++pos;
+  }
+  return std::string(trimmed.substr(start, pos - start));
+}
+
+std::string formatWrappedSvTask(std::string_view indent, unsigned evKindByte,
+                                std::string_view bodyCode,
+                                std::string_view termStmt,
+                                std::string_view trailComment) {
+  std::ostringstream os;
+  os << indent << "begin if (!__nsx_fast_halted()) begin "
+     << "__nsx_fast_ev_open(8'd" << evKindByte << "); ";
+  if (!bodyCode.empty())
+    os << bodyCode << " ";
+  os << "__nsx_fast_ev_close();";
+  if (!termStmt.empty())
+    os << " " << termStmt;
+  os << " end end";
+  if (!trailComment.empty())
+    os << " " << trailComment;
+  return os.str();
+}
+
+struct SvInstScanState {
+  const std::set<FormattedTermKey> &fmtTerms;
+  std::string currentMod;
+  bool nextDisplayIsMonitor = false;
+  bool usedDpi = false;
+};
+
+bool tryRewriteMonitorControlLine(const std::string &line,
+                                  std::string_view trimmed,
+                                  SvInstScanState &st, std::string &outLine) {
+  if (trimmed.rfind("always @(__nsx_mon_armed_", 0) == 0) {
+    st.nextDisplayIsMonitor = true;
+    outLine = line;
+    return true;
+  }
+  auto replacePrefix = [&](std::string_view needle, std::string_view repl) {
+    size_t pos = line.find(needle);
+    if (pos == std::string::npos)
+      return false;
+    outLine = line.substr(0, pos) + std::string(repl) +
+              line.substr(pos + needle.size());
+    st.usedDpi = true;
+    return true;
+  };
+  if (trimmed.rfind("if (!__nsx_mon_armed_", 0) == 0) {
+    st.nextDisplayIsMonitor = true;
+    return replacePrefix("if (!__nsx_mon_armed_",
+                         "if (!__nsx_fast_halted() && !__nsx_mon_armed_");
+  }
+  if (trimmed.rfind("if (__nsx_mon_armed_", 0) == 0) {
+    return replacePrefix("if (__nsx_mon_armed_",
+                         "if (!__nsx_fast_halted() && __nsx_mon_armed_");
+  }
+  return false;
+}
+
+std::string rewriteDisplayOrWriteSpan(const std::vector<std::string> &lines,
+                                      size_t &idx, std::string_view indent,
+                                      bool isWrite, SvInstScanState &st) {
+  SvCallSpan span;
+  if (!collectSvSystemCallSpan(lines, idx, span))
+    return lines[idx];
+  idx = span.endIdx;
+  st.usedDpi = true;
+  if (isWrite)
+    return formatWrappedSvTask(indent, 119U, span.stmt, "", span.trail);
+  if (st.nextDisplayIsMonitor) {
+    st.nextDisplayIsMonitor = false;
+    return formatWrappedSvTask(indent, 109U, span.stmt, "", span.trail);
+  }
+  bool nextIsStop = false;
+  std::string_view termComment;
+  if (idx + 1U < lines.size() &&
+      tryDetectSvTermLine(lines[idx + 1U], nextIsStop, termComment) &&
+      commentMatchesFormattedTerm(termComment, st.currentMod, nextIsStop,
+                                  st.fmtTerms)) {
+    ++idx;
+    return formatWrappedSvTask(indent, nextIsStop ? 115U : 102U, span.stmt,
+                               nextIsStop ? "$stop;" : "$finish;", termComment);
+  }
+  return formatWrappedSvTask(indent, 100U, span.stmt, "", span.trail);
+}
+
+std::string instrumentFastSimUnitSv(const CoreProgram &prog,
+                                    const std::string &svText) {
+  std::vector<std::string> lines;
+  std::istringstream iss(svText);
+  std::string raw;
+  while (std::getline(iss, raw))
+    lines.push_back(std::move(raw));
+
+  const auto fmtTerms = collectFormattedTermKeys(prog);
+  SvInstScanState st{fmtTerms, "", false, false};
+  std::ostringstream body;
+  for (size_t i = 0; i < lines.size(); ++i) {
+    const std::string &ln = lines[i];
+    size_t firstNonWs = ln.find_first_not_of(" \t");
+    std::string_view indent = (firstNonWs == std::string::npos)
+                                  ? std::string_view{}
+                                  : std::string_view(ln).substr(0, firstNonWs);
+    std::string trimmed = trimAscii(ln);
+    std::string modDecl = extractSvModuleDeclName(trimmed);
+    if (!modDecl.empty())
+      st.currentMod = std::move(modDecl);
+    else if (trimmed.rfind("endmodule", 0) == 0)
+      st.currentMod.clear();
+
+    std::string monLine;
+    bool isStop = false;
+    std::string_view termComment;
+    if (tryRewriteMonitorControlLine(ln, trimmed, st, monLine)) {
+      body << monLine << "\n";
+    } else if (trimmed.rfind("$write(", 0) == 0 ||
+               trimmed.rfind("$display(", 0) == 0) {
+      body << rewriteDisplayOrWriteSpan(lines, i, indent,
+                                        trimmed.rfind("$write(", 0) == 0, st)
+           << "\n";
+    } else if (tryDetectSvTermLine(ln, isStop, termComment)) {
+      st.usedDpi = true;
+      body << formatWrappedSvTask(indent, isStop ? 115U : 102U, "",
+                                  isStop ? "$stop;" : "$finish;", termComment)
+           << "\n";
+    } else {
+      body << ln << "\n";
+    }
+  }
+  if (!st.usedDpi)
+    return svText;
+  return "import \"DPI-C\" function bit __nsx_fast_halted();\n"
+         "import \"DPI-C\" function void __nsx_fast_ev_open(input byte kind);\n"
+         "import \"DPI-C\" function void __nsx_fast_ev_close();\n\n" +
+         body.str();
+}
+
+bool stageCompiledBinaryInPubDir(const fs::path &builtBin,
+                                 const fs::path &pubDir, std::string &errOut) {
   std::error_code ec;
   fs::create_directories(pubDir, ec);
   if (ec) {
     errOut = "cannot create cache staging folder: " + ec.message();
     return false;
   }
-  fs::rename(builtBin, pubDir / kFastSimBinName, ec);
+  fs::path stagedBin = pubDir / kFastSimBinName;
+  fs::rename(builtBin, stagedBin, ec);
   if (ec) {
     ec.clear();
-    fs::copy_file(builtBin, pubDir / kFastSimBinName,
-                  fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(builtBin, stagedBin, fs::copy_options::overwrite_existing,
+                  ec);
     if (ec) {
       errOut = "cannot stage compiled simulation binary: " + ec.message();
       return false;
     }
   }
-  if (!writeTextFile(pubDir / kFastSimReadyMarker, "ok\n", errOut))
+  fs::path markerPath = pubDir / kFastSimReadyMarker;
+  if (!writeTextFile(markerPath, "ok\n", errOut))
     return false;
-
-  fs::create_directories(entryDir.parent_path(), ec);
-  fs::rename(pubDir, entryDir, ec);
-  if (ec) {
-    if (isFastSimCacheEntryReady(entryDir.parent_path(),
-                                 entryDir.filename().string(), binPathOut)) {
-      return true;
-    }
-    errOut = "cannot publish simulation cache directory '" +
-             entryDir.string() + "': " + ec.message();
+#ifndef _WIN32
+  if (::chmod(stagedBin.c_str(), S_IRWXU) != 0 ||
+      ::chmod(markerPath.c_str(), S_IRUSR | S_IWUSR) != 0 ||
+      ::chmod(pubDir.c_str(), S_IRWXU) != 0) {
+    errOut = "cannot set private permissions on staged simulation cache entry";
     return false;
   }
-  binPathOut = entryDir / kFastSimBinName;
+#endif
+  return true;
+}
+
+bool publishBuiltCacheBinary(const fs::path &stageDir,
+                             const fs::path &entryDir, fs::path &binPathOut,
+                             std::string &errOut) {
+  fs::path pubDir = stageDir / "pub";
+  if (!stageCompiledBinaryInPubDir(stageDir / "obj" / kFastSimBinName, pubDir,
+                                   errOut)) {
+    return false;
+  }
+  const fs::path cacheRoot = entryDir.parent_path();
+#ifndef _WIN32
+  if (!ensurePrivatePosixCacheDir(cacheRoot)) {
+    errOut = "unsafe or inaccessible simulation cache directory: '" +
+             cacheRoot.string() + "'";
+    return false;
+  }
+#else
+  std::error_code dirEc;
+  fs::create_directories(cacheRoot, dirEc);
+#endif
+  std::error_code ec;
+  fs::rename(pubDir, entryDir, ec);
+  if (ec) {
+    if (isFastSimCacheEntryReady(cacheRoot, entryDir.filename().string(),
+                                 binPathOut)) {
+      return true;
+    }
+    std::error_code rmEc;
+    fs::remove_all(entryDir, rmEc);
+    ec.clear();
+    fs::rename(pubDir, entryDir, ec);
+  }
+  if (ec || !isFastSimCacheEntryReady(cacheRoot, entryDir.filename().string(),
+                                      binPathOut)) {
+    errOut = "cannot publish simulation cache directory '" +
+             entryDir.string() + "'" + (ec ? (": " + ec.message()) : "");
+    return false;
+  }
   return true;
 }
 
@@ -1256,9 +1797,45 @@ void processSingleCapturedLine(uint64_t cycle, std::string_view lineView,
   }
 }
 
-void processCycleStdoutSegment(uint64_t cycle, std::string_view chunk,
-                               bool recordEvents, nsx::sim::SimRunResult &res,
-                               bool &sawMemHazardOut) {
+std::string normalizeCapturedCrlf(std::string_view raw) {
+  std::string out;
+  out.reserve(raw.size());
+  for (size_t i = 0; i < raw.size(); ++i) {
+    if (raw[i] == '\r' && i + 1U < raw.size() && raw[i + 1U] == '\n')
+      continue;
+    out.push_back(raw[i]);
+  }
+  return out;
+}
+
+void processFramedTaskEvent(uint64_t cycle, char kindCode,
+                            std::string_view rawPayload, bool recordEvents,
+                            nsx::sim::SimRunResult &res) {
+  std::string text = normalizeCapturedCrlf(rawPayload);
+  res.stdoutText.append(text);
+  if (!recordEvents)
+    return;
+  std::string kindStr = "display";
+  if (kindCode == 'w')
+    kindStr = "write";
+  else if (kindCode == 'm')
+    kindStr = "monitor";
+  else if (kindCode == 'f')
+    kindStr = "finish";
+  else if (kindCode == 's')
+    kindStr = "stop";
+  if ((kindCode == 'f' || kindCode == 's') && !text.empty() &&
+      text.back() == '\n') {
+    text.pop_back();
+  }
+  res.events.push_back(
+      nsx::sim::SimEvent{cycle, std::move(kindStr), "", "", std::move(text)});
+}
+
+void processUnframedStdoutSegment(uint64_t cycle, std::string_view chunk,
+                                  bool recordEvents,
+                                  nsx::sim::SimRunResult &res,
+                                  bool &sawMemHazardOut) {
   size_t pos = 0;
   while (pos < chunk.size()) {
     size_t nl = chunk.find('\n', pos);
@@ -1273,61 +1850,109 @@ void processCycleStdoutSegment(uint64_t cycle, std::string_view chunk,
   }
 }
 
+void processCycleStdoutSegment(uint64_t cycle, std::string_view chunk,
+                               bool recordEvents, nsx::sim::SimRunResult &res,
+                               bool &sawMemHazardOut) {
+  size_t pos = 0;
+  while (pos < chunk.size()) {
+    size_t openPos = chunk.find('\x1d', pos);
+    if (openPos == std::string_view::npos) {
+      processUnframedStdoutSegment(cycle, chunk.substr(pos), recordEvents, res,
+                                   sawMemHazardOut);
+      break;
+    }
+    if (openPos > pos) {
+      processUnframedStdoutSegment(cycle, chunk.substr(pos, openPos - pos),
+                                   recordEvents, res, sawMemHazardOut);
+    }
+    if (openPos + 2U >= chunk.size() || chunk[openPos + 2U] != '\x02')
+      break;
+    size_t closePos = chunk.find('\x03', openPos + 3U);
+    if (closePos == std::string_view::npos)
+      break;
+    processFramedTaskEvent(
+        cycle, chunk[openPos + 1U],
+        chunk.substr(openPos + 3U, closePos - (openPos + 3U)), recordEvents,
+        res);
+    pos = closePos + 1U;
+  }
+}
+
+bool tryConsumePendingDriveSegment(std::string_view fullView, size_t afterMark,
+                                   uint64_t &curCycle, size_t &nextPosOut,
+                                   std::string_view &driveChunkOut) {
+  size_t resolveMark = fullView.find("\x1e=", afterMark);
+  if (resolveMark == std::string_view::npos)
+    return false;
+  size_t endResolve = fullView.find('\x1f', resolveMark + 2U);
+  if (endResolve == std::string_view::npos)
+    return false;
+  uint64_t resolvedCyc = curCycle;
+  if (nsx::sim::parseSimUint64(
+          fullView.substr(resolveMark + 2U, endResolve - (resolveMark + 2U)),
+          resolvedCyc)) {
+    curCycle = resolvedCyc;
+  }
+  driveChunkOut = fullView.substr(afterMark, resolveMark - afterMark);
+  nextPosOut = endResolve + 1U;
+  return true;
+}
+
 void parseCapturedHarnessStdout(const std::string &rawStdout, bool recordEvents,
                                 nsx::sim::SimRunResult &res,
                                 bool &sawMemHazardOut) {
+  const std::string_view fullView(rawStdout);
   uint64_t curCycle = 0;
   size_t pos = 0;
-  while (pos < rawStdout.size()) {
-    size_t mark = rawStdout.find('\x1e', pos);
-    if (mark == std::string::npos) {
-      processCycleStdoutSegment(curCycle,
-                                std::string_view(rawStdout).substr(pos),
-                                recordEvents, res, sawMemHazardOut);
+  while (pos < fullView.size()) {
+    size_t mark = fullView.find('\x1e', pos);
+    if (mark == std::string_view::npos) {
+      processCycleStdoutSegment(curCycle, fullView.substr(pos), recordEvents,
+                                res, sawMemHazardOut);
       break;
     }
     if (mark > pos) {
-      processCycleStdoutSegment(
-          curCycle, std::string_view(rawStdout).substr(pos, mark - pos),
-          recordEvents, res, sawMemHazardOut);
+      processCycleStdoutSegment(curCycle, fullView.substr(pos, mark - pos),
+                                recordEvents, res, sawMemHazardOut);
     }
-    size_t endMark = rawStdout.find('\x1f', mark + 1U);
-    if (endMark == std::string::npos)
+    size_t endMark = fullView.find('\x1f', mark + 1U);
+    if (endMark == std::string_view::npos)
       break;
-    uint64_t parsedCyc = 0;
-    if (nsx::sim::parseSimUint64(
-            rawStdout.substr(mark + 1U, endMark - mark - 1U), parsedCyc)) {
-      curCycle = parsedCyc;
+    std::string_view tag = fullView.substr(mark + 1U, endMark - mark - 1U);
+    std::string_view driveChunk;
+    size_t nextPos = endMark + 1U;
+    if (tag == "?" && tryConsumePendingDriveSegment(
+                          fullView, endMark + 1U, curCycle, nextPos,
+                          driveChunk)) {
+      processCycleStdoutSegment(curCycle, driveChunk, recordEvents, res,
+                                sawMemHazardOut);
+      pos = nextPos;
+      continue;
     }
-    pos = endMark + 1U;
+    uint64_t parsedCyc = 0;
+    if (nsx::sim::parseSimUint64(tag, parsedCyc))
+      curCycle = parsedCyc;
+    pos = nextPos;
   }
 }
 
 void finalizeTerminationEvent(const CoreModule &mod,
                               nsx::sim::SimRunResult &res) {
+  (void)mod;
   const bool isFinish = (res.stopReason == nsx::sim::SimStopReason::Finish);
   const bool isStop = (res.stopReason == nsx::sim::SimStopReason::Stop);
   if (!isFinish && !isStop)
     return;
   const std::string wantKind = isFinish ? "finish" : "stop";
-  bool taskHasFmt = false;
-  for (const auto &st : mod.simTasks) {
-    if (st.kind == wantKind && st.hasFormat)
-      taskHasFmt = true;
+  const bool alreadyRecorded =
+      std::any_of(res.events.begin(), res.events.end(),
+                  [&](const nsx::sim::SimEvent &ev) {
+                    return ev.kind == wantKind;
+                  });
+  if (!alreadyRecorded) {
+    res.events.push_back(
+        nsx::sim::SimEvent{res.cyclesExecuted, wantKind, "", "", ""});
   }
-  if (taskHasFmt && !res.events.empty()) {
-    auto &lastEv = res.events.back();
-    if (lastEv.cycle == res.cyclesExecuted && lastEv.kind == "display") {
-      lastEv.kind = wantKind;
-      if (!lastEv.text.empty() && lastEv.text.back() == '\n')
-        lastEv.text.pop_back();
-      if (!lastEv.text.empty() && lastEv.text.back() == '\r')
-        lastEv.text.pop_back();
-      return;
-    }
-  }
-  res.events.push_back(
-      nsx::sim::SimEvent{res.cyclesExecuted, wantKind, "", "", ""});
 }
 
 nsx::sim::SimStopReason decodeStopReasonToken(const std::string &tok,
@@ -1507,13 +2132,22 @@ bool FastSimScopedDir::createTemp(const char *prefix, std::string &errOut) {
 bool FastSimScopedDir::createInParent(const fs::path &parentDir,
                                       const std::string &leafPrefix,
                                       std::string &errOut) {
-  std::error_code ec;
-  fs::create_directories(parentDir, ec);
-  if (ec) {
-    errOut = "cannot create cache directory '" + parentDir.string() +
-             "': " + ec.message();
+#ifndef _WIN32
+  if (!ensurePrivatePosixCacheDir(parentDir)) {
+    errOut = "unsafe or inaccessible cache directory '" + parentDir.string() +
+             "'";
     return false;
   }
+#else
+  std::error_code initEc;
+  fs::create_directories(parentDir, initEc);
+  if (initEc) {
+    errOut = "cannot create cache directory '" + parentDir.string() +
+             "': " + initEc.message();
+    return false;
+  }
+#endif
+  std::error_code ec;
   for (unsigned attempt = 0; attempt < 32U; ++attempt) {
     const uint64_t seq =
         g_stagingCounter.fetch_add(1U, std::memory_order_relaxed);
@@ -1522,6 +2156,9 @@ bool FastSimScopedDir::createInParent(const fs::path &parentDir,
     fs::path cand = parentDir / (leafPrefix + "-" + std::to_string(nowTicks) +
                                  "-" + std::to_string(seq));
     if (fs::create_directory(cand, ec) && !ec) {
+#ifndef _WIN32
+      (void)::chmod(cand.c_str(), S_IRWXU);
+#endif
       dir = std::move(cand);
       return true;
     }
@@ -1531,6 +2168,52 @@ bool FastSimScopedDir::createInParent(const fs::path &parentDir,
            parentDir.string() + "'";
   return false;
 }
+
+namespace {
+
+bool resolveEffectiveFirtoolForFastSim(const fs::path &callerCwd,
+                                       const std::string &nsxcExe,
+                                       std::string &firtoolOut,
+                                       std::string &errOut) {
+  if (const char *envFt = std::getenv("NSX_FIRTOOL");
+      envFt != nullptr && envFt[0] != '\0') {
+    fs::path fp = resolveAgainstCallerCwd(callerCwd, envFt);
+    if (!isExecutableRegularFile(fp.string())) {
+      errOut = "NSX_FIRTOOL executable not found or not executable: '" +
+               std::string(envFt) + "'";
+      return false;
+    }
+    firtoolOut = canonicalNativePath(fp);
+    return true;
+  }
+
+  const std::array<fs::path, 2> nsxcBases = {
+      fs::path(canonicalNativePath(fs::path(nsxcExe))), fs::path(nsxcExe)};
+  for (const fs::path &nsxcBase : nsxcBases) {
+    fs::path sibling = nsxcBase.parent_path() / kFastSimFirtoolName;
+    if (isExecutableRegularFile(sibling.string())) {
+      firtoolOut = canonicalNativePath(sibling);
+      return true;
+    }
+  }
+  if (auto found = llvm::sys::findProgramByName("firtool")) {
+    if (isExecutableRegularFile(*found)) {
+      firtoolOut = canonicalNativePath(fs::path(*found));
+      return true;
+    }
+  }
+#ifdef NSX_DEFAULT_FIRTOOL
+  if (isExecutableRegularFile(NSX_DEFAULT_FIRTOOL)) {
+    firtoolOut = canonicalNativePath(fs::path(NSX_DEFAULT_FIRTOOL));
+    return true;
+  }
+#endif
+  errOut = "could not locate 'firtool' executable required for --fast "
+           "(install CIRCT firtool or set NSX_FIRTOOL)";
+  return false;
+}
+
+} // namespace
 
 // @req CLI-1.5-009
 bool resolveFastSimToolchain(const char *argv0, const fs::path &callerCwd,
@@ -1544,7 +2227,7 @@ bool resolveFastSimToolchain(const char *argv0, const fs::path &callerCwd,
                verilatorOverride + "'";
       return false;
     }
-    out.verilatorExe = vp.string();
+    out.verilatorExe = canonicalNativePath(vp);
   } else if (const char *envV = std::getenv("NSX_VERILATOR");
              envV != nullptr && envV[0] != '\0') {
     fs::path vp = resolveAgainstCallerCwd(callerCwd, envV);
@@ -1553,9 +2236,9 @@ bool resolveFastSimToolchain(const char *argv0, const fs::path &callerCwd,
                std::string(envV) + "'";
       return false;
     }
-    out.verilatorExe = vp.string();
+    out.verilatorExe = canonicalNativePath(vp);
   } else if (auto found = llvm::sys::findProgramByName("verilator")) {
-    out.verilatorExe = *found;
+    out.verilatorExe = canonicalNativePath(fs::path(*found));
   } else {
     errOut = "could not locate 'verilator' executable on PATH for --fast "
              "(install Verilator or pass --verilator PATH)";
@@ -1567,17 +2250,15 @@ bool resolveFastSimToolchain(const char *argv0, const fs::path &callerCwd,
     errOut = "could not locate 'nsxc' executable required for --fast";
     return false;
   }
-  out.nsxcExe = resolveAgainstCallerCwd(callerCwd, nsxc).string();
-  if (!isExecutableRegularFile(out.nsxcExe)) {
-    errOut = "located 'nsxc' path is not executable: '" + out.nsxcExe + "'";
+  fs::path nsxcPath = resolveAgainstCallerCwd(callerCwd, nsxc);
+  if (!isExecutableRegularFile(nsxcPath.string())) {
+    errOut = "located 'nsxc' path is not executable: '" + nsxcPath.string() +
+             "'";
     return false;
   }
-
-  if (const char *envFt = std::getenv("NSX_FIRTOOL");
-      envFt != nullptr && envFt[0] != '\0') {
-    out.firtoolExe = resolveAgainstCallerCwd(callerCwd, envFt).string();
-  }
-  return true;
+  out.nsxcExe = canonicalNativePath(nsxcPath);
+  return resolveEffectiveFirtoolForFastSim(callerCwd, out.nsxcExe,
+                                           out.firtoolExe, errOut);
 }
 
 // @req CLI-1.0-008
@@ -1585,20 +2266,32 @@ bool resolveFastSimToolchain(const char *argv0, const fs::path &callerCwd,
 fs::path resolveFastSimCacheRoot(const fs::path &preferredBaseDir,
                                  bool hasManifest) {
   fs::path primary = preferredBaseDir / "target" / ".cache" / "fast-sim";
-  if (hasManifest)
+  if (hasManifest) {
+#ifndef _WIN32
+    (void)ensurePrivatePosixCacheDir(primary);
+#endif
     return primary;
+  }
+#ifndef _WIN32
+  if (isSafeDirectPrimaryBasePosix(preferredBaseDir) &&
+      ensurePrivatePosixCacheDir(primary)) {
+    return primary;
+  }
+#else
   std::error_code ec;
   fs::create_directories(primary, ec);
   if (!ec && fs::is_directory(primary, ec))
     return primary;
-  fs::path fallback = fs::temp_directory_path(ec) / "nsx-fast-sim-cache";
-  return ec ? primary : fallback;
+#endif
+  return resolvePrivateFallbackCacheRoot(primary);
 }
 
 bool validateAndNormalizeFastStimulus(const CoreModule &mod,
                                       std::string_view stimText,
                                       std::string &normalizedOut,
+                                      bool &requiresFourStateOut,
                                       std::string &errOut) {
+  requiresFourStateOut = false;
   std::unordered_map<std::string, unsigned> inWidths;
   for (const auto &p : mod.ports) {
     if (p.dir == CorePort::Dir::Input || p.dir == CorePort::Dir::Inout)
@@ -1625,7 +2318,8 @@ bool validateAndNormalizeFastStimulus(const CoreModule &mod,
       if (!normalizeStimTickCmd(ls, lineNo, norm, errOut))
         return false;
     } else if (cmd == "drive") {
-      if (!normalizeStimDriveCmd(ls, lineNo, inWidths, norm, errOut))
+      StimDriveParseCtx dctx{lineNo, inWidths, requiresFourStateOut};
+      if (!normalizeStimDriveCmd(ls, dctx, norm, errOut))
         return false;
     } else if (cmd == "sample") {
       normalizeStimSampleCmd(ls, mod, norm);
@@ -1635,7 +2329,7 @@ bool validateAndNormalizeFastStimulus(const CoreModule &mod,
       return false;
     }
   }
-  normalizedOut = norm.str();
+  normalizedOut = requiresFourStateOut ? std::string{} : norm.str();
   return true;
 }
 
@@ -1656,6 +2350,14 @@ bool compileSharedFastSimUnitSv(const FastSimBuildContext &bctx,
     errOut = "nsxc SystemVerilog generation failed for --fast" +
              formatSubprocessFailureDetail(detail, execErr, ":\n");
     return false;
+  }
+  if (bctx.feRes != nullptr) {
+    std::string rawSv;
+    if (!readTextFile(svOutPath, rawSv, errOut))
+      return false;
+    std::string instSv = instrumentFastSimUnitSv(bctx.feRes->program, rawSv);
+    if (instSv != rawSv && !writeTextFile(svOutPath, instSv, errOut))
+      return false;
   }
   return true;
 }
@@ -1689,11 +2391,19 @@ std::string computeFastSimModuleCacheKey(const FastSimBuildContext &bctx,
 bool isFastSimCacheEntryReady(const fs::path &cacheRootDir,
                               const std::string &cacheKey,
                               fs::path &binPathOut) {
-  if (cacheKey.empty())
+  if (!isValidFastSimCacheKey(cacheKey))
     return false;
   fs::path entryDir = cacheRootDir / cacheKey;
   fs::path marker = entryDir / kFastSimReadyMarker;
   fs::path binPath = entryDir / kFastSimBinName;
+#ifndef _WIN32
+  if (!isSafePosixOwnedMode(cacheRootDir, true, true) ||
+      !isSafePosixOwnedMode(entryDir, true, true) ||
+      !isSafePosixOwnedMode(marker, false, false) ||
+      !isSafePosixOwnedMode(binPath, false, true)) {
+    return false;
+  }
+#endif
   std::error_code ec;
   if (!fs::is_regular_file(marker, ec) || ec)
     return false;
@@ -1773,6 +2483,24 @@ bool finalizeFastWaveOutputs(const CoreModule &mod,
                                      errOut);
 }
 
+bool verifySafeCachedBinaryPath(const fs::path &binPath, std::string &errOut) {
+#ifndef _WIN32
+  const fs::path entryDir = binPath.parent_path();
+  const fs::path rootDir = entryDir.parent_path();
+  if (!isSafePosixOwnedMode(rootDir, true, true) ||
+      !isSafePosixOwnedMode(entryDir, true, true) ||
+      !isSafePosixOwnedMode(binPath, false, true)) {
+    errOut = "refusing to execute unsafe cached simulation binary: '" +
+             binPath.string() + "'";
+    return false;
+  }
+#else
+  (void)binPath;
+  (void)errOut;
+#endif
+  return true;
+}
+
 } // namespace
 
 // @req CLI-1.5-009
@@ -1781,6 +2509,8 @@ bool runFastSimBinarySession(const fs::path &binPath, const CoreModule &mod,
                              FastSimExecutionOutput &out, std::string &errOut) {
   out = FastSimExecutionOutput{};
   out.result.moduleName = mod.name;
+  if (!verifySafeCachedBinaryPath(binPath, errOut))
+    return false;
 
   FastSimScopedDir runTmp;
   if (!runTmp.createTemp("nsx_fast_run", errOut))

@@ -27,12 +27,12 @@ def resolve_sim_driver_binary() -> Path | None:
     if override:
         cand = Path(override)
         if cand.is_file():
-            return cand
+            return cand.resolve()
         sys.stderr.write(f"Missing NSX_SIM_ADAPTER_BIN executable: {cand}\n")
         return None
     for cand in (STANDALONE_BIN, NSXC_BIN):
         if cand.is_file():
-            return cand
+            return cand.resolve()
     sys.stderr.write(
         f"Missing NSXSim binary (checked {STANDALONE_BIN} and {NSXC_BIN})\n"
     )
@@ -221,25 +221,42 @@ def main() -> int:
         )
         proc = subprocess.run(cmd, cwd=tmp_dir, capture_output=True, text=True)
 
-        raw_diags = (
-            json.loads(diag_path.read_text(encoding="utf-8"))
-            if diag_path.is_file()
-            else []
-        )
-        has_err_diag = any(d.get("severity") == "error" for d in raw_diags)
-        if actions:
-            accepted = (not has_err_diag) and (
-                proc.returncode == 0 or sim_rep_path.is_file()
+        if proc.returncode < 0 or proc.returncode >= 128:
+            sys.stderr.write(
+                proc.stderr
+                or f"NSXSim driver terminated by signal (exit {proc.returncode})\n"
             )
-            if not accepted and not has_err_diag and proc.returncode != 0:
-                sys.stderr.write(proc.stderr)
+            return 1
+
+        if diag_path.is_file():
+            try:
+                raw_diags = json.loads(diag_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                sys.stderr.write(
+                    f"Invalid diagnostics JSON from NSXSim driver: {exc}\n"
+                )
                 return 1
         else:
-            accepted = (proc.returncode == 0) and (not has_err_diag)
+            raw_diags = []
 
-        nsxc_res = parse_diagnostics(diag_path, core_path, target_mode, accepted)
-        if not accepted:
+        has_err_diag = any(d.get("severity") == "error" for d in raw_diags)
+        if has_err_diag:
+            nsxc_res = parse_diagnostics(diag_path, core_path, target_mode, False)
             return write_adapter_reply("reject", observe, nsxc_res)
+
+        accepted = (
+            (proc.returncode == 0 or sim_rep_path.is_file())
+            if actions
+            else (proc.returncode == 0)
+        )
+        if not accepted:
+            sys.stderr.write(
+                proc.stderr
+                or f"NSXSim driver failed without error diagnostics (exit {proc.returncode})\n"
+            )
+            return 1
+
+        nsxc_res = parse_diagnostics(diag_path, core_path, target_mode, True)
 
         ports: dict = {}
         if "ports" in observe and core_path.is_file():
