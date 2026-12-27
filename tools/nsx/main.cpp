@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "LecCmd.h"
+#include "SimTestCmd.h"
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
@@ -19,14 +20,10 @@
 #include <algorithm>
 #include <cstddef> // IWYU pragma: keep
 #include <filesystem>
-#include <functional> // IWYU pragma: keep
 #include <iostream>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <system_error>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -51,6 +48,12 @@ void printHelp() {
             << "  verify [opts]   Run implicit safety BMC / k-induction verification\n"
             << "                  (--top NAME, --bound K, --prove, --wave FILE,\n"
             << "                   --emit-smt2 FILE, --json [FILE...])\n"
+            << "  sim [options]   Run 4-state cycle simulation on project or files\n"
+            << "                  (--top NAME, --max-cycles N, --reset-cycles N,\n"
+            << "                   --sim-stim FILE, --wave FILE, --json [FILE...])\n"
+            << "  test [options]  Discover and run package simulation testbenches in parallel\n"
+            << "                  (--filter PATTERN, --max-cycles N, --reset-cycles N,\n"
+            << "                   -j/--jobs N, --json)\n"
             << "  lec [options]   Run circuit equivalence (<lhs> <rhs>) or SV translation\n"
             << "                  validation (--codegen [--backend smt|lean] [FILE...])\n"
             << "  build [options] Compile project sources to target/<package.name>.sv\n"
@@ -578,123 +581,7 @@ bool buildLintFrontendOptions(const Manifest &m, const ResolvedBuildPlan &plan,
   feOpts.ppOpts.includeDirs = plan.includeDirs;
   if (!m.top.empty())
     feOpts.topName = m.top;
-  return applyManifestCircuitOptions(m.options, feOpts, errOut);
-}
-
-bool isPathWithinDir(const fs::path &candidate, const fs::path &dir) {
-  if (candidate.empty() || dir.empty())
-    return false;
-  auto cIt = candidate.begin();
-  auto dIt = dir.begin();
-  for (; dIt != dir.end(); ++dIt, ++cIt) {
-    if (cIt == candidate.end() || *cIt != *dIt)
-      return false;
-  }
-  return true;
-}
-
-unsigned matchedDirDepth(const fs::path &candidate, const fs::path &dir) {
-  if (!isPathWithinDir(candidate, dir))
-    return 0U;
-  unsigned depth = 0U;
-  for (const auto &part : dir) {
-    (void)part;
-    ++depth;
-  }
-  return depth;
-}
-
-fs::path canonicalizeAgainstRoot(const fs::path &rootDir,
-                                 const std::string &rawPath) {
-  if (rawPath.empty())
-    return {};
-  fs::path p(rawPath);
-  if (!p.is_absolute())
-    p = rootDir / p;
-  std::error_code ec;
-  fs::path canon = fs::weakly_canonical(p, ec);
-  if (ec || canon.empty())
-    return p.lexically_normal();
-  return canon;
-}
-
-struct OwnPackageFilter {
-  fs::path ownRoot;
-  fs::path depsCacheDir;
-  std::unordered_set<std::string> ownExplicitFiles;
-  std::unordered_set<std::string> depExplicitFiles;
-  std::vector<fs::path> externalDepRoots;
-
-  bool isOwnFile(const Manifest &m, const std::string &diagFile) const {
-    if (diagFile.empty())
-      return true;
-    fs::path canon = canonicalizeAgainstRoot(m.rootDir, diagFile);
-    if (ownExplicitFiles.count(canon.string()) > 0)
-      return true;
-    if (depExplicitFiles.count(canon.string()) > 0)
-      return false;
-    if (isPathWithinDir(canon, depsCacheDir))
-      return false;
-    unsigned ownDepth = matchedDirDepth(canon, ownRoot);
-    if (ownDepth == 0U)
-      return false;
-    unsigned maxDepDepth = 0U;
-    for (const auto &depRoot : externalDepRoots)
-      maxDepDepth = std::max(maxDepDepth, matchedDirDepth(canon, depRoot));
-    return ownDepth > maxDepDepth;
-  }
-};
-
-OwnPackageFilter buildOwnPackageFilter(const Manifest &m,
-                                       const ResolvedBuildPlan &plan) {
-  OwnPackageFilter filter;
-  std::error_code ec;
-  filter.ownRoot = fs::weakly_canonical(m.rootDir, ec);
-  if (ec || filter.ownRoot.empty())
-    filter.ownRoot = m.rootDir.lexically_normal();
-  filter.depsCacheDir =
-      canonicalizeAgainstRoot(m.rootDir, (fs::path("target") / ".deps").string());
-
-  for (const auto &src : m.sources) {
-    filter.ownExplicitFiles.insert(
-        canonicalizeAgainstRoot(m.rootDir, src).string());
-  }
-  for (size_t i = 0; i + 1 < plan.packages.size(); ++i) {
-    const Manifest &depPkg = plan.packages[i];
-    for (const auto &depSrc : depPkg.sources) {
-      filter.depExplicitFiles.insert(
-          canonicalizeAgainstRoot(depPkg.rootDir, depSrc).string());
-    }
-    fs::path depRoot = fs::weakly_canonical(depPkg.rootDir, ec);
-    if (ec || depRoot.empty())
-      depRoot = depPkg.rootDir.lexically_normal();
-    if (depRoot != filter.ownRoot)
-      filter.externalDepRoots.push_back(std::move(depRoot));
-  }
-  return filter;
-}
-
-void printRichLintDiagnostics(const Manifest &m,
-                              const std::vector<Diagnostic> &diags) {
-  std::unordered_map<std::string, std::string> sourceCache;
-  for (const auto &d : diags) {
-    std::string_view srcView;
-    if (!d.loc.file.empty()) {
-      auto it = sourceCache.find(d.loc.file);
-      if (it == sourceCache.end()) {
-        std::string loaded;
-        std::string ioErr;
-        fs::path p = fs::path(d.loc.file).is_absolute()
-                         ? fs::path(d.loc.file)
-                         : (m.rootDir / d.loc.file);
-        (void)readTextFile(p, loaded, ioErr);
-        it = sourceCache.emplace(d.loc.file, std::move(loaded)).first;
-      }
-      srcView = it->second;
-    }
-    // @req CLI-3.0-001
-    std::cerr << formatDiagnosticRich(d, srcView);
-  }
+  return nsx::cli::applyManifestCircuitOptions(m.options, feOpts, errOut);
 }
 
 // @req CLI-1.0-007
@@ -757,16 +644,21 @@ int cmdLint(const std::vector<std::string> &args) {
   if (!feRes.diag.hasError)
     nsx::lint::runLintChecks(feRes.ast, feRes.index, feRes.program, feRes.diag);
 
-  OwnPackageFilter ownFilter = buildOwnPackageFilter(m, plan);
+  std::vector<std::string> diagFiles;
+  diagFiles.reserve(feRes.diag.diags.size());
+  for (const auto &d : feRes.diag.diags)
+    diagFiles.push_back(d.loc.file);
+  std::vector<bool> ownFlags = nsx::cli::classifyOwnPackageFiles(
+      m, plan, diagFiles, /*includeTestSources=*/false);
+
   std::vector<Diagnostic> emittedDiags;
   emittedDiags.reserve(feRes.diag.diags.size());
   bool hasError = feRes.diag.hasError;
   bool hasWarning = false;
-  for (const auto &d : feRes.diag.diags) {
-    if (d.severity != DiagnosticSeverity::Error &&
-        !ownFilter.isOwnFile(m, d.loc.file)) {
+  for (size_t i = 0; i < feRes.diag.diags.size(); ++i) {
+    const auto &d = feRes.diag.diags[i];
+    if (d.severity != DiagnosticSeverity::Error && !ownFlags[i])
       continue;
-    }
     if (d.severity == DiagnosticSeverity::Error)
       hasError = true;
     else if (d.severity == DiagnosticSeverity::Warning)
@@ -784,7 +676,7 @@ int cmdLint(const std::vector<std::string> &args) {
     }
   }
 
-  printRichLintDiagnostics(m, emittedDiags);
+  nsx::cli::emitRichCliDiagnostics(m.rootDir, emittedDiags);
   if (hasError || (cliOpts.denyWarnings && hasWarning))
     return 1;
   return 0;
@@ -1036,7 +928,9 @@ bool parseVerifyArgs(const std::vector<std::string> &args,
 }
 
 // @req CLI-1.4-001
-int loadVerifyInputs(const VerifyCmdConfig &cfg, ScopedWorkDir &cwdGuard,
+int loadVerifyInputs(const VerifyCmdConfig &cfg,
+                     nsx::cli::ScopedWorkDir &cwdGuard,
+                     fs::path &diagBaseDirOut,
                      std::vector<std::string> &sourcesOut,
                      FrontendCompileOptions &feOpts) {
   feOpts.checkOnly = true;
@@ -1056,7 +950,7 @@ int loadVerifyInputs(const VerifyCmdConfig &cfg, ScopedWorkDir &cwdGuard,
   ResolvedBuildPlan plan;
   // @req CLI-1.1-009
   if (!resolveBuildPlan(m, plan, err) ||
-      !applyManifestCircuitOptions(m.options, feOpts, err)) {
+      !nsx::cli::applyManifestCircuitOptions(m.options, feOpts, err)) {
     std::cerr << "nsx verify: " << err << "\n";
     return 2;
   }
@@ -1068,6 +962,7 @@ int loadVerifyInputs(const VerifyCmdConfig &cfg, ScopedWorkDir &cwdGuard,
     std::cerr << "nsx verify: " << err << "\n";
     return 2;
   }
+  diagBaseDirOut = m.rootDir;
   sourcesOut = std::move(plan.compileSources);
   return 0;
 }
@@ -1126,10 +1021,12 @@ int cmdVerify(const std::vector<std::string> &args) {
     return 2;
   }
 
-  ScopedWorkDir cwdGuard;
+  nsx::cli::ScopedWorkDir cwdGuard;
+  fs::path diagBaseDir = callerCwd;
   std::vector<std::string> compileSources;
   FrontendCompileOptions feOpts;
-  int loadRc = loadVerifyInputs(cfg, cwdGuard, compileSources, feOpts);
+  int loadRc =
+      loadVerifyInputs(cfg, cwdGuard, diagBaseDir, compileSources, feOpts);
   if (loadRc != 0)
     return loadRc;
 
@@ -1146,7 +1043,7 @@ int cmdVerify(const std::vector<std::string> &args) {
   }
   if (feRes.diag.hasError || feRes.selectedModule == nullptr) {
     // @req CLI-1.4-003
-    emitRichCliDiagnostics(feRes.diag.diags);
+    nsx::cli::emitRichCliDiagnostics(diagBaseDir, feRes.diag.diags);
     if (cfg.jsonStdout) {
       std::cout << "{\"schema_version\":\"1.0\",\"passed\":false,"
                 << "\"overall_status\":\"COMPILE_ERROR\",\"properties\":[],"
@@ -1163,7 +1060,8 @@ int cmdVerify(const std::vector<std::string> &args) {
   auto vRes = nsx::verify::verifyCoreModule(*feRes.selectedModule, vOpts);
   for (const auto &vd : vRes.diagnostics)
     feRes.diag.diags.push_back(vd);
-  emitRichCliDiagnostics(feRes.diag.diags);
+  // @req CLI-1.4-003
+  nsx::cli::emitRichCliDiagnostics(diagBaseDir, feRes.diag.diags);
 
   if (!emitVerifyArtifacts(callerCwd, cfg, vRes))
     return 2;
@@ -1210,6 +1108,10 @@ int main(int argc, char **argv) {
     return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/true);
   if (cmd == "verify")
     return cmdVerify(subArgs);
+  if (cmd == "sim")
+    return nsx::cli::cmdSim(subArgs);
+  if (cmd == "test")
+    return nsx::cli::cmdTest(subArgs);
   if (cmd == "lec")
     return cmdLec(argv[0], subArgs);
   if (cmd == "build")

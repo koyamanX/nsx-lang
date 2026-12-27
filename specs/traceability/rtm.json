@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0",
   "summary": {
-    "total_ids": 877,
+    "total_ids": 884,
     "nsx_ids": 731,
     "ebnf_ids": 86,
-    "cli_ids": 60,
-    "with_compliance_cases": 835,
+    "cli_ids": 67,
+    "with_compliance_cases": 842,
     "with_quint": 425,
-    "with_compiler": 877,
+    "with_compiler": 884,
     "with_lean": 366,
     "with_traces": 0
   },
@@ -30770,7 +30770,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 20,
+        "line": 22,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx new NAME` は、`package.name` を `NAME`、`build.sources` を `[\"src/main.nsx\"]` とした `NAME/nsx.toml` および `NAME/sr"
       },
@@ -30781,7 +30781,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 164,
+          "line": 167,
           "via": "req-tag"
         }
       ],
@@ -30795,7 +30795,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 21,
+        "line": 23,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` は、自パッケージの `build.sources` と `test.sources` に列挙された各ファイルを出現順に重複なく整形し、整形前後で差分のあるファイルだけを書き戻さなければならない。"
       },
@@ -30812,7 +30812,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 519,
+          "line": 522,
           "via": "req-tag"
         }
       ],
@@ -30826,7 +30826,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 22,
+        "line": 24,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、整形差分のある対象ファイル名を表示しなければならない。"
       },
@@ -30838,7 +30838,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 275,
+          "line": 278,
           "via": "req-tag"
         }
       ],
@@ -30852,7 +30852,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 23,
+        "line": 25,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `nsx fmt --check` は、対象ファイルを書き換えてはならない。"
       },
@@ -30864,7 +30864,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 511,
+          "line": 514,
           "via": "req-tag"
         }
       ],
@@ -30878,7 +30878,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 24,
+        "line": 26,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインで `-O0`・`-O1`・`-O2`・`--debu"
       },
@@ -30892,17 +30892,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 75,
+          "line": 78,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 810,
+          "line": 702,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 879,
+          "line": 771,
           "via": "req-tag"
         }
       ],
@@ -30916,7 +30916,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 25,
+        "line": 27,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` が指定された場合"
       },
@@ -30931,17 +30931,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 76,
+          "line": 79,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 811,
+          "line": 703,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 880,
+          "line": 772,
           "via": "req-tag"
         }
       ],
@@ -30955,14 +30955,15 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 26,
+        "line": 28,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx` の `fmt`・`lint`・`check`・`build`、ならびに入力ファイル引数を省略した `nsx verify` および `nsx lec --codegen` は、カレントディレクトリから親方向に"
+        "summary": "`[SHALL]` `nsx` の `fmt`・`lint`・`check`・`test`・`build`、ならびに入力ファイル引数を省略した `nsx verify`・`nsx sim`・および `nsx lec --codegen` は"
       },
       "quint": [],
       "compliance_cases": [
         "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::upward_manifest_and_relative_paths"
       ],
@@ -30978,13 +30979,23 @@
           "via": "req-tag"
         },
         {
-          "file": "tools/nsx/main.cpp",
-          "line": 700,
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 369,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1082,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1051,
+          "line": 587,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 945,
           "via": "req-tag"
         }
       ],
@@ -30998,7 +31009,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 27,
+        "line": 29,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、各マニフェスト内の相対パスをその `nsx.toml` のあるディレクトリを基準として解決し、`target/` 出力先をルートパッケージの `nsx.toml` のあるディレクトリを基準として解決しなけ"
       },
@@ -31020,7 +31031,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 127,
+          "line": 130,
           "via": "req-tag"
         }
       ],
@@ -31034,7 +31045,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 28,
+        "line": 30,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `nsx fmt` および `nsx fmt --check` は、`dependencies` で参照された外部依存パッケージのファイルを検査または書き換えてはならない。"
       },
@@ -31050,7 +31061,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 345,
+          "line": 348,
           "via": "req-tag"
         }
       ],
@@ -31064,7 +31075,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 64,
+        "line": 66,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの必須キー `package.name`（空でない文字列）を検証し、生成する `.sv` のベース名に使用しなければならない。"
       },
@@ -31094,7 +31105,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 65,
+        "line": 67,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの必須キー `build.sources`（空でない文字列1個以上の配列）を検証し、配列の順番をパッケージ内のコンパイル順としなければならない。"
       },
@@ -31124,7 +31135,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 66,
+        "line": 68,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された9項目の回路設定以外のオプション、未知のテーブル・未知のキー、重複するテーブル・キー、"
       },
@@ -31162,7 +31173,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 67,
+        "line": 69,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `package.version`（省略時は `\"0.1.0\"`）を受け付け、空文字列または文字列以外の型が指定された場合はエラーを報告しなければならない。"
       },
@@ -31192,7 +31203,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 68,
+        "line": 70,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `package.edition`（省略時は `\"1.0\"`）を検証し、`\"1.0\"` 以外の値または文字列以外の型が指定された場合はエラーを報告しなければならない。"
       },
@@ -31222,7 +31233,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 69,
+        "line": 71,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.top` に有効な NSX 識別子が指定されたとき `nsx check` および `nsx build` で `--top <build.top>` を適用し、"
       },
@@ -31244,12 +31255,12 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 80,
+          "line": 83,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1063,
+          "line": 957,
           "via": "req-tag"
         }
       ],
@@ -31263,7 +31274,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 70,
+        "line": 72,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、省略可能な `[test]` テーブルの `sources` キー（指定時は空でない文字列1個以上の配列）を検証して `nsx check` および `nsx build` の合成対象から分離し、空配列・"
       },
@@ -31299,7 +31310,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 71,
+        "line": 73,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、省略可能な `[dependencies]` テーブルの各項目 `<pkg>` について、`{ path = \"DIR\" }`、`{ git = \"URL\", tag = \"TAG\" }`、または `{ "
       },
@@ -31329,7 +31340,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 72,
+        "line": 74,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx check` および `nsx build` は、`[dependencies]` で宣言された依存パッケージの `nsx.toml` を再帰的に読み込んでトポロジカル順に依存先の `build.sources"
       },
@@ -31346,17 +31357,17 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 96,
+          "line": 99,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 874,
+          "line": 766,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1057,
+          "line": 951,
           "via": "req-tag"
         }
       ],
@@ -31370,7 +31381,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 82,
+        "line": 84,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` の整形は、コメント、リテラルの表記、宣言順、および文の順序を保持しなければならない。"
       },
@@ -31387,7 +31398,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 451,
+          "line": 454,
           "via": "req-tag"
         }
       ],
@@ -31401,7 +31412,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 83,
+        "line": 85,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` の整形は冪等であり、整形済みのファイルを続けて整形したときに差分を生じない結果としなければならない。"
       },
@@ -31418,7 +31429,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 452,
+          "line": 455,
           "via": "req-tag"
         }
       ],
@@ -31432,7 +31443,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 84,
+        "line": 86,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` は、自パッケージの `build.sources` および `test.sources` の全対象の構文を検査してから書き戻しを行わなければならない。"
       },
@@ -31444,7 +31455,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 346,
+          "line": 349,
           "via": "req-tag"
         }
       ],
@@ -31458,7 +31469,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 85,
+        "line": 87,
         "tag": "SHALL",
         "summary": "`[SHALL]` 自パッケージの `build.sources` または `test.sources` のいずれかに構文エラーまたは入出力エラーがある場合、`nsx fmt` は全対象ファイルを元の状態に保たなければならない。"
       },
@@ -31470,7 +31481,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 362,
+          "line": 365,
           "via": "req-tag"
         }
       ],
@@ -31484,7 +31495,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 86,
+        "line": 88,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、全対象が整形済みのとき終了コード `0` を返さなければならない。"
       },
@@ -31495,7 +31506,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 514,
+          "line": 517,
           "via": "req-tag"
         }
       ],
@@ -31509,7 +31520,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 87,
+        "line": 89,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、構文検査に成功し1個以上の対象に整形差分があるとき終了コード `1` を返さなければならない。"
       },
@@ -31520,7 +31531,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 515,
+          "line": 518,
           "via": "req-tag"
         }
       ],
@@ -31534,7 +31545,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 88,
+        "line": 90,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、構文エラー・マニフェスト不正・入出力エラー等で検査を完了できないとき終了コード `2` を返さなければならない。"
       },
@@ -31546,7 +31557,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 380,
+          "line": 383,
           "via": "req-tag"
         }
       ],
@@ -31560,7 +31571,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 110,
+        "line": 112,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を用いて構文・意味解析を実行した上で、自パッケージのモジュールに対する"
       },
@@ -31576,7 +31587,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 701,
+          "line": 588,
           "via": "req-tag"
         }
       ],
@@ -31590,7 +31601,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 111,
+        "line": 113,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `nsx lint` は、`dependencies` で参照された外部依存パッケージのファイルに対する静的品質警告を出力してはならない。"
       },
@@ -31606,7 +31617,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 702,
+          "line": 589,
           "via": "req-tag"
         }
       ],
@@ -31620,7 +31631,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 112,
+        "line": 114,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、`--diagnostics-json FILE` が指定されたとき、検出した診断を Diagnostic 1.0 スキーマの JSON 配列として `FILE` に書き出さなければならない。"
       },
@@ -31631,7 +31642,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 703,
+          "line": 590,
           "via": "req-tag"
         }
       ],
@@ -31645,7 +31656,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 113,
+        "line": 115,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、コンパイルエラーがなく、かつ `--deny-warnings` 未指定または警告が0件のとき終了コード `0` を返さなければならない。"
       },
@@ -31656,7 +31667,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 704,
+          "line": 591,
           "via": "req-tag"
         }
       ],
@@ -31670,7 +31681,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 114,
+        "line": 116,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、コンパイルエラーがあるとき、または `--deny-warnings` 指定時に1件以上の警告があるとき終了コード `1` を返さなければならない。"
       },
@@ -31681,7 +31692,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 705,
+          "line": 592,
           "via": "req-tag"
         }
       ],
@@ -31695,7 +31706,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 115,
+        "line": 117,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、未知のオプション・引数値の欠落・マニフェスト不正・依存解決失敗・入出力エラー等で検査を完了できないとき終了コード `2` を返さなければならない。"
       },
@@ -31706,22 +31717,22 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 545,
+          "line": 548,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 556,
+          "line": 559,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 564,
+          "line": 567,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 706,
+          "line": 593,
           "via": "req-tag"
         }
       ],
@@ -31735,7 +31746,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 137,
+        "line": 139,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、入力ファイル引数が省略されたときは依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を用い、1個以上の入力ファイル引"
       },
@@ -31746,7 +31757,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1038,
+          "line": 930,
           "via": "req-tag"
         }
       ],
@@ -31760,7 +31771,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 138,
+        "line": 140,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、`--bound K`（省略時は `20`）で指定された非負整数の展開サイクル数 `K` までリセット初期状態からの有界モデル検査を実行し、`--prove` が併せて指定されたときは深さ "
       },
@@ -31771,7 +31782,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1018,
+          "line": 910,
           "via": "req-tag"
         }
       ],
@@ -31785,7 +31796,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 139,
+        "line": 141,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、安全性プロパティの違反が検出されたときに違反箇所（競合する2文がある場合は両方の位置）と仕様番号を含む Diagnostic 1.0 形式の診断を出力し、かつ `--wave FILE` が"
       },
@@ -31806,12 +31817,17 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1083,
+          "line": 978,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1148,
+          "line": 1045,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1063,
           "via": "req-tag"
         }
       ],
@@ -31825,7 +31841,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 140,
+        "line": 142,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、`--emit-smt2 FILE` が指定されたとき対象モジュールの `QF_ABV` SMT-LIB2 遷移系を `FILE` に書き出し、`--json` が指定されたとき検証結果の "
       },
@@ -31836,12 +31852,12 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1019,
+          "line": 911,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1077,
+          "line": 972,
           "via": "req-tag"
         }
       ],
@@ -31855,7 +31871,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 141,
+        "line": 143,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、コンパイルエラーがなく全対象プロパティが有界モデル検査で安全（`--prove` 未指定時）または k-帰納法で証明済み（`--prove` 指定時）となったとき終了コード `0` を返し、"
       },
@@ -31866,7 +31882,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1116,
+          "line": 1011,
           "via": "req-tag"
         }
       ],
@@ -31880,7 +31896,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 142,
+        "line": 144,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、未知のオプション・引数値の欠落・負または不正な `--bound` 値・`.vcd` および `.json` 以外の `--wave` 拡張子・マニフェスト不正・依存解決失敗・または入出力エ"
       },
@@ -31891,37 +31907,337 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 899,
+          "line": 791,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 911,
+          "line": 803,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 924,
+          "line": 816,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 935,
+          "line": 827,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1020,
+          "line": 912,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1029,
+          "line": 921,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1139,
+          "line": 1036,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.5-001",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 159,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx sim` は、入力ファイル引数が省略されたときは依存グラフから解決した `build.sources` 列にルートパッケージの `test.sources` を重複なく連結したコンパイル単位と `build.o"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 370,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 415,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1025,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.5-002",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 160,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx sim` は、最大実行サイクル数 `--max-cycles N`（既定値 `100000`）および自動実行時の初期リセットサイクル数 `--reset-cycles N`（既定値 `1`）を適用し、`--si"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 216,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 291,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 322,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 518,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1026,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.5-003",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 161,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx sim` は、コンパイルエラー・実行時エラー・`_stop` 到達・およびメモリ書込ハザードがいずれも発生せずにシミュレーションが完了したとき終了コード `0` を返し、コンパイルエラー・`_stop` 到達・"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 205,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 217,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 229,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 292,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 323,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 340,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 494,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 524,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1027,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.5-004",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 162,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx test` は、依存グラフから解決した `build.sources` 列にルートパッケージの `test.sources` を重複なく連結したコンパイル単位と `build.options` を用いて `si"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 616,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 713,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1083,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.5-005",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 163,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx test` は、選択された各 `simulation` モジュールに対して `--max-cycles N`（既定値 `100000`）および `--reset-cycles N`（既定値 `1`）で独立にシミ"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 668,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1084,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.5-006",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 164,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx test` は、`-j N` または `--jobs N`（`N` は1以上の整数）で指定された並列ワーカー数で選択された `simulation` モジュールを並列実行し、完了順にかかわらずテストの宣言順で各"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 546,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 617,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 752,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 812,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1085,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.5-007",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 165,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx test` は、コンパイルエラーがなく選択された全 `simulation` テストが合格したとき（選択されたテストが0件の場合を含む）終了コード `0` を返し、コンパイルエラーがあるか1件以上のテストが不合"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 547,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 559,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 618,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1086,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1149,
           "via": "req-tag"
         }
       ],
@@ -31935,7 +32251,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 157,
+        "line": 180,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec <LHS> <RHS>` は、左辺 `<LHS>` と右辺 `<RHS>` の各入力ファイル（カンマ区切りの複数ファイル指定を含む）について、各辺の `--compat` または `--rhs-comp"
       },
@@ -31960,7 +32276,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 158,
+        "line": 181,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec <LHS> <RHS>` は、`--bound K`（省略時は `20`）で指定された非負整数の展開サイクル数 `K` までリセット初期状態からの有界等価性検査を実行し、`--prove` が併せて指定"
       },
@@ -31985,7 +32301,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 159,
+        "line": 182,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec --codegen` は、入力ファイル引数が省略されたときは依存グラフから解決した `build.sources` 列・`build.top`・および `build.options`（コマンドラインの "
       },
@@ -32020,7 +32336,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 160,
+        "line": 183,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec --codegen` は、`--backend smt|lean`（省略時は `smt`）を受け付け、`smt` 指定時は内蔵 SMT ソルバによる1サイクル普遍等価検証を、`lean` 指定時は外部翻"
       },
@@ -32056,7 +32372,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 161,
+        "line": 184,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec` は、等価性不一致が検出されたときに不一致となった外部出力または状態要素を示す診断を標準エラー出力に報告し、回路間等価検証で `--wave FILE` が指定されているときは最短不一致サイクルまでの差"
       },
@@ -32091,7 +32407,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 162,
+        "line": 185,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec` は、コンパイルエラーがなく比較対象が有界等価（回路間検証で `--prove` 未指定時）または等価証明済み（回路間検証の `--prove` 指定時および `--codegen` 指定時）となったと"
       },
@@ -32122,7 +32438,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 163,
+        "line": 186,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lec` は、未知または併用不可のオプション・引数の欠落または過剰・不正な `--bound` 値や `--backend` 値・`.vcd` および `.json` 以外の `--wave` 拡張子・入力ファ"
       },
@@ -32248,7 +32564,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 212,
+        "line": 235,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、コマンドラインで指定された1個以上の入力ファイルを指定順に1つのコンパイル単位として処理し、通常のコンパイルでは対象モジュールを1個の SystemVerilog ファイルに出力しなければならない。"
       },
@@ -32273,7 +32589,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 213,
+        "line": 236,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--output FILE` 指定時に出力先を `FILE` とし、入力が1個で `--output` 省略時は入力と同じディレクトリで拡張子を `.sv` に置き換えたパスを用い、複数入力から HD"
       },
@@ -32298,7 +32614,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 214,
+        "line": 237,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc --check` は、構文・意味検査のみを実行して HDL ファイルを生成せず、`--output` と併用された場合はエラーを報告しなければならない。"
       },
@@ -32323,7 +32639,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 215,
+        "line": 238,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc -E` は、前処理のみを実行し、前処理済みソースを `--output` 指定先または標準出力へ出力しなければならない。"
       },
@@ -32348,7 +32664,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 216,
+        "line": 239,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`-I DIR`、`-D NAME[=VALUE]`（`=VALUE` 省略時は `1`）、および `-U NAME` を各入力ファイルの前処理に適用しなければならない。"
       },
@@ -32383,7 +32699,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 217,
+        "line": 240,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--top NAME` で対象トップモジュールを指定でき、省略時は最終モジュールを対象とし、指定した名前のモジュールが存在しない場合はエラーを報告しなければならない。"
       },
@@ -32408,7 +32724,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 218,
+        "line": 241,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--target synth|sim`（既定値 `synth`）を受け付け、`synth` では `simulation` モジュールと表示・終了タスクを除外しつつ `_readmemb`/`_rea"
       },
@@ -32433,7 +32749,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 219,
+        "line": 242,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--clock-edge rising|falling`（既定値 `rising`）、`--reset-polarity active-high|active-low`（既定値 `active-hig"
       },
@@ -32478,7 +32794,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 220,
+        "line": 243,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--emit-debug-map "
       },
@@ -32539,7 +32855,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 221,
+        "line": 244,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--help` で使用法を、`--version` でバージョン情報を表示して終了コード `0` で終了しなければならない。"
       },
@@ -32569,7 +32885,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 222,
+        "line": 245,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--compat strict|nsl`（`--compat=strict` および `--compat=nsl` 形式も受理、既定値 `strict`）を受け付け、`strict` では本仕様の全制"
       },
@@ -32604,7 +32920,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 223,
+        "line": 246,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、最適化レベル `-O0`・`-O1`・`-O2`（既定値 `-O2`）および `--debug`（デバッグ出力モードを有効化し最適化レベルを `-O0` に設定）を引数順の後勝ち規則で受け付け、`--e"
       },
@@ -32635,12 +32951,12 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 77,
+          "line": 80,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 812,
+          "line": 704,
           "via": "req-tag"
         },
         {
@@ -32684,7 +33000,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 227,
+        "line": 250,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、診断メッセージを標準エラー出力に出力しなければならない。"
       },
@@ -32695,6 +33011,7 @@
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs",
         "specs/tools/check_cli.py::upward_manifest_and_relative_paths"
@@ -32706,23 +33023,33 @@
           "via": "req-tag"
         },
         {
-          "file": "tools/nsx/main.cpp",
-          "line": 381,
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 512,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 860,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1000,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 695,
+          "line": 384,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 868,
+          "line": 760,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 875,
+          "line": 767,
           "via": "req-tag"
         },
         {
@@ -32741,7 +33068,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 228,
+        "line": 251,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、未知のオプション、引数値の欠落、または規定外のオプション値をエラーとして拒否しなければならない。"
       },
@@ -32752,6 +33079,7 @@
         "specs/tools/check_cli.py::manifest_options_and_equivalence",
         "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs",
         "specs/tools/check_cli.py::nsxc_compat_nsl_mode"
@@ -32808,93 +33136,143 @@
           "via": "req-tag"
         },
         {
-          "file": "tools/nsx/main.cpp",
-          "line": 245,
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 168,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 179,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 206,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 218,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 230,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 311,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 324,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 548,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 560,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 636,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 256,
+          "line": 248,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 261,
+          "line": 259,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 281,
+          "line": 264,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 295,
+          "line": 284,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 303,
+          "line": 298,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 546,
+          "line": 306,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 557,
+          "line": 549,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 565,
+          "line": 560,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 818,
+          "line": 568,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 830,
+          "line": 710,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 839,
+          "line": 722,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 900,
+          "line": 731,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 912,
+          "line": 792,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 925,
+          "line": 804,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 936,
+          "line": 817,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1010,
+          "line": 828,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1030,
+          "line": 902,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 922,
           "via": "req-tag"
         },
         {
@@ -32928,9 +33306,9 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 229,
+        "line": 252,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、および第1.6節の "
+        "summary": "`[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、第1.5節の `ns"
       },
       "quint": [],
       "compliance_cases": [
@@ -32939,18 +33317,29 @@
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
+        "specs/tools/check_cli.py::nsx_sim_and_test_subcommands",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs"
       ],
       "compiler": [
         {
-          "file": "tools/nsx/main.cpp",
-          "line": 165,
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 525,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/SimTestCmd.cpp",
+          "line": 1150,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 526,
+          "line": 168,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 529,
           "via": "req-tag"
         },
         {
@@ -32969,7 +33358,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 230,
+        "line": 253,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイルまたは整形の検査に失敗した場合、`nsx` と `nsxc` は既存の出力ファイルおよび対象ファイルを書き換えずに保持しなければならない。"
       },
@@ -32981,12 +33370,12 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 382,
+          "line": 385,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 881,
+          "line": 773,
           "via": "req-tag"
         },
         {

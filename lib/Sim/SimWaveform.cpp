@@ -419,6 +419,10 @@ bool detectSimWaveFormat(const std::string &path, SimWaveFormat &fmtOut) {
   return false;
 }
 
+std::string jsonEscapeSimText(std::string_view text) {
+  return jsonEscapeBytesUtf8Safe(text);
+}
+
 std::string renderSimWaveformVcd(const CoreModule &mod,
                                  const SimRunResult &res) {
   const auto &tr = res.trace;

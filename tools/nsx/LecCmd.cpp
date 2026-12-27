@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "LecCmd.h"
+#include "SimTestCmd.h"
 
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
@@ -25,7 +26,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1321,23 +1321,7 @@ bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
 
 void emitRichCliDiagnostics(const std::vector<Diagnostic> &diags) {
   // @req CLI-3.0-001
-  std::map<std::string, std::string> cachedFiles;
-  const std::string blank;
-  for (const auto &d : diags) {
-    const std::string *textPtr = &blank;
-    if (!d.loc.file.empty()) {
-      auto it = cachedFiles.find(d.loc.file);
-      if (it == cachedFiles.end()) {
-        std::string content;
-        std::string err;
-        if (!readTextFile(d.loc.file, content, err))
-          content.clear();
-        it = cachedFiles.emplace(d.loc.file, std::move(content)).first;
-      }
-      textPtr = &it->second;
-    }
-    std::cerr << formatDiagnosticRich(d, *textPtr);
-  }
+  emitRichCliDiagnostics({}, diags);
 }
 
 fs::path resolveAgainstCallerCwd(const fs::path &callerCwd,

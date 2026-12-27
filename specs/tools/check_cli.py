@@ -72,11 +72,13 @@ def test_upward_manifest_and_relative_paths(nsx: Path, nsxc: Path) -> None:
         # Missing nsx.toml upward -> error on stderr, non-zero exit
         missing_dir = root / "empty"
         missing_dir.mkdir()
-        for sub in ("fmt", "lint", "check", "verify", "build"):
+        for sub in ("fmt", "lint", "check", "verify", "sim", "test", "build"):
             res = _run([str(nsx), sub], cwd=missing_dir, env=env)
             assert res.returncode != 0, f"nsx {sub} unexpectedly succeeded without nsx.toml"
             assert res.stderr.strip(), f"nsx {sub} must report error on stderr"
         assert _run([str(nsx), "lint"], cwd=missing_dir, env=env).returncode == 2
+        assert _run([str(nsx), "sim"], cwd=missing_dir, env=env).returncode == 2
+        assert _run([str(nsx), "test"], cwd=missing_dir, env=env).returncode == 2
         lec_cg_missing = _run([str(nsx), "lec", "--codegen"], cwd=missing_dir, env=env)
         assert lec_cg_missing.returncode == 2 and lec_cg_missing.stderr.strip()
 
@@ -1423,6 +1425,162 @@ def test_cli_opt_level_and_debug_map(nsx: Path, nsxc: Path) -> None:
             assert bad_res.returncode != 0 and bad_res.stderr.strip(), bad_cmd
 
 
+def test_nsx_sim_and_test_subcommands(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.5-001..007: nsx sim and nsx test manifest/file modes, wave/json, parallel test runner."""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_simtest_") as tmp:
+        root = Path(tmp)
+
+        # 外部依存パッケージ（自身の simulation モジュールを含めておき、nsx test から除外されることも検証する）
+        dep = root / "alu_dep"
+        (dep / "src").mkdir(parents=True)
+        (dep / "nsx.toml").write_text(
+            '[package]\nname = "alu_dep"\n[build]\nsources = ["src/alu.nsx"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (dep / "src" / "alu.nsx").write_text(
+            "declare DepAdder { input a[8], b[8]; output s[8]; }\n"
+            "module DepAdder { s = a + b; }\n"
+            "declare DepInternalTb simulation { output ok; }\n"
+            "module DepInternalTb { ok = 1; _stop(); }\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        # ルートプロジェクト: build.sources + test.sources
+        proj = root / "calc_app"
+        (proj / "src").mkdir(parents=True)
+        (proj / "tests").mkdir(parents=True)
+        (proj / "nsx.toml").write_text(
+            '[package]\nname = "calc_app"\n'
+            '[build]\nsources = ["src/acc.nsx"]\ntop = "AccUnit"\n'
+            'options = ["--reset-polarity", "active-low"]\n'
+            '[test]\nsources = ["tests/tb_acc.nsx"]\n'
+            '[dependencies]\nalu_dep = { path = "../alu_dep" }\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "src" / "acc.nsx").write_text(
+            "declare AccUnit { input inc[8]; output val[8]; }\n"
+            "module AccUnit {\n"
+            "    DepAdder add_u;\n"
+            "    reg total[8] = 8'd0;\n"
+            "    add_u.a = total;\n"
+            "    add_u.b = inc;\n"
+            "    total := add_u.s;\n"
+            "    val = total;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "tests" / "tb_acc.nsx").write_text(
+            "declare TbAccFast simulation { output done; }\n"
+            "module TbAccFast {\n"
+            "    AccUnit u;\n"
+            "    reg step[4] = 4'd0;\n"
+            "    u.inc = 8'd3;\n"
+            "    step := step + 4'd1;\n"
+            "    done = (step == 4'd3);\n"
+            "    if (step == 4'd3) {\n"
+            '        _display("acc=%d", u.val);\n'
+            "        if (u.val == 8'd9) _finish(); else _stop();\n"
+            "    }\n"
+            "}\n"
+            "declare TbAccZero simulation { output done; }\n"
+            "module TbAccZero {\n"
+            "    AccUnit u;\n"
+            "    reg step[4] = 4'd0;\n"
+            "    u.inc = 8'd0;\n"
+            "    step := step + 4'd1;\n"
+            "    done = (step == 4'd2);\n"
+            "    if (step == 4'd2) {\n"
+            "        if (u.val == 8'd0) _finish(); else _stop();\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        # nsx sim: サブディレクトリからマニフェスト解決 + --top + --wave (.vcd / .json) + 表示出力
+        vcd_out = root / "tb_fast.vcd"
+        wjson_out = root / "tb_fast.wave.json"
+        r_sim_txt = _run(
+            [str(nsx), "sim", "--top", "TbAccFast", "--max-cycles", "20", "--wave", str(vcd_out)],
+            cwd=proj / "src",
+        )
+        assert r_sim_txt.returncode == 0, r_sim_txt.stderr
+        assert "acc=9" in r_sim_txt.stdout
+        assert vcd_out.is_file() and "$dumpvars" in vcd_out.read_text(encoding="utf-8")
+
+        r_sim_json = _run(
+            [str(nsx), "sim", "--top=TbAccFast", "--reset-cycles=1", f"--wave={wjson_out}", "--json"],
+            cwd=proj,
+        )
+        assert r_sim_json.returncode == 0, r_sim_json.stderr
+        sim_rep = json.loads(r_sim_json.stdout)
+        assert sim_rep["module"] == "TbAccFast" and sim_rep["passed"] is True
+        assert sim_rep["stop_reason"] == "finish" and "acc=9" in sim_rep["stdout"]
+        assert json.loads(wjson_out.read_text(encoding="utf-8"))["module"] == "TbAccFast"
+
+        # nsx sim: マニフェスト外での明示ファイル + --sim-stim 実行とエラー終了コード (1 / 2)
+        standalone_dir = root / "standalone_sim"
+        standalone_dir.mkdir()
+        dut_p = standalone_dir / "pair.nsx"
+        dut_p.write_text(
+            "declare PairXor { input x[4], y[4]; output z[4]; }\n"
+            "module PairXor { z = x ^ y; }\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        stim_p = standalone_dir / "pair.stim"
+        stim_p.write_text("drive x=4'hA y=4'h5\nsample z\n", encoding="utf-8", newline="\n")
+        r_stim = _run([str(nsx), "sim", "--sim-stim", str(stim_p), "--json", str(dut_p)], cwd=standalone_dir)
+        assert r_stim.returncode == 0, r_stim.stderr
+        assert json.loads(r_stim.stdout)["scripted_samples"][0]["z"]["hex"] == "f"
+        # --sim-stim と --reset-cycles の同時指定は不正オプションとして終了コード 2 で拒否する
+        assert (
+            _run(
+                [str(nsx), "sim", "--sim-stim", str(stim_p), "--reset-cycles=1", str(dut_p)],
+                cwd=standalone_dir,
+            ).returncode
+            == 2
+        )
+
+        # パス衝突・オプション不正 -> 2、_stop / コンパイルエラー -> 1
+        alias_src = standalone_dir / "collide.json"
+        alias_src.write_text(dut_p.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        assert _run([str(nsx), "sim", "--wave", str(alias_src), str(alias_src)], cwd=standalone_dir).returncode == 2
+        assert _run([str(nsx), "sim", "--wave", "bad.ext", str(dut_p)], cwd=standalone_dir).returncode == 2
+        assert _run([str(nsx), "sim", "--unknown", str(dut_p)], cwd=standalone_dir).returncode == 2
+
+        stop_p = standalone_dir / "stop_only.nsx"
+        stop_p.write_text(
+            "declare StopTb simulation { output f; }\nmodule StopTb { f = 0; _stop(); }\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        assert _run([str(nsx), "sim", str(stop_p)], cwd=standalone_dir).returncode == 1
+
+        # nsx test: 外部依存の DepInternalTb を除外して自パッケージ2件を並列合格 (exit 0)
+        r_test_ok = _run([str(nsx), "test", "-j", "2", "--json"], cwd=proj / "src")
+        assert r_test_ok.returncode == 0, r_test_ok.stderr
+        t_rep = json.loads(r_test_ok.stdout)
+        assert t_rep["passed"] is True and t_rep["total"] == 2
+        assert [t["module"] for t in t_rep["tests"]] == ["TbAccFast", "TbAccZero"]
+
+        # nsx test: --filter 部分一致および0件一致 (exit 0)
+        r_filt = _run([str(nsx), "test", "--filter", "Zero", "--json"], cwd=proj)
+        assert r_filt.returncode == 0 and json.loads(r_filt.stdout)["total"] == 1
+        r_none = _run([str(nsx), "test", "--filter=NoMatchMod", "--json"], cwd=proj)
+        assert r_none.returncode == 0 and json.loads(r_none.stdout)["total"] == 0
+
+        # nsx test: _finish 未到達タイムアウトは不合格 (exit 1)、不正並列数は exit 2
+        r_to = _run([str(nsx), "test", "--max-cycles", "2", "--json"], cwd=proj)
+        assert r_to.returncode == 1
+        assert json.loads(r_to.stdout)["failed_count"] >= 1
+        assert _run([str(nsx), "test", "-j", "0"], cwd=proj).returncode == 2
+
+
 def test_nsx_lec_circuits_and_codegen(nsx: Path, nsxc: Path) -> None:
     """CLI-1.6-001..007: nsx lec 回路間等価検証および --codegen SystemVerilog 翻訳等価検証。"""
     with tempfile.TemporaryDirectory(prefix="nsx_cli_lec_") as tmp:
@@ -1733,6 +1891,16 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
         ],
         test_cli_opt_level_and_debug_map,
+    ),
+    (
+        "nsx_sim_and_test_subcommands",
+        [
+            "CLI-1.0-007",
+            "CLI-1.5-001", "CLI-1.5-002", "CLI-1.5-003",
+            "CLI-1.5-004", "CLI-1.5-005", "CLI-1.5-006", "CLI-1.5-007",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_nsx_sim_and_test_subcommands,
     ),
     (
         "nsx_lec_circuits_and_codegen",

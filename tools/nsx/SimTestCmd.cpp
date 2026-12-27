@@ -1,0 +1,1154 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "SimTestCmd.h"
+#include "LecCmd.h"
+
+#include "nsx/Driver/Manifest.h"
+#include "nsx/Driver/SourceDriver.h"
+#include "nsx/Frontend/AST.h"
+#include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Sim/FourState.h"
+#include "nsx/Sim/SimEngine.h"
+#include "nsx/Sim/SimWaveform.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace nsx::cli {
+
+using namespace nsx::driver;
+using namespace nsx::fe;
+
+namespace {
+
+bool isPathWithinDirectory(const fs::path &candidate, const fs::path &dir) {
+  if (candidate.empty() || dir.empty())
+    return false;
+  auto cIt = candidate.begin();
+  auto dIt = dir.begin();
+  for (; dIt != dir.end(); ++dIt, ++cIt) {
+    if (cIt == candidate.end() || *cIt != *dIt)
+      return false;
+  }
+  return true;
+}
+
+unsigned countMatchedDirDepth(const fs::path &candidate, const fs::path &dir) {
+  if (!isPathWithinDirectory(candidate, dir))
+    return 0U;
+  unsigned depth = 0U;
+  for (const auto &part : dir) {
+    (void)part;
+    ++depth;
+  }
+  return depth;
+}
+
+fs::path canonicalizeAgainstBase(const fs::path &baseDir,
+                                 const std::string &rawPath) {
+  if (rawPath.empty())
+    return {};
+  fs::path p(rawPath);
+  if (!p.is_absolute() && !baseDir.empty())
+    p = baseDir / p;
+  std::error_code ec;
+  fs::path canon = fs::weakly_canonical(p, ec);
+  if (ec || canon.empty())
+    return p.lexically_normal();
+  return canon;
+}
+
+struct PackageOwnershipIndex {
+  fs::path ownRoot;
+  fs::path depsCacheDir;
+  std::set<std::string> ownExplicitFiles;
+  std::set<std::string> depExplicitFiles;
+  std::vector<fs::path> externalDepRoots;
+
+  bool isOwnSource(const fs::path &rootDir, const std::string &rawFile) const {
+    if (rawFile.empty())
+      return true;
+    fs::path canon = canonicalizeAgainstBase(rootDir, rawFile);
+    if (depExplicitFiles.count(canon.string()) > 0U)
+      return false;
+    if (ownExplicitFiles.count(canon.string()) > 0U)
+      return true;
+    if (isPathWithinDirectory(canon, depsCacheDir))
+      return false;
+    unsigned ownDepth = countMatchedDirDepth(canon, ownRoot);
+    if (ownDepth == 0U)
+      return false;
+    unsigned maxDepDepth = 0U;
+    for (const auto &depRoot : externalDepRoots)
+      maxDepDepth = std::max(maxDepDepth, countMatchedDirDepth(canon, depRoot));
+    return ownDepth > maxDepDepth;
+  }
+};
+
+PackageOwnershipIndex buildOwnershipIndex(const Manifest &m,
+                                          const ResolvedBuildPlan &plan,
+                                          bool includeTestSources) {
+  PackageOwnershipIndex idx;
+  std::error_code ec;
+  idx.ownRoot = fs::weakly_canonical(m.rootDir, ec);
+  if (ec || idx.ownRoot.empty())
+    idx.ownRoot = m.rootDir.lexically_normal();
+  idx.depsCacheDir =
+      canonicalizeAgainstBase(m.rootDir, (fs::path("target") / ".deps").string());
+
+  for (const auto &src : m.sources)
+    idx.ownExplicitFiles.insert(
+        canonicalizeAgainstBase(m.rootDir, src).string());
+  if (includeTestSources) {
+    for (const auto &tSrc : m.testSources)
+      idx.ownExplicitFiles.insert(
+          canonicalizeAgainstBase(m.rootDir, tSrc).string());
+  }
+
+  for (size_t i = 0; i + 1U < plan.packages.size(); ++i) {
+    const Manifest &depPkg = plan.packages[i];
+    for (const auto &depSrc : depPkg.sources) {
+      idx.depExplicitFiles.insert(
+          canonicalizeAgainstBase(depPkg.rootDir, depSrc).string());
+    }
+    fs::path depRoot = fs::weakly_canonical(depPkg.rootDir, ec);
+    if (ec || depRoot.empty())
+      depRoot = depPkg.rootDir.lexically_normal();
+    if (depRoot != idx.ownRoot)
+      idx.externalDepRoots.push_back(std::move(depRoot));
+  }
+  return idx;
+}
+
+fs::path resolveRelativeTo(const fs::path &baseDir, const std::string &raw) {
+  fs::path p(raw);
+  return p.is_absolute() ? p : (baseDir / p);
+}
+
+std::vector<std::string>
+collectSimAndTestCompileSources(const Manifest &m,
+                                const ResolvedBuildPlan &plan) {
+  std::vector<std::string> combined;
+  combined.reserve(plan.compileSources.size() + m.testSources.size());
+  std::set<std::string> seen;
+  for (const auto &src : plan.compileSources) {
+    std::string key = canonicalizeAgainstBase(m.rootDir, src).generic_string();
+    if (seen.insert(key).second)
+      combined.push_back(src);
+  }
+  for (const auto &tSrc : m.testSources) {
+    std::string key = canonicalizeAgainstBase(m.rootDir, tSrc).generic_string();
+    if (seen.insert(key).second)
+      combined.push_back(tSrc);
+  }
+  return combined;
+}
+
+bool consumeNextCliValue(const std::vector<std::string> &args, size_t &idx,
+                         const char *cmdPrefix, const char *flagName,
+                         std::string &valOut) {
+  if (idx + 1U >= args.size() || args[idx + 1U].empty()) {
+    // @req CLI-3.0-002
+    std::cerr << cmdPrefix << ": missing value for '" << flagName << "'\n";
+    return false;
+  }
+  valOut = args[++idx];
+  return true;
+}
+
+bool parseCycleCountFlag(const char *cmdPrefix, const char *flagName,
+                         const std::string &raw, uint64_t &out) {
+  if (!nsx::sim::parseSimUint64(raw, out)) {
+    // @req CLI-3.0-002
+    std::cerr << cmdPrefix << ": invalid " << flagName << " '" << raw
+              << "' (expected non-negative integer)\n";
+    return false;
+  }
+  return true;
+}
+
+// ============================================================================
+// `nsx sim` implementation
+// ============================================================================
+
+struct SimCmdConfig {
+  std::string topOverride;
+  uint64_t maxCycles = 100000;
+  uint64_t resetCycles = 1;
+  bool hasExplicitResetCycles = false;
+  std::string stimPath;
+  std::string wavePath;
+  nsx::sim::SimWaveFormat waveFmt = nsx::sim::SimWaveFormat::Vcd;
+  bool jsonStdout = false;
+  std::vector<std::string> directFiles;
+};
+
+bool applySimTopValue(const std::string &raw, std::string &topOut) {
+  if (raw.empty() || !isValidNsxIdentifier(raw)) {
+    // @req CLI-1.5-003
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: invalid --top module identifier '" << raw << "'\n";
+    return false;
+  }
+  topOut = raw;
+  return true;
+}
+
+bool applySimWaveValue(const std::string &raw, SimCmdConfig &cfg) {
+  if (raw.empty() || !nsx::sim::detectSimWaveFormat(raw, cfg.waveFmt)) {
+    // @req CLI-1.5-002
+    // @req CLI-1.5-003
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: --wave path '" << raw
+              << "' must end with .vcd or .json\n";
+    return false;
+  }
+  cfg.wavePath = raw;
+  return true;
+}
+
+bool applySimStimValue(const std::string &raw, std::string &stimOut) {
+  if (raw.empty()) {
+    // @req CLI-1.5-003
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: empty --sim-stim path\n";
+    return false;
+  }
+  stimOut = raw;
+  return true;
+}
+
+bool tryParseAttachedSimFlag(const std::string &a, SimCmdConfig &cfg,
+                             bool &handled) {
+  handled = true;
+  if (a.rfind("--top=", 0) == 0)
+    return applySimTopValue(a.substr(6), cfg.topOverride);
+  if (a.rfind("--max-cycles=", 0) == 0) {
+    return parseCycleCountFlag("nsx sim", "--max-cycles", a.substr(13),
+                               cfg.maxCycles);
+  }
+  if (a.rfind("--reset-cycles=", 0) == 0) {
+    cfg.hasExplicitResetCycles = true;
+    return parseCycleCountFlag("nsx sim", "--reset-cycles", a.substr(15),
+                               cfg.resetCycles);
+  }
+  if (a.rfind("--sim-stim=", 0) == 0)
+    return applySimStimValue(a.substr(11), cfg.stimPath);
+  if (a.rfind("--wave=", 0) == 0)
+    return applySimWaveValue(a.substr(7), cfg);
+  handled = false;
+  return true;
+}
+
+bool tryParseSpacedSimFlag(const std::vector<std::string> &args, size_t &idx,
+                           SimCmdConfig &cfg, bool &handled) {
+  const std::string &a = args[idx];
+  handled = true;
+  std::string val;
+  if (a == "--top") {
+    return consumeNextCliValue(args, idx, "nsx sim", "--top", val) &&
+           applySimTopValue(val, cfg.topOverride);
+  }
+  if (a == "--max-cycles") {
+    return consumeNextCliValue(args, idx, "nsx sim", "--max-cycles", val) &&
+           parseCycleCountFlag("nsx sim", "--max-cycles", val, cfg.maxCycles);
+  }
+  if (a == "--reset-cycles") {
+    cfg.hasExplicitResetCycles = true;
+    return consumeNextCliValue(args, idx, "nsx sim", "--reset-cycles", val) &&
+           parseCycleCountFlag("nsx sim", "--reset-cycles", val,
+                               cfg.resetCycles);
+  }
+  if (a == "--sim-stim") {
+    return consumeNextCliValue(args, idx, "nsx sim", "--sim-stim", val) &&
+           applySimStimValue(val, cfg.stimPath);
+  }
+  if (a == "--wave") {
+    return consumeNextCliValue(args, idx, "nsx sim", "--wave", val) &&
+           applySimWaveValue(val, cfg);
+  }
+  handled = false;
+  return true;
+}
+
+// @req CLI-1.5-002
+// @req CLI-1.5-003
+bool parseSimArgs(const std::vector<std::string> &args, SimCmdConfig &cfg) {
+  cfg = SimCmdConfig{};
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &a = args[i];
+    if (a == "--json") {
+      cfg.jsonStdout = true;
+      continue;
+    }
+    bool handled = false;
+    if (!tryParseAttachedSimFlag(a, cfg, handled))
+      return false;
+    if (handled)
+      continue;
+    if (!tryParseSpacedSimFlag(args, i, cfg, handled))
+      return false;
+    if (handled)
+      continue;
+    if (!a.empty() && a[0] == '-') {
+      // @req CLI-3.0-002
+      std::cerr << "nsx sim: unknown option '" << a << "'\n";
+      return false;
+    }
+    if (a.empty()) {
+      std::cerr << "nsx sim: empty file path argument\n";
+      return false;
+    }
+    cfg.directFiles.push_back(a);
+  }
+  if (cfg.hasExplicitResetCycles && !cfg.stimPath.empty()) {
+    // @req CLI-1.5-002
+    // @req CLI-1.5-003
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: --reset-cycles cannot be combined with --sim-stim "
+                 "(control reset in the stimulus script via "
+                 "reset_on/reset_off)\n";
+    return false;
+  }
+  return true;
+}
+
+bool checkWaveNotAliasingPath(const fs::path &waveAbsPath,
+                              const std::string &rawWaveArg,
+                              const fs::path &candidatePath,
+                              const char *candidateLabel) {
+  if (waveAbsPath.empty() || candidatePath.empty())
+    return true;
+  if (pathsAliasSameFile(waveAbsPath, candidatePath)) {
+    // @req CLI-1.5-003
+    std::cerr << "nsx sim: --wave output '" << rawWaveArg
+              << "' must not alias " << candidateLabel << " '"
+              << candidatePath.string() << "'\n";
+    return false;
+  }
+  return true;
+}
+
+bool checkWaveNotAliasingList(const fs::path &waveAbsPath,
+                              const std::string &rawWaveArg,
+                              const fs::path &baseDir,
+                              const std::vector<std::string> &paths,
+                              const char *label) {
+  if (waveAbsPath.empty())
+    return true;
+  return std::all_of(paths.begin(), paths.end(), [&](const std::string &item) {
+    return checkWaveNotAliasingPath(waveAbsPath, rawWaveArg,
+                                    resolveRelativeTo(baseDir, item), label);
+  });
+}
+
+struct SimCompileSetup {
+  fs::path compileBaseDir;
+  std::string manifestFallbackTop;
+  std::vector<std::string> compileSources;
+  FrontendCompileOptions feOpts;
+};
+
+// @req CLI-1.0-007
+// @req CLI-1.5-001
+int prepareSimCompileSetup(const SimCmdConfig &cfg, const fs::path &callerCwd,
+                           const fs::path &waveAbsPath,
+                           SimCompileSetup &setup) {
+  setup = SimCompileSetup{};
+  if (!cfg.directFiles.empty()) {
+    setup.compileBaseDir = callerCwd;
+    setup.compileSources = cfg.directFiles;
+    setup.feOpts.config.target = CompileTarget::Sim;
+    setup.feOpts.topName = cfg.topOverride;
+    return checkWaveNotAliasingList(waveAbsPath, cfg.wavePath, callerCwd,
+                                    setup.compileSources, "input file")
+               ? 0
+               : 2;
+  }
+
+  Manifest m;
+  std::string err;
+  if (!findAndLoadManifest(m, err)) {
+    std::cerr << "nsx sim: " << err << "\n";
+    return 2;
+  }
+  if (!checkWaveNotAliasingPath(waveAbsPath, cfg.wavePath, m.manifestPath,
+                                "manifest file")) {
+    return 2;
+  }
+  ResolvedBuildPlan plan;
+  if (!resolveBuildPlan(m, plan, err) ||
+      !applyManifestCircuitOptions(m.options, setup.feOpts, err)) {
+    std::cerr << "nsx sim: " << err << "\n";
+    return 2;
+  }
+  setup.compileBaseDir = m.rootDir;
+  setup.manifestFallbackTop = m.top;
+  setup.feOpts.config.target = CompileTarget::Sim;
+  setup.feOpts.topName = cfg.topOverride;
+  setup.feOpts.ppOpts.includeDirs = plan.includeDirs;
+  setup.compileSources = collectSimAndTestCompileSources(m, plan);
+  if (!checkWaveNotAliasingList(waveAbsPath, cfg.wavePath, m.rootDir,
+                                setup.compileSources, "input file")) {
+    return 2;
+  }
+  return 0;
+}
+
+// @req CLI-1.5-001
+const CoreModule *resolveSimTargetModule(const SimCmdConfig &cfg,
+                                         const SimCompileSetup &setup,
+                                         FrontendCompileResult &feRes) {
+  if (feRes.diag.hasError)
+    return nullptr;
+  if (!cfg.topOverride.empty())
+    return feRes.selectedModule;
+
+  const CoreModule *uniqueSimMod = nullptr;
+  size_t simCount = 0;
+  for (const auto &mod : feRes.program.modules) {
+    if (mod.isSimulation) {
+      uniqueSimMod = &mod;
+      ++simCount;
+    }
+  }
+  if (simCount == 1U)
+    return uniqueSimMod;
+
+  if (!setup.manifestFallbackTop.empty()) {
+    const CoreModule *byManifestTop =
+        selectTargetCoreModule(feRes.program, setup.manifestFallbackTop);
+    if (byManifestTop == nullptr && !setup.compileSources.empty()) {
+      feRes.diag.error("E4021", "sema", {setup.compileSources.front(), 1, 1},
+                       "top module '" + setup.manifestFallbackTop +
+                           "' not found");
+    }
+    return byManifestTop;
+  }
+  return selectTargetCoreModule(feRes.program, "");
+}
+
+void emitSimCompileErrorJson(const std::vector<Diagnostic> &diags) {
+  std::cout << "{\"schema_version\":\"1.0\",\"module\":\"\","
+            << "\"passed\":false,\"stop_reason\":\"COMPILE_ERROR\","
+            << "\"cycles_executed\":0,\"stdout\":\"\","
+            << "\"warnings\":[],\"errors\":[],"
+            << "\"diagnostics\":" << diagnosticsToJson(diags) << "}\n";
+}
+
+void emitSimRuntimePrecheckJson(const std::string &modName,
+                                const std::string &errMsg) {
+  std::cout << "{\"schema_version\":\"1.0\",\"module\":\""
+            << jsonEscape(modName)
+            << "\",\"passed\":false,\"stop_reason\":\"runtime_error\","
+            << "\"cycles_executed\":0,\"stdout\":\"\",\"warnings\":[],"
+            << "\"errors\":[\"" << jsonEscape(errMsg)
+            << "\"],\"final_samples\":{},\"scripted_samples\":[],"
+            << "\"events\":[]}\n";
+}
+
+int executeCompiledSimModule(const SimCmdConfig &cfg,
+                             const CoreModule &selectedMod,
+                             std::string stimText,
+                             const fs::path &waveAbsPath) {
+  if (!selectedMod.externalInstances.empty()) {
+    std::string errMsg =
+        "cannot simulate module '" + selectedMod.name +
+        "' containing external interface instance '" +
+        selectedMod.externalInstances.front().instName +
+        "' without simulation model";
+    std::cerr << "nsx sim: " << errMsg << "\n";
+    if (cfg.jsonStdout)
+      emitSimRuntimePrecheckJson(selectedMod.name, errMsg);
+    return 1;
+  }
+
+  nsx::sim::SimCliInvocation inv;
+  inv.maxCycles = cfg.maxCycles;
+  inv.resetCycles = cfg.resetCycles;
+  inv.hasStimulus = !cfg.stimPath.empty();
+  inv.stimulusText = std::move(stimText);
+  inv.wavePath = cfg.wavePath;
+  inv.waveFmt = cfg.waveFmt;
+
+  nsx::sim::SimCliOutputs out;
+  std::string simErr;
+  if (!nsx::sim::executeSimSession(selectedMod, inv, out, simErr)) {
+    // @req CLI-1.5-003
+    std::cerr << "nsx sim: " << simErr << "\n";
+    return 2;
+  }
+
+  if (!cfg.wavePath.empty()) {
+    std::string writeErr;
+    if (!writeTextFile(waveAbsPath, out.wavePayload, writeErr)) {
+      std::cerr << "nsx sim: " << writeErr << "\n";
+      return 2;
+    }
+  }
+
+  for (const auto &w : out.result.warnings)
+    std::cerr << w << "\n";
+  for (const auto &e : out.result.errors)
+    std::cerr << e << "\n";
+  if (out.result.stopReason == nsx::sim::SimStopReason::Stop) {
+    // @req CLI-3.0-001
+    std::cerr << "nsx sim: module '" << selectedMod.name
+              << "' stopped via _stop at cycle " << out.result.cyclesExecuted
+              << "\n";
+  }
+
+  // @req CLI-1.5-002
+  if (cfg.jsonStdout) {
+    std::cout << nsx::sim::renderSimReportJson(out.result);
+  } else if (!out.result.stdoutText.empty()) {
+    std::cout << out.result.stdoutText;
+  }
+  // @req CLI-1.5-003
+  // @req CLI-3.0-003
+  return out.result.passed() ? 0 : 1;
+}
+
+// ============================================================================
+// `nsx test` implementation
+// ============================================================================
+
+struct TestCmdConfig {
+  std::string filterPattern;
+  bool hasFilter = false;
+  uint64_t maxCycles = 100000;
+  uint64_t resetCycles = 1;
+  unsigned explicitJobs = 0;
+  bool jsonStdout = false;
+};
+
+bool applyTestJobsValue(const std::string &raw, unsigned &jobsOut) {
+  uint64_t parsed = 0;
+  if (!nsx::sim::parseSimUint64(raw, parsed) || parsed == 0ULL ||
+      parsed > 4096ULL) {
+    // @req CLI-1.5-006
+    // @req CLI-1.5-007
+    // @req CLI-3.0-002
+    std::cerr << "nsx test: invalid jobs count '" << raw
+              << "' (expected integer 1..4096)\n";
+    return false;
+  }
+  jobsOut = static_cast<unsigned>(parsed);
+  return true;
+}
+
+bool applyTestFilterValue(const std::string &raw, TestCmdConfig &cfg) {
+  if (raw.empty()) {
+    // @req CLI-1.5-007
+    // @req CLI-3.0-002
+    std::cerr << "nsx test: empty --filter pattern\n";
+    return false;
+  }
+  cfg.hasFilter = true;
+  cfg.filterPattern = raw;
+  return true;
+}
+
+bool tryParseAttachedTestFlag(const std::string &a, TestCmdConfig &cfg,
+                              bool &handled) {
+  handled = true;
+  if (a.rfind("--filter=", 0) == 0)
+    return applyTestFilterValue(a.substr(9), cfg);
+  if (a.rfind("--max-cycles=", 0) == 0) {
+    return parseCycleCountFlag("nsx test", "--max-cycles", a.substr(13),
+                               cfg.maxCycles);
+  }
+  if (a.rfind("--reset-cycles=", 0) == 0) {
+    return parseCycleCountFlag("nsx test", "--reset-cycles", a.substr(15),
+                               cfg.resetCycles);
+  }
+  if (a.rfind("--jobs=", 0) == 0)
+    return applyTestJobsValue(a.substr(7), cfg.explicitJobs);
+  if (a.rfind("-j", 0) == 0 && a.size() > 2U)
+    return applyTestJobsValue(a.substr(2), cfg.explicitJobs);
+  handled = false;
+  return true;
+}
+
+bool tryParseSpacedTestFlag(const std::vector<std::string> &args, size_t &idx,
+                            TestCmdConfig &cfg, bool &handled) {
+  const std::string &a = args[idx];
+  handled = true;
+  std::string val;
+  if (a == "--filter") {
+    return consumeNextCliValue(args, idx, "nsx test", "--filter", val) &&
+           applyTestFilterValue(val, cfg);
+  }
+  if (a == "--max-cycles") {
+    return consumeNextCliValue(args, idx, "nsx test", "--max-cycles", val) &&
+           parseCycleCountFlag("nsx test", "--max-cycles", val, cfg.maxCycles);
+  }
+  if (a == "--reset-cycles") {
+    return consumeNextCliValue(args, idx, "nsx test", "--reset-cycles", val) &&
+           parseCycleCountFlag("nsx test", "--reset-cycles", val,
+                               cfg.resetCycles);
+  }
+  if (a == "-j" || a == "--jobs") {
+    return consumeNextCliValue(args, idx, "nsx test", a.c_str(), val) &&
+           applyTestJobsValue(val, cfg.explicitJobs);
+  }
+  handled = false;
+  return true;
+}
+
+// @req CLI-1.5-004
+// @req CLI-1.5-006
+// @req CLI-1.5-007
+bool parseTestArgs(const std::vector<std::string> &args, TestCmdConfig &cfg) {
+  cfg = TestCmdConfig{};
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &a = args[i];
+    if (a == "--json") {
+      cfg.jsonStdout = true;
+      continue;
+    }
+    bool handled = false;
+    if (!tryParseAttachedTestFlag(a, cfg, handled))
+      return false;
+    if (handled)
+      continue;
+    if (!tryParseSpacedTestFlag(args, i, cfg, handled))
+      return false;
+    if (handled)
+      continue;
+    // @req CLI-3.0-002
+    std::cerr << "nsx test: unknown option or argument '" << a << "'\n";
+    return false;
+  }
+  return true;
+}
+
+struct TestModuleOutcome {
+  std::string moduleName;
+  bool passed = false;
+  std::string stopReason;
+  std::string failureLabel;
+  uint64_t cyclesExecuted = 0;
+  uint64_t durationMs = 0;
+  std::string stdoutText;
+  std::vector<std::string> warnings;
+  std::vector<std::string> errors;
+};
+
+std::string classifyTestFailureLabel(nsx::sim::SimStopReason reason) {
+  switch (reason) {
+  case nsx::sim::SimStopReason::Stop:
+    return "STOP";
+  case nsx::sim::SimStopReason::MaxCycles:
+    return "TIMEOUT (MAX_CYCLES)";
+  case nsx::sim::SimStopReason::MemHazard:
+    return "MEM_HAZARD";
+  default:
+    return "RUNTIME_ERROR";
+  }
+}
+
+// @req CLI-1.5-005
+TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
+                                       uint64_t maxCycles,
+                                       uint64_t resetCycles) {
+  const auto t0 = std::chrono::steady_clock::now();
+  TestModuleOutcome out;
+  out.moduleName = mod.name;
+
+  if (!mod.externalInstances.empty()) {
+    out.passed = false;
+    out.stopReason = "runtime_error";
+    out.failureLabel = "RUNTIME_ERROR";
+    out.errors.push_back("cannot simulate module '" + mod.name +
+                         "' containing external interface instance '" +
+                         mod.externalInstances.front().instName +
+                         "' without simulation model");
+  } else {
+    nsx::sim::SimConfig simCfg;
+    simCfg.maxCycles = maxCycles;
+    simCfg.resetCycles = resetCycles;
+    simCfg.recordWaveform = false;
+    simCfg.enableRuntimeChecks = true;
+    simCfg.executeSimTasks = true;
+
+    nsx::sim::SimEngine engine(mod, simCfg);
+    nsx::sim::SimRunResult res = engine.runAuto();
+    out.passed =
+        res.errors.empty() && (res.stopReason == nsx::sim::SimStopReason::Finish);
+    out.stopReason = nsx::sim::simStopReasonToString(res.stopReason);
+    out.failureLabel =
+        out.passed ? "PASS" : classifyTestFailureLabel(res.stopReason);
+    out.cyclesExecuted = res.cyclesExecuted;
+    out.stdoutText = std::move(res.stdoutText);
+    out.warnings = std::move(res.warnings);
+    out.errors = std::move(res.errors);
+  }
+
+  const auto elapsed = std::chrono::steady_clock::now() - t0;
+  out.durationMs = static_cast<uint64_t>(
+      std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(
+                               elapsed)
+                               .count()));
+  return out;
+}
+
+// @req CLI-1.5-004
+std::vector<const CoreModule *>
+discoverSelectedTestModules(const Manifest &m, const ResolvedBuildPlan &plan,
+                            const FrontendCompileResult &feRes,
+                            const TestCmdConfig &cfg) {
+  std::map<std::string, std::string> modFileMap;
+  for (const auto &astMod : feRes.ast.modules)
+    modFileMap[astMod.name] = astMod.loc.file;
+
+  PackageOwnershipIndex ownIdx =
+      buildOwnershipIndex(m, plan, /*includeTestSources=*/true);
+  std::vector<const CoreModule *> selected;
+  for (const auto &cm : feRes.program.modules) {
+    if (!cm.isSimulation)
+      continue;
+    auto it = modFileMap.find(cm.name);
+    const std::string defFile = (it != modFileMap.end()) ? it->second : "";
+    if (!ownIdx.isOwnSource(m.rootDir, defFile))
+      continue;
+    if (cfg.hasFilter &&
+        cm.name.find(cfg.filterPattern) == std::string::npos) {
+      continue;
+    }
+    selected.push_back(&cm);
+  }
+  return selected;
+}
+
+struct ScopedWorkerThreads {
+  std::vector<std::thread> threads;
+  void joinAll() {
+    for (auto &th : threads) {
+      if (th.joinable())
+        th.join();
+    }
+  }
+  ~ScopedWorkerThreads() { joinAll(); }
+};
+
+// @req CLI-1.5-006
+std::vector<TestModuleOutcome>
+executeTestsInThreadPool(const std::vector<const CoreModule *> &modules,
+                         const TestCmdConfig &cfg, unsigned workerCount) {
+  std::vector<TestModuleOutcome> outcomes(modules.size());
+  if (modules.empty())
+    return outcomes;
+
+  std::atomic<size_t> nextIndex{0};
+  auto workerFn = [&]() {
+    for (;;) {
+      size_t idx = nextIndex.fetch_add(1U, std::memory_order_relaxed);
+      if (idx >= modules.size())
+        break;
+      outcomes[idx] =
+          runOneSimulationTest(*modules[idx], cfg.maxCycles, cfg.resetCycles);
+    }
+  };
+
+  ScopedWorkerThreads workers;
+  if (workerCount > 1U) {
+    workers.threads.reserve(workerCount - 1U);
+    for (unsigned w = 1U; w < workerCount; ++w) {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+      try {
+        workers.threads.emplace_back(workerFn);
+      } catch (const std::system_error &) {
+        break;
+      }
+#else
+      workers.threads.emplace_back(workerFn);
+#endif
+    }
+  }
+  workerFn();
+  workers.joinAll();
+  return outcomes;
+}
+
+void printIndentedCapturedStdout(std::string_view text) {
+  size_t pos = 0;
+  while (pos < text.size()) {
+    size_t nl = text.find('\n', pos);
+    std::string_view line = (nl == std::string_view::npos)
+                                ? text.substr(pos)
+                                : text.substr(pos, nl - pos);
+    std::cout << "        | " << line << "\n";
+    if (nl == std::string_view::npos)
+      break;
+    pos = nl + 1U;
+  }
+}
+
+struct TestSuiteSummary {
+  size_t passedCount = 0;
+  size_t failedCount = 0;
+  unsigned workerCount = 1;
+  uint64_t suiteDurationMs = 0;
+};
+
+// @req CLI-1.5-006
+void renderTestSuiteJson(const TestCmdConfig &cfg,
+                         const TestSuiteSummary &sum,
+                         const std::vector<TestModuleOutcome> &outcomes) {
+  const bool allPassed = (sum.failedCount == 0U);
+  std::ostringstream os;
+  os << "{"
+     << "\"schema_version\":\"1.0\","
+     << "\"passed\":" << (allPassed ? "true" : "false") << ","
+     << "\"total\":" << outcomes.size() << ","
+     << "\"passed_count\":" << sum.passedCount << ","
+     << "\"failed_count\":" << sum.failedCount << ","
+     << "\"max_cycles\":" << cfg.maxCycles << ","
+     << "\"reset_cycles\":" << cfg.resetCycles << ","
+     << "\"jobs\":" << sum.workerCount << ","
+     << "\"duration_ms\":" << sum.suiteDurationMs << ","
+     << "\"tests\":[";
+  for (size_t i = 0; i < outcomes.size(); ++i) {
+    if (i > 0U)
+      os << ",";
+    const auto &t = outcomes[i];
+    os << "{"
+       << "\"module\":\"" << jsonEscape(t.moduleName) << "\","
+       << "\"passed\":" << (t.passed ? "true" : "false") << ","
+       << "\"status\":\"" << (t.passed ? "PASS" : "FAIL") << "\","
+       << "\"stop_reason\":\"" << jsonEscape(t.stopReason) << "\","
+       << "\"cycles_executed\":" << t.cyclesExecuted << ","
+       << "\"duration_ms\":" << t.durationMs << ","
+       << "\"stdout\":\"" << nsx::sim::jsonEscapeSimText(t.stdoutText) << "\","
+       << "\"warnings\":";
+    writeJsonStrList(os, t.warnings);
+    os << ",\"errors\":";
+    writeJsonStrList(os, t.errors);
+    os << "}";
+  }
+  os << "]}\n";
+  std::cout << os.str();
+}
+
+void emitTestSuiteOutputs(const TestCmdConfig &cfg,
+                          const TestSuiteSummary &sum,
+                          const std::vector<TestModuleOutcome> &outcomes) {
+  for (const auto &t : outcomes) {
+    for (const auto &w : t.warnings)
+      std::cerr << w << "\n";
+    for (const auto &e : t.errors)
+      std::cerr << e << "\n";
+    if (!t.passed) {
+      // @req CLI-3.0-001
+      std::cerr << "nsx test: FAIL " << t.moduleName << " [" << t.failureLabel
+                << "] (" << t.cyclesExecuted << " cycles)\n";
+    }
+  }
+
+  if (cfg.jsonStdout) {
+    renderTestSuiteJson(cfg, sum, outcomes);
+    return;
+  }
+
+  for (const auto &t : outcomes) {
+    if (t.passed) {
+      std::cout << "  PASS  " << t.moduleName << " (" << t.cyclesExecuted
+                << " cycles, " << t.durationMs << " ms)\n";
+    } else {
+      std::cout << "  FAIL  " << t.moduleName << " [" << t.failureLabel << "] ("
+                << t.cyclesExecuted << " cycles, " << t.durationMs << " ms)\n";
+      if (!t.stdoutText.empty())
+        printIndentedCapturedStdout(t.stdoutText);
+    }
+  }
+  std::cout << "nsx test: " << sum.passedCount << " passed, "
+            << sum.failedCount << " failed, " << outcomes.size() << " total ("
+            << sum.suiteDurationMs << " ms)\n";
+}
+
+int compileSimSources(const SimCmdConfig &cfg, const SimCompileSetup &setup,
+                      const fs::path &waveAbsPath,
+                      FrontendCompileResult &feRes) {
+  {
+    std::string ioErr;
+    ScopedWorkDir cwdGuard;
+    if (cfg.directFiles.empty() &&
+        !cwdGuard.enter(setup.compileBaseDir, ioErr)) {
+      std::cerr << "nsx sim: " << ioErr << "\n";
+      return 2;
+    }
+    if (!compileFilesToCoreIR(setup.compileSources, setup.feOpts, feRes,
+                              ioErr)) {
+      std::cerr << "nsx sim: " << ioErr << "\n";
+      return 2;
+    }
+  }
+  if (feRes.hadPreprocessIoError) {
+    std::cerr << "nsx sim: " << feRes.preprocessIoError << "\n";
+    return 2;
+  }
+  if (!checkWaveNotAliasingList(waveAbsPath, cfg.wavePath, setup.compileBaseDir,
+                                feRes.includedFiles, "included file") ||
+      !checkWaveNotAliasingList(waveAbsPath, cfg.wavePath, setup.compileBaseDir,
+                                feRes.readMemFiles,
+                                "$readmemh/$readmemb file")) {
+    return 2;
+  }
+  return 0;
+}
+
+int compileTestProject(const Manifest &m, const ResolvedBuildPlan &plan,
+                       FrontendCompileResult &feRes) {
+  std::string err;
+  FrontendCompileOptions feOpts;
+  feOpts.buildSemanticIndex = true;
+  feOpts.ppOpts.includeDirs = plan.includeDirs;
+  if (!applyManifestCircuitOptions(m.options, feOpts, err)) {
+    std::cerr << "nsx test: " << err << "\n";
+    return 2;
+  }
+  feOpts.config.target = CompileTarget::Sim;
+  feOpts.topName.clear();
+
+  std::vector<std::string> compileSources =
+      collectSimAndTestCompileSources(m, plan);
+  {
+    ScopedWorkDir cwdGuard;
+    if (!cwdGuard.enter(m.rootDir, err) ||
+        !compileFilesToCoreIR(compileSources, feOpts, feRes, err)) {
+      std::cerr << "nsx test: " << err << "\n";
+      return 2;
+    }
+  }
+  if (feRes.hadPreprocessIoError) {
+    std::cerr << "nsx test: " << feRes.preprocessIoError << "\n";
+    return 2;
+  }
+  return 0;
+}
+
+std::vector<Diagnostic>
+filterAndEmitTestCompileDiags(const Manifest &m, const ResolvedBuildPlan &plan,
+                              const std::vector<Diagnostic> &allDiags) {
+  std::vector<std::string> diagFiles;
+  diagFiles.reserve(allDiags.size());
+  for (const auto &d : allDiags)
+    diagFiles.push_back(d.loc.file);
+  std::vector<bool> ownDiagFlags =
+      classifyOwnPackageFiles(m, plan, diagFiles, /*includeTestSources=*/true);
+
+  std::vector<Diagnostic> emittedDiags;
+  for (size_t i = 0; i < allDiags.size(); ++i) {
+    const auto &d = allDiags[i];
+    if (d.severity == DiagnosticSeverity::Error || ownDiagFlags[i])
+      emittedDiags.push_back(d);
+  }
+  emitRichCliDiagnostics(m.rootDir, emittedDiags);
+  return emittedDiags;
+}
+
+unsigned computeTestWorkerCount(size_t selectedCount, unsigned explicitJobs) {
+  if (selectedCount == 0U)
+    return 1U;
+  unsigned hwThreads = std::thread::hardware_concurrency();
+  if (hwThreads == 0U)
+    hwThreads = 1U;
+  const unsigned requested = (explicitJobs > 0U) ? explicitJobs : hwThreads;
+  return std::max(
+      1U, std::min<unsigned>(static_cast<unsigned>(selectedCount), requested));
+}
+
+} // namespace
+
+// ============================================================================
+// Shared CLI Utilities
+// ============================================================================
+
+std::vector<bool>
+classifyOwnPackageFiles(const Manifest &m, const ResolvedBuildPlan &plan,
+                        const std::vector<std::string> &candidateFiles,
+                        bool includeTestSources) {
+  PackageOwnershipIndex ownIdx =
+      buildOwnershipIndex(m, plan, includeTestSources);
+  std::vector<bool> flags;
+  flags.reserve(candidateFiles.size());
+  for (const auto &f : candidateFiles)
+    flags.push_back(ownIdx.isOwnSource(m.rootDir, f));
+  return flags;
+}
+
+void emitRichCliDiagnostics(const fs::path &baseDir,
+                            const std::vector<Diagnostic> &diags) {
+  // @req CLI-3.0-001
+  std::map<std::string, std::string> sourceCache;
+  const std::string emptyText;
+  for (const auto &d : diags) {
+    const std::string *textPtr = &emptyText;
+    if (!d.loc.file.empty()) {
+      auto it = sourceCache.find(d.loc.file);
+      if (it == sourceCache.end()) {
+        std::string loaded;
+        std::string ioErr;
+        fs::path filePath = resolveRelativeTo(baseDir, d.loc.file);
+        if (!readTextFile(filePath, loaded, ioErr))
+          loaded.clear();
+        it = sourceCache.emplace(d.loc.file, std::move(loaded)).first;
+      }
+      textPtr = &it->second;
+    }
+    std::cerr << formatDiagnosticRich(d, *textPtr);
+  }
+}
+
+// ============================================================================
+// Public Subcommand Entry Points
+// ============================================================================
+
+// @req CLI-1.5-001
+// @req CLI-1.5-002
+// @req CLI-1.5-003
+int cmdSim(const std::vector<std::string> &args) {
+  SimCmdConfig cfg;
+  if (!parseSimArgs(args, cfg))
+    return 2;
+
+  std::error_code ec;
+  fs::path callerCwd = fs::current_path(ec);
+  if (ec) {
+    std::cerr << "nsx sim: " << ec.message() << "\n";
+    return 2;
+  }
+
+  fs::path waveAbsPath =
+      cfg.wavePath.empty() ? fs::path{} : resolveRelativeTo(callerCwd, cfg.wavePath);
+  fs::path stimAbsPath =
+      cfg.stimPath.empty() ? fs::path{} : resolveRelativeTo(callerCwd, cfg.stimPath);
+  if (!checkWaveNotAliasingPath(waveAbsPath, cfg.wavePath, stimAbsPath,
+                                "--sim-stim file")) {
+    return 2;
+  }
+
+  std::string stimText;
+  if (!cfg.stimPath.empty()) {
+    std::string stimIoErr;
+    if (!readTextFile(stimAbsPath, stimText, stimIoErr)) {
+      std::cerr << "nsx sim: " << stimIoErr << "\n";
+      return 2;
+    }
+  }
+
+  SimCompileSetup setup;
+  int prepRc = prepareSimCompileSetup(cfg, callerCwd, waveAbsPath, setup);
+  if (prepRc != 0)
+    return prepRc;
+
+  FrontendCompileResult feRes;
+  int compRc = compileSimSources(cfg, setup, waveAbsPath, feRes);
+  if (compRc != 0)
+    return compRc;
+
+  const CoreModule *selectedMod = resolveSimTargetModule(cfg, setup, feRes);
+  emitRichCliDiagnostics(setup.compileBaseDir, feRes.diag.diags);
+  if (feRes.diag.hasError || selectedMod == nullptr) {
+    if (selectedMod == nullptr && !feRes.diag.hasError)
+      std::cerr << "nsx sim: no simulatable module found\n";
+    if (cfg.jsonStdout)
+      emitSimCompileErrorJson(feRes.diag.diags);
+    return 1;
+  }
+
+  return executeCompiledSimModule(cfg, *selectedMod, std::move(stimText),
+                                  waveAbsPath);
+}
+
+// @req CLI-1.0-007
+// @req CLI-1.5-004
+// @req CLI-1.5-005
+// @req CLI-1.5-006
+// @req CLI-1.5-007
+int cmdTest(const std::vector<std::string> &args) {
+  const auto suiteStart = std::chrono::steady_clock::now();
+  TestCmdConfig cfg;
+  if (!parseTestArgs(args, cfg))
+    return 2;
+
+  Manifest m;
+  std::string err;
+  if (!findAndLoadManifest(m, err)) {
+    std::cerr << "nsx test: " << err << "\n";
+    return 2;
+  }
+  ResolvedBuildPlan plan;
+  if (!resolveBuildPlan(m, plan, err)) {
+    std::cerr << "nsx test: " << err << "\n";
+    return 2;
+  }
+
+  FrontendCompileResult feRes;
+  int compRc = compileTestProject(m, plan, feRes);
+  if (compRc != 0)
+    return compRc;
+
+  std::vector<Diagnostic> emittedDiags =
+      filterAndEmitTestCompileDiags(m, plan, feRes.diag.diags);
+
+  if (feRes.diag.hasError) {
+    if (cfg.jsonStdout) {
+      std::cout << "{\"schema_version\":\"1.0\",\"passed\":false,"
+                << "\"status\":\"COMPILE_ERROR\",\"total\":0,"
+                << "\"passed_count\":0,\"failed_count\":0,"
+                << "\"max_cycles\":" << cfg.maxCycles << ","
+                << "\"reset_cycles\":" << cfg.resetCycles << ","
+                << "\"tests\":[],"
+                << "\"diagnostics\":" << diagnosticsToJson(emittedDiags)
+                << "}\n";
+    }
+    return 1;
+  }
+
+  std::vector<const CoreModule *> selected =
+      discoverSelectedTestModules(m, plan, feRes, cfg);
+  const unsigned workerCount =
+      computeTestWorkerCount(selected.size(), cfg.explicitJobs);
+
+  std::vector<TestModuleOutcome> outcomes =
+      executeTestsInThreadPool(selected, cfg, workerCount);
+
+  TestSuiteSummary sum;
+  sum.workerCount = workerCount;
+  for (const auto &t : outcomes) {
+    if (t.passed)
+      ++sum.passedCount;
+    else
+      ++sum.failedCount;
+  }
+  sum.suiteDurationMs = static_cast<uint64_t>(std::max<int64_t>(
+      0, std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now() - suiteStart)
+             .count()));
+
+  emitTestSuiteOutputs(cfg, sum, outcomes);
+  // @req CLI-1.5-007
+  // @req CLI-3.0-003
+  return (sum.failedCount == 0U) ? 0 : 1;
+}
+
+} // namespace nsx::cli
