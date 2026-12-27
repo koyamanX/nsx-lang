@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "nsx/Frontend/StructuredIR.h"
 #include "SemaInternal.h"
 
 namespace nsx::fe::sema_detail {
@@ -2077,14 +2078,15 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                               const CompileConfig &config,
                               DiagnosticEngine &diag,
                               std::vector<std::string> &reqIds) {
-  return elaborateAndCheck(unit, config, diag, reqIds, nullptr);
+  return elaborateAndCheck(unit, config, diag, reqIds, nullptr, nullptr);
 }
 
 CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
                               const CompileConfig &config,
                               DiagnosticEngine &diag,
                               std::vector<std::string> &reqIds,
-                              SemanticIndex *indexOut) {
+                              SemanticIndex *indexOut,
+                              StructuredProgram *structuredOut) {
   CoreProgram prog;
   if (indexOut)
     indexOut->clear();
@@ -2143,6 +2145,20 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
     CoreModule cm = elab.run();
     if (!diag.hasError)
       prog.modules.push_back(std::move(cm));
+  }
+
+  if (structuredOut != nullptr) {
+    std::string requestedTop = std::move(structuredOut->topModule);
+    *structuredOut = StructuredProgram{};
+    if (!diag.hasError) {
+      const SemaSharedEnv cleanEnv{
+          config,          ctx.structDefs,     ctx.availDeclares,
+          ctx.allModules,  ctx.moduleEnvs,     ctx.poisonedStructs,
+          ctx.poisonedDeclares, nullptr,       nullptr};
+      buildStructuredProgram(unit, cleanEnv,
+                             {ctx.modulesToElaborate, std::move(requestedTop)},
+                             *structuredOut);
+    }
   }
 
   return prog;

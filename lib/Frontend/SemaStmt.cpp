@@ -835,14 +835,20 @@ void ModuleElaborator::collectBlockStmt(
       }
       registerDeclItem(s->declItem, scopeId);
     } else {
-      if (!seenStmtInBlock && hasLocalFsmDecl && currentFsmId_ >= 0)
+      if (!seenStmtInBlock && hasLocalFsmDecl && currentFsmId_ >= 0) {
         finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
+        if (scopeId == 0)
+          regionFsmByStmt_[st] = currentFsmId_;
+      }
       seenStmtInBlock = true;
       collectStmt(s.get(), {scopeId, condStack, pathKey, isDeadBranch});
     }
   }
-  if (!seenStmtInBlock && hasLocalFsmDecl && currentFsmId_ >= 0)
+  if (!seenStmtInBlock && hasLocalFsmDecl && currentFsmId_ >= 0) {
     finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
+    if (scopeId == 0)
+      regionFsmByStmt_[st] = currentFsmId_;
+  }
 
   currentFsmId_ = prevFsm;
   currentRegionOwner_ = prevOwner;
