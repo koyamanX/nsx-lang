@@ -6,6 +6,8 @@ add_llvm_executable(nsx
   FastSimCmd.cpp
   LecCmd.cpp
   main.cpp
+  PpaAnalysis.cpp
+  PpaCmd.cpp
   SimTestCmd.cpp
 )
 
