@@ -63,7 +63,7 @@ constexpr const char *kFastSimFirtoolName = "firtool";
 #endif
 
 constexpr const char *kFastSimReadyMarker = "ready.ok";
-constexpr const char *kFastSimCacheSchema = "nsx-fast-sim-cache-v2";
+constexpr const char *kFastSimCacheSchema = "nsx-fast-sim-cache-v3";
 
 std::atomic<uint64_t> g_stagingCounter{1};
 
@@ -653,16 +653,16 @@ void emitHarnessPreamble(std::ostringstream &os) {
      << "static bool g_nsxSawFinish = false;\n"
      << "static bool g_nsxSawStop = false;\n"
      << "static bool g_nsxMarkEvents = false;\n\n"
-     << "extern \"C\" unsigned char __nsx_fast_halted() {\n"
+     << "extern \"C\" unsigned char nsx_dpi_fast_halted() {\n"
      << "  return (g_nsxSawStop || g_nsxSawFinish) ? 1U : 0U;\n"
      << "}\n\n"
-     << "extern \"C\" void __nsx_fast_ev_open(char kind) {\n"
+     << "extern \"C\" void nsx_dpi_fast_ev_open(char kind) {\n"
      << "  if (g_nsxMarkEvents) {\n"
      << "    std::printf(\"\\x1d%c\\x02\", kind);\n"
      << "    std::fflush(stdout);\n"
      << "  }\n"
      << "}\n\n"
-     << "extern \"C\" void __nsx_fast_ev_close() {\n"
+     << "extern \"C\" void nsx_dpi_fast_ev_close() {\n"
      << "  if (g_nsxMarkEvents) {\n"
      << "    std::printf(\"\\x03\");\n"
      << "    std::fflush(stdout);\n"
@@ -1519,11 +1519,11 @@ std::string formatWrappedSvTask(std::string_view indent, unsigned evKindByte,
                                 std::string_view termStmt,
                                 std::string_view trailComment) {
   std::ostringstream os;
-  os << indent << "begin if (!__nsx_fast_halted()) begin "
-     << "__nsx_fast_ev_open(8'd" << evKindByte << "); ";
+  os << indent << "begin if (!nsx_dpi_fast_halted()) begin "
+     << "nsx_dpi_fast_ev_open(8'd" << evKindByte << "); ";
   if (!bodyCode.empty())
     os << bodyCode << " ";
-  os << "__nsx_fast_ev_close();";
+  os << "nsx_dpi_fast_ev_close();";
   if (!termStmt.empty())
     os << " " << termStmt;
   os << " end end";
@@ -1559,11 +1559,11 @@ bool tryRewriteMonitorControlLine(const std::string &line,
   if (trimmed.rfind("if (!__nsx_mon_armed_", 0) == 0) {
     st.nextDisplayIsMonitor = true;
     return replacePrefix("if (!__nsx_mon_armed_",
-                         "if (!__nsx_fast_halted() && !__nsx_mon_armed_");
+                         "if (!nsx_dpi_fast_halted() && !__nsx_mon_armed_");
   }
   if (trimmed.rfind("if (__nsx_mon_armed_", 0) == 0) {
     return replacePrefix("if (__nsx_mon_armed_",
-                         "if (!__nsx_fast_halted() && __nsx_mon_armed_");
+                         "if (!nsx_dpi_fast_halted() && __nsx_mon_armed_");
   }
   return false;
 }
@@ -1640,9 +1640,9 @@ std::string instrumentFastSimUnitSv(const CoreProgram &prog,
   }
   if (!st.usedDpi)
     return svText;
-  return "import \"DPI-C\" function bit __nsx_fast_halted();\n"
-         "import \"DPI-C\" function void __nsx_fast_ev_open(input byte kind);\n"
-         "import \"DPI-C\" function void __nsx_fast_ev_close();\n\n" +
+  return "import \"DPI-C\" function bit nsx_dpi_fast_halted();\n"
+         "import \"DPI-C\" function void nsx_dpi_fast_ev_open(input byte kind);\n"
+         "import \"DPI-C\" function void nsx_dpi_fast_ev_close();\n\n" +
          body.str();
 }
 
