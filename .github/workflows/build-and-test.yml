@@ -246,7 +246,7 @@ jobs:
       - name: Install build and simulation packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld verilator z3
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld verilator yosys z3
       - name: Cache CIRCT SDK
         id: circt-cache
         uses: actions/cache@v5

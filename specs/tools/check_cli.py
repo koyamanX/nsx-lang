@@ -2098,6 +2098,143 @@ def test_nsx_diagram_views_formats_and_errors(nsx: Path, nsxc: Path) -> None:
         assert _run([str(nsx), "diagram", "--format", "json", "--output", str(bad_src), str(bad_src)], cwd=work).returncode == 2
 
 
+def test_nsx_ppa_estimation_and_errors(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.8-001..004: nsx ppa 早期 PPA（面積・最大論理段数）見積もりおよびエラー処理。"""
+    nsx_abs = nsx.resolve()
+    nsxc_abs = nsxc.resolve()
+    base_env = os.environ.copy()
+    base_env["NSXC"] = str(nsxc_abs)
+
+    # すべてのプラットフォーム（Yosys 未導入環境を含む）で --help、オプション検査、yosys 未検出案内、コンパイルエラー終了コード 1 を検証する。
+    help_r = _run([str(nsx_abs), "ppa", "--help"], cwd=REPO_ROOT, env=base_env)
+    assert help_r.returncode == 0 and "ppa" in help_r.stdout
+
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_ppa_") as tmp:
+        area = Path(tmp)
+        # CLI-1.0-007: nsx.toml が存在しないディレクトリで入力ファイル省略時は終了コード 2 を返す。
+        no_toml = _run([str(nsx_abs), "ppa"], cwd=area, env=base_env)
+        assert no_toml.returncode == 2 and no_toml.stderr.strip() != ""
+
+        sample_ok = area / "sample_ok.nsx"
+        sample_ok.write_text(
+            "declare SampleOk { input x[4]; output y[4]; }\n"
+            "module SampleOk { y = x ^ 4'hA; }\n",
+            encoding="utf-8",
+        )
+
+        # CLI-1.8-004 / CLI-3.0-002: 未知オプション・不正値・引数値欠落は終了コード 2 で拒否する。
+        for bad_flags in (
+            ["--no-such-ppa-flag", str(sample_ok)],
+            ["-O9", str(sample_ok)],
+            ["--compat=badmode", str(sample_ok)],
+            ["--top", "9bad_ident", str(sample_ok)],
+            ["--top"],
+            ["--yosys"],
+        ):
+            bad_res = _run([str(nsx_abs), "ppa", *bad_flags], cwd=area, env=base_env)
+            assert bad_res.returncode == 2 and bad_res.stderr.strip() != "", f"{bad_flags}"
+
+        # CLI-1.8-004: yosys 未検出時は導入案内（apt-get / brew / --yosys / YOSYS）を標準エラーに出力し終了コード 2 を返す。
+        missing_yosys = area / "absent_yosys_binary"
+        no_y_res = _run(
+            [str(nsx_abs), "ppa", "--yosys", str(missing_yosys), str(sample_ok)],
+            cwd=area,
+            env=base_env,
+        )
+        assert no_y_res.returncode == 2
+        assert "yosys" in no_y_res.stderr.lower()
+        assert "--yosys" in no_y_res.stderr and "YOSYS" in no_y_res.stderr
+
+        # CLI-1.8-004 / CLI-3.0-001: NSX コンパイルエラーは Yosys の有無にかかわらず標準エラー診断と終了コード 1 を返す。
+        no_path_env = dict(base_env)
+        no_path_env.pop("YOSYS", None)
+        no_path_env["PATH"] = str(area)
+        broken_src = area / "broken_ppa.nsx"
+        broken_src.write_text(
+            "declare BrokenPpa { output z[4]; }\n"
+            "module BrokenPpa { z = missing_sig; }\n",
+            encoding="utf-8",
+        )
+        err_res = _run([str(nsx_abs), "ppa", str(broken_src)], cwd=area, env=no_path_env)
+        assert err_res.returncode == 1 and "E4021" in err_res.stderr
+
+        # 環境に実 Yosys が存在する場合はライブ合成・JSON 1.0 スキーマ・NSX 信号逆対応付けまで一気通貫で検証する。
+        env_y = base_env.get("YOSYS", "").strip()
+        yosys_bin = env_y if (env_y and Path(env_y).is_file()) else shutil.which("yosys", path=base_env.get("PATH"))
+        if not yosys_bin:
+            return
+
+        pkg_root = area / "ppa_pkg"
+        sub_cwd = pkg_root / "src" / "inner"
+        hdr_dir = pkg_root / "inc"
+        sub_cwd.mkdir(parents=True)
+        hdr_dir.mkdir(parents=True)
+        (hdr_dir / "widths.nsxh").write_text("#ifndef DW\n#define DW 8\n#endif\n", encoding="utf-8")
+        (pkg_root / "src" / "leaf.nsx").write_text(
+            '#include "widths.nsxh"\n'
+            "declare LeafTap {\n"
+            "    input v[DW], en;\n"
+            "    output q[DW];\n"
+            "}\n"
+            "module LeafTap {\n"
+            "    reg tap_r[DW] = 0;\n"
+            "    mem coef[8][DW] = {1, 3, 5, 7};\n"
+            "    if (en) { tap_r := (tap_r + v) ^ coef[v[2:0]]; coef[v[2:0]] := tap_r; }\n"
+            "    q = tap_r + v;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (pkg_root / "src" / "root_mod.nsx").write_text(
+            '#include "widths.nsxh"\n'
+            '#pragma nsx warning "ppa cli warning check"\n'
+            "declare PpaRoot {\n"
+            "    input din[DW], kick;\n"
+            "    output dout[DW];\n"
+            "}\n"
+            "module PpaRoot {\n"
+            "    LeafTap u_leaf;\n"
+            "    reg sum_r[DW] = 0;\n"
+            "    u_leaf.v = din;\n"
+            "    u_leaf.en = kick;\n"
+            "    if (kick) sum_r := sum_r + u_leaf.q;\n"
+            "    dout = sum_r ^ u_leaf.q;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (pkg_root / "nsx.toml").write_text(
+            '[package]\nname = "ppa_pkg"\n\n'
+            '[build]\nsources = ["src/leaf.nsx", "src/root_mod.nsx"]\n'
+            'top = "PpaRoot"\n',
+            encoding="utf-8",
+        )
+
+        tbl_res = _run([str(nsx_abs), "ppa", f"-I{hdr_dir}", "-DDW=8"], cwd=sub_cwd, env=base_env)
+        assert tbl_res.returncode == 0, tbl_res.stderr
+        assert "W1010" in tbl_res.stderr
+        for token in ("PpaRoot", "LeafTap", "Total", "Gate Cells", "FF Bits", "Memory Bits", "Critical Path:"):
+            assert token in tbl_res.stdout
+
+        js_res = _run(
+            [str(nsx_abs), "ppa", "--json", "-I", str(hdr_dir), f"--yosys={yosys_bin}"],
+            cwd=sub_cwd,
+            env=base_env,
+        )
+        assert js_res.returncode == 0, js_res.stderr
+        assert "W1010" in js_res.stderr
+        rep = json.loads(js_res.stdout)
+        assert rep["schema_version"] == "1.0" and rep["top_module"] == "PpaRoot"
+        assert rep["yosys_version"].startswith("Yosys")
+        sm = rep["summary"]
+        assert sm["ff_bits"] == 16 and sm["memory_bits"] == 64
+        assert sm["gate_cells"] == sm["comb_cells"] + sm["ff_bits"] and sm["comb_cells"] > 0
+        assert sm["max_logic_depth"] == rep["critical_path"]["logic_depth"] and sm["max_logic_depth"] > 0
+        assert [m["module"] for m in rep["modules"]] == ["LeafTap", "PpaRoot"]
+        sp = rep["critical_path"]["startpoint"]
+        ep = rep["critical_path"]["endpoint"]
+        assert "__" not in sp["nsx_name"] and "__" not in ep["nsx_name"]
+        assert sp["line"] > 0 and ep["line"] > 0
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -2219,6 +2356,15 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003", "CLI-3.0-004",
         ],
         test_nsx_diagram_views_formats_and_errors,
+    ),
+    (
+        "nsx_ppa_estimation_and_errors",
+        [
+            "CLI-1.0-007",
+            "CLI-1.8-001", "CLI-1.8-002", "CLI-1.8-003", "CLI-1.8-004",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_nsx_ppa_estimation_and_errors,
     ),
 ]
 
