@@ -19,6 +19,7 @@
 | `nsx lec --codegen [OPTIONS] [FILE...]` | NSX・NSL ソース（省略時は `nsx.toml`）と生成 SystemVerilog の翻訳等価検証を内蔵 SMT ソルバまたは Lean 4 翻訳検証器で実行する。 |
 | `nsx diagram [OPTIONS] [FILE...]` | 対象モジュールの階層ブロック図・FSM状態遷移図・または手続きフロー図を JSON・SVG・または Mermaid 形式で生成する。 |
 | `nsx ppa [OPTIONS] [FILE...]` | 対象モジュールを Yosys で論理合成し、ゲートセル数・フリップフロップビット数・メモリビット数・および NSX 信号名対応付きの最大論理段数を見積もる。 |
+| `nsx mcp [--help]` | 標準入出力上で JSON-RPC 2.0 準拠の Model Context Protocol（MCP）サーバを起動し、仕様検索・検査・形式検証・テスト・構造図生成・PPA 見積もりツールを提供する。 |
 | `nsx build [OPTIONS]` | `nsx check` と同じソース順・回路設定（コマンドラインの `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` で上書き・追加可）でコンパイルし、`target/<package.name>.sv` を生成する。 |
 
 - <a id="cli-1.0-001"></a>**CLI-1.0-001** `[SHALL]` `nsx new NAME` は、`package.name` を `NAME`、`build.sources` を `["src/main.nsx"]` とした `NAME/nsx.toml` および `NAME/src/main.nsx` を生成し、生成直後に `nsx build` が成功するプロジェクトを作成しなければならない。
@@ -27,7 +28,7 @@
 - <a id="cli-1.0-004"></a>**CLI-1.0-004** `[SHALL NOT]` `nsx fmt --check` は、対象ファイルを書き換えてはならない。
 - <a id="cli-1.0-005"></a>**CLI-1.0-005** `[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug` が指定された場合は `build.options` の後に適用）を用いて `nsxc --check` 相当の構文・意味検査を実行しなければならない。
 - <a id="cli-1.0-006"></a>**CLI-1.0-006** `[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` が指定された場合は `build.options` の後に適用）でコンパイルし、`target/<package.name>.sv` を生成しなければならない。
-- <a id="cli-1.0-007"></a>**CLI-1.0-007** `[SHALL]` `nsx` の `fmt`・`lint`・`check`・`test`・`build`、ならびに入力ファイル引数を省略した `nsx verify`・`nsx sim`・`nsx lec --codegen`・`nsx diagram`・および `nsx ppa` は、カレントディレクトリから親方向に探索して最初に見つけた `nsx.toml` を使用し、見つからない場合はエラーを報告しなければならない。
+- <a id="cli-1.0-007"></a>**CLI-1.0-007** `[SHALL]` `nsx` の `fmt`・`lint`・`check`・`test`・`build`、入力ファイル引数を省略した `nsx verify`・`nsx sim`・`nsx lec --codegen`・`nsx diagram`・`nsx ppa`、およびインラインソースと入力パス指定を省略した `nsx mcp` の回路解析ツール呼び出しは、基準ディレクトリ（`nsx mcp` の `manifest_dir` 指定時はそのディレクトリ、それ以外はカレントディレクトリ）から親方向に探索して最初に見つけた `nsx.toml` を使用し、見つからない場合はエラーを報告しなければならない。
 - <a id="cli-1.0-008"></a>**CLI-1.0-008** `[SHALL]` `nsx` は、各マニフェスト内の相対パスをその `nsx.toml` のあるディレクトリを基準として解決し、`target/` 出力先をルートパッケージの `nsx.toml` のあるディレクトリを基準として解決しなければならない。
 - <a id="cli-1.0-009"></a>**CLI-1.0-009** `[SHALL NOT]` `nsx fmt` および `nsx fmt --check` は、`dependencies` で参照された外部依存パッケージのファイルを検査または書き換えてはならない。
 
@@ -223,6 +224,32 @@ nsx ppa [--top NAME] [--yosys PATH] [-O0|-O1|-O2|--debug] [--compat strict|nsl] 
 - <a id="cli-1.8-003"></a>**CLI-1.8-003** `[SHALL]` `nsx ppa` は、`--json` 未指定時はモジュール別内訳・全体集計・およびクリティカルパス情報（最大論理段数・始点・終点）の整形表を標準出力に表示し、`--json` 指定時は `schema_version` が `"1.0"` で `top_module`・`yosys_version`・`summary`・`critical_path`・および `modules` を含む JSON レポートを標準出力に出力しなければならない。
 - <a id="cli-1.8-004"></a>**CLI-1.8-004** `[SHALL]` `nsx ppa` は、終了経路にかかわらず作成した一時ファイルを削除した上で、コンパイルおよび Yosys 見積もりが完了したとき終了コード `0` を返し、構文・意味エラー・対象トップモジュール未検出・または生成 HDL の Yosys 合成失敗があるとき終了コード `1` を返し、未知のオプション・引数値の欠落・マニフェスト不正・依存解決失敗・外部ツール（`nsxc`・`firtool`・`yosys`）の未検出（`yosys` 未検出時は導入方法および `--yosys PATH`・環境変数 `YOSYS` の案内を標準エラー出力に含める）・または入出力エラーによって見積もりを完了できないとき終了コード `2` を返さなければならない。
 
+### 1.9 AI エージェント連携 MCP サーバ
+
+```text
+nsx mcp [--help | -h]
+```
+
+| MCP ツール名 | 動作 |
+| --- | --- |
+| `nsx_spec_lookup` | 内蔵データベースから `NSX-*`・`EBNF-*`・`CLI-*` の全仕様項目を仕様番号・種別・節・またはキーワードで即時検索する。 |
+| `nsx_check` | インラインソースまたはワークスペースファイルに対してエラー回復付き構文・意味検査を実行し、仕様番号 `spec_id` と Fix-it 編集案付きの構造化診断を返す。 |
+| `nsx_lint` | 静的品質検査（`W5001`〜`W5005`）を実行し、仕様番号 `spec_id` と Fix-it 編集案付きの構造化診断を返す。 |
+| `nsx_verify` | 暗黙安全性プロパティの有界モデル検査または k-帰納法証明を実行し、違反サイクルおよび反例信号トレース／波形 JSON を返す。 |
+| `nsx_test` | `simulation` モジュールの4値サイクルシミュレーションを実行し、表示出力・合否・カバレッジ集計・および任意の波形 JSON を返す。 |
+| `nsx_diagram` | 対象モジュールの階層ブロック図（`block`）・状態遷移図（`fsm`）・または手続きフロー図（`flow`）を JSON・Mermaid・または SVG 形式で返す。 |
+| `nsx_ppa` | Yosys 論理合成連携により、ゲートセル数・フリップフロップビット数・メモリビット数・および NSX 信号逆対応付け付き最大論理段数を返す。 |
+
+| `nsx mcp` の終了コード | 意味 |
+| --- | --- |
+| `0` | `--help`／`-h` の表示完了、または標準入力の終端（EOF）到達による MCP セッション正常終了 |
+| `2` | 未知のコマンドラインオプションまたは余分な引数による起動拒否 |
+
+- <a id="cli-1.9-001"></a>**CLI-1.9-001** `[SHALL]` `nsx mcp` は、`--help` または `-h` が指定されたときは使用法を表示して終了コード `0` を返し、引数なしで起動されたときは標準入力および標準出力上で JSON-RPC 2.0（改行区切り JSON 行および `Content-Length` ヘッダフレーミングの両対応）による Model Context Protocol（MCP）サーバを実行して `initialize`・`notifications/initialized`・`ping`・`tools/list`・および `tools/call` を処理し、標準出力には JSON-RPC プロトコル応答フレームのみを書き出し（ログおよび内部診断の標準出力への混入を禁止し）、標準入力の終端（EOF）到達時に終了コード `0` を返さなければならない。
+- <a id="cli-1.9-002"></a>**CLI-1.9-002** `[SHALL]` `nsx mcp` の `tools/list` および `tools/call` は、ビルド時にバイナリへ埋め込まれた全仕様項目（`NSX-*`・`EBNF-*`・および `CLI-*`）を実行時の外部ファイル参照なしに検索する `nsx_spec_lookup` ツールを公開し、仕様番号の完全一致指定（`id`）、種別フィルタ（`category`）、節フィルタ（`section`）、およびキーワード検索（`query`）に応じて、該当項目の仕様番号・出典文書・節見出し・要求レベルタグ・仕様本文・および代表的な適合試験参照を含む構造化 JSON を返さなければならない。
+- <a id="cli-1.9-003"></a>**CLI-1.9-003** `[SHALL]` `nsx mcp` の `tools/list` および `tools/call` は、インラインの仮想 NSX・NSL ソース（単一文字列 `source` または複数仮想ファイル配列 `files`）ならびにワークスペース上のファイルパス（`path`）またはマニフェスト探索基準ディレクトリ（`manifest_dir`）を入力として受け付けるハードウェア開発ツール群 `nsx_check`（エラー回復付き構文・意味検査、仕様番号 `spec_id` および Fix-it 編集案付き構造化診断）・`nsx_lint`（静的品質検査 `W5001`〜`W5005` および Fix-it 診断）・`nsx_verify`（暗黙安全性プロパティの有界モデル検査・k-帰納法証明・違反サイクルおよび反例信号トレース／波形 JSON）・`nsx_test`（`simulation` モジュールの4値サイクルシミュレーション実行・表示出力・合否・カバレッジおよび任意波形 JSON）・`nsx_diagram`（`block`・`fsm`・`flow` 構造図の JSON・Mermaid・SVG 生成）・および `nsx_ppa`（Yosys 連携によるゲートセル数・フリップフロップビット数・メモリビット数・クリティカルパス最大論理段数および NSX 信号逆対応付け見積もり）を公開し、各実行結果を MCP ツール応答（テキスト表現 `content` と構造化オブジェクト `structuredContent`）として返さなければならない。
+- <a id="cli-1.9-004"></a>**CLI-1.9-004** `[SHALL]` `nsx mcp` は、コマンドラインに未知のオプションまたは余分な引数が指定されたときは診断を標準エラー出力に報告して終了コード `2` を返し、MCP セッション中の不正な JSON 入力・不正な JSON-RPC リクエストオブジェクト・未知のメソッド名・未知のツール名・または不正なツール引数に対してはサーバプロセスを異常終了させずにセッションを維持したまま JSON-RPC 2.0 標準エラー応答（`-32700`・`-32600`・`-32601`・`-32602`）または `isError: true` を設定した MCP ツールエラー応答を返さなければならない。
+
 ## 2. コンパイラ `nsxc`
 
 ```text
@@ -287,5 +314,5 @@ nsxc [OPTIONS] FILE...
 
 - <a id="cli-3.0-001"></a>**CLI-3.0-001** `[SHALL]` `nsx` と `nsxc` は、診断メッセージを標準エラー出力に出力しなければならない。
 - <a id="cli-3.0-002"></a>**CLI-3.0-002** `[SHALL]` `nsx` と `nsxc` は、未知のオプション、引数値の欠落、または規定外のオプション値をエラーとして拒否しなければならない。
-- <a id="cli-3.0-003"></a>**CLI-3.0-003** `[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、第1.5節の `nsx sim`・`nsx test`、第1.6節の `nsx lec`、第1.7節の `nsx diagram`、および第1.8節の `nsx ppa` の終了コード（`0`/`1`/`2`）に従いつつ、エラー終了時に非ゼロの終了コードを返さなければならない。
+- <a id="cli-3.0-003"></a>**CLI-3.0-003** `[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、第1.5節の `nsx sim`・`nsx test`、第1.6節の `nsx lec`、第1.7節の `nsx diagram`、第1.8節の `nsx ppa`、および第1.9節の `nsx mcp` の終了コード（`0`/`1`/`2`）に従いつつ、エラー終了時に非ゼロの終了コードを返さなければならない。
 - <a id="cli-3.0-004"></a>**CLI-3.0-004** `[SHALL]` コンパイルまたは整形の検査に失敗した場合、`nsx` と `nsxc` は既存の出力ファイルおよび対象ファイルを書き換えずに保持しなければならない。

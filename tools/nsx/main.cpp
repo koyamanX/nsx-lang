@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "DiagramCmd.h"
 #include "LecCmd.h"
+#include "McpCmd.h"
 #include "PpaCmd.h"
 #include "SimTestCmd.h"
 #include "nsx/Driver/Manifest.h"
@@ -67,6 +68,9 @@ void printHelp() {
             << "  ppa [options]   Estimate gate area, FF/memory bits, and critical-path depth via Yosys\n"
             << "                  (--top NAME, --yosys PATH, -O0|-O1|-O2|--debug,\n"
             << "                   --compat strict|nsl, -I DIR, -D NAME[=VALUE], --json [FILE...])\n"
+            << "  mcp             Start Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio\n"
+            << "                  (nsx_spec_lookup, nsx_check, nsx_lint, nsx_verify,\n"
+            << "                   nsx_test, nsx_diagram, nsx_ppa)\n"
             << "  build [options] Compile project sources to target/<package.name>.sv\n"
             << "                  (-O0, -O1, -O2, --debug, --emit-debug-map FILE)\n\n"
             << "Options:\n"
@@ -1129,6 +1133,8 @@ int main(int argc, char **argv) {
     return cmdDiagram(subArgs);
   if (cmd == "ppa")
     return cmdPpa(argv[0], subArgs);
+  if (cmd == "mcp")
+    return cmdMcp(argv[0], subArgs);
   if (cmd == "build")
     return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/false);
 
