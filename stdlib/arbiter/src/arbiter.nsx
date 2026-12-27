@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "../include/arbiter.nsxh"
+
+// Fixed-priority one-hot arbiter (bit 0 has highest priority, bit N-1 lowest).
+module FixedArbiter {
+    gnt = req & (~req + 1);
+    valid = (req != 0);
+}
+
+// Thermometer-mask round-robin one-hot arbiter with zero starvation.
+// Advances rotating priority pointer past the granted requester when (ack & valid) holds.
+module RoundRobinArbiter {
+    reg mask_inv[N] = 0;
+    wire mask[N], masked_req[N], masked_gnt[N], unmasked_gnt[N], gnt_i[N];
+    wire valid_i;
+
+    mask = ~mask_inv;
+    masked_req = req & mask;
+    masked_gnt = masked_req & (~masked_req + 1);
+    unmasked_gnt = req & (~req + 1);
+    gnt_i = if (masked_req != 0) masked_gnt else unmasked_gnt;
+    valid_i = (req != 0);
+
+    if (ack & valid_i) {
+        mask_inv := (gnt_i - 1) | gnt_i;
+    }
+
+    gnt = gnt_i;
+    valid = valid_i;
+}

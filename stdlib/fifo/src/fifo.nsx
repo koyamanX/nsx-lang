@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "../include/fifo.nsxh"
+
+// Synchronous show-ahead (FWFT) FIFO with power-of-two depth (1 << ADDR_W).
+// Simultaneous enq + deq policy:
+// - Non-empty & non-full: pops current head and pushes wdata in one cycle (count unchanged).
+// - Full & deq == 1: pops current head and writes wdata into freed slot (count stays full).
+// - Empty & deq == 1: pop on empty is ignored; enq == 1 still pushes wdata (count becomes 1).
+module SyncFifo {
+    mem storage[1 << ADDR_W][DATA_W];
+    reg wptr[ADDR_W] = 0;
+    reg rptr[ADDR_W] = 0;
+    reg cnt[ADDR_W + 1] = 0;
+    wire empty_i, full_i, do_pop, do_push;
+
+    empty_i = (cnt == 0);
+    full_i = (cnt == (1 << ADDR_W));
+    do_pop = deq & ~empty_i;
+    do_push = enq & (~full_i | do_pop);
+
+    if (do_push) {
+        storage[wptr] := wdata;
+        wptr := wptr + 1;
+    }
+    if (do_pop) {
+        rptr := rptr + 1;
+    }
+    if (do_push & ~do_pop) {
+        cnt := cnt + 1;
+    } else if (~do_push & do_pop) {
+        cnt := cnt - 1;
+    }
+
+    rdata = storage[rptr];
+    empty = empty_i;
+    full = full_i;
+    count = cnt;
+}

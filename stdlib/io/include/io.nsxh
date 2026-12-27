@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_STD_IO_NSXH
+#define NSX_STD_IO_NSXH
+
+declare UartTx {
+    param_int CLKS_PER_BIT = 4;
+    param_int DIV_W = 16;
+    input start;
+    input tx_data[8];
+    output tx;
+    output busy, done;
+}
+
+declare UartRx {
+    param_int CLKS_PER_BIT = 4;
+    param_int DIV_W = 16;
+    input rx;
+    output rx_data[8];
+    output rx_valid, busy, frame_err;
+}
+
+declare SpiMaster {
+    param_int CLK_DIV = 2;
+    param_int DIV_W = 8;
+    input start;
+    input tx_data[8];
+    input miso;
+    output rx_data[8];
+    output busy, done;
+    output cs_n, sclk, mosi;
+}
+
+#endif

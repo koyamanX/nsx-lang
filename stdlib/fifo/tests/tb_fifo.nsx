@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "../include/fifo.nsxh"
+
+declare TbSyncFifo simulation {
+    output ok;
+}
+
+module TbSyncFifo {
+    SyncFifo dut;
+    reg cyc[5] = 5'd0;
+
+    cyc := cyc + 5'd1;
+
+    if (cyc == 5'd0) {
+        dut.enq = 1'b0;
+        dut.deq = 1'b1;
+        dut.wdata = 8'h00;
+        if (~dut.empty | dut.full | (dut.count != 3'd0)) _stop();
+    } else if (cyc == 5'd1) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b1;
+        dut.wdata = 8'hA1;
+        if (~dut.empty | dut.full | (dut.count != 3'd0)) _stop();
+    } else if (cyc == 5'd2) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b0;
+        dut.wdata = 8'hB2;
+        if (dut.empty | dut.full | (dut.count != 3'd1) | (dut.rdata != 8'hA1)) _stop();
+    } else if (cyc == 5'd3) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b0;
+        dut.wdata = 8'hC3;
+        if ((dut.count != 3'd2) | (dut.rdata != 8'hA1)) _stop();
+    } else if (cyc == 5'd4) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b0;
+        dut.wdata = 8'hD4;
+        if ((dut.count != 3'd3) | (dut.rdata != 8'hA1)) _stop();
+    } else if (cyc == 5'd5) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b0;
+        dut.wdata = 8'hFF;
+        if (~dut.full | dut.empty | (dut.count != 3'd4) | (dut.rdata != 8'hA1)) _stop();
+    } else if (cyc == 5'd6) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b1;
+        dut.wdata = 8'hE5;
+        if (~dut.full | (dut.count != 3'd4) | (dut.rdata != 8'hA1)) _stop();
+    } else if (cyc == 5'd7) {
+        dut.enq = 1'b0;
+        dut.deq = 1'b1;
+        dut.wdata = 8'h00;
+        if (~dut.full | (dut.count != 3'd4) | (dut.rdata != 8'hB2)) _stop();
+    } else if (cyc == 5'd8) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b1;
+        dut.wdata = 8'hF6;
+        if (dut.full | (dut.count != 3'd3) | (dut.rdata != 8'hC3)) _stop();
+    } else if (cyc == 5'd9) {
+        dut.enq = 1'b0;
+        dut.deq = 1'b1;
+        dut.wdata = 8'h00;
+        if ((dut.count != 3'd3) | (dut.rdata != 8'hD4)) _stop();
+    } else if (cyc == 5'd10) {
+        dut.enq = 1'b0;
+        dut.deq = 1'b1;
+        dut.wdata = 8'h00;
+        if ((dut.count != 3'd2) | (dut.rdata != 8'hE5)) _stop();
+    } else if (cyc == 5'd11) {
+        dut.enq = 1'b0;
+        dut.deq = 1'b1;
+        dut.wdata = 8'h00;
+        if ((dut.count != 3'd1) | (dut.rdata != 8'hF6)) _stop();
+    } else {
+        dut.enq = 1'b0;
+        dut.deq = 1'b0;
+        dut.wdata = 8'h00;
+        if (~dut.empty | dut.full | (dut.count != 3'd0)) _stop();
+        _finish();
+    }
+
+    ok = (cyc == 5'd12) & dut.empty;
+}
+
+declare TbSyncFifoMultiLap simulation {
+    output ok;
+}
+
+module TbSyncFifoMultiLap {
+    SyncFifo dut(DATA_W = 16, ADDR_W = 1);
+    reg step[4] = 4'd0;
+
+    step := step + 4'd1;
+
+    if (step < 4'd2) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b0;
+        dut.wdata = { 12'h123, step };
+    } else if (step < 4'd8) {
+        dut.enq = 1'b1;
+        dut.deq = 1'b1;
+        dut.wdata = { 12'h123, step };
+        if (~dut.full | (dut.rdata != { 12'h123, step - 4'd2 })) _stop();
+    } else if (step < 4'd10) {
+        dut.enq = 1'b0;
+        dut.deq = 1'b1;
+        dut.wdata = 16'h0000;
+        if (dut.rdata != { 12'h123, step - 4'd2 }) _stop();
+    } else {
+        dut.enq = 1'b0;
+        dut.deq = 1'b0;
+        dut.wdata = 16'h0000;
+        if (~dut.empty | (dut.count != 2'd0)) _stop();
+        _finish();
+    }
+
+    ok = (step == 4'd10) & dut.empty;
+}

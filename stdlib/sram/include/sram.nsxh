@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_STD_SRAM_NSXH
+#define NSX_STD_SRAM_NSXH
+
+declare Sram1RW {
+    param_int DATA_W = 8;
+    param_int ADDR_W = 4;
+    input ce, we;
+    input addr[ADDR_W];
+    input wdata[DATA_W];
+    output rdata[DATA_W];
+}
+
+declare Sram1R1W {
+    param_int DATA_W = 8;
+    param_int ADDR_W = 4;
+    input we, re;
+    input waddr[ADDR_W];
+    input wdata[DATA_W];
+    input raddr[ADDR_W];
+    output rdata[DATA_W];
+}
+
+#endif

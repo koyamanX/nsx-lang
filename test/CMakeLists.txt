@@ -254,6 +254,18 @@ add_test(
           ${_nsx_opt_dbg_firtool_args}
 )
 
+set(_nsx_stdlib_e2e_extra_args ${_nsx_opt_dbg_firtool_args})
+if(NSX_CIRCT_VERILOG_EXE)
+  list(APPEND _nsx_stdlib_e2e_extra_args --circt-verilog "${NSX_CIRCT_VERILOG_EXE}")
+endif()
+add_test(
+  NAME nsx_stdlib_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_stdlib.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          ${_nsx_stdlib_e2e_extra_args}
+)
+
 add_test(
   NAME nsx_error_recovery_semantic_index_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_error_recovery_index.py"

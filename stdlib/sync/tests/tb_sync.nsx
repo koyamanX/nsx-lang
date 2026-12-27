@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "../include/sync.nsxh"
+
+declare TbSync2FF simulation {
+    output ok;
+}
+
+module TbSync2FF {
+    Sync2FF dut;
+    reg cyc[3] = 3'd0;
+
+    cyc := cyc + 3'd1;
+
+    if (cyc == 3'd0) {
+        dut.d = 1'b1;
+        if (dut.q != 1'b0) _stop();
+    } else if (cyc == 3'd1) {
+        dut.d = 1'b0;
+        if (dut.q != 1'b0) _stop();
+    } else if (cyc == 3'd2) {
+        dut.d = 1'b1;
+        if (dut.q != 1'b1) _stop();
+    } else if (cyc == 3'd3) {
+        dut.d = 1'b1;
+        if (dut.q != 1'b0) _stop();
+    } else if (cyc == 3'd4) {
+        dut.d = 1'b0;
+        if (dut.q != 1'b1) _stop();
+    } else {
+        dut.d = 1'b0;
+        if (dut.q != 1'b1) _stop();
+        _finish();
+    }
+
+    ok = (cyc == 3'd5) & dut.q;
+}
+
+declare TbSync2FFBus simulation {
+    output ok;
+}
+
+module TbSync2FFBus {
+    Sync2FFBus dut(WIDTH = 4);
+    reg cyc[3] = 3'd0;
+
+    cyc := cyc + 3'd1;
+
+    if (cyc == 3'd0) {
+        dut.d = 4'b0001;
+        if (dut.q != 4'b0000) _stop();
+    } else if (cyc == 3'd1) {
+        dut.d = 4'b0011;
+        if (dut.q != 4'b0000) _stop();
+    } else if (cyc == 3'd2) {
+        dut.d = 4'b0010;
+        if (dut.q != 4'b0001) _stop();
+    } else if (cyc == 3'd3) {
+        dut.d = 4'b0110;
+        if (dut.q != 4'b0011) _stop();
+    } else if (cyc == 3'd4) {
+        dut.d = 4'b0110;
+        if (dut.q != 4'b0010) _stop();
+    } else {
+        dut.d = 4'b0110;
+        if (dut.q != 4'b0110) _stop();
+        _finish();
+    }
+
+    ok = (cyc == 3'd5) & (dut.q == 4'b0110);
+}

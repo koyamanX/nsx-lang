@@ -12,6 +12,7 @@ on:
       - 'specs/**'
       - 'scripts/**'
       - 'cmake/**'
+      - 'stdlib/**'
       - 'third_party/**'
       - '.clang-tidy'
       - '.jscpd.json'
@@ -52,7 +53,7 @@ jobs:
           import subprocess
 
           CORE_EXACT = {"CMakeLists.txt", "VERSION", ".jscpd.json", ".github/workflows/build-and-test.yml"}
-          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/")
+          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/", "stdlib/")
 
           CPP_EXACT = {"CMakeLists.txt", "VERSION", ".clang-tidy", ".jscpd.json", ".github/workflows/build-and-test.yml"}
           CPP_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/tools/", "scripts/", "cmake/")

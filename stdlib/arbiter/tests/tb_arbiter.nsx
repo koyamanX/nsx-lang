@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "../include/arbiter.nsxh"
+
+declare TbFixedArbiter simulation {
+    output ok;
+}
+
+module TbFixedArbiter {
+    FixedArbiter dut;
+    reg pat[5] = 5'd0;
+    wire req_v[4];
+
+    req_v = pat[3 : 0];
+    dut.req = req_v;
+    pat := pat + 5'd1;
+
+    if (pat < 5'd16) {
+        if (req_v == 4'd0) {
+            if (dut.valid | (dut.gnt != 4'd0)) _stop();
+        } else {
+            if (~dut.valid | (dut.gnt == 4'd0)) _stop();
+            if ((dut.gnt & (dut.gnt - 4'd1)) != 4'd0) _stop();
+            if ((dut.gnt & req_v) != dut.gnt) _stop();
+            if ((req_v & (dut.gnt - 4'd1)) != 4'd0) _stop();
+        }
+    } else {
+        _finish();
+    }
+
+    ok = (pat == 5'd16);
+}
+
+declare TbRoundRobinArbiter simulation {
+    output ok;
+}
+
+module TbRoundRobinArbiter {
+    RoundRobinArbiter dut;
+    reg cyc[4] = 4'd0;
+
+    cyc := cyc + 4'd1;
+
+    if (cyc == 4'd0) {
+        dut.req = 4'b1111;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b0001)) _stop();
+    } else if (cyc == 4'd1) {
+        dut.req = 4'b1111;
+        dut.ack = 1'b0;
+        if (~dut.valid | (dut.gnt != 4'b0010)) _stop();
+    } else if (cyc == 4'd2) {
+        dut.req = 4'b1111;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b0010)) _stop();
+    } else if (cyc == 4'd3) {
+        dut.req = 4'b1111;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b0100)) _stop();
+    } else if (cyc == 4'd4) {
+        dut.req = 4'b1111;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b1000)) _stop();
+    } else if (cyc == 4'd5) {
+        dut.req = 4'b1111;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b0001)) _stop();
+    } else if (cyc == 4'd6) {
+        dut.req = 4'b1010;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b0010)) _stop();
+    } else if (cyc == 4'd7) {
+        dut.req = 4'b1010;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b1000)) _stop();
+    } else if (cyc == 4'd8) {
+        dut.req = 4'b1010;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b0010)) _stop();
+    } else if (cyc == 4'd9) {
+        dut.req = 4'b0000;
+        dut.ack = 1'b1;
+        if (dut.valid | (dut.gnt != 4'b0000)) _stop();
+    } else {
+        dut.req = 4'b1010;
+        dut.ack = 1'b1;
+        if (~dut.valid | (dut.gnt != 4'b1000)) _stop();
+        _finish();
+    }
+
+    ok = (cyc == 4'd10) & dut.valid;
+}
