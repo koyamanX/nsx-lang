@@ -165,13 +165,20 @@ def check_nsx_sim_manifest_and_direct_modes(nsx_bin: Path, work: Path) -> None:
         == 2
     )
 
-    # Bad stimulus syntax -> exit 2
+    # Bad stimulus syntax -> exit 2; --sim-stim combined with --reset-cycles -> exit 2
     bad_stim = work / "bad.stim"
     bad_stim.write_text("unknown_command 123\n", encoding="utf-8", newline="\n")
     assert (
         _invoke_nsx(nsx_bin, ["sim", "--top", "RomAcc", "--sim-stim", str(bad_stim)], cwd=app).returncode
         == 2
     )
+    r_stim_rst = _invoke_nsx(
+        nsx_bin,
+        ["sim", "--top", "RomAcc", "--sim-stim", str(stim), "--reset-cycles", "2"],
+        cwd=app,
+    )
+    assert r_stim_rst.returncode == 2
+    assert "--reset-cycles" in r_stim_rst.stderr and "--sim-stim" in r_stim_rst.stderr
 
     # Direct file mode outside any nsx.toml directory (unique simulation module preceded/followed by helper)
     no_toml = work / "isolated_files"
@@ -448,6 +455,40 @@ def check_nsx_test_parallel_and_failure_modes(nsx_bin: Path, work: Path) -> None
     assert r_comp_err.returncode == 1
     ce_rep = json.loads(r_comp_err.stdout)
     assert ce_rep["passed"] is False and ce_rep["status"] == "COMPILE_ERROR"
+
+    # Regression: [test].sources repeating a dependency source must NOT expose dependency W5001 in `nsx lint`
+    lint_dep = work / "lint_dep_warn"
+    (lint_dep / "src").mkdir(parents=True)
+    (lint_dep / "nsx.toml").write_text(
+        '[package]\nname = "lint_dep_warn"\n[build]\nsources = ["src/dep.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (lint_dep / "src" / "dep.nsx").write_text(
+        "declare DepWithUnused { input a; output y; }\n"
+        "module DepWithUnused { wire unused_dep_wire; y = a; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    lint_root = work / "lint_root_pkg"
+    (lint_root / "src").mkdir(parents=True)
+    (lint_root / "nsx.toml").write_text(
+        '[package]\nname = "lint_root_pkg"\n'
+        '[build]\nsources = ["src/top.nsx"]\ntop = "RootClean"\n'
+        '[test]\nsources = ["../lint_dep_warn/src/dep.nsx"]\n'
+        '[dependencies]\nlint_dep_warn = { path = "../lint_dep_warn" }\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (lint_root / "src" / "top.nsx").write_text(
+        "declare RootClean { input x; output z; }\n"
+        "module RootClean { DepWithUnused d; d.a = x; z = d.y; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    r_lint = _invoke_nsx(nsx_bin, ["lint", "--deny-warnings"], cwd=lint_root)
+    assert r_lint.returncode == 0, r_lint.stderr
+    assert "W5001" not in r_lint.stderr
 
 
 def main() -> int:

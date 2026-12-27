@@ -31,7 +31,8 @@ bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
 std::vector<bool>
 classifyOwnPackageFiles(const nsx::driver::Manifest &m,
                         const nsx::driver::ResolvedBuildPlan &plan,
-                        const std::vector<std::string> &candidateFiles);
+                        const std::vector<std::string> &candidateFiles,
+                        bool includeTestSources = false);
 
 void emitRichCliDiagnostics(const std::filesystem::path &baseDir,
                             const std::vector<nsx::fe::Diagnostic> &diags);

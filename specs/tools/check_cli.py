@@ -1535,6 +1535,14 @@ def test_nsx_sim_and_test_subcommands(nsx: Path, nsxc: Path) -> None:
         r_stim = _run([str(nsx), "sim", "--sim-stim", str(stim_p), "--json", str(dut_p)], cwd=standalone_dir)
         assert r_stim.returncode == 0, r_stim.stderr
         assert json.loads(r_stim.stdout)["scripted_samples"][0]["z"]["hex"] == "f"
+        # --sim-stim と --reset-cycles の同時指定は不正オプションとして終了コード 2 で拒否する
+        assert (
+            _run(
+                [str(nsx), "sim", "--sim-stim", str(stim_p), "--reset-cycles=1", str(dut_p)],
+                cwd=standalone_dir,
+            ).returncode
+            == 2
+        )
 
         # パス衝突・オプション不正 -> 2、_stop / コンパイルエラー -> 1
         alias_src = standalone_dir / "collide.json"

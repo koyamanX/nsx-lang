@@ -703,8 +703,8 @@ int cmdLint(const std::vector<std::string> &args) {
   diagFiles.reserve(feRes.diag.diags.size());
   for (const auto &d : feRes.diag.diags)
     diagFiles.push_back(d.loc.file);
-  std::vector<bool> ownFlags =
-      nsx::cli::classifyOwnPackageFiles(m, plan, diagFiles);
+  std::vector<bool> ownFlags = nsx::cli::classifyOwnPackageFiles(
+      m, plan, diagFiles, /*includeTestSources=*/false);
 
   std::vector<Diagnostic> emittedDiags;
   emittedDiags.reserve(feRes.diag.diags.size());

@@ -85,10 +85,10 @@ struct PackageOwnershipIndex {
     if (rawFile.empty())
       return true;
     fs::path canon = canonicalizeAgainstBase(rootDir, rawFile);
-    if (ownExplicitFiles.count(canon.string()) > 0U)
-      return true;
     if (depExplicitFiles.count(canon.string()) > 0U)
       return false;
+    if (ownExplicitFiles.count(canon.string()) > 0U)
+      return true;
     if (isPathWithinDirectory(canon, depsCacheDir))
       return false;
     unsigned ownDepth = countMatchedDirDepth(canon, ownRoot);
@@ -102,7 +102,8 @@ struct PackageOwnershipIndex {
 };
 
 PackageOwnershipIndex buildOwnershipIndex(const Manifest &m,
-                                          const ResolvedBuildPlan &plan) {
+                                          const ResolvedBuildPlan &plan,
+                                          bool includeTestSources) {
   PackageOwnershipIndex idx;
   std::error_code ec;
   idx.ownRoot = fs::weakly_canonical(m.rootDir, ec);
@@ -114,9 +115,11 @@ PackageOwnershipIndex buildOwnershipIndex(const Manifest &m,
   for (const auto &src : m.sources)
     idx.ownExplicitFiles.insert(
         canonicalizeAgainstBase(m.rootDir, src).string());
-  for (const auto &tSrc : m.testSources)
-    idx.ownExplicitFiles.insert(
-        canonicalizeAgainstBase(m.rootDir, tSrc).string());
+  if (includeTestSources) {
+    for (const auto &tSrc : m.testSources)
+      idx.ownExplicitFiles.insert(
+          canonicalizeAgainstBase(m.rootDir, tSrc).string());
+  }
 
   for (size_t i = 0; i + 1U < plan.packages.size(); ++i) {
     const Manifest &depPkg = plan.packages[i];
@@ -188,6 +191,7 @@ struct SimCmdConfig {
   std::string topOverride;
   uint64_t maxCycles = 100000;
   uint64_t resetCycles = 1;
+  bool hasExplicitResetCycles = false;
   std::string stimPath;
   std::string wavePath;
   nsx::sim::SimWaveFormat waveFmt = nsx::sim::SimWaveFormat::Vcd;
@@ -240,6 +244,7 @@ bool tryParseAttachedSimFlag(const std::string &a, SimCmdConfig &cfg,
                                cfg.maxCycles);
   }
   if (a.rfind("--reset-cycles=", 0) == 0) {
+    cfg.hasExplicitResetCycles = true;
     return parseCycleCountFlag("nsx sim", "--reset-cycles", a.substr(15),
                                cfg.resetCycles);
   }
@@ -265,6 +270,7 @@ bool tryParseSpacedSimFlag(const std::vector<std::string> &args, size_t &idx,
            parseCycleCountFlag("nsx sim", "--max-cycles", val, cfg.maxCycles);
   }
   if (a == "--reset-cycles") {
+    cfg.hasExplicitResetCycles = true;
     return consumeNextCliValue(args, idx, "nsx sim", "--reset-cycles", val) &&
            parseCycleCountFlag("nsx sim", "--reset-cycles", val,
                                cfg.resetCycles);
@@ -310,6 +316,15 @@ bool parseSimArgs(const std::vector<std::string> &args, SimCmdConfig &cfg) {
       return false;
     }
     cfg.directFiles.push_back(a);
+  }
+  if (cfg.hasExplicitResetCycles && !cfg.stimPath.empty()) {
+    // @req CLI-1.5-002
+    // @req CLI-1.5-003
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: --reset-cycles cannot be combined with --sim-stim "
+                 "(control reset in the stimulus script via "
+                 "reset_on/reset_off)\n";
+    return false;
   }
   return true;
 }
@@ -703,7 +718,8 @@ discoverSelectedTestModules(const Manifest &m, const ResolvedBuildPlan &plan,
   for (const auto &astMod : feRes.ast.modules)
     modFileMap[astMod.name] = astMod.loc.file;
 
-  PackageOwnershipIndex ownIdx = buildOwnershipIndex(m, plan);
+  PackageOwnershipIndex ownIdx =
+      buildOwnershipIndex(m, plan, /*includeTestSources=*/true);
   std::vector<const CoreModule *> selected;
   for (const auto &cm : feRes.program.modules) {
     if (!cm.isSimulation)
@@ -720,6 +736,16 @@ discoverSelectedTestModules(const Manifest &m, const ResolvedBuildPlan &plan,
   }
   return selected;
 }
+
+struct ScopedWorkerThreads {
+  std::vector<std::thread> threads;
+  ~ScopedWorkerThreads() {
+    for (auto &th : threads) {
+      if (th.joinable())
+        th.join();
+    }
+  }
+};
 
 // @req CLI-1.5-006
 std::vector<TestModuleOutcome>
@@ -740,15 +766,22 @@ executeTestsInThreadPool(const std::vector<const CoreModule *> &modules,
     }
   };
 
-  std::vector<std::thread> workers;
+  ScopedWorkerThreads workers;
   if (workerCount > 1U) {
-    workers.reserve(workerCount - 1U);
-    for (unsigned w = 1U; w < workerCount; ++w)
-      workers.emplace_back(workerFn);
+    workers.threads.reserve(workerCount - 1U);
+    for (unsigned w = 1U; w < workerCount; ++w) {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+      try {
+        workers.threads.emplace_back(workerFn);
+      } catch (const std::system_error &) {
+        break;
+      }
+#else
+      workers.threads.emplace_back(workerFn);
+#endif
+    }
   }
   workerFn();
-  for (auto &th : workers)
-    th.join();
   return outcomes;
 }
 
@@ -916,7 +949,8 @@ filterAndEmitTestCompileDiags(const Manifest &m, const ResolvedBuildPlan &plan,
   diagFiles.reserve(allDiags.size());
   for (const auto &d : allDiags)
     diagFiles.push_back(d.loc.file);
-  std::vector<bool> ownDiagFlags = classifyOwnPackageFiles(m, plan, diagFiles);
+  std::vector<bool> ownDiagFlags =
+      classifyOwnPackageFiles(m, plan, diagFiles, /*includeTestSources=*/true);
 
   std::vector<Diagnostic> emittedDiags;
   for (size_t i = 0; i < allDiags.size(); ++i) {
@@ -995,8 +1029,10 @@ bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
 
 std::vector<bool>
 classifyOwnPackageFiles(const Manifest &m, const ResolvedBuildPlan &plan,
-                        const std::vector<std::string> &candidateFiles) {
-  PackageOwnershipIndex ownIdx = buildOwnershipIndex(m, plan);
+                        const std::vector<std::string> &candidateFiles,
+                        bool includeTestSources) {
+  PackageOwnershipIndex ownIdx =
+      buildOwnershipIndex(m, plan, includeTestSources);
   std::vector<bool> flags;
   flags.reserve(candidateFiles.size());
   for (const auto &f : candidateFiles)
