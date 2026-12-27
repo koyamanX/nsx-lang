@@ -473,4 +473,125 @@ assert.equal(wasmR2Rep.scripted_samples[0].q_shl.bin, "0x10");
 assert.equal(wasmR2Rep.scripted_samples[1].q_shr.bin, "00z1");
 assert.equal(wasmR2Rep.scripted_samples[2].q_reg.uint, 9);
 
+// 11. Error-recovery & SemanticIndex analysis (analyzeSource / analyzeWorkspace).
+const brokenAnalyzeSrc = [
+  "declare BrokenIde {",
+  "  input din[8];",
+  "  output dout[8];",
+  "}",
+  "module BrokenIde {",
+  "  reg acc[8] = 8'd0;",
+  "  acc := din",
+  "  dout = acc;",
+  "}",
+  "",
+].join("\n");
+const analyzeRaw = nsx.analyzeSource(
+  "broken_ide.nsx",
+  brokenAnalyzeSrc,
+  JSON.stringify({ query: { file: "broken_ide.nsx", line: 8, column: 10 } }),
+);
+const analyzeObj = JSON.parse(analyzeRaw);
+assert.equal(analyzeObj.ok, false);
+assert.ok(analyzeObj.diagnostics.some((d) => d.code === "E2001" && d.fixits.length >= 1));
+assert.ok(analyzeObj.symbols.some((s) => s.name === "acc" && s.kind === "reg" && s.bit_width === 8));
+assert.ok(analyzeObj.modules.some((m) => m.name === "BrokenIde"));
+assert.ok(analyzeObj.hover !== null && analyzeObj.hover.symbol_name === "acc");
+assert.deepEqual(
+  {
+    file: analyzeObj.definition.file,
+    line: analyzeObj.definition.line,
+    symbol: analyzeObj.definition.symbol_name,
+  },
+  { file: "broken_ide.nsx", line: 6, symbol: "acc" },
+);
+
+// 12. Diagram generation (block, fsm, flow in json, svg, mermaid).
+for (const kind of ["block", "fsm", "flow"]) {
+  const diagJsonRes = JSON.parse(
+    nsx.diagramSource(
+      "complex.nsx",
+      complexDesign,
+      JSON.stringify({ kind, format: "json", top: "Top", compat: "nsx" }),
+    ),
+  );
+  assert.equal(diagJsonRes.ok, true, `Diagram JSON failed for ${kind}: ${diagJsonRes.error_message}`);
+  assert.equal(diagJsonRes.kind, kind);
+  assert.equal(diagJsonRes.format, "json");
+  assert.equal(diagJsonRes.top_module, "Top");
+  assert.equal(diagJsonRes.graph.schema_version, "1.0");
+
+  const diagSvgRes = JSON.parse(
+    nsx.diagramSource(
+      "complex.nsx",
+      complexDesign,
+      JSON.stringify({ kind, format: "svg", top: "Top" }),
+    ),
+  );
+  assert.equal(diagSvgRes.ok, true);
+  assert.ok(diagSvgRes.output.includes("<svg"));
+}
+
+// 13. CIRCT-free 1:1 lightweight SystemVerilog preview + .debug.json map.
+const debugSvRes = JSON.parse(
+  nsx.emitDebugSvSource(
+    "complex.nsx",
+    complexDesign,
+    JSON.stringify({ top: "Top" }),
+  ),
+);
+assert.equal(debugSvRes.ok, true, debugSvRes.error_message);
+assert.equal(debugSvRes.top_module, "Top");
+assert.ok(debugSvRes.sv.includes("module Top"));
+assert.ok(debugSvRes.sv.includes("always_comb") || debugSvRes.sv.includes("always_ff"));
+assert.equal(debugSvRes.debug_map.schema_version, "1.0");
+assert.equal(debugSvRes.debug_map.module, "Top");
+
+// 14. Multi-file workspace verifyWorkspace & simulateWorkspace ([{path, content}]).
+const multiVerifyFiles = [
+  { path: "cfg.h", content: "#define W 4\n" },
+  {
+    path: "sub.nsx",
+    content: '#include "cfg.h"\ndeclare Sub { input a[W]; output y[W]; }\nmodule Sub { y = a + 4\'d1; }\n',
+  },
+  {
+    path: "top_v.nsx",
+    content:
+      '#include "cfg.h"\ndeclare TopV { input c1, c2, x[W]; output y[W]; }\n' +
+      "module TopV { Sub u; reg r[W] = 4'd0; u.a = x; if (c1) r := u.y; if (c2) r := 4'd7; y = r; }\n",
+  },
+];
+const wsVerify = nsx.verifyWorkspace(
+  JSON.stringify(multiVerifyFiles),
+  "[]",
+  4,
+  false,
+  JSON.stringify({ top: "TopV" }),
+);
+assert.equal(wsVerify.ok, true, wsVerify.errorMessage);
+assert.equal(wsVerify.passed, false);
+assert.equal(wsVerify.overallStatus, "VIOLATED");
+assert.equal(JSON.parse(wsVerify.waveformJson).schema_version, "1.0");
+
+const multiSimFiles = [
+  { path: "cfg.h", content: "#define STEP 4'd3\n" },
+  {
+    path: "tb.nsx",
+    content:
+      '#include "cfg.h"\ndeclare WsSimTb simulation { output q[4]; }\n' +
+      'module WsSimTb { reg r[4] = 4\'d1; q = r; _init { seq { { r := r + STEP; } { _display("ws_q=%0d", q); _finish(); } } } }\n',
+  },
+];
+const wsSim = nsx.simulateWorkspace(
+  JSON.stringify(multiSimFiles),
+  "[]",
+  10,
+  "",
+  "{}",
+);
+assert.equal(wsSim.ok, true, wsSim.errorMessage);
+assert.equal(wsSim.passed, true);
+assert.ok(wsSim.stdoutText.includes("ws_q=4"));
+assert.equal(JSON.parse(wsSim.waveformJson).schema_version, "1.0");
+
 console.log("nsx-wasm Node.js smoke tests: all checks passed");

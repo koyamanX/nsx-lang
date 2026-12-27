@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 add_executable(nsx-wasm
   wasm_api.cpp
+  WasmCommon.cpp
+  WasmFeatures.cpp
 )
 
 set_target_properties(nsx-wasm PROPERTIES

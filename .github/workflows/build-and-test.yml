@@ -14,6 +14,7 @@ on:
       - 'cmake/**'
       - 'stdlib/**'
       - 'packages/ui/**'
+      - 'wasm/**'
       - 'third_party/**'
       - '.clang-tidy'
       - '.jscpd.json'
@@ -55,7 +56,7 @@ jobs:
           import subprocess
 
           CORE_EXACT = {"CMakeLists.txt", "VERSION", ".jscpd.json", ".github/workflows/build-and-test.yml"}
-          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/", "stdlib/")
+          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/", "stdlib/", "wasm/")
 
           CPP_EXACT = {"CMakeLists.txt", "VERSION", ".clang-tidy", ".jscpd.json", ".github/workflows/build-and-test.yml"}
           CPP_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/tools/", "scripts/", "cmake/")
@@ -215,6 +216,22 @@ jobs:
           emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
           cmake --build build-wasm
           node test/standalone/wasm_smoke_test.mjs build-wasm/nsx_frontend.js
+      - name: Build, typecheck, and test @nsx/wasm TypeScript WebWorker SDK
+        run: |
+          npm --prefix wasm ci
+          npm --prefix wasm run build
+          npm --prefix wasm run typecheck
+          npm --prefix wasm test
+      - name: Upload nsx-frontend-wasm and @nsx/wasm dist bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: nsx-frontend-wasm
+          path: |
+            build-wasm/nsx_frontend.js
+            build-wasm/nsx_frontend.wasm
+            wasm/dist/**
+          if-no-files-found: error
+          retention-days: 14
       - name: Cache CIRCT SDK
         id: circt-cache
         uses: actions/cache@v5
