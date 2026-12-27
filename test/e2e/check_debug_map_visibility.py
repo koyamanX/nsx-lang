@@ -499,13 +499,7 @@ def verify_visibility_attribute_gating(
     return sv_no_dbg, sv_dbg, json.loads(map_dbg.read_text(encoding="utf-8"))
 
 
-def verify_debug_map_contents(dmap: dict) -> None:
-    assert dmap["schema_version"] == "1.0"
-    assert dmap["module"] == "HierDebugTop"
-    assert dmap["opt_level"] == "O0"
-    assert dmap["debug"] is True
-
-    # Struct definitions with bit-slice metadata
+def _verify_debug_map_structs_and_instances(dmap: dict) -> None:
     structs_by_name = {s["name"]: s for s in dmap["structs"]}
     assert {"PacketFrame", "StatusPair"} <= set(structs_by_name), structs_by_name
     pf = structs_by_name["PacketFrame"]
@@ -514,7 +508,6 @@ def verify_debug_map_contents(dmap: dict) -> None:
     assert pf_fields["tag"]["msb"] == 7 and pf_fields["tag"]["lsb"] == 5 and pf_fields["tag"]["width"] == 3
     assert pf_fields["payload"]["msb"] == 4 and pf_fields["payload"]["lsb"] == 0 and pf_fields["payload"]["width"] == 5
 
-    # Full recursive instance hierarchy (single, parameterized specialization, 1D array, 3-level nested)
     inst_by_logical = {i["logical_path"]: i for i in dmap["instances"]}
     expected_inst_map = {
         "HierDebugTop": ("HierDebugTop", "HierDebugTop"),
@@ -528,42 +521,22 @@ def verify_debug_map_contents(dmap: dict) -> None:
     assert set(inst_by_logical) == set(expected_inst_map), inst_by_logical
     for lpath, (exp_sv_path, exp_base_mod) in expected_inst_map.items():
         entry = inst_by_logical[lpath]
-        assert entry["sv_path"] == exp_sv_path, entry
-        assert entry["base_module"] == exp_base_mod, entry
+        assert entry["sv_path"] == exp_sv_path and entry["base_module"] == exp_base_mod, entry
         loc = entry["loc"]
         assert loc["file"].endswith(".nsx") and loc["line"] >= 1 and loc["column"] >= 1, entry
     assert inst_by_logical["HierDebugTop.alu_wide"]["module"] != "AluEngine"
     assert "12" in inst_by_logical["HierDebugTop.alu_wide"]["module"]
 
-    # Signals across top and descendant instances
-    emitted_sigs = [s for s in dmap["signals"] if s["emitted"]]
-    kinds_present = {s["kind"] for s in emitted_sigs}
-    required_kinds = {
-        "port",
-        "wire",
-        "reg",
-        "mem",
-        "func_in",
-        "func_out",
-        "func_self",
-        "proc",
-        "state_enum",
-        "struct",
+
+def _verify_debug_map_signal_entries(by_sv_path: dict[str, dict]) -> None:
+    expected_kinds = {
+        "HierDebugTop.kick_job": "func_in",
+        "HierDebugTop.notify_host": "func_out",
+        "HierDebugTop.fold_pkt": "func_self",
+        "HierDebugTop.p_worker": "proc",
     }
-    assert required_kinds <= kinds_present, kinds_present
-
-    by_sv_path = {s["sv_path"]: s for s in emitted_sigs}
-    assert len(by_sv_path) == len(emitted_sigs), "every emitted signal must have a unique sv_path"
-
-    for sig in emitted_sigs:
-        loc = sig["loc"]
-        assert loc["file"].endswith(".nsx") and loc["line"] >= 1 and loc["column"] >= 1, sig
-
-    # Verify specific signal metadata across hierarchy
-    assert by_sv_path["HierDebugTop.kick_job"]["kind"] == "func_in"
-    assert by_sv_path["HierDebugTop.notify_host"]["kind"] == "func_out"
-    assert by_sv_path["HierDebugTop.fold_pkt"]["kind"] == "func_self"
-    assert by_sv_path["HierDebugTop.p_worker"]["kind"] == "proc"
+    for svp, kind in expected_kinds.items():
+        assert by_sv_path[svp]["kind"] == kind
 
     fsm_sig = by_sv_path["HierDebugTop.state"]
     assert fsm_sig["kind"] == "state_enum"
@@ -589,10 +562,64 @@ def verify_debug_map_contents(dmap: dict) -> None:
     assert leaf_wire["logical_path"] == "HierDebugTop.lanes[0].scr.scr_probe_unused"
     assert leaf_wire["instance"] == "HierDebugTop.lanes[0].scr"
 
-    # Backward compatibility: any lowered CoreIR '__' wire merged into signals has emitted=False
+
+def verify_debug_map_contents(dmap: dict) -> None:
+    assert dmap["schema_version"] == "1.0" and dmap["module"] == "HierDebugTop"
+    assert dmap["opt_level"] == "O0" and dmap["debug"] is True
+    _verify_debug_map_structs_and_instances(dmap)
+
+    emitted_sigs = [s for s in dmap["signals"] if s["emitted"]]
+    required_kinds = {
+        "port",
+        "wire",
+        "reg",
+        "mem",
+        "func_in",
+        "func_out",
+        "func_self",
+        "proc",
+        "state_enum",
+        "struct",
+    }
+    assert required_kinds <= {s["kind"] for s in emitted_sigs}
+
+    by_sv_path = {s["sv_path"]: s for s in emitted_sigs}
+    assert len(by_sv_path) == len(emitted_sigs), "every emitted signal must have a unique sv_path"
+    for sig in emitted_sigs:
+        loc = sig["loc"]
+        assert loc["file"].endswith(".nsx") and loc["line"] >= 1 and loc["column"] >= 1, sig
+
+    _verify_debug_map_signal_entries(by_sv_path)
+
     for s in dmap["signals"]:
         if s["kind"] == "wire" and "__" in s["logical_name"]:
             assert s["emitted"] is False and s["sv_name"] is None and s["sv_path"] is None, s
+
+
+def _read_verilator_syms_sources(mdir: Path) -> str:
+    files = sorted(mdir.glob("VHierDebugTop__Syms*.cpp"))
+    assert files, f"No VHierDebugTop__Syms*.cpp in {mdir}: {[p.name for p in mdir.iterdir()]}"
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
+
+
+def _verify_vcd_fsm_and_struct_samples(dmap: dict, history: dict[str, list[str]]) -> None:
+    fsm_samples = {int(bits, 2) for bits in history.get("HierDebugTop.state", []) if set(bits) <= {"0", "1"}}
+    inv_fsm = {v: k for k, v in dmap["fsm_states"][0]["state_encoding"].items()}
+    decoded_states = {inv_fsm[val] for val in fsm_samples if val in inv_fsm}
+    assert {"FSM_IDLE", "FSM_RUN", "FSM_COMMIT"} <= decoded_states, decoded_states
+
+    pkt_samples = [b.zfill(8) for b in history.get("HierDebugTop.latched_pkt", []) if set(b) <= {"0", "1"}]
+    assert pkt_samples, "expected VCD transitions on HierDebugTop.latched_pkt"
+    pf_fields = {f["name"]: f for s in dmap["structs"] if s["name"] == "PacketFrame" for f in s["fields"]}
+    tag_hi = 7 - pf_fields["tag"]["msb"]
+    tag_lo = 8 - pf_fields["tag"]["lsb"]
+    pay_hi = 7 - pf_fields["payload"]["msb"]
+    pay_lo = 8 - pf_fields["payload"]["lsb"]
+    sliced_pairs = {
+        (int(bits[tag_hi:tag_lo], 2), int(bits[pay_hi:pay_lo], 2))
+        for bits in pkt_samples
+    }
+    assert {(2, 9), (1, 22)} <= sliced_pairs, sliced_pairs
 
 
 def verify_verilator_and_vcd_bijection(
@@ -602,7 +629,6 @@ def verify_verilator_and_vcd_bijection(
     dmap: dict,
     work_dir: Path,
 ) -> None:
-    # 1. Confirm without --debug, Verilator does NOT export public_flat_rd on unused internal probes
     mdir_plain = work_dir / "vobj_plain"
     r_vplain = run_cmd(
         [
@@ -620,11 +646,9 @@ def verify_verilator_and_vcd_bijection(
         cwd=work_dir,
     )
     assert r_vplain.returncode == 0, r_vplain.stderr
-    plain_syms = (mdir_plain / "VHierDebugTop__Syms.cpp").read_text(encoding="utf-8")
-    assert "top_unused_probe" not in plain_syms, plain_syms
-    assert "scr_probe_unused" not in plain_syms, plain_syms
+    plain_syms = _read_verilator_syms_sources(mdir_plain)
+    assert "top_unused_probe" not in plain_syms and "scr_probe_unused" not in plain_syms
 
-    # 2. Build & run Verilator with --trace on --debug --emit-debug-sv output
     harness_cpp = work_dir / "harness.cpp"
     harness_cpp.write_text(VERILATOR_HARNESS_CPP, encoding="utf-8", newline="\n")
     mdir_dbg = work_dir / "vobj_dbg"
@@ -653,49 +677,71 @@ def verify_verilator_and_vcd_bijection(
     )
     assert r_vbuild.returncode == 0, f"Verilator build failed:\n{r_vbuild.stdout}\n{r_vbuild.stderr}"
 
-    dbg_syms = (mdir_dbg / "VHierDebugTop__Syms.cpp").read_text(encoding="utf-8")
-    assert '"top_unused_probe"' in dbg_syms and "VLVF_PUB_RD" in dbg_syms, dbg_syms
-    assert '"scr_probe_unused"' in dbg_syms, dbg_syms
+    dbg_syms = _read_verilator_syms_sources(mdir_dbg)
+    assert '"top_unused_probe"' in dbg_syms and "VLVF_PUB_RD" in dbg_syms
+    assert '"scr_probe_unused"' in dbg_syms
 
     vcd_file = work_dir / "hier_debug.vcd"
     r_sim = run_cmd([str(mdir_dbg / "vhier_sim"), str(vcd_file)], cwd=work_dir)
-    assert r_sim.returncode == 0, f"Verilator sim failed:\n{r_sim.stdout}\n{r_sim.stderr}"
-    assert "PUBLIC_FLAT_RD_RUNTIME_OK" in r_sim.stdout, r_sim.stdout
+    assert r_sim.returncode == 0 and "PUBLIC_FLAT_RD_RUNTIME_OK" in r_sim.stdout, r_sim.stdout
 
-    # 3. Verify 1:1 bijection between .debug.json and Verilator .vcd scopes & signals
     vcd_scopes, vcd_vars, _, history = parse_vcd_hierarchy_and_samples(vcd_file, "HierDebugTop")
     expected_scopes = {inst["sv_path"] for inst in dmap["instances"] if not inst.get("is_external", False)}
-    assert vcd_scopes == expected_scopes, (
-        f"VCD scopes mismatch:\nmissing={expected_scopes - vcd_scopes}\nextra={vcd_scopes - expected_scopes}"
+    assert vcd_scopes == expected_scopes
+    assert vcd_vars == expected_vcd_vars_from_debug_map(dmap)
+    _verify_vcd_fsm_and_struct_samples(dmap, history)
+
+
+def _run_verilator_kw_vcd_check(verilator: Path, kw_dir: Path, kw_sv: Path, map_txt: str) -> None:
+    kw_cpp = kw_dir / "kw_main.cpp"
+    kw_cpp.write_text(
+        '#include "VKwTop.h"\n'
+        '#include "verilated.h"\n'
+        '#include "verilated_vcd_c.h"\n'
+        "int main(int argc, char **argv) {\n"
+        "  VerilatedContext ctx; ctx.traceEverOn(true);\n"
+        '  VKwTop top(&ctx, "TOP");\n'
+        "  VerilatedVcdC tfp; top.trace(&tfp, 99); tfp.open(argv[1]);\n"
+        "  top.p_reset = 1; top.m_clock = 0; top.eval(); tfp.dump(0);\n"
+        "  top.m_clock = 1; top.eval(); tfp.dump(5);\n"
+        "  top.p_reset = 0; top.m_clock = 0; top.eval(); tfp.dump(10);\n"
+        "  top.m_clock = 1; top.eval(); tfp.dump(15);\n"
+        "  tfp.close(); return 0;\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
     )
-
-    expected_vars = expected_vcd_vars_from_debug_map(dmap)
-    assert vcd_vars == expected_vars, (
-        f"VCD signals mismatch:\n"
-        f"missing_in_vcd={set(expected_vars) - set(vcd_vars)}\n"
-        f"extra_in_vcd={set(vcd_vars) - set(expected_vars)}\n"
-        f"width_diff={{k: (expected_vars[k], vcd_vars[k]) for k in set(expected_vars) & set(vcd_vars) if expected_vars[k] != vcd_vars[k]}}"
+    mdir = kw_dir / "vobj_kw"
+    vb = run_cmd(
+        [
+            str(verilator),
+            "--cc",
+            "--exe",
+            "--build",
+            "-j",
+            "2",
+            "--trace",
+            "-sv",
+            "-Wno-lint",
+            "-Wno-fatal",
+            "--Mdir",
+            str(mdir),
+            "--top-module",
+            "KwTop",
+            "-o",
+            "vkw_sim",
+            str(kw_sv),
+            str(kw_cpp),
+        ],
+        cwd=kw_dir,
     )
-
-    # 4. Verify struct bit-slicing & FSM enum decoding on live VCD samples using .debug.json metadata
-    fsm_samples = {int(bits, 2) for bits in history.get("HierDebugTop.state", []) if set(bits) <= {"0", "1"}}
-    inv_fsm = {v: k for k, v in dmap["fsm_states"][0]["state_encoding"].items()}
-    decoded_states = {inv_fsm[val] for val in fsm_samples if val in inv_fsm}
-    assert {"FSM_IDLE", "FSM_RUN", "FSM_COMMIT"} <= decoded_states, decoded_states
-
-    pkt_samples = [b.zfill(8) for b in history.get("HierDebugTop.latched_pkt", []) if set(b) <= {"0", "1"}]
-    assert pkt_samples, "expected VCD transitions on HierDebugTop.latched_pkt"
-    pf_fields = {f["name"]: f for s in dmap["structs"] if s["name"] == "PacketFrame" for f in s["fields"]}
-    # Reset value of latched_pkt is {3'd2, 5'd9}, and cyc=1 kick_job writes 0x36 = {3'd1, 5'd22}
-    tag_hi = 7 - pf_fields["tag"]["msb"]
-    tag_lo = 8 - pf_fields["tag"]["lsb"]
-    pay_hi = 7 - pf_fields["payload"]["msb"]
-    pay_lo = 8 - pf_fields["payload"]["lsb"]
-    sliced_pairs = {
-        (int(bits[tag_hi:tag_lo], 2), int(bits[pay_hi:pay_lo], 2))
-        for bits in pkt_samples
-    }
-    assert {(2, 9), (1, 22)} <= sliced_pairs, sliced_pairs
+    assert vb.returncode == 0, f"{vb.stdout}\n{vb.stderr}"
+    kw_vcd = kw_dir / "kw.vcd"
+    assert run_cmd([str(mdir / "vkw_sim"), str(kw_vcd)], cwd=kw_dir).returncode == 0
+    kw_dmap = json.loads(map_txt)
+    v_scopes, v_vars, _, _ = parse_vcd_hierarchy_and_samples(kw_vcd, "KwTop")
+    assert v_scopes == {i["sv_path"] for i in kw_dmap["instances"]}
+    assert v_vars == expected_vcd_vars_from_debug_map(kw_dmap)
 
 
 def verify_nsl_keyword_escaped_visibility_and_vcd(
@@ -709,7 +755,6 @@ def verify_nsl_keyword_escaped_visibility_and_vcd(
     kw_dir.mkdir(parents=True, exist_ok=True)
     kw_sv = kw_dir / "kw_vis.sv"
     kw_map = kw_dir / "kw_vis.debug.json"
-
     res = run_cmd(
         [
             str(tool_bin),
@@ -733,58 +778,8 @@ def verify_nsl_keyword_escaped_visibility_and_vcd(
     if circt_verilog is not None:
         cv = run_cmd([str(circt_verilog), "--parse-only", str(kw_sv)])
         assert cv.returncode == 0, cv.stderr
-
     if verilator is not None:
-        kw_cpp = kw_dir / "kw_main.cpp"
-        kw_cpp.write_text(
-            '#include "VKwTop.h"\n'
-            '#include "verilated.h"\n'
-            '#include "verilated_vcd_c.h"\n'
-            "int main(int argc, char **argv) {\n"
-            "  VerilatedContext ctx; ctx.traceEverOn(true);\n"
-            '  VKwTop top(&ctx, "TOP");\n'
-            "  VerilatedVcdC tfp; top.trace(&tfp, 99); tfp.open(argv[1]);\n"
-            "  top.p_reset = 1; top.m_clock = 0; top.eval(); tfp.dump(0);\n"
-            "  top.m_clock = 1; top.eval(); tfp.dump(5);\n"
-            "  top.p_reset = 0; top.m_clock = 0; top.eval(); tfp.dump(10);\n"
-            "  top.m_clock = 1; top.eval(); tfp.dump(15);\n"
-            "  tfp.close(); return 0;\n"
-            "}\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        mdir = kw_dir / "vobj_kw"
-        vb = run_cmd(
-            [
-                str(verilator),
-                "--cc",
-                "--exe",
-                "--build",
-                "-j",
-                "2",
-                "--trace",
-                "-sv",
-                "-Wno-lint",
-                "-Wno-fatal",
-                "--Mdir",
-                str(mdir),
-                "--top-module",
-                "KwTop",
-                "-o",
-                "vkw_sim",
-                str(kw_sv),
-                str(kw_cpp),
-            ],
-            cwd=kw_dir,
-        )
-        assert vb.returncode == 0, f"{vb.stdout}\n{vb.stderr}"
-        kw_vcd = kw_dir / "kw.vcd"
-        assert run_cmd([str(mdir / "vkw_sim"), str(kw_vcd)], cwd=kw_dir).returncode == 0
-        kw_dmap = json.loads(map_txt)
-        v_scopes, v_vars, _, _ = parse_vcd_hierarchy_and_samples(kw_vcd, "KwTop")
-        assert v_scopes == {i["sv_path"] for i in kw_dmap["instances"]}
-        assert v_vars == expected_vcd_vars_from_debug_map(kw_dmap)
-
+        _run_verilator_kw_vcd_check(verilator, kw_dir, kw_sv, map_txt)
     return sv_txt, map_txt
 
 
@@ -806,6 +801,45 @@ def resolve_compiler_drivers(opts: argparse.Namespace) -> list[tuple[str, Path, 
     return entries
 
 
+def _stage_test_sources(root: Path) -> tuple[Path, list[Path], Path]:
+    inc_dir = root / "include"
+    src_dir = root / "src"
+    inc_dir.mkdir()
+    src_dir.mkdir()
+    (inc_dir / "pkt_defs.nh").write_text(PKT_HEADER_NH, encoding="utf-8", newline="\n")
+    sub_nsx = src_dir / "sub_blocks.nsx"
+    top_nsx = src_dir / "hier_top.nsx"
+    kw_nsx = src_dir / "kw_vis.nsx"
+    sub_nsx.write_text(SUB_BLOCKS_NSX, encoding="utf-8", newline="\n")
+    top_nsx.write_text(HIER_TOP_NSX, encoding="utf-8", newline="\n")
+    kw_nsx.write_text(NSL_KEYWORD_DESIGN, encoding="utf-8", newline="\n")
+    return inc_dir, [sub_nsx, top_nsx], kw_nsx
+
+
+def _verify_auto_derived_debug_map(
+    exe: Path, firtool: Path, inc_dir: Path, src_files: list[Path], wdir: Path, dmap: dict
+) -> None:
+    auto_sv = wdir / "auto_circt.sv"
+    r_auto = run_cmd(
+        [
+            str(exe),
+            "--firtool",
+            str(firtool),
+            "-I",
+            str(inc_dir),
+            "--top",
+            "HierDebugTop",
+            "--debug",
+            "--output",
+            str(auto_sv),
+            *[str(f) for f in src_files],
+        ]
+    )
+    assert r_auto.returncode == 0, r_auto.stderr
+    auto_map = wdir / "auto_circt.debug.json"
+    assert auto_map.is_file() and json.loads(auto_map.read_text(encoding="utf-8")) == dmap
+
+
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     for flag in ("--standalone", "--nsxc", "--firtool", "--circt-verilog", "--verilator"):
@@ -823,61 +857,21 @@ def main() -> int:
     ran_verilator = False
 
     with tempfile.TemporaryDirectory(prefix="nsx_dbg_map_vis_") as td:
-        root = Path(td)
-        inc_dir = root / "include"
-        src_dir = root / "src"
-        inc_dir.mkdir()
-        src_dir.mkdir()
-        (inc_dir / "pkt_defs.nh").write_text(PKT_HEADER_NH, encoding="utf-8", newline="\n")
-        sub_nsx = src_dir / "sub_blocks.nsx"
-        top_nsx = src_dir / "hier_top.nsx"
-        kw_nsx = src_dir / "kw_vis.nsx"
-        sub_nsx.write_text(SUB_BLOCKS_NSX, encoding="utf-8", newline="\n")
-        top_nsx.write_text(HIER_TOP_NSX, encoding="utf-8", newline="\n")
-        kw_nsx.write_text(NSL_KEYWORD_DESIGN, encoding="utf-8", newline="\n")
-        src_files = [sub_nsx, top_nsx]
-
+        inc_dir, src_files, kw_nsx = _stage_test_sources(Path(td))
         for idx, (label, exe, is_nsxc) in enumerate(runners):
-            wdir = root / label
+            wdir = Path(td) / label
             wdir.mkdir()
             sv_no_dbg, sv_dbg, dmap = verify_visibility_attribute_gating(
                 exe, src_files, inc_dir, circt_verilog, wdir
             )
             verify_debug_map_contents(dmap)
-
             if is_nsxc and firtool is not None:
-                # Verify auto-derived <output>.debug.json with `nsxc --debug --output` matches explicit map
-                auto_sv = wdir / "auto_circt.sv"
-                r_auto = run_cmd(
-                    [
-                        str(exe),
-                        "--firtool",
-                        str(firtool),
-                        "-I",
-                        str(inc_dir),
-                        "--top",
-                        "HierDebugTop",
-                        "--debug",
-                        "--output",
-                        str(auto_sv),
-                        *[str(f) for f in src_files],
-                    ]
-                )
-                assert r_auto.returncode == 0, r_auto.stderr
-                auto_map = wdir / "auto_circt.debug.json"
-                assert auto_map.is_file()
-                assert json.loads(auto_map.read_text(encoding="utf-8")) == dmap
-
+                _verify_auto_derived_debug_map(exe, firtool, inc_dir, src_files, wdir, dmap)
             if verilator is not None and not ran_verilator:
                 verify_verilator_and_vcd_bijection(verilator, sv_no_dbg, sv_dbg, dmap, wdir)
                 ran_verilator = True
-
             kw_sv, kw_map = verify_nsl_keyword_escaped_visibility_and_vcd(
-                exe,
-                kw_nsx,
-                circt_verilog,
-                verilator if idx == 0 else None,
-                wdir,
+                exe, kw_nsx, circt_verilog, verilator if idx == 0 else None, wdir
             )
             snapshots[label] = (
                 sv_dbg.read_text(encoding="utf-8"),
@@ -887,10 +881,7 @@ def main() -> int:
             )
 
     if "standalone" in snapshots and "nsxc" in snapshots:
-        assert snapshots["standalone"] == snapshots["nsxc"], (
-            "standalone vs nsxc debug SV / debug map outputs diverged"
-        )
-
+        assert snapshots["standalone"] == snapshots["nsxc"]
     print(
         f"check_debug_map_visibility: OK (runners={[r[0] for r in runners]}, "
         f"circt_verilog={circt_verilog is not None}, verilator={ran_verilator})"
