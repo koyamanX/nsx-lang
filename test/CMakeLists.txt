@@ -230,6 +230,12 @@ add_test(
           --nsx $<TARGET_FILE:nsx>
 )
 
+add_test(
+  NAME nsx_coverage_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_coverage.py"
+          --nsx $<TARGET_FILE:nsx>
+)
+
 set(_nsx_opt_dbg_firtool_args --without-firtool)
 if(NSX_FIRTOOL_EXE)
   set(_nsx_opt_dbg_firtool_args --firtool "${NSX_FIRTOOL_EXE}")

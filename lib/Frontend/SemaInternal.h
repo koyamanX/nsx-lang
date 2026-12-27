@@ -143,6 +143,7 @@ struct SymbolEntry {
   bool subIsExternal = false;
   std::vector<std::string> fsmStateNames;
   std::vector<CoreGuardedValue> rawFsmTransitions;
+  std::vector<CoreGuardedValue> deadFsmTransitions;
 };
 
 struct CondTerm {
@@ -1151,6 +1152,7 @@ private:
   void emitCoreExternInstances(CoreModule &out);
   void emitCoreSimTasks(CoreModule &out);
   void remapCoreExpr(std::shared_ptr<CoreExpr> &e);
+  void remapGuardedList(std::vector<CoreGuardedValue> &list);
   void remapOutputShadowInModule(CoreModule &out);
   std::shared_ptr<CoreExpr> ensureSimTimeReg(unsigned scopeId,
                                              const SourceLoc &loc);

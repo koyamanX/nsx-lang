@@ -434,6 +434,21 @@ void ModuleElaborator::finalizeSingleFsmHardware(FsmInfo &fsm) {
     addReqOnce("NSX-4.3-010");
   }
   finalizeFsmInit(fsm);
+  auto &deadList = syms_[fsm.regName].deadFsmTransitions;
+  for (const auto &t : fsm.transitions) {
+    if (!t.dead)
+      continue;
+    std::shared_ptr<CoreExpr> deadGuard = makeConst(1, FeAPInt(256, 0), t.loc);
+    for (const auto &ct : t.conds) {
+      if (ct.preLoweredCond && !ct.invert)
+        deadGuard = makeLogicAnd(ct.preLoweredCond, std::move(deadGuard), t.loc);
+    }
+    CoreGuardedValue gv;
+    gv.guard = std::move(deadGuard);
+    gv.value = makeConst(fsm.width, FeAPInt(256, t.targetIdx), t.loc);
+    gv.loc = t.loc;
+    deadList.push_back(std::move(gv));
+  }
   auto activeTrans = collectActiveFsmTransitions(fsm);
   if (activeTrans.size() > 1) {
     // @req NSX-4.3-015

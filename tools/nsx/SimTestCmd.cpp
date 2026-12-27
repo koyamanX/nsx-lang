@@ -9,6 +9,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Sim/FourState.h"
+#include "nsx/Sim/SimCoverage.h"
 #include "nsx/Sim/SimEngine.h"
 #include "nsx/Sim/SimWaveform.h"
 
@@ -20,6 +21,8 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -29,6 +32,22 @@
 #include <unordered_map> // IWYU pragma: keep
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h> // IWYU pragma: keep
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -331,20 +350,48 @@ bool parseSimArgs(const std::vector<std::string> &args, SimCmdConfig &cfg) {
   return true;
 }
 
+struct OutputAliasTarget {
+  const char *cmdPrefix = "";
+  const char *flagLabel = "";
+  const fs::path &outAbsPath;
+  const std::string &rawOutArg;
+};
+
+bool checkOutputNotAliasingPath(const OutputAliasTarget &outTarget,
+                                const fs::path &candidatePath,
+                                const char *candidateLabel) {
+  if (outTarget.outAbsPath.empty() || candidatePath.empty())
+    return true;
+  if (pathsAliasSameFile(outTarget.outAbsPath, candidatePath)) {
+    // @req CLI-1.5-003
+    // @req CLI-1.5-007
+    std::cerr << outTarget.cmdPrefix << ": " << outTarget.flagLabel
+              << " output '" << outTarget.rawOutArg << "' must not alias "
+              << candidateLabel << " '" << candidatePath.string() << "'\n";
+    return false;
+  }
+  return true;
+}
+
+bool checkOutputNotAliasingList(const OutputAliasTarget &outTarget,
+                                const fs::path &baseDir,
+                                const std::vector<std::string> &paths,
+                                const char *label) {
+  if (outTarget.outAbsPath.empty())
+    return true;
+  return std::all_of(paths.begin(), paths.end(), [&](const std::string &item) {
+    return checkOutputNotAliasingPath(outTarget,
+                                      resolveRelativeTo(baseDir, item), label);
+  });
+}
+
 bool checkWaveNotAliasingPath(const fs::path &waveAbsPath,
                               const std::string &rawWaveArg,
                               const fs::path &candidatePath,
                               const char *candidateLabel) {
-  if (waveAbsPath.empty() || candidatePath.empty())
-    return true;
-  if (pathsAliasSameFile(waveAbsPath, candidatePath)) {
-    // @req CLI-1.5-003
-    std::cerr << "nsx sim: --wave output '" << rawWaveArg
-              << "' must not alias " << candidateLabel << " '"
-              << candidatePath.string() << "'\n";
-    return false;
-  }
-  return true;
+  return checkOutputNotAliasingPath(
+      {"nsx sim", "--wave", waveAbsPath, rawWaveArg}, candidatePath,
+      candidateLabel);
 }
 
 bool checkWaveNotAliasingList(const fs::path &waveAbsPath,
@@ -352,12 +399,8 @@ bool checkWaveNotAliasingList(const fs::path &waveAbsPath,
                               const fs::path &baseDir,
                               const std::vector<std::string> &paths,
                               const char *label) {
-  if (waveAbsPath.empty())
-    return true;
-  return std::all_of(paths.begin(), paths.end(), [&](const std::string &item) {
-    return checkWaveNotAliasingPath(waveAbsPath, rawWaveArg,
-                                    resolveRelativeTo(baseDir, item), label);
-  });
+  return checkOutputNotAliasingList(
+      {"nsx sim", "--wave", waveAbsPath, rawWaveArg}, baseDir, paths, label);
 }
 
 struct SimCompileSetup {
@@ -538,7 +581,25 @@ struct TestCmdConfig {
   uint64_t resetCycles = 1;
   unsigned explicitJobs = 0;
   bool jsonStdout = false;
+  bool showCoverageTerminal = false;
+  std::string coverageJsonPath;
+
+  bool collectCoverage() const {
+    return showCoverageTerminal || !coverageJsonPath.empty();
+  }
 };
+
+bool applyTestCoverageJsonValue(const std::string &raw, TestCmdConfig &cfg) {
+  if (raw.empty()) {
+    // @req CLI-1.5-007
+    // @req CLI-1.5-008
+    // @req CLI-3.0-002
+    std::cerr << "nsx test: empty --coverage-json file path\n";
+    return false;
+  }
+  cfg.coverageJsonPath = raw;
+  return true;
+}
 
 bool applyTestJobsValue(const std::string &raw, unsigned &jobsOut) {
   uint64_t parsed = 0;
@@ -584,6 +645,8 @@ bool tryParseAttachedTestFlag(const std::string &a, TestCmdConfig &cfg,
     return applyTestJobsValue(a.substr(7), cfg.explicitJobs);
   if (a.rfind("-j", 0) == 0 && a.size() > 2U)
     return applyTestJobsValue(a.substr(2), cfg.explicitJobs);
+  if (a.rfind("--coverage-json=", 0) == 0)
+    return applyTestCoverageJsonValue(a.substr(16), cfg);
   handled = false;
   return true;
 }
@@ -610,6 +673,10 @@ bool tryParseSpacedTestFlag(const std::vector<std::string> &args, size_t &idx,
     return consumeNextCliValue(args, idx, "nsx test", a.c_str(), val) &&
            applyTestJobsValue(val, cfg.explicitJobs);
   }
+  if (a == "--coverage-json") {
+    return consumeNextCliValue(args, idx, "nsx test", "--coverage-json", val) &&
+           applyTestCoverageJsonValue(val, cfg);
+  }
   handled = false;
   return true;
 }
@@ -617,12 +684,17 @@ bool tryParseSpacedTestFlag(const std::vector<std::string> &args, size_t &idx,
 // @req CLI-1.5-004
 // @req CLI-1.5-006
 // @req CLI-1.5-007
+// @req CLI-1.5-008
 bool parseTestArgs(const std::vector<std::string> &args, TestCmdConfig &cfg) {
   cfg = TestCmdConfig{};
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &a = args[i];
     if (a == "--json") {
       cfg.jsonStdout = true;
+      continue;
+    }
+    if (a == "--coverage") {
+      cfg.showCoverageTerminal = true;
       continue;
     }
     bool handled = false;
@@ -651,6 +723,7 @@ struct TestModuleOutcome {
   std::string stdoutText;
   std::vector<std::string> warnings;
   std::vector<std::string> errors;
+  nsx::sim::SimModuleCoverage coverage;
 };
 
 std::string classifyTestFailureLabel(nsx::sim::SimStopReason reason) {
@@ -667,9 +740,11 @@ std::string classifyTestFailureLabel(nsx::sim::SimStopReason reason) {
 }
 
 // @req CLI-1.5-005
+// @req CLI-1.5-008
 TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
                                        uint64_t maxCycles,
-                                       uint64_t resetCycles) {
+                                       uint64_t resetCycles,
+                                       bool collectCoverage) {
   const auto t0 = std::chrono::steady_clock::now();
   TestModuleOutcome out;
   out.moduleName = mod.name;
@@ -689,6 +764,7 @@ TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
     simCfg.recordWaveform = false;
     simCfg.enableRuntimeChecks = true;
     simCfg.executeSimTasks = true;
+    simCfg.collectCoverage = collectCoverage;
 
     nsx::sim::SimEngine engine(mod, simCfg);
     nsx::sim::SimRunResult res = engine.runAuto();
@@ -701,6 +777,7 @@ TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
     out.stdoutText = std::move(res.stdoutText);
     out.warnings = std::move(res.warnings);
     out.errors = std::move(res.errors);
+    out.coverage = std::move(res.coverage);
   }
 
   const auto elapsed = std::chrono::steady_clock::now() - t0;
@@ -758,14 +835,15 @@ executeTestsInThreadPool(const std::vector<const CoreModule *> &modules,
   if (modules.empty())
     return outcomes;
 
+  const bool collectCov = cfg.collectCoverage();
   std::atomic<size_t> nextIndex{0};
   auto workerFn = [&]() {
     for (;;) {
       size_t idx = nextIndex.fetch_add(1U, std::memory_order_relaxed);
       if (idx >= modules.size())
         break;
-      outcomes[idx] =
-          runOneSimulationTest(*modules[idx], cfg.maxCycles, cfg.resetCycles);
+      outcomes[idx] = runOneSimulationTest(*modules[idx], cfg.maxCycles,
+                                           cfg.resetCycles, collectCov);
     }
   };
 
@@ -811,9 +889,11 @@ struct TestSuiteSummary {
 };
 
 // @req CLI-1.5-006
-void renderTestSuiteJson(const TestCmdConfig &cfg,
-                         const TestSuiteSummary &sum,
-                         const std::vector<TestModuleOutcome> &outcomes) {
+// @req CLI-1.5-008
+void renderTestSuiteJson(
+    const TestCmdConfig &cfg, const TestSuiteSummary &sum,
+    const std::vector<TestModuleOutcome> &outcomes,
+    const std::optional<nsx::sim::SimCoverageReport> &covRep) {
   const bool allPassed = (sum.failedCount == 0U);
   std::ostringstream os;
   os << "{"
@@ -845,13 +925,19 @@ void renderTestSuiteJson(const TestCmdConfig &cfg,
     writeJsonStrList(os, t.errors);
     os << "}";
   }
-  os << "]}\n";
+  os << "]";
+  if (covRep.has_value()) {
+    os << ",\"coverage\":";
+    nsx::sim::writeSimCoverageObjectJson(os, *covRep);
+  }
+  os << "}\n";
   std::cout << os.str();
 }
 
-void emitTestSuiteOutputs(const TestCmdConfig &cfg,
-                          const TestSuiteSummary &sum,
-                          const std::vector<TestModuleOutcome> &outcomes) {
+void emitTestSuiteOutputs(
+    const TestCmdConfig &cfg, const TestSuiteSummary &sum,
+    const std::vector<TestModuleOutcome> &outcomes,
+    const std::optional<nsx::sim::SimCoverageReport> &covRep) {
   for (const auto &t : outcomes) {
     for (const auto &w : t.warnings)
       std::cerr << w << "\n";
@@ -865,7 +951,7 @@ void emitTestSuiteOutputs(const TestCmdConfig &cfg,
   }
 
   if (cfg.jsonStdout) {
-    renderTestSuiteJson(cfg, sum, outcomes);
+    renderTestSuiteJson(cfg, sum, outcomes, covRep);
     return;
   }
 
@@ -883,6 +969,829 @@ void emitTestSuiteOutputs(const TestCmdConfig &cfg,
   std::cout << "nsx test: " << sum.passedCount << " passed, "
             << sum.failedCount << " failed, " << outcomes.size() << " total ("
             << sum.suiteDurationMs << " ms)\n";
+  if (cfg.showCoverageTerminal && covRep.has_value())
+    std::cout << "\n" << nsx::sim::renderSimCoverageText(*covRep);
+}
+
+struct AstModuleSpanEntry {
+  std::string name;
+  int startLine = 1;
+  int endLine = 1;
+  bool isSimulation = false;
+};
+
+struct TestCoverageResolverCtx {
+  fs::path rootDir;
+  PackageOwnershipIndex ownIdx;
+  std::set<std::string> testOnlyCanonFiles;
+  std::set<std::string> retainedTestSourceDuts;
+  std::map<std::string, std::vector<AstModuleSpanEntry>> spansByFile;
+  bool allowSimulationScopes = false;
+
+  nsx::sim::SimResolvedSourceLoc resolve(const SourceLoc &loc) const {
+    nsx::sim::SimResolvedSourceLoc out;
+    if (loc.file.empty() || loc.line <= 0)
+      return out;
+    if (!ownIdx.isOwnSource(rootDir, loc.file))
+      return out;
+
+    fs::path canon = canonicalizeAgainstBase(rootDir, loc.file);
+    out.canonicalFileKey = canon.generic_string();
+
+    std::error_code ec;
+    fs::path rel = fs::relative(canon, ownIdx.ownRoot, ec);
+    std::string relStr = ec ? "" : rel.generic_string();
+    if (!relStr.empty() && relStr.rfind("..", 0) != 0)
+      out.displayFile = std::move(relStr);
+    else
+      out.displayFile = out.canonicalFileKey;
+
+    bool inSimMod = false;
+    auto sIt = spansByFile.find(out.canonicalFileKey);
+    if (sIt != spansByFile.end()) {
+      for (const auto &sp : sIt->second) {
+        if (loc.line >= sp.startLine && loc.line <= sp.endLine) {
+          out.owningModule = sp.name;
+          inSimMod = sp.isSimulation;
+          break;
+        }
+      }
+    }
+
+    const bool isTestOnlyFile =
+        testOnlyCanonFiles.count(out.canonicalFileKey) > 0U;
+    const bool isRetainedTestDut =
+        !out.owningModule.empty() &&
+        retainedTestSourceDuts.count(out.owningModule) > 0U;
+    if (!allowSimulationScopes &&
+        (inSimMod || (isTestOnlyFile && !isRetainedTestDut))) {
+      return out;
+    }
+    out.include = true;
+    return out;
+  }
+};
+
+nsx::sim::SimResolvedSourceLoc
+resolveTestCoverageLocThunk(const void *ctx, const SourceLoc &loc) {
+  return static_cast<const TestCoverageResolverCtx *>(ctx)->resolve(loc);
+}
+
+bool exprUsesSimTimeBuiltin(const nsx::fe::ExprAST *e) {
+  if (e == nullptr)
+    return false;
+  if ((e->kind == nsx::fe::ExprAST::Kind::Ident ||
+       e->kind == nsx::fe::ExprAST::Kind::Call) &&
+      e->name == "_time") {
+    return true;
+  }
+  if (exprUsesSimTimeBuiltin(e->callee.get()))
+    return true;
+  const bool argUses =
+      std::any_of(e->callArgs.begin(), e->callArgs.end(), [](const auto &ca) {
+        return exprUsesSimTimeBuiltin(ca.expr.get());
+      });
+  if (argUses)
+    return true;
+  return std::any_of(
+      e->children.begin(), e->children.end(),
+      [](const auto &ch) { return exprUsesSimTimeBuiltin(ch.get()); });
+}
+
+struct AstModuleTraitSummary {
+  bool isOwn = false;
+  bool isTestOnlyFile = false;
+  bool isSimulation = false;
+  bool hasDirectSimOnlyFeature = false;
+  std::set<std::string> childModules;
+};
+
+void scanStmtForCoverageTraits(const nsx::fe::StmtAST *st,
+                               AstModuleTraitSummary &tr) {
+  if (st == nullptr)
+    return;
+  using SK = nsx::fe::StmtAST::Kind;
+  if (st->kind == SK::SimInit || st->kind == SK::SimDelay ||
+      st->kind == SK::SimTask) {
+    tr.hasDirectSimOnlyFeature = true;
+  }
+  if (st->kind == SK::Decl &&
+      st->declItem.kind == nsx::fe::DeclItemAST::Kind::Submodule &&
+      !st->declItem.submodule.moduleName.empty()) {
+    tr.childModules.insert(st->declItem.submodule.moduleName);
+  }
+  if (exprUsesSimTimeBuiltin(st->rhs.get()) ||
+      exprUsesSimTimeBuiltin(st->cond.get()) ||
+      exprUsesSimTimeBuiltin(st->callExpr.get())) {
+    tr.hasDirectSimOnlyFeature = true;
+  }
+  scanStmtForCoverageTraits(st->thenBranch.get(), tr);
+  scanStmtForCoverageTraits(st->elseBranch.get(), tr);
+  scanStmtForCoverageTraits(st->forUpdateStmt.get(), tr);
+  for (const auto &br : st->branches) {
+    if (exprUsesSimTimeBuiltin(br.cond.get()))
+      tr.hasDirectSimOnlyFeature = true;
+    scanStmtForCoverageTraits(br.body.get(), tr);
+  }
+  for (const auto &sub : st->stmts)
+    scanStmtForCoverageTraits(sub.get(), tr);
+}
+
+void collectReachableOwnModules(
+    const std::string &rootMod,
+    const std::map<std::string, AstModuleTraitSummary> &traits,
+    std::set<std::string> &visitedOut) {
+  auto it = traits.find(rootMod);
+  if (it == traits.end())
+    return;
+  for (const auto &ch : it->second.childModules) {
+    auto cIt = traits.find(ch);
+    if (cIt == traits.end() || !cIt->second.isOwn)
+      continue;
+    if (visitedOut.insert(ch).second)
+      collectReachableOwnModules(ch, traits, visitedOut);
+  }
+}
+
+std::map<std::string, AstModuleTraitSummary>
+buildAstModuleTraitMap(const FrontendCompileResult &feRes,
+                       const std::map<std::string, bool> &simDeclByName,
+                       const TestCoverageResolverCtx &ctx) {
+  std::map<std::string, AstModuleTraitSummary> traits;
+  for (const auto &cm : feRes.program.modules) {
+    if (!cm.simTasks.empty())
+      traits[cm.name].hasDirectSimOnlyFeature = true;
+  }
+  for (const auto &astMod : feRes.ast.modules) {
+    if (astMod.loc.file.empty())
+      continue;
+    auto &tr = traits[astMod.name];
+    tr.isOwn = ctx.ownIdx.isOwnSource(ctx.rootDir, astMod.loc.file);
+    std::string fk =
+        canonicalizeAgainstBase(ctx.rootDir, astMod.loc.file).generic_string();
+    tr.isTestOnlyFile = ctx.testOnlyCanonFiles.count(fk) > 0U;
+    auto dIt = simDeclByName.find(astMod.name);
+    tr.isSimulation = (dIt != simDeclByName.end()) && dIt->second;
+    for (const auto &di : astMod.decls) {
+      if (di.kind == nsx::fe::DeclItemAST::Kind::Submodule &&
+          !di.submodule.moduleName.empty()) {
+        tr.childModules.insert(di.submodule.moduleName);
+      }
+    }
+    for (const auto &st : astMod.stmts)
+      scanStmtForCoverageTraits(st.get(), tr);
+  }
+  return traits;
+}
+
+bool moduleSubtreeUsesSimOnly(
+    const std::string &cand,
+    const std::map<std::string, AstModuleTraitSummary> &traits,
+    const std::set<std::string> &simOnlyMods) {
+  if (simOnlyMods.count(cand) > 0U)
+    return true;
+  std::set<std::string> subReach;
+  collectReachableOwnModules(cand, traits, subReach);
+  return std::any_of(
+      subReach.begin(), subReach.end(),
+      [&](const std::string &s) { return simOnlyMods.count(s) > 0U; });
+}
+
+void collectTestBenchDedicatedDuts(
+    const std::string &tbName,
+    const std::map<std::string, AstModuleTraitSummary> &traits,
+    const std::set<std::string> &buildDesignMods,
+    const std::set<std::string> &simOnlyMods, std::set<std::string> &outDuts) {
+  std::set<std::string> reach;
+  collectReachableOwnModules(tbName, traits, reach);
+  const bool touchesBuild = std::any_of(
+      reach.begin(), reach.end(), [&](const std::string &mName) {
+        return buildDesignMods.count(mName) > 0U;
+      });
+  if (touchesBuild)
+    return;
+  for (const auto &cand : reach) {
+    if (traits.at(cand).isTestOnlyFile &&
+        !moduleSubtreeUsesSimOnly(cand, traits, simOnlyMods)) {
+      outDuts.insert(cand);
+    }
+  }
+}
+
+void populateRetainedTestSourceDuts(
+    const FrontendCompileResult &feRes,
+    const std::map<std::string, bool> &simDeclByName,
+    TestCoverageResolverCtx &ctx) {
+  const auto traits = buildAstModuleTraitMap(feRes, simDeclByName, ctx);
+  std::set<std::string> buildDesignMods;
+  std::set<std::string> simOnlyMods;
+  for (const auto &[name, tr] : traits) {
+    if (!tr.isOwn)
+      continue;
+    if (tr.isSimulation || tr.hasDirectSimOnlyFeature)
+      simOnlyMods.insert(name);
+    else if (!tr.isTestOnlyFile)
+      buildDesignMods.insert(name);
+  }
+
+  bool anySimBench = false;
+  for (const auto &[name, tr] : traits) {
+    if (!tr.isOwn || !tr.isSimulation)
+      continue;
+    anySimBench = true;
+    collectTestBenchDedicatedDuts(name, traits, buildDesignMods, simOnlyMods,
+                                  ctx.retainedTestSourceDuts);
+  }
+
+  if (!anySimBench && buildDesignMods.empty()) {
+    for (const auto &[name, tr] : traits) {
+      if (tr.isOwn && tr.isTestOnlyFile &&
+          !moduleSubtreeUsesSimOnly(name, traits, simOnlyMods)) {
+        ctx.retainedTestSourceDuts.insert(name);
+      }
+    }
+  }
+}
+
+TestCoverageResolverCtx
+buildTestCoverageResolverCtx(const Manifest &m, const ResolvedBuildPlan &plan,
+                             const FrontendCompileResult &feRes) {
+  TestCoverageResolverCtx ctx;
+  ctx.rootDir = m.rootDir;
+  ctx.ownIdx = buildOwnershipIndex(m, plan, /*includeTestSources=*/true);
+
+  std::set<std::string> buildCanonFiles;
+  for (const auto &bSrc : m.sources) {
+    buildCanonFiles.insert(
+        canonicalizeAgainstBase(m.rootDir, bSrc).generic_string());
+  }
+  for (const auto &tSrc : m.testSources) {
+    std::string tc = canonicalizeAgainstBase(m.rootDir, tSrc).generic_string();
+    if (buildCanonFiles.count(tc) == 0U)
+      ctx.testOnlyCanonFiles.insert(std::move(tc));
+  }
+
+  std::map<std::string, bool> simDeclByName;
+  for (const auto &decl : feRes.ast.declares)
+    simDeclByName[decl.name] = decl.isSimulation;
+  for (const auto &cm : feRes.program.modules)
+    simDeclByName[cm.name] = cm.isSimulation;
+
+  for (const auto &astMod : feRes.ast.modules) {
+    if (astMod.loc.file.empty())
+      continue;
+    std::string fileKey =
+        canonicalizeAgainstBase(m.rootDir, astMod.loc.file).generic_string();
+    int endLn =
+        (astMod.endLoc.line >= astMod.loc.line) ? astMod.endLoc.line : 2147483647;
+    auto dIt = simDeclByName.find(astMod.name);
+    bool isSim = (dIt != simDeclByName.end()) && dIt->second;
+    ctx.spansByFile[fileKey].push_back(
+        AstModuleSpanEntry{astMod.name, astMod.loc.line, endLn, isSim});
+  }
+  populateRetainedTestSourceDuts(feRes, simDeclByName, ctx);
+  return ctx;
+}
+
+// @req CLI-1.5-008
+nsx::sim::SimCoverageReport
+aggregatePackageTestCoverage(const Manifest &m, const ResolvedBuildPlan &plan,
+                             const FrontendCompileResult &feRes,
+                             const std::vector<TestModuleOutcome> &outcomes) {
+  TestCoverageResolverCtx ctx = buildTestCoverageResolverCtx(m, plan, feRes);
+  auto runPass = [&](bool allowSimScopes) {
+    ctx.allowSimulationScopes = allowSimScopes;
+    nsx::sim::SimLocResolver resolver{&ctx, &resolveTestCoverageLocThunk};
+    nsx::sim::SimCoverageAggregator agg;
+    for (const auto &cm : feRes.program.modules) {
+      if (!cm.isSimulation || allowSimScopes)
+        agg.seedBaselineModule(cm, resolver);
+    }
+    for (const auto &out : outcomes)
+      agg.addModuleCoverage(out.coverage, resolver);
+    return agg;
+  };
+
+  nsx::sim::SimCoverageAggregator designAgg = runPass(/*allowSimScopes=*/false);
+  if (designAgg.hasAnyItems())
+    return designAgg.finalize();
+  return runPass(/*allowSimScopes=*/true).finalize();
+}
+
+bool validateCoverageJsonPreCompile(const TestCmdConfig &cfg,
+                                    const fs::path &covAbsPath,
+                                    const Manifest &m,
+                                    const ResolvedBuildPlan &plan) {
+  if (covAbsPath.empty())
+    return true;
+  std::error_code ec;
+  const std::string &raw = cfg.coverageJsonPath;
+  if (raw.back() == '/' || raw.back() == '\\' ||
+      fs::is_directory(covAbsPath, ec)) {
+    // @req CLI-1.5-007
+    std::cerr << "nsx test: --coverage-json path '" << raw
+              << "' must not be a directory\n";
+    return false;
+  }
+  const OutputAliasTarget outTarget{"nsx test", "--coverage-json", covAbsPath,
+                                    raw};
+  if (!checkOutputNotAliasingPath(outTarget, m.manifestPath, "manifest file"))
+    return false;
+  for (const auto &pkg : plan.packages) {
+    if (!checkOutputNotAliasingPath(outTarget, pkg.manifestPath,
+                                    "manifest file")) {
+      return false;
+    }
+  }
+  std::vector<std::string> allSources = collectSimAndTestCompileSources(m, plan);
+  return checkOutputNotAliasingList(outTarget, m.rootDir, allSources,
+                                    "input file");
+}
+
+bool validateCoverageJsonPostCompile(const TestCmdConfig &cfg,
+                                     const fs::path &covAbsPath,
+                                     const fs::path &baseDir,
+                                     const FrontendCompileResult &feRes) {
+  if (covAbsPath.empty())
+    return true;
+  const OutputAliasTarget outTarget{"nsx test", "--coverage-json", covAbsPath,
+                                    cfg.coverageJsonPath};
+  return checkOutputNotAliasingList(outTarget, baseDir, feRes.includedFiles,
+                                    "included file") &&
+         checkOutputNotAliasingList(outTarget, baseDir, feRes.readMemFiles,
+                                    "$readmemh/$readmemb file");
+}
+
+std::vector<fs::path>
+collectProtectedCoveragePaths(const Manifest &m, const ResolvedBuildPlan &plan,
+                              const FrontendCompileResult &feRes) {
+  std::vector<fs::path> out;
+  if (!m.manifestPath.empty())
+    out.push_back(m.manifestPath);
+  for (const auto &pkg : plan.packages) {
+    if (!pkg.manifestPath.empty())
+      out.push_back(pkg.manifestPath);
+  }
+  const auto appendList = [&](const std::vector<std::string> &items) {
+    for (const auto &item : items) {
+      fs::path p = resolveRelativeTo(m.rootDir, item);
+      if (!p.empty())
+        out.push_back(std::move(p));
+    }
+  };
+  appendList(collectSimAndTestCompileSources(m, plan));
+  appendList(feRes.includedFiles);
+  appendList(feRes.readMemFiles);
+  return out;
+}
+
+bool hasCoverageDirectoryRawForm(const std::string &rawPath) {
+  if (rawPath.empty() || rawPath.back() == '/' || rawPath.back() == '\\')
+    return true;
+  size_t sep = rawPath.find_last_of("/\\");
+  std::string_view leaf = (sep == std::string::npos)
+                              ? std::string_view(rawPath)
+                              : std::string_view(rawPath).substr(sep + 1U);
+  return leaf.empty() || leaf == "." || leaf == "..";
+}
+
+#ifdef _WIN32
+std::string win32ErrorMessage(DWORD errCode) {
+  return std::error_code(static_cast<int>(errCode), std::system_category())
+      .message();
+}
+
+struct OwnedWinHandle {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  OwnedWinHandle() = default;
+  explicit OwnedWinHandle(HANDLE init) : h(init) {}
+  OwnedWinHandle(const OwnedWinHandle &) = delete;
+  OwnedWinHandle &operator=(const OwnedWinHandle &) = delete;
+  ~OwnedWinHandle() { reset(); }
+  bool valid() const { return h != INVALID_HANDLE_VALUE && h != nullptr; }
+  void reset(HANDLE next = INVALID_HANDLE_VALUE) {
+    if (valid())
+      (void)::CloseHandle(h);
+    h = next;
+  }
+  bool closeChecked(const std::string &rawPath, std::string &errOut) {
+    if (!valid())
+      return true;
+    HANDLE toClose = h;
+    h = INVALID_HANDLE_VALUE;
+    if (!::CloseHandle(toClose)) {
+      errOut = "failed closing '" + rawPath +
+               "': " + win32ErrorMessage(::GetLastError());
+      return false;
+    }
+    return true;
+  }
+};
+
+struct WinFileIdKey {
+  DWORD volumeSerial = 0;
+  DWORD indexHigh = 0;
+  DWORD indexLow = 0;
+
+  bool operator<(const WinFileIdKey &o) const {
+    if (volumeSerial != o.volumeSerial)
+      return volumeSerial < o.volumeSerial;
+    if (indexHigh != o.indexHigh)
+      return indexHigh < o.indexHigh;
+    return indexLow < o.indexLow;
+  }
+};
+
+std::set<WinFileIdKey>
+collectForbiddenCoverageWinFileIds(const Manifest &m,
+                                   const ResolvedBuildPlan &plan,
+                                   const FrontendCompileResult &feRes) {
+  std::set<WinFileIdKey> out;
+  for (const auto &p : collectProtectedCoveragePaths(m, plan, feRes)) {
+    std::wstring wp = p.wstring();
+    OwnedWinHandle fh(::CreateFileW(
+        wp.c_str(), 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!fh.valid())
+      continue;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileInformationByHandle(fh.h, &info)) {
+      out.insert(WinFileIdKey{info.dwVolumeSerialNumber, info.nFileIndexHigh,
+                              info.nFileIndexLow});
+    }
+  }
+  return out;
+}
+
+bool checkSingleWinCoverageDirStep(const fs::path &dirPath,
+                                   const std::string &rawPath,
+                                   std::string &errOut) {
+  std::wstring wDir = dirPath.wstring();
+  OwnedWinHandle dh(::CreateFileW(
+      wDir.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!dh.valid()) {
+    errOut = "cannot open parent directory for --coverage-json '" + rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!::GetFileInformationByHandle(dh.h, &info)) {
+    errOut = "cannot inspect parent directory for --coverage-json '" + rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+    errOut = "parent path for --coverage-json '" + rawPath +
+             "' must be a real non-reparse directory";
+    return false;
+  }
+  return true;
+}
+
+bool verifyWinCoverageParentChain(const std::string &rawPath,
+                                  const fs::path &covAbsPath,
+                                  fs::path &targetOut, std::string &errOut) {
+  if (hasCoverageDirectoryRawForm(rawPath) || rawPath.back() == ':') {
+    errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
+    return false;
+  }
+  fs::path rel = covAbsPath.relative_path();
+  std::vector<fs::path> comps;
+  for (const auto &part : rel) {
+    if (!part.empty())
+      comps.push_back(part);
+  }
+  if (comps.empty() || comps.back() == "." || comps.back() == "..") {
+    errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
+    return false;
+  }
+  fs::path cur = covAbsPath.root_path();
+  for (size_t i = 0; i + 1U < comps.size(); ++i) {
+    if (comps[i] == ".")
+      continue;
+    cur /= comps[i];
+    if (!checkSingleWinCoverageDirStep(cur, rawPath, errOut))
+      return false;
+  }
+  targetOut = cur / comps.back();
+  return true;
+}
+
+bool verifyAndTruncateCoverageHandleWin(
+    HANDLE h, const std::string &rawPath,
+    const std::set<WinFileIdKey> &forbidden, std::string &errOut) {
+  if (::GetFileType(h) != FILE_TYPE_DISK) {
+    errOut = "--coverage-json output '" + rawPath + "' must be a regular file";
+    return false;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!::GetFileInformationByHandle(h, &info)) {
+    errOut = "cannot stat --coverage-json output '" + rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  if ((info.dwFileAttributes &
+       (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0U) {
+    errOut = "--coverage-json output '" + rawPath + "' must be a regular file";
+    return false;
+  }
+  WinFileIdKey id{info.dwVolumeSerialNumber, info.nFileIndexHigh,
+                  info.nFileIndexLow};
+  if (forbidden.count(id) > 0U) {
+    errOut = "--coverage-json output '" + rawPath +
+             "' must not alias an input, manifest, included, or readmem file";
+    return false;
+  }
+  LARGE_INTEGER zero{};
+  if (!::SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) ||
+      !::SetEndOfFile(h)) {
+    errOut = "failed truncating '" + rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  return true;
+}
+
+bool writeAllPayloadWin(HANDLE h, const std::string &payload,
+                        const std::string &rawPath, std::string &errOut) {
+  size_t written = 0;
+  while (written < payload.size()) {
+    const size_t rem = payload.size() - written;
+    const auto chunk = static_cast<DWORD>(
+        std::min<size_t>(rem, static_cast<size_t>(0x40000000U)));
+    DWORD actual = 0;
+    if (!::WriteFile(h, payload.data() + written, chunk, &actual, nullptr) ||
+        actual == 0U) {
+      errOut = "failed writing '" + rawPath +
+               "': " + win32ErrorMessage(::GetLastError());
+      return false;
+    }
+    written += static_cast<size_t>(actual);
+  }
+  return true;
+}
+#else
+struct OwnedCoverageFd {
+  int fd = -1;
+  explicit OwnedCoverageFd(int raw = -1) : fd(raw) {}
+  OwnedCoverageFd(const OwnedCoverageFd &) = delete;
+  OwnedCoverageFd &operator=(const OwnedCoverageFd &) = delete;
+  ~OwnedCoverageFd() {
+    if (fd >= 0)
+      (void)::close(fd);
+  }
+  void reset(int next = -1) {
+    if (fd >= 0)
+      (void)::close(fd);
+    fd = next;
+  }
+  bool closeChecked(const std::string &rawPath, std::string &errOut) {
+    if (fd < 0)
+      return true;
+    int toClose = fd;
+    fd = -1;
+    if (::close(toClose) != 0 && errno != EINTR) {
+      errOut = "failed closing '" + rawPath + "': " +
+               std::error_code(errno, std::generic_category()).message();
+      return false;
+    }
+    return true;
+  }
+};
+
+using PosixInodeKey = std::pair<dev_t, ino_t>;
+
+std::set<PosixInodeKey>
+collectForbiddenCoverageInodes(const Manifest &m, const ResolvedBuildPlan &plan,
+                               const FrontendCompileResult &feRes) {
+  std::set<PosixInodeKey> out;
+  for (const auto &p : collectProtectedCoveragePaths(m, plan, feRes)) {
+    struct stat st {};
+    if (::stat(p.c_str(), &st) == 0)
+      out.emplace(st.st_dev, st.st_ino);
+  }
+  return out;
+}
+
+struct PosixCoveragePathParts {
+  bool isAbs = false;
+  std::vector<std::string> dirComps;
+  std::string baseName;
+};
+
+bool splitPosixCoveragePath(const std::string &rawPath,
+                            PosixCoveragePathParts &partsOut,
+                            std::string &errOut) {
+  if (hasCoverageDirectoryRawForm(rawPath)) {
+    errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
+    return false;
+  }
+  partsOut.isAbs = (rawPath.front() == '/');
+  std::vector<std::string> segs;
+  size_t pos = 0;
+  while (pos < rawPath.size()) {
+    size_t slash = rawPath.find('/', pos);
+    std::string part = (slash == std::string::npos)
+                           ? rawPath.substr(pos)
+                           : rawPath.substr(pos, slash - pos);
+    if (!part.empty())
+      segs.push_back(std::move(part));
+    if (slash == std::string::npos)
+      break;
+    pos = slash + 1U;
+  }
+  if (segs.empty() || segs.back() == "." || segs.back() == "..") {
+    errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
+    return false;
+  }
+  partsOut.baseName = std::move(segs.back());
+  segs.pop_back();
+  partsOut.dirComps.clear();
+  for (auto &comp : segs) {
+    if (comp != ".")
+      partsOut.dirComps.push_back(std::move(comp));
+  }
+  return true;
+}
+
+bool isTrustedSystemSymlinkStepPosix(int dirFd, const std::string &comp) {
+  if (dirFd < 0)
+    return false;
+  struct stat dirSt {};
+  if (::fstat(dirFd, &dirSt) != 0 || dirSt.st_uid != 0 ||
+      (dirSt.st_mode & 0022) != 0) {
+    return false;
+  }
+  struct stat linkSt {};
+  if (::fstatat(dirFd, comp.c_str(), &linkSt, AT_SYMLINK_NOFOLLOW) != 0)
+    return false;
+  return S_ISLNK(linkSt.st_mode) && linkSt.st_uid == 0;
+}
+
+int openSingleCoverageDirStepPosix(int curDirFd, const std::string &comp,
+                                   bool allowRootSystemSymlink) {
+  int nextFd = ::openat(curDirFd, comp.c_str(),
+                        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (nextFd >= 0)
+    return nextFd;
+  const int savedErr = errno;
+  if (allowRootSystemSymlink &&
+      isTrustedSystemSymlinkStepPosix(curDirFd, comp)) {
+    return ::openat(curDirFd, comp.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  }
+  errno = savedErr;
+  return -1;
+}
+
+bool openCoverageParentChainPosix(const std::string &rawPath,
+                                  const PosixCoveragePathParts &parts,
+                                  OwnedCoverageFd &ownedDir, int &dirFdOut,
+                                  std::string &errOut) {
+  ownedDir.reset(-1);
+  if (parts.isAbs) {
+    int rootFd = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (rootFd < 0) {
+      errOut = "cannot open root directory for '" + rawPath + "': " +
+               std::error_code(errno, std::generic_category()).message();
+      return false;
+    }
+    ownedDir.reset(rootFd);
+    dirFdOut = ownedDir.fd;
+  } else {
+    dirFdOut = AT_FDCWD;
+  }
+  for (size_t stepIdx = 0; stepIdx < parts.dirComps.size(); ++stepIdx) {
+    const bool allowRootSystemSymlink = (parts.isAbs && stepIdx == 0U);
+    int nextFd = openSingleCoverageDirStepPosix(
+        dirFdOut, parts.dirComps[stepIdx], allowRootSystemSymlink);
+    if (nextFd < 0) {
+      errOut = "cannot open parent directory for --coverage-json '" + rawPath +
+               "': " +
+               std::error_code(errno, std::generic_category()).message();
+      return false;
+    }
+    ownedDir.reset(nextFd);
+    dirFdOut = ownedDir.fd;
+  }
+  return true;
+}
+
+bool verifyAndTruncateCoverageFdPosix(
+    int fd, const std::string &rawPath,
+    const std::set<PosixInodeKey> &forbidden, std::string &errOut) {
+  struct stat st {};
+  if (::fstat(fd, &st) != 0) {
+    errOut = "cannot stat --coverage-json output '" + rawPath + "': " +
+             std::error_code(errno, std::generic_category()).message();
+    return false;
+  }
+  if (!S_ISREG(st.st_mode)) {
+    errOut = "--coverage-json output '" + rawPath + "' must be a regular file";
+    return false;
+  }
+  if (forbidden.count({st.st_dev, st.st_ino}) > 0U) {
+    errOut = "--coverage-json output '" + rawPath +
+             "' must not alias an input, manifest, included, or readmem file";
+    return false;
+  }
+  if (::ftruncate(fd, 0) != 0) {
+    errOut = "failed truncating '" + rawPath + "': " +
+             std::error_code(errno, std::generic_category()).message();
+    return false;
+  }
+  return true;
+}
+
+bool writeAllPayloadPosix(int fd, const std::string &payload,
+                          const std::string &rawPath, std::string &errOut) {
+  size_t written = 0;
+  while (written < payload.size()) {
+    ssize_t n =
+        ::write(fd, payload.data() + written, payload.size() - written);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      errOut = "failed writing '" + rawPath + "': " +
+               std::error_code(errno, std::generic_category()).message();
+      return false;
+    }
+    written += static_cast<size_t>(n);
+  }
+  return true;
+}
+#endif
+
+struct SafeCoverageWriteRequest {
+  const std::string &rawPath;
+  const fs::path &covAbsPath;
+  const std::string &payload;
+  const Manifest &manifest;
+  const ResolvedBuildPlan &plan;
+  const FrontendCompileResult &feRes;
+};
+
+bool writeCoverageJsonSafely(const SafeCoverageWriteRequest &req,
+                             std::string &errOut) {
+#ifdef _WIN32
+  const std::set<WinFileIdKey> forbidden = collectForbiddenCoverageWinFileIds(
+      req.manifest, req.plan, req.feRes);
+  fs::path verifiedTarget;
+  if (!verifyWinCoverageParentChain(req.rawPath, req.covAbsPath, verifiedTarget,
+                                    errOut)) {
+    return false;
+  }
+  std::wstring wTarget = verifiedTarget.wstring();
+  OwnedWinHandle outH(::CreateFileW(
+      wTarget.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+      nullptr, OPEN_ALWAYS,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!outH.valid()) {
+    errOut = "cannot open --coverage-json output '" + req.rawPath +
+             "': " + win32ErrorMessage(::GetLastError());
+    return false;
+  }
+  if (!verifyAndTruncateCoverageHandleWin(outH.h, req.rawPath, forbidden,
+                                          errOut)) {
+    return false;
+  }
+  if (!writeAllPayloadWin(outH.h, req.payload, req.rawPath, errOut))
+    return false;
+  return outH.closeChecked(req.rawPath, errOut);
+#else
+  const std::set<PosixInodeKey> forbidden =
+      collectForbiddenCoverageInodes(req.manifest, req.plan, req.feRes);
+  PosixCoveragePathParts parts;
+  if (!splitPosixCoveragePath(req.rawPath, parts, errOut))
+    return false;
+
+  OwnedCoverageFd ownedDir;
+  int dirFd = AT_FDCWD;
+  if (!openCoverageParentChainPosix(req.rawPath, parts, ownedDir, dirFd,
+                                    errOut)) {
+    return false;
+  }
+
+  OwnedCoverageFd outFd(::openat(
+      dirFd, parts.baseName.c_str(),
+      O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0666));
+  if (outFd.fd < 0) {
+    errOut = "cannot open --coverage-json output '" + req.rawPath + "': " +
+             std::error_code(errno, std::generic_category()).message();
+    return false;
+  }
+  if (!verifyAndTruncateCoverageFdPosix(outFd.fd, req.rawPath, forbidden,
+                                        errOut)) {
+    return false;
+  }
+  if (!writeAllPayloadPosix(outFd.fd, req.payload, req.rawPath, errOut))
+    return false;
+  return outFd.closeChecked(req.rawPath, errOut);
+#endif
 }
 
 int compileSimSources(const SimCmdConfig &cfg, const SimCompileSetup &setup,
@@ -1085,11 +1994,23 @@ int cmdSim(const std::vector<std::string> &args) {
 // @req CLI-1.5-005
 // @req CLI-1.5-006
 // @req CLI-1.5-007
+// @req CLI-1.5-008
 int cmdTest(const std::vector<std::string> &args) {
   const auto suiteStart = std::chrono::steady_clock::now();
   TestCmdConfig cfg;
   if (!parseTestArgs(args, cfg))
     return 2;
+
+  std::error_code ec;
+  fs::path callerCwd = fs::current_path(ec);
+  if (ec) {
+    std::cerr << "nsx test: " << ec.message() << "\n";
+    return 2;
+  }
+  fs::path covAbsPath =
+      cfg.coverageJsonPath.empty()
+          ? fs::path{}
+          : resolveRelativeTo(callerCwd, cfg.coverageJsonPath);
 
   Manifest m;
   std::string err;
@@ -1102,11 +2023,15 @@ int cmdTest(const std::vector<std::string> &args) {
     std::cerr << "nsx test: " << err << "\n";
     return 2;
   }
+  if (!validateCoverageJsonPreCompile(cfg, covAbsPath, m, plan))
+    return 2;
 
   FrontendCompileResult feRes;
   int compRc = compileTestProject(m, plan, feRes);
   if (compRc != 0)
     return compRc;
+  if (!validateCoverageJsonPostCompile(cfg, covAbsPath, m.rootDir, feRes))
+    return 2;
 
   std::vector<Diagnostic> emittedDiags =
       filterAndEmitTestCompileDiags(m, plan, feRes.diag.diags);
@@ -1133,6 +2058,23 @@ int cmdTest(const std::vector<std::string> &args) {
   std::vector<TestModuleOutcome> outcomes =
       executeTestsInThreadPool(selected, cfg, workerCount);
 
+  std::optional<nsx::sim::SimCoverageReport> covRep;
+  if (cfg.collectCoverage())
+    covRep = aggregatePackageTestCoverage(m, plan, feRes, outcomes);
+
+  if (!covAbsPath.empty() && covRep.has_value()) {
+    std::string writeErr;
+    const std::string covJson = nsx::sim::renderSimCoverageJson(*covRep);
+    const SafeCoverageWriteRequest writeReq{cfg.coverageJsonPath, covAbsPath,
+                                            covJson,              m,
+                                            plan,                 feRes};
+    if (!writeCoverageJsonSafely(writeReq, writeErr)) {
+      // @req CLI-1.5-007
+      std::cerr << "nsx test: " << writeErr << "\n";
+      return 2;
+    }
+  }
+
   TestSuiteSummary sum;
   sum.workerCount = workerCount;
   for (const auto &t : outcomes) {
@@ -1146,7 +2088,7 @@ int cmdTest(const std::vector<std::string> &args) {
              std::chrono::steady_clock::now() - suiteStart)
              .count()));
 
-  emitTestSuiteOutputs(cfg, sum, outcomes);
+  emitTestSuiteOutputs(cfg, sum, outcomes, covRep);
   // @req CLI-1.5-007
   // @req CLI-3.0-003
   return (sum.failedCount == 0U) ? 0 : 1;

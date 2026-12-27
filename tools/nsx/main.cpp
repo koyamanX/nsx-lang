@@ -54,7 +54,7 @@ void printHelp() {
             << "                   --sim-stim FILE, --wave FILE, --json [FILE...])\n"
             << "  test [options]  Discover and run package simulation testbenches in parallel\n"
             << "                  (--filter PATTERN, --max-cycles N, --reset-cycles N,\n"
-            << "                   -j/--jobs N, --json)\n"
+            << "                   -j/--jobs N, --coverage, --coverage-json FILE, --json)\n"
             << "  lec [options]   Run circuit equivalence (<lhs> <rhs>) or SV translation\n"
             << "                  validation (--codegen [--backend smt|lean] [FILE...])\n"
             << "  build [options] Compile project sources to target/<package.name>.sv\n"
