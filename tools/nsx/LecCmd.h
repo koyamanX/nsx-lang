@@ -37,6 +37,12 @@ bool writeCliArtifactFile(const char *cmdLabel,
                           const std::filesystem::path &callerCwd,
                           const std::string &rawDest,
                           const std::string &payload);
+int executeProgramCaptured(const std::string &exe,
+                           const std::vector<std::string> &ownedArgs,
+                           const std::filesystem::path &outLog,
+                           const std::filesystem::path &errLog,
+                           std::string &execErrOut);
+bool allFilesHaveNslExt(const std::vector<std::string> &files);
 
 int cmdLec(const char *argv0, const std::vector<std::string> &args);
 

@@ -148,8 +148,8 @@ nsx verify [--top NAME] [--bound K] [--prove] [--wave FILE] [--emit-smt2 FILE] [
 ### 1.5 シミュレーションとテスト
 
 ```text
-nsx sim [--top NAME] [--max-cycles N] [--reset-cycles N] [--sim-stim FILE] [--wave FILE] [--json] [FILE...]
-nsx test [--filter PATTERN] [--max-cycles N] [--reset-cycles N] [-j N | --jobs N] [--coverage] [--coverage-json FILE] [--json]
+nsx sim [--top NAME] [--max-cycles N] [--reset-cycles N] [--sim-stim FILE] [--wave FILE] [--fast] [--verilator PATH] [--compat strict|nsl] [-I DIR] [-D NAME[=VALUE]] [-U NAME] [--json] [FILE...]
+nsx test [--filter PATTERN] [--max-cycles N] [--reset-cycles N] [-j N | --jobs N] [--coverage] [--coverage-json FILE] [--fast] [--verilator PATH] [--json]
 ```
 
 | 終了コード | `nsx sim` での意味 | `nsx test` での意味 |
@@ -166,6 +166,7 @@ nsx test [--filter PATTERN] [--max-cycles N] [--reset-cycles N] [-j N | --jobs N
 - <a id="cli-1.5-006"></a>**CLI-1.5-006** `[SHALL]` `nsx test` は、`-j N` または `--jobs N`（`N` は1以上の整数）で指定された並列ワーカー数で選択された `simulation` モジュールを並列実行し、完了順にかかわらずテストの宣言順で各テストの結果を集計し、`--json` 指定時はテスト一覧と集計結果を含む JSON レポートを標準出力に出力しなければならない。
 - <a id="cli-1.5-007"></a>**CLI-1.5-007** `[SHALL]` `nsx test` は、コンパイルエラーがなく選択された全 `simulation` テストが合格したとき（選択されたテストが0件の場合を含む）終了コード `0` を返し、コンパイルエラーがあるか1件以上のテストが不合格のとき終了コード `1` を返し、未知のオプション・引数値の欠落・0以下または不正な並列数・負または不正なサイクル数・不正な `--coverage-json` 出力先または入力ファイルとのパス衝突・マニフェスト不正・依存解決失敗・または入出力エラーによって実行を完了できないとき終了コード `2` を返さなければならない。
 - <a id="cli-1.5-008"></a>**CLI-1.5-008** `[SHALL]` `nsx test` は、`--coverage` または `--coverage-json FILE`（`--coverage-json=FILE` 形式も受理）が指定されたとき、選択された全 `simulation` モジュールの実行にわたって外部依存パッケージを除いた自パッケージ対象回路のガード発火率、ソース行カバレッジ（未到達行番号を含む）、および状態機械の状態訪問率（未訪問状態名を含む）と状態遷移発火率を計測・合算し、`--coverage` 指定時（`--json` 未指定時）は標準出力にカバレッジ集計を表示し（`--json` 併用時は標準出力の JSON レポート内にカバレッジ情報を含め）、`--coverage-json FILE` 指定時は `schema_version` が `"1.0"` のカバレッジ JSON レポートを `FILE` に書き出さなければならない。
+- <a id="cli-1.5-009"></a>**CLI-1.5-009** `[SHALL]` `nsx sim` および `nsx test` は、`--fast`（および任意の `--verilator PATH`・`--verilator=PATH`、ならびに `nsx sim` における `--compat`・`-I`・`-D`・`-U`・`--clock-edge`・`--reset-polarity`・`--reset-mode`・`--clock-name`・`--reset-name`・`-O0`・`-O1`・`-O2`・`--debug` の指定）が指定されたとき、`nsxc`（`--target sim`）と外部シミュレータコンパイラ `verilator`（`--verilator PATH`・環境変数 `NSX_VERILATOR`・または `PATH` から解決）を用いて対象モジュールのネイティブ実行バイナリを生成し、ツール版・対象モジュール名・実効回路設定および前処理マクロ・ならびに全入力ソース・`#include` ヘッダ・`_readmemh`／`_readmemb` 初期値ファイルの内容から算出した SHA-256 ダイジェストをキーとして `target/.cache/fast-sim/<sha256>/`（マニフェスト使用時はルートパッケージの `nsx.toml` のあるディレクトリ基準、直接ファイル指定時はカレントディレクトリ基準）にキャッシュし、キャッシュ一致時は `--max-cycles`・`--reset-cycles`・`--sim-stim`・`--wave`・`--json` の変更を含め再ビルドを行わずにキャッシュ済みバイナリを実行して表示出力・波形・JSON レポートおよび終了コード `0`／`1` を生成し、`--fast` と `--coverage` または `--coverage-json` の同時指定・`--fast` なしの `--verilator` 指定・または必要な外部ツール（`nsxc`・`firtool`・`verilator`・C++ ビルド環境）の未検出やビルド失敗によって実行を完了できないとき終了コード `2` を返さなければならない。
 
 ### 1.6 等価検証
 

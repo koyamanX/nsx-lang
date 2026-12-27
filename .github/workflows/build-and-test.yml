@@ -328,11 +328,12 @@ jobs:
           key: compliance-cache-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
           restore-keys: |
             compliance-cache-${{ runner.os }}-
-      - name: Run dual-adapter compliance suite and trace RTM check
+      - name: Run triple-adapter compliance suite and trace RTM check
         run: |
           source scripts/env.sh
           python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py
           python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_quint_adapter.py
+          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sim_adapter.py
           python3 specs/tools/rtm.py --check --require-phase 5 --trace-file build/Acc.ctest.trace.json --trace-file build/MultiFile.ctest.trace.json
 
   submodule-regression:

@@ -20,8 +20,8 @@ classifyOwnPackageFiles(const nsx::driver::Manifest &m,
 void emitRichCliDiagnostics(const std::filesystem::path &baseDir,
                             const std::vector<nsx::fe::Diagnostic> &diags);
 
-int cmdSim(const std::vector<std::string> &args);
-int cmdTest(const std::vector<std::string> &args);
+int cmdSim(const char *argv0, const std::vector<std::string> &args);
+int cmdTest(const char *argv0, const std::vector<std::string> &args);
 
 } // namespace nsx::cli
 

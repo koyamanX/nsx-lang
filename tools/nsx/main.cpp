@@ -53,10 +53,12 @@ void printHelp() {
             << "                   --emit-smt2 FILE, --json [FILE...])\n"
             << "  sim [options]   Run 4-state cycle simulation on project or files\n"
             << "                  (--top NAME, --max-cycles N, --reset-cycles N,\n"
-            << "                   --sim-stim FILE, --wave FILE, --json [FILE...])\n"
+            << "                   --sim-stim FILE, --wave FILE, --fast, --verilator PATH,\n"
+            << "                   --json [FILE...])\n"
             << "  test [options]  Discover and run package simulation testbenches in parallel\n"
             << "                  (--filter PATTERN, --max-cycles N, --reset-cycles N,\n"
-            << "                   -j/--jobs N, --coverage, --coverage-json FILE, --json)\n"
+            << "                   -j/--jobs N, --coverage, --coverage-json FILE,\n"
+            << "                   --fast, --verilator PATH, --json)\n"
             << "  lec [options]   Run circuit equivalence (<lhs> <rhs>) or SV translation\n"
             << "                  validation (--codegen [--backend smt|lean] [FILE...])\n"
             << "  diagram [opts]  Generate block, FSM, or procedural flow diagram\n"
@@ -1118,9 +1120,9 @@ int main(int argc, char **argv) {
   if (cmd == "verify")
     return cmdVerify(subArgs);
   if (cmd == "sim")
-    return nsx::cli::cmdSim(subArgs);
+    return nsx::cli::cmdSim(argv[0], subArgs);
   if (cmd == "test")
-    return nsx::cli::cmdTest(subArgs);
+    return nsx::cli::cmdTest(argv[0], subArgs);
   if (cmd == "lec")
     return cmdLec(argv[0], subArgs);
   if (cmd == "diagram")

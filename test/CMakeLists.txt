@@ -242,6 +242,21 @@ add_test(
           --nsx $<TARGET_FILE:nsx>
 )
 
+set(_nsx_sim_fast_e2e_args)
+if(NSX_VERILATOR_EXE)
+  list(APPEND _nsx_sim_fast_e2e_args --verilator "${NSX_VERILATOR_EXE}")
+endif()
+if(NSX_FIRTOOL_EXE)
+  list(APPEND _nsx_sim_fast_e2e_args --firtool "${NSX_FIRTOOL_EXE}")
+endif()
+add_test(
+  NAME nsx_sim_fast_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_sim_fast.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          ${_nsx_sim_fast_e2e_args}
+)
+
 set(_nsx_opt_dbg_firtool_args --without-firtool)
 if(NSX_FIRTOOL_EXE)
   set(_nsx_opt_dbg_firtool_args --firtool "${NSX_FIRTOOL_EXE}")

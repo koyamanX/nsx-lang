@@ -157,12 +157,6 @@ bool hasNslExtension(std::string_view p) {
          std::tolower(static_cast<unsigned char>(tail[3])) == 'l';
 }
 
-bool allFilesHaveNslExt(const std::vector<std::string> &files) {
-  return !files.empty() &&
-         std::all_of(files.begin(), files.end(),
-                     [](const std::string &f) { return hasNslExtension(f); });
-}
-
 bool expandSourceBundleArg(const std::string &raw,
                            std::vector<std::string> &out) {
   if (raw.empty())
@@ -857,23 +851,6 @@ void buildNsxcCodegenArgs(const NsxcCodegenRequest &req,
     argsOut.push_back(src);
 }
 
-int executeProgramCaptured(const std::string &exe,
-                           const std::vector<std::string> &ownedArgs,
-                           const fs::path &outLog, const fs::path &errLog,
-                           std::string &execErrOut) {
-  llvm::SmallVector<llvm::StringRef> refArgs;
-  refArgs.reserve(ownedArgs.size());
-  for (const auto &s : ownedArgs)
-    refArgs.push_back(s);
-
-  std::string outStr = outLog.string();
-  std::string errStr = errLog.string();
-  std::array<std::optional<llvm::StringRef>, 3> redirects = {
-      std::nullopt, llvm::StringRef(outStr), llvm::StringRef(errStr)};
-  return llvm::sys::ExecuteAndWait(exe, refArgs, std::nullopt, redirects, 0, 0,
-                                   &execErrOut);
-}
-
 std::string findSelfExePath(const char *argv0) {
   void *addr = reinterpret_cast<void *>(&findSelfExePath);
   return llvm::sys::fs::getMainExecutable(argv0, addr);
@@ -1352,6 +1329,29 @@ bool writeCliArtifactFile(const char *cmdLabel, const fs::path &callerCwd,
     return false;
   }
   return true;
+}
+
+int executeProgramCaptured(const std::string &exe,
+                           const std::vector<std::string> &ownedArgs,
+                           const fs::path &outLog, const fs::path &errLog,
+                           std::string &execErrOut) {
+  llvm::SmallVector<llvm::StringRef> refArgs;
+  refArgs.reserve(ownedArgs.size());
+  for (const auto &s : ownedArgs)
+    refArgs.push_back(s);
+
+  std::string outStr = outLog.string();
+  std::string errStr = errLog.string();
+  std::array<std::optional<llvm::StringRef>, 3> redirects = {
+      std::nullopt, llvm::StringRef(outStr), llvm::StringRef(errStr)};
+  return llvm::sys::ExecuteAndWait(exe, refArgs, std::nullopt, redirects, 0, 0,
+                                   &execErrOut);
+}
+
+bool allFilesHaveNslExt(const std::vector<std::string> &files) {
+  return !files.empty() &&
+         std::all_of(files.begin(), files.end(),
+                     [](const std::string &f) { return hasNslExtension(f); });
 }
 
 int cmdLec(const char *argv0, const std::vector<std::string> &args) {
