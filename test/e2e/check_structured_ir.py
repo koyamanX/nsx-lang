@@ -881,7 +881,7 @@ def verify_errors_and_collisions(
 
 
 def verify_synth_retains_instantiated_sim_child(
-    tool_bin: Path, work_dir: Path
+    tool_bin: Path, is_nsxc: bool, firtool_bin: Path | None, work_dir: Path
 ) -> None:
     """--target synth 時に非 simulation モジュールから実体化された simulation 子モジュールが欠落しないことを検証する。"""
     src = work_dir / "synth_with_sim_child.nsx"
@@ -896,16 +896,18 @@ def verify_synth_retains_instantiated_sim_child(
         encoding="utf-8",
         newline="\n",
     )
-    res = run_cli(
-        [
-            str(tool_bin),
-            "--target",
-            "synth",
-            "--emit-structured-ir",
-            str(out_sir),
-            str(src),
-        ]
-    )
+    cmd = [
+        str(tool_bin),
+        "--target",
+        "synth",
+        "--emit-structured-ir",
+        str(out_sir),
+    ]
+    if is_nsxc:
+        assert firtool_bin is not None
+        cmd.extend(["--firtool", str(firtool_bin), "--output", str(work_dir / "synth_with_sim_child.sv")])
+    cmd.append(str(src))
+    res = run_cli(cmd)
     assert res.returncode == 0, res.stderr
     payload = json.loads(out_sir.read_text(encoding="utf-8"))
     mod_names = {m["specialized_name"] for m in payload["modules"]}
@@ -950,7 +952,10 @@ def main() -> int:
             verify_unflattened_hierarchy(tool_path, sub)
             verify_parameterized_specializations(tool_path, sub)
             verify_behavioral_and_sim_constructs(tool_path, sub)
-            verify_synth_retains_instantiated_sim_child(tool_path, sub)
+            if not is_nsxc or firtool_bin is not None:
+                verify_synth_retains_instantiated_sim_child(
+                    tool_path, is_nsxc, firtool_bin, sub
+                )
             verify_errors_and_collisions(tool_path, is_nsxc, firtool_bin, sub)
 
     print(
