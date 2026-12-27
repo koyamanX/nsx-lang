@@ -287,6 +287,35 @@ module StandaloneBench {
 }
 """
 
+Z_INIT_AND_TYPEDEF_SHADOW_NSX = """\
+struct M {
+    bits[8];
+};
+
+declare M {
+    input din[8];
+    output dout[8];
+}
+module M {
+    wire M_2[8];
+    M wire packet;
+    M reg packet_z = 8'b1010zzzz;
+    reg r_all_z[4] = 4'bzzzz;
+    reg r_mix_z[8] = 8'b1010zzzz;
+    reg r_fine_z[5] = 5'b1z01z;
+    reg r_known[4] = 4'h5;
+
+    M_2 = din;
+    packet.bits = M_2 ^ packet_z.bits ^ {r_all_z, r_known};
+    packet_z.bits := packet.bits ^ r_mix_z ^ {3'b000, r_fine_z};
+    r_all_z := din[3:0];
+    r_mix_z := din;
+    r_fine_z := din[4:0];
+    r_known := din[7:4];
+    dout = packet.bits;
+}
+"""
+
 
 def exec_tool(argv: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
@@ -517,6 +546,39 @@ def check_sv_keyword_escaping(
     return sv_text
 
 
+def check_z_init_comments_and_resolved_typedef_reservation(
+    tool: Path, circt_verilog: Path | None, scratch: Path
+) -> str:
+    nsx_p = scratch / "z_typedef_shadow.nsx"
+    sv_p = scratch / "z_typedef_shadow.debug.sv"
+    nsx_p.write_text(Z_INIT_AND_TYPEDEF_SHADOW_NSX, encoding="utf-8", newline="\n")
+
+    proc = exec_tool([str(tool), "--check", "--emit-debug-sv-decl", str(sv_p), str(nsx_p)])
+    assert proc.returncode == 0, proc.stderr
+    validate_sv_syntax(circt_verilog, sv_p, "Z init comments + resolved typedef reservation")
+
+    sv_text = sv_p.read_text(encoding="utf-8")
+    # Struct M collides with module M, so typedef is renamed to M_2
+    assert re.search(
+        r"typedef\s+struct\s+packed\s*\{\s*logic\s*\[7:0\]\s*bits;\s*\}\s*M_2\s*;",
+        sv_text,
+    ), sv_text
+
+    m_blk = extract_module_slice(sv_text, "M")
+    # Signal M_2 must NOT receive M_2 and shadow typedef M_2 inside module M
+    assert "logic [7:0] M_2;" not in m_blk, m_blk
+    assert "logic [7:0] M_2_2;" in m_blk, m_blk
+    assert "M_2 packet;" in m_blk, m_blk
+
+    # Z bits in initializers must be preserved accurately in comments
+    assert "M_2 packet_z; // init: 8'b1010zzzz" in m_blk, m_blk
+    assert "logic [3:0] r_all_z; // init: 4'bzzzz" in m_blk, m_blk
+    assert "logic [7:0] r_mix_z; // init: 8'b1010zzzz" in m_blk, m_blk
+    assert "logic [4:0] r_fine_z; // init: 5'b1z01z" in m_blk, m_blk
+    assert "logic [3:0] r_known; // init: 4'h5" in m_blk, m_blk
+    return sv_text
+
+
 def check_target_filtering_and_error_guards(
     tool: Path,
     is_nsxc: bool,
@@ -640,6 +702,48 @@ def check_target_filtering_and_error_guards(
             ]
         )
         assert rc_out.returncode != 0 and rc_out.stderr.strip()
+
+        # CLI-3.0-004: failing backend codegen (e.g. missing firtool) must preserve
+        # an existing --emit-debug-sv-decl output file untouched and leave stdout clean.
+        existing_decl = scratch / "existing_preserved.debug.sv"
+        sentinel_text = "// SENTINEL: preserve on backend failure\nmodule Sentinel; endmodule\n"
+        existing_decl.write_text(sentinel_text, encoding="utf-8", newline="\n")
+        missing_firtool = scratch / "nonexistent_firtool_bin"
+        failed_main_sv = scratch / "failed_backend_out.sv"
+        rc_fail_be = exec_tool(
+            [
+                str(tool),
+                "--emit-debug-sv-decl",
+                str(existing_decl),
+                "--firtool",
+                str(missing_firtool),
+                "--output",
+                str(failed_main_sv),
+                str(nsx_p),
+            ]
+        )
+        assert rc_fail_be.returncode != 0, "expected failure with nonexistent --firtool"
+        assert existing_decl.read_text(encoding="utf-8") == sentinel_text, (
+            "existing --emit-debug-sv-decl file was modified despite compilation failure"
+        )
+        assert not failed_main_sv.exists()
+
+        rc_fail_stdout = exec_tool(
+            [
+                str(tool),
+                "--emit-debug-sv-decl",
+                "-",
+                "--firtool",
+                str(missing_firtool),
+                "--output",
+                str(failed_main_sv),
+                str(nsx_p),
+            ]
+        )
+        assert rc_fail_stdout.returncode != 0
+        assert rc_fail_stdout.stdout == "", (
+            f"expected empty stdout on backend failure, got:\n{rc_fail_stdout.stdout}"
+        )
     else:
         rc_fmt = exec_tool(
             [str(tool), "--format", "--emit-debug-sv-decl", str(collide_target), str(dep_nsx)]
@@ -674,7 +778,7 @@ def main() -> int:
     firtool = find_optional_exe(args.firtool, "firtool", ref_bin)
     circt_verilog = find_optional_exe(args.circt_verilog, "circt-verilog", ref_bin)
 
-    outputs_by_runner: dict[str, tuple[str, str, str, str, str | None, str]] = {}
+    outputs_by_runner: dict[str, tuple[str, str, str, str, str, str | None, str]] = {}
     with tempfile.TemporaryDirectory(prefix="nsx_dbg_sv_decl_") as tmp:
         root = Path(tmp)
         for name, exe, is_nsxc in runners:
@@ -686,20 +790,23 @@ def main() -> int:
                 exe, circt_verilog, area
             )
             s4 = check_sv_keyword_escaping(exe, circt_verilog, area)
-            s5_synth, s5_sim = check_target_filtering_and_error_guards(
+            s5 = check_z_init_comments_and_resolved_typedef_reservation(
+                exe, circt_verilog, area
+            )
+            s6_synth, s6_sim = check_target_filtering_and_error_guards(
                 exe, is_nsxc, firtool, circt_verilog, area
             )
-            outputs_by_runner[name] = (s1, s2, s3, s4, s5_synth, s5_sim)
+            outputs_by_runner[name] = (s1, s2, s3, s4, s5, s6_synth, s6_sim)
 
     if "standalone" in outputs_by_runner and "nsxc" in outputs_by_runner:
         st_out = outputs_by_runner["standalone"]
         nx_out = outputs_by_runner["nsxc"]
-        for idx in range(4):
+        for idx in range(5):
             assert st_out[idx] == nx_out[idx], f"byte-for-byte parity mismatch on case {idx}"
-        if st_out[4] is not None and nx_out[4] is not None:
-            assert st_out[4] == nx_out[4], "byte-for-byte parity mismatch on --target synth"
+        if st_out[5] is not None and nx_out[5] is not None:
+            assert st_out[5] == nx_out[5], "byte-for-byte parity mismatch on --target synth"
         if firtool is not None:
-            assert st_out[5] == nx_out[5], "byte-for-byte parity mismatch on --target sim"
+            assert st_out[6] == nx_out[6], "byte-for-byte parity mismatch on --target sim"
 
     checked_sv = f" (circt-verilog={circt_verilog})" if circt_verilog else " (no circt-verilog)"
     print(

@@ -1796,11 +1796,6 @@ bool executeNsxcSimAndFormalSteps(CliOptions &opts,
                         structuredProgramToJson(in.structuredProg))) {
     return false;
   }
-  if (!opts.emitDebugSVDeclPath.empty() &&
-      !emitVerifyOutput(opts.emitDebugSVDeclPath,
-                        emitDebugSVDeclarations(in.structuredProg))) {
-    return false;
-  }
   if (!emitCoreIRIfRequested(opts, in.selectedMod))
     return false;
   if (opts.simMode && !executeRequestedSimulation(opts, in.parsed.ast,
@@ -1810,6 +1805,21 @@ bool executeNsxcSimAndFormalSteps(CliOptions &opts,
   }
   return runFormalSteps(opts, in.selectedMod, equivState.req,
                         equivState.preparedRhs, diag);
+}
+
+bool emitPostCodegenDebugArtifacts(const CliOptions &opts,
+                                   const CoreModule *selectedMod,
+                                   const StructuredProgram &structuredProg,
+                                   const NsxcDebugMapInputs &extra) {
+  // @req CLI-3.0-004
+  if (!opts.emitDebugSVDeclPath.empty()) {
+    if (!checkNsxcStructuredIrNoCollisions(opts, extra) ||
+        !emitVerifyOutput(opts.emitDebugSVDeclPath,
+                          emitDebugSVDeclarations(structuredProg))) {
+      return false;
+    }
+  }
+  return emitDebugMapIfRequested(opts, selectedMod, extra);
 }
 
 bool checkNsxcArtifactCollisions(const CliOptions &opts,
@@ -1904,18 +1914,20 @@ int main(int argc, char **argv) {
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
   if (isCheckOnlyWithoutBackendEmissions(opts)) {
-    const bool mapOk = emitDebugMapIfRequested(opts, selectedMod, mapInputs);
+    const bool debugOk = emitPostCodegenDebugArtifacts(
+        opts, selectedMod, feRes.structuredProgram, mapInputs);
     flushDiagnostics(diag, opts.diagJsonPath);
-    return mapOk ? 0 : 1;
+    return debugOk ? 0 : 1;
   }
 
   std::string svText;
   if (!dispatchBackendCodegen(argv[0], opts, prog, reqIds, svText))
     return 1;
-  const bool debugMapOk = emitDebugMapIfRequested(opts, selectedMod, mapInputs);
+  const bool debugOk = emitPostCodegenDebugArtifacts(
+      opts, selectedMod, feRes.structuredProgram, mapInputs);
   const bool traceOk =
       emitFinalTraceIfRequested(opts, diag, selectedMod, svText, reqIds);
 
   flushDiagnostics(diag, opts.diagJsonPath);
-  return (debugMapOk && traceOk) ? 0 : 1;
+  return (debugOk && traceOk) ? 0 : 1;
 }
