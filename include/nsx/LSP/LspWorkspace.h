@@ -74,6 +74,9 @@ private:
   void unregisterUnitFileMappings(const std::string &unitKey);
   bool isUriPublishedByOtherUnit(const std::string &uri,
                                  const std::string &ignoreUnitKey) const;
+  JsonValue
+  collectRemainingUnitsDiagnosticsForUri(const std::string &uri,
+                                         const std::string &ignoreUnitKey) const;
   void eraseUnitAndCollectClears(const std::string &unitKey,
                                  std::vector<JsonValue> &notifsOut);
   const AnalysisUnitCache *selectBestCachedUnit(const std::string &normPath,

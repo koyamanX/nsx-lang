@@ -355,6 +355,7 @@ struct DeclareAST {
   bool isSimulation = false;
   bool hasParseError = false;
   bool failedOpenBrace = false;
+  bool hasCloseBrace = false;
 };
 
 struct ModuleAST {
@@ -365,6 +366,7 @@ struct ModuleAST {
   std::vector<std::unique_ptr<StmtAST>> stmts;
   std::vector<std::string> poisonedNames;
   bool hasParseError = false;
+  bool hasCloseBrace = false;
 };
 
 struct SourceUnitAST {

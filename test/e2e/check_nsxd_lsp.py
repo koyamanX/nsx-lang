@@ -984,6 +984,105 @@ def test_review_regressions_standalone_and_dep_sync(nsxd_bin: Path, tmp_root: Pa
     client.sync_barrier(app_uri)
     assert client.latest_diagnostics.get(app_uri), "Root app.nsx diagnostics must update immediately on dependency edit"
 
+    # C. Round-2 regressions:
+    # 1) Completion on blank line inside unfinished module (no closing '}') still offers local signals.
+    unfin_uri = (sa_dir / "unfinished.nsx").resolve().as_uri()
+    unfin_txt = "declare Unfin { input a[8]; output y[8]; }\nmodule Unfin {\n    wire inner_unfinished_sig[8];\n\n"
+    client.notify(
+        "textDocument/didOpen",
+        {"textDocument": {"uri": unfin_uri, "languageId": "nsx", "version": 1, "text": unfin_txt}},
+    )
+    unfin_comp = client.request(
+        "textDocument/completion",
+        {"textDocument": {"uri": unfin_uri}, "position": {"line": 3, "character": 4}},
+    )["result"]
+    assert "inner_unfinished_sig" in {c["label"] for c in unfin_comp}, unfin_comp
+
+    # 2) Completion inside module whose closing '}' comes from line 1 of an #include tail header.
+    tail_hdr = sa_dir / "tail_close.nsxh"
+    tail_hdr.write_text("}\n", encoding="utf-8")
+    inc_close_uri = (sa_dir / "inc_close.nsx").resolve().as_uri()
+    inc_close_txt = (
+        "declare IncClose { input a[4]; output y[4]; }\n"
+        "module IncClose {\n"
+        "    wire tail_closed_sig[4];\n"
+        "    tail_closed_sig = a;\n"
+        "    y = tail_closed_sig;\n"
+        '#include "tail_close.nsxh"\n'
+    )
+    client.notify(
+        "textDocument/didOpen",
+        {"textDocument": {"uri": inc_close_uri, "languageId": "nsx", "version": 1, "text": inc_close_txt}},
+    )
+    tail_comp = client.request(
+        "textDocument/completion",
+        {"textDocument": {"uri": inc_close_uri}, "position": {"line": 4, "character": 8}},
+    )["result"]
+    assert "tail_closed_sig" in {c["label"] for c in tail_comp}, tail_comp
+
+    # 3) Struct member names must NOT block renaming a module-local wire to the same field identifier.
+    struct_ren_uri = (sa_dir / "struct_field_ok.nsx").resolve().as_uri()
+    struct_ren_txt = (
+        "struct Packet { payload[8]; };\n"
+        "declare SFieldOk { input a[8]; output y[8]; }\n"
+        "module SFieldOk {\n"
+        "    wire w_loc[8];\n"
+        "    w_loc = a;\n"
+        "    y = w_loc;\n"
+        "}\n"
+    )
+    client.notify(
+        "textDocument/didOpen",
+        {"textDocument": {"uri": struct_ren_uri, "languageId": "nsx", "version": 1, "text": struct_ren_txt}},
+    )
+    w_loc_pos = find_utf16_pos(struct_ren_txt, "w_loc", occurrence=1)
+    s_ren_resp = client.request(
+        "textDocument/rename",
+        {"textDocument": {"uri": struct_ren_uri}, "position": w_loc_pos, "newName": "payload"},
+    )
+    assert "result" in s_ren_resp and struct_ren_uri in s_ren_resp["result"]["changes"], s_ren_resp
+
+    # 4) Shared header republished with remaining owner's diagnostics when one standalone owner drops #include.
+    cond_hdr = sa_dir / "shared_cond.nsxh"
+    cond_hdr.write_text("#ifdef TRIGGER_BAD\n@\n#endif\n", encoding="utf-8")
+    cond_hdr_uri = cond_hdr.resolve().as_uri()
+    owner_b_uri = (sa_dir / "owner_b.nsx").resolve().as_uri()
+    owner_a_uri = (sa_dir / "owner_a.nsx").resolve().as_uri()
+    client.notify(
+        "textDocument/didOpen",
+        {
+            "textDocument": {
+                "uri": owner_b_uri,
+                "languageId": "nsx",
+                "version": 1,
+                "text": '#include "shared_cond.nsxh"\ndeclare OwnB { output q; }\nmodule OwnB { q = 1\'b1; }\n',
+            }
+        },
+    )
+    client.notify(
+        "textDocument/didOpen",
+        {
+            "textDocument": {
+                "uri": owner_a_uri,
+                "languageId": "nsx",
+                "version": 1,
+                "text": '#define TRIGGER_BAD 1\n#include "shared_cond.nsxh"\ndeclare OwnA { output q; }\nmodule OwnA { q = 1\'b0; }\n',
+            }
+        },
+    )
+    client.sync_barrier(owner_a_uri)
+    assert client.latest_diagnostics.get(cond_hdr_uri), client.latest_diagnostics
+    # Owner A drops the #include -> shared_cond.nsxh must immediately republish [] from remaining owner B!
+    client.notify(
+        "textDocument/didChange",
+        {
+            "textDocument": {"uri": owner_a_uri, "version": 2},
+            "contentChanges": [{"text": "declare OwnA { output q; }\nmodule OwnA { q = 1'b0; }\n"}],
+        },
+    )
+    client.sync_barrier(owner_a_uri)
+    assert client.latest_diagnostics.get(cond_hdr_uri) == [], client.latest_diagnostics
+
     client.request("shutdown")
     client.notify("exit")
     assert client.close_and_wait() == 0

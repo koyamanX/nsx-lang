@@ -329,6 +329,30 @@ bool LspWorkspace::isUriPublishedByOtherUnit(
   });
 }
 
+JsonValue LspWorkspace::collectRemainingUnitsDiagnosticsForUri(
+    const std::string &uri, const std::string &ignoreUnitKey) const {
+  JsonValue combined = JsonValue::array();
+  std::string fileKey = canonicalPathKey(uriToFilePath(uri));
+  if (fileKey.empty())
+    return combined;
+  std::unordered_set<std::string> seenPayloads;
+  for (const auto &kv : units_) {
+    if (kv.first == ignoreUnitKey ||
+        kv.second.publishedUris.count(uri) == 0U) {
+      continue;
+    }
+    auto dIt = kv.second.diagsByKey.find(fileKey);
+    if (dIt == kv.second.diagsByKey.end())
+      continue;
+    for (const auto &entry : dIt->second) {
+      std::string serialized = serializeJson(entry.lspJson);
+      if (seenPayloads.insert(std::move(serialized)).second)
+        combined.push(entry.lspJson);
+    }
+  }
+  return combined;
+}
+
 void LspWorkspace::eraseUnitAndCollectClears(
     const std::string &unitKey, std::vector<JsonValue> &notifsOut) {
   auto it = units_.find(unitKey);
@@ -340,8 +364,14 @@ void LspWorkspace::eraseUnitAndCollectClears(
   unregisterUnitFileMappings(unitKey);
   units_.erase(it);
   for (const auto &u : orphaned) {
-    if (!isUriPublishedByOtherUnit(u, "") && !notifListMentionsUri(notifsOut, u))
-      notifsOut.push_back(makeEmptyDiagnosticsNotif(u));
+    if (!notifListMentionsUri(notifsOut, u)) {
+      notifsOut.push_back(makeRpcNotification(
+          "textDocument/publishDiagnostics",
+          JsonValue::object({
+              {"uri", u},
+              {"diagnostics", collectRemainingUnitsDiagnosticsForUri(u, "")},
+          })));
+    }
   }
 }
 
@@ -551,8 +581,10 @@ std::vector<JsonValue> LspWorkspace::finalizeUnitNotifications(
   }
 
   for (const auto &oldUri : prevUris) {
-    if (!isUriPublishedByOtherUnit(oldUri, unit.unitKey))
-      diagsArrayByUri.try_emplace(oldUri, JsonValue::array());
+    if (diagsArrayByUri.count(oldUri) > 0U)
+      continue;
+    diagsArrayByUri.try_emplace(
+        oldUri, collectRemainingUnitsDiagnosticsForUri(oldUri, unit.unitKey));
   }
   return emitSortedDiagnosticsMap(diagsArrayByUri);
 }

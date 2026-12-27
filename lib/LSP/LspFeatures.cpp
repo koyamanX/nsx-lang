@@ -573,19 +573,59 @@ CompletionPrefixInfo analyzeCompletionPrefix(std::string_view linePrefix) {
   return info;
 }
 
-bool isCursorWithinBlockBounds(const nsx::fe::SourceLoc &startLoc,
-                               const nsx::fe::SourceLoc &endLoc, int nsxLine1,
+struct BlockBoundsSpec {
+  nsx::fe::SourceLoc start;
+  nsx::fe::SourceLoc end;
+  bool hasCloseBrace = false;
+  int nextTopLine = 0;
+};
+
+int findNextTopItemLineInFile(const SourceUnitAST &ast,
+                              const std::string &targetFileKey,
+                              int afterLine) {
+  int best = 0;
+  auto consider = [&](const nsx::fe::SourceLoc &loc) {
+    if (loc.line > afterLine && canonicalPathKey(loc.file) == targetFileKey &&
+        (best == 0 || loc.line < best)) {
+      best = loc.line;
+    }
+  };
+  for (const auto &s : ast.structs)
+    consider(s.loc);
+  for (const auto &p : ast.topParams)
+    consider(p.loc);
+  for (const auto &d : ast.declares)
+    consider(d.loc);
+  for (const auto &m : ast.modules)
+    consider(m.loc);
+  return best;
+}
+
+bool isCursorWithinBlockBounds(const BlockBoundsSpec &spec,
+                               const std::string &targetFileKey, int nsxLine1,
                                int nsxCol1) {
-  if (nsxLine1 < startLoc.line)
+  if (nsxLine1 < spec.start.line)
     return false;
-  if (nsxLine1 == startLoc.line && nsxCol1 < startLoc.column)
+  if (nsxLine1 == spec.start.line && nsxCol1 < spec.start.column)
     return false;
-  if (endLoc.line > 0) {
-    if (nsxLine1 > endLoc.line)
+  const bool sameEndFile =
+      !spec.end.file.empty() && canonicalPathKey(spec.end.file) == targetFileKey;
+  if (spec.hasCloseBrace && sameEndFile && spec.end.line > 0) {
+    if (nsxLine1 > spec.end.line)
       return false;
-    if (nsxLine1 == endLoc.line && nsxCol1 > endLoc.column)
+    if (nsxLine1 == spec.end.line && nsxCol1 > spec.end.column)
       return false;
+    return true;
   }
+  if (!spec.hasCloseBrace && sameEndFile && spec.end.line > 0) {
+    if (nsxLine1 > spec.end.line)
+      return false;
+    if (nsxLine1 == spec.end.line && nsxCol1 >= spec.end.column)
+      return false;
+    return true;
+  }
+  if (spec.nextTopLine > 0 && nsxLine1 >= spec.nextTopLine)
+    return false;
   return true;
 }
 
@@ -597,7 +637,9 @@ std::string findEnclosingModuleName(const SourceUnitAST &ast,
   for (const auto &mod : ast.modules) {
     if (canonicalPathKey(mod.loc.file) != targetFileKey)
       continue;
-    if (isCursorWithinBlockBounds(mod.loc, mod.endLoc, nsxLine1, nsxCol1) &&
+    BlockBoundsSpec spec{mod.loc, mod.endLoc, mod.hasCloseBrace,
+                         findNextTopItemLineInFile(ast, targetFileKey, mod.loc.line)};
+    if (isCursorWithinBlockBounds(spec, targetFileKey, nsxLine1, nsxCol1) &&
         mod.loc.line >= bestLine) {
       bestLine = mod.loc.line;
       bestName = mod.name;
@@ -606,7 +648,9 @@ std::string findEnclosingModuleName(const SourceUnitAST &ast,
   for (const auto &decl : ast.declares) {
     if (canonicalPathKey(decl.loc.file) != targetFileKey)
       continue;
-    if (isCursorWithinBlockBounds(decl.loc, decl.endLoc, nsxLine1, nsxCol1) &&
+    BlockBoundsSpec spec{decl.loc, decl.endLoc, decl.hasCloseBrace,
+                         findNextTopItemLineInFile(ast, targetFileKey, decl.loc.line)};
+    if (isCursorWithinBlockBounds(spec, targetFileKey, nsxLine1, nsxCol1) &&
         decl.loc.line > bestLine) {
       bestLine = decl.loc.line;
       bestName = decl.name;
@@ -973,7 +1017,7 @@ static bool hasRenameSymbolConflict(const SemanticIndex &index,
     return std::any_of(
         allSyms.begin(), allSyms.end(), [&](const SemanticSymbol &sym) {
           return !isSameRenamedEntity(target, sym) && sym.name == newName &&
-                 (sym.moduleName.empty() ||
+                 ((sym.moduleName.empty() && sym.scopeName.empty()) ||
                   sym.kind == SemanticSymbolKind::Declare ||
                   sym.kind == SemanticSymbolKind::Module ||
                   sym.kind == SemanticSymbolKind::Struct);
@@ -989,7 +1033,8 @@ static bool hasRenameSymbolConflict(const SemanticIndex &index,
   }
   return std::any_of(allSyms.begin(), allSyms.end(),
                      [&](const SemanticSymbol &sym) {
-                       return sym.moduleName.empty() && sym.name == newName;
+                       return sym.moduleName.empty() && sym.scopeName.empty() &&
+                              sym.name == newName;
                      });
 }
 
