@@ -1231,6 +1231,31 @@ bool splitPosixCoveragePath(const std::string &rawPath,
   return true;
 }
 
+bool isTrustedSystemSymlinkStepPosix(int dirFd, const std::string &comp) {
+  struct stat dirSt {};
+  const int dirStatRc =
+      (dirFd >= 0) ? ::fstat(dirFd, &dirSt) : ::stat(".", &dirSt);
+  if (dirStatRc != 0 || dirSt.st_uid != 0 || (dirSt.st_mode & 0022) != 0)
+    return false;
+  struct stat linkSt {};
+  if (::fstatat(dirFd, comp.c_str(), &linkSt, AT_SYMLINK_NOFOLLOW) != 0)
+    return false;
+  return S_ISLNK(linkSt.st_mode) && linkSt.st_uid == 0;
+}
+
+int openSingleCoverageDirStepPosix(int curDirFd, const std::string &comp) {
+  int nextFd = ::openat(curDirFd, comp.c_str(),
+                        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (nextFd >= 0)
+    return nextFd;
+  const int savedErr = errno;
+  if (isTrustedSystemSymlinkStepPosix(curDirFd, comp)) {
+    return ::openat(curDirFd, comp.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  }
+  errno = savedErr;
+  return -1;
+}
+
 bool openCoverageParentChainPosix(const std::string &rawPath,
                                   const PosixCoveragePathParts &parts,
                                   OwnedCoverageFd &ownedDir, int &dirFdOut,
@@ -1249,8 +1274,7 @@ bool openCoverageParentChainPosix(const std::string &rawPath,
     dirFdOut = AT_FDCWD;
   }
   for (const auto &comp : parts.dirComps) {
-    int nextFd = ::openat(dirFdOut, comp.c_str(),
-                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int nextFd = openSingleCoverageDirStepPosix(dirFdOut, comp);
     if (nextFd < 0) {
       errOut = "cannot open parent directory for --coverage-json '" + rawPath +
                "': " +
