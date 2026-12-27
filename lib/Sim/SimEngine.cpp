@@ -980,7 +980,8 @@ void SimEngine::executeClockCascade(
 
   size_t maxRounds = std::max<size_t>(1U, distinctClocks_.size());
   for (size_t round = 0; round < maxRounds; ++round) {
-    if (round == 0U && cfg_.collectCoverage && !isTopResetActive()) {
+    if (cfg_.collectCoverage && !combSampledSinceSettle_ &&
+        !isTopResetActive()) {
       coverageTracker_.sampleCombinational(makeExprTruthEval());
       combSampledSinceSettle_ = true;
     }

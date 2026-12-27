@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -983,6 +984,7 @@ struct TestCoverageResolverCtx {
   fs::path rootDir;
   PackageOwnershipIndex ownIdx;
   std::set<std::string> testOnlyCanonFiles;
+  std::set<std::string> retainedTestSourceDuts;
   std::map<std::string, std::vector<AstModuleSpanEntry>> spansByFile;
   bool allowSimulationScopes = false;
 
@@ -1018,8 +1020,13 @@ struct TestCoverageResolverCtx {
 
     const bool isTestOnlyFile =
         testOnlyCanonFiles.count(out.canonicalFileKey) > 0U;
-    if (!allowSimulationScopes && (inSimMod || isTestOnlyFile))
+    const bool isRetainedTestDut =
+        !out.owningModule.empty() &&
+        retainedTestSourceDuts.count(out.owningModule) > 0U;
+    if (!allowSimulationScopes &&
+        (inSimMod || (isTestOnlyFile && !isRetainedTestDut))) {
       return out;
+    }
     out.include = true;
     return out;
   }
@@ -1028,6 +1035,182 @@ struct TestCoverageResolverCtx {
 nsx::sim::SimResolvedSourceLoc
 resolveTestCoverageLocThunk(const void *ctx, const SourceLoc &loc) {
   return static_cast<const TestCoverageResolverCtx *>(ctx)->resolve(loc);
+}
+
+bool exprUsesSimTimeBuiltin(const nsx::fe::ExprAST *e) {
+  if (e == nullptr)
+    return false;
+  if ((e->kind == nsx::fe::ExprAST::Kind::Ident ||
+       e->kind == nsx::fe::ExprAST::Kind::Call) &&
+      e->name == "_time") {
+    return true;
+  }
+  if (exprUsesSimTimeBuiltin(e->callee.get()))
+    return true;
+  const bool argUses =
+      std::any_of(e->callArgs.begin(), e->callArgs.end(), [](const auto &ca) {
+        return exprUsesSimTimeBuiltin(ca.expr.get());
+      });
+  if (argUses)
+    return true;
+  return std::any_of(
+      e->children.begin(), e->children.end(),
+      [](const auto &ch) { return exprUsesSimTimeBuiltin(ch.get()); });
+}
+
+struct AstModuleTraitSummary {
+  bool isOwn = false;
+  bool isTestOnlyFile = false;
+  bool isSimulation = false;
+  bool hasDirectSimOnlyFeature = false;
+  std::set<std::string> childModules;
+};
+
+void scanStmtForCoverageTraits(const nsx::fe::StmtAST *st,
+                               AstModuleTraitSummary &tr) {
+  if (st == nullptr)
+    return;
+  using SK = nsx::fe::StmtAST::Kind;
+  if (st->kind == SK::SimInit || st->kind == SK::SimDelay ||
+      st->kind == SK::SimTask) {
+    tr.hasDirectSimOnlyFeature = true;
+  }
+  if (st->kind == SK::Decl &&
+      st->declItem.kind == nsx::fe::DeclItemAST::Kind::Submodule &&
+      !st->declItem.submodule.moduleName.empty()) {
+    tr.childModules.insert(st->declItem.submodule.moduleName);
+  }
+  if (exprUsesSimTimeBuiltin(st->rhs.get()) ||
+      exprUsesSimTimeBuiltin(st->cond.get()) ||
+      exprUsesSimTimeBuiltin(st->callExpr.get())) {
+    tr.hasDirectSimOnlyFeature = true;
+  }
+  scanStmtForCoverageTraits(st->thenBranch.get(), tr);
+  scanStmtForCoverageTraits(st->elseBranch.get(), tr);
+  scanStmtForCoverageTraits(st->forUpdateStmt.get(), tr);
+  for (const auto &br : st->branches) {
+    if (exprUsesSimTimeBuiltin(br.cond.get()))
+      tr.hasDirectSimOnlyFeature = true;
+    scanStmtForCoverageTraits(br.body.get(), tr);
+  }
+  for (const auto &sub : st->stmts)
+    scanStmtForCoverageTraits(sub.get(), tr);
+}
+
+void collectReachableOwnModules(
+    const std::string &rootMod,
+    const std::map<std::string, AstModuleTraitSummary> &traits,
+    std::set<std::string> &visitedOut) {
+  auto it = traits.find(rootMod);
+  if (it == traits.end())
+    return;
+  for (const auto &ch : it->second.childModules) {
+    auto cIt = traits.find(ch);
+    if (cIt == traits.end() || !cIt->second.isOwn)
+      continue;
+    if (visitedOut.insert(ch).second)
+      collectReachableOwnModules(ch, traits, visitedOut);
+  }
+}
+
+std::map<std::string, AstModuleTraitSummary>
+buildAstModuleTraitMap(const FrontendCompileResult &feRes,
+                       const std::map<std::string, bool> &simDeclByName,
+                       const TestCoverageResolverCtx &ctx) {
+  std::map<std::string, AstModuleTraitSummary> traits;
+  for (const auto &cm : feRes.program.modules) {
+    if (!cm.simTasks.empty())
+      traits[cm.name].hasDirectSimOnlyFeature = true;
+  }
+  for (const auto &astMod : feRes.ast.modules) {
+    if (astMod.loc.file.empty())
+      continue;
+    auto &tr = traits[astMod.name];
+    tr.isOwn = ctx.ownIdx.isOwnSource(ctx.rootDir, astMod.loc.file);
+    std::string fk =
+        canonicalizeAgainstBase(ctx.rootDir, astMod.loc.file).generic_string();
+    tr.isTestOnlyFile = ctx.testOnlyCanonFiles.count(fk) > 0U;
+    auto dIt = simDeclByName.find(astMod.name);
+    tr.isSimulation = (dIt != simDeclByName.end()) && dIt->second;
+    for (const auto &di : astMod.decls) {
+      if (di.kind == nsx::fe::DeclItemAST::Kind::Submodule &&
+          !di.submodule.moduleName.empty()) {
+        tr.childModules.insert(di.submodule.moduleName);
+      }
+    }
+    for (const auto &st : astMod.stmts)
+      scanStmtForCoverageTraits(st.get(), tr);
+  }
+  return traits;
+}
+
+bool moduleSubtreeUsesSimOnly(
+    const std::string &cand,
+    const std::map<std::string, AstModuleTraitSummary> &traits,
+    const std::set<std::string> &simOnlyMods) {
+  if (simOnlyMods.count(cand) > 0U)
+    return true;
+  std::set<std::string> subReach;
+  collectReachableOwnModules(cand, traits, subReach);
+  return std::any_of(
+      subReach.begin(), subReach.end(),
+      [&](const std::string &s) { return simOnlyMods.count(s) > 0U; });
+}
+
+void collectTestBenchDedicatedDuts(
+    const std::string &tbName,
+    const std::map<std::string, AstModuleTraitSummary> &traits,
+    const std::set<std::string> &buildDesignMods,
+    const std::set<std::string> &simOnlyMods, std::set<std::string> &outDuts) {
+  std::set<std::string> reach;
+  collectReachableOwnModules(tbName, traits, reach);
+  const bool touchesBuild = std::any_of(
+      reach.begin(), reach.end(), [&](const std::string &mName) {
+        return buildDesignMods.count(mName) > 0U;
+      });
+  if (touchesBuild)
+    return;
+  for (const auto &cand : reach) {
+    if (traits.at(cand).isTestOnlyFile &&
+        !moduleSubtreeUsesSimOnly(cand, traits, simOnlyMods)) {
+      outDuts.insert(cand);
+    }
+  }
+}
+
+void populateRetainedTestSourceDuts(
+    const FrontendCompileResult &feRes,
+    const std::map<std::string, bool> &simDeclByName,
+    TestCoverageResolverCtx &ctx) {
+  const auto traits = buildAstModuleTraitMap(feRes, simDeclByName, ctx);
+  std::set<std::string> buildDesignMods;
+  std::set<std::string> simOnlyMods;
+  for (const auto &[name, tr] : traits) {
+    if (!tr.isOwn)
+      continue;
+    if (tr.isSimulation || tr.hasDirectSimOnlyFeature)
+      simOnlyMods.insert(name);
+    else if (!tr.isTestOnlyFile)
+      buildDesignMods.insert(name);
+  }
+
+  bool anySimBench = false;
+  for (const auto &[name, tr] : traits) {
+    if (!tr.isOwn || !tr.isSimulation)
+      continue;
+    anySimBench = true;
+    collectTestBenchDedicatedDuts(name, traits, buildDesignMods, simOnlyMods,
+                                  ctx.retainedTestSourceDuts);
+  }
+
+  if (!anySimBench && buildDesignMods.empty()) {
+    for (const auto &[name, tr] : traits) {
+      if (tr.isOwn && tr.isTestOnlyFile &&
+          !moduleSubtreeUsesSimOnly(name, traits, simOnlyMods)) {
+        ctx.retainedTestSourceDuts.insert(name);
+      }
+    }
+  }
 }
 
 TestCoverageResolverCtx
@@ -1066,6 +1249,7 @@ buildTestCoverageResolverCtx(const Manifest &m, const ResolvedBuildPlan &plan,
     ctx.spansByFile[fileKey].push_back(
         AstModuleSpanEntry{astMod.name, astMod.loc.line, endLn, isSim});
   }
+  populateRetainedTestSourceDuts(feRes, simDeclByName, ctx);
   return ctx;
 }
 

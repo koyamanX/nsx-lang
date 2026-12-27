@@ -954,6 +954,167 @@ def check_final_settled_combinational_coverage(nsx_bin: Path, work: Path) -> Non
     assert hits_by_line[6] == 2, hits_by_line
 
 
+def check_round4_generate_mem_cascade_and_test_source_dut(
+    nsx_bin: Path,
+    work: Path,
+) -> None:
+    # 1. Generate-loop memory writes sharing one source site with distinct guards (`sel == i`),
+    #    driven only with `sel = 1`, must bind both guards and report the line as covered.
+    gen_proj = _create_single_dut_project(
+        work,
+        "gen_mem_proj",
+        "GenMemDut",
+        "src/gen_mem.nsx",
+        "declare GenMemDut { input sel; output out_v[8]; }\n"
+        "module GenMemDut {\n"
+        "    mem m[2][8] = {8'h00, 8'h00};\n"
+        "    integer i;\n"
+        "    generate (i = 0; i < 2; i = i + 1) {\n"
+        "        if (sel == i) m[i] := 8'h5A;\n"
+        "    }\n"
+        "    out_v = m[1'b1];\n"
+        "}\n",
+        "declare TbGenMem simulation { output ok; }\n"
+        "module TbGenMem {\n"
+        "    GenMemDut dut;\n"
+        "    reg cyc[2] = 2'd0;\n"
+        "    dut.sel = 1'b1;\n"
+        "    cyc := cyc + 2'd1;\n"
+        "    ok = (dut.out_v == 8'h5A);\n"
+        "    if (cyc == 2'd1) {\n"
+        "        if (dut.out_v == 8'h5A) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+    )
+    gen_cov_p = work / "gen_mem_cov.json"
+    r_gen = _run_nsx(nsx_bin, ["test", "--coverage-json", str(gen_cov_p)], cwd=gen_proj)
+    assert r_gen.returncode == 0, r_gen.stderr
+    rep_gen = json.loads(gen_cov_p.read_text(encoding="utf-8"))
+    assert rep_gen["summary"]["guards"] == {"covered": 2, "total": 2, "percent": 100.0}, rep_gen
+    assert rep_gen["files"][0]["uncovered_lines"] == [], rep_gen["files"][0]
+
+    # 2. Derived-clock cascade step (`round == 1`): primary `m_clock` step sets `div_clk := 1`
+    #    and `transient := 1`, which triggers derived-clock child `DerivedLeaf` in round 1 where
+    #    `DerivedLeaf` immediately clears `ack` / advances, so a combinational guard true only
+    #    in the intermediate pre-round-1 settled state is sampled once.
+    casc_proj = _create_single_dut_project(
+        work,
+        "cascade_comb_proj",
+        "CascadeTop",
+        "src/cascade_top.nsx",
+        "declare DerivedLeaf interface { input m_clock, p_reset, pulse; output seen; }\n"
+        "module DerivedLeaf {\n"
+        "    reg done_r = 1'b0;\n"
+        "    if (pulse) done_r := 1'b1;\n"
+        "    seen = done_r;\n"
+        "}\n"
+        "declare CascadeTop { output done_o, mid_o; }\n"
+        "module CascadeTop {\n"
+        "    reg div_clk = 1'b0;\n"
+        "    DerivedLeaf leaf;\n"
+        "    div_clk := ~div_clk;\n"
+        "    leaf.m_clock = div_clk;\n"
+        "    leaf.p_reset = p_reset;\n"
+        "    leaf.pulse = div_clk & ~leaf.seen;\n"
+        "    if (div_clk & ~leaf.seen) mid_o = 1'b1;\n"
+        "    else                      mid_o = 1'b0;\n"
+        "    done_o = leaf.seen;\n"
+        "}\n",
+        "declare TbCascade simulation { output ok; }\n"
+        "module TbCascade {\n"
+        "    CascadeTop dut;\n"
+        "    reg c[2] = 2'd0;\n"
+        "    c := c + 2'd1;\n"
+        "    ok = dut.done_o;\n"
+        "    if (c == 2'd1) {\n"
+        "        if (dut.done_o) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+    )
+    casc_cov_p = work / "cascade_cov.json"
+    r_casc = _run_nsx(nsx_bin, ["test", "--coverage-json", str(casc_cov_p)], cwd=casc_proj)
+    assert r_casc.returncode == 0, r_casc.stderr
+    rep_casc = json.loads(casc_cov_p.read_text(encoding="utf-8"))
+    assert rep_casc["files"][0]["uncovered_lines"] == [], rep_casc["files"][0]
+
+    # 3. Own-package DUT in `test.sources` (`tests/unit_dut_tb.nsx`) must be retained even when
+    #    `build.sources` (`src/main_dut.nsx`) also contributes coverage items, while `simulation`
+    #    testbenches AND testbench helper modules (`TbRefHelper`, `TbSimBfm`) remain excluded!
+    mix_proj = work / "mixed_test_dut_proj"
+    (mix_proj / "src").mkdir(parents=True)
+    (mix_proj / "tests").mkdir(parents=True)
+    (mix_proj / "nsx.toml").write_text(
+        '[package]\nname = "mixed_test_dut_proj"\n'
+        '[build]\nsources = ["src/main_dut.nsx"]\ntop = "MainDut"\n'
+        '[test]\nsources = ["tests/tb_main.nsx", "tests/tb_local_dut.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (mix_proj / "src" / "main_dut.nsx").write_text(
+        "declare MainDut { input a; output y; }\n"
+        "module MainDut {\n"
+        "    if (a) y = 1'b1;\n"
+        "    else   y = 1'b0;\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (mix_proj / "tests" / "tb_main.nsx").write_text(
+        "declare TbRefHelper { input a; output ref_y; }\n"
+        "module TbRefHelper {\n"
+        "    if (a) ref_y = 1'b1;\n"
+        "    else   ref_y = 1'b0;\n"
+        "}\n"
+        "declare TbMain simulation { output ok; }\n"
+        "module TbMain {\n"
+        "    MainDut dut;\n"
+        "    TbRefHelper ref_m;\n"
+        "    reg step = 1'b0;\n"
+        "    step := 1'b1;\n"
+        "    dut.a = 1'b1;\n"
+        "    ref_m.a = 1'b1;\n"
+        "    ok = (dut.y == ref_m.ref_y);\n"
+        "    if (step) { if (ok) _finish(); else _stop(); }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (mix_proj / "tests" / "tb_local_dut.nsx").write_text(
+        "declare LocalTestDut { input en; output q; }\n"
+        "module LocalTestDut {\n"
+        "    if (en) q = 1'b1;\n"
+        "    else    q = 1'b0;\n"
+        "}\n"
+        "declare TbSimBfm { input bad; output bfm_ok; }\n"
+        "module TbSimBfm {\n"
+        '    if (bad) _display("bfm error");\n'
+        "    bfm_ok = ~bad;\n"
+        "}\n"
+        "declare TbLocal simulation { output ok; }\n"
+        "module TbLocal {\n"
+        "    LocalTestDut dut;\n"
+        "    TbSimBfm bfm;\n"
+        "    reg step = 1'b0;\n"
+        "    step := 1'b1;\n"
+        "    dut.en = 1'b1;\n"
+        "    bfm.bad = 1'b0;\n"
+        "    ok = dut.q & bfm.bfm_ok;\n"
+        "    if (step) { if (ok) _finish(); else _stop(); }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    mix_cov_p = work / "mix_cov.json"
+    r_mix = _run_nsx(nsx_bin, ["test", "--coverage-json", str(mix_cov_p)], cwd=mix_proj)
+    assert r_mix.returncode == 0, r_mix.stderr
+    rep_mix = json.loads(mix_cov_p.read_text(encoding="utf-8"))
+    reported_files = {f["file"]: f for f in rep_mix["files"]}
+    assert set(reported_files) == {"src/main_dut.nsx", "tests/tb_local_dut.nsx"}, reported_files
+    # Only LocalTestDut lines (3, 4) in tests/tb_local_dut.nsx are tracked — NOT TbSimBfm or TbLocal!
+    assert reported_files["tests/tb_local_dut.nsx"]["covered_lines"] == [3], reported_files
+    assert reported_files["tests/tb_local_dut.nsx"]["uncovered_lines"] == [4], reported_files
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsx", type=Path, default=REPO_ROOT / "build" / "nsx")
@@ -976,6 +1137,7 @@ def main() -> int:
         check_partial_z_ternary_inout_driver(nsx_bin, work)
         check_whole_struct_partial_member_exposure(nsx_bin, work)
         check_final_settled_combinational_coverage(nsx_bin, work)
+        check_round4_generate_mem_cascade_and_test_source_dut(nsx_bin, work)
 
     print("[e2e] check_nsx_coverage.py: ALL PASSED")
     return 0

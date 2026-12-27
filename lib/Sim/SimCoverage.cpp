@@ -203,11 +203,68 @@ struct CanonicalGuardSiteKey {
 struct InstanceGuardDedupKey {
   std::string instPrefix;
   CanonicalGuardSiteKey site;
+  std::string guardSig;
 
   bool operator<(const InstanceGuardDedupKey &o) const {
-    return std::tie(instPrefix, site) < std::tie(o.instPrefix, o.site);
+    return std::tie(instPrefix, site, guardSig) <
+           std::tie(o.instPrefix, o.site, o.guardSig);
   }
 };
+
+void appendCoreExprSignature(const CoreExpr *e, std::string &out) {
+  if (e == nullptr) {
+    out += "null";
+    return;
+  }
+  out += std::to_string(static_cast<int>(e->kind));
+  out.push_back(':');
+  out += std::to_string(e->width);
+  out.push_back(':');
+  out.push_back(e->isSigned ? 's' : 'u');
+  if (e->kind == CoreExpr::Kind::Const) {
+    out.push_back('#');
+    out += e->hexVal;
+    if (e->hasZ) {
+      out += "|z:";
+      out += e->zMaskHex;
+    }
+    if (e->hasX) {
+      out += "|x:";
+      out += e->xMaskHex;
+    }
+  } else {
+    if (!e->name.empty()) {
+      out.push_back('@');
+      out += e->name;
+    }
+    if (!e->opAttr.empty()) {
+      out.push_back('!');
+      out += e->opAttr;
+    }
+    if (e->kind == CoreExpr::Kind::Slice) {
+      out.push_back('[');
+      out += std::to_string(e->msbIdx);
+      out.push_back(':');
+      out += std::to_string(e->lsbIdx);
+      out.push_back(']');
+    }
+  }
+  if (!e->args.empty()) {
+    out.push_back('(');
+    for (size_t i = 0; i < e->args.size(); ++i) {
+      if (i > 0U)
+        out.push_back(',');
+      appendCoreExprSignature(e->args[i].get(), out);
+    }
+    out.push_back(')');
+  }
+}
+
+std::string serializeCoreExprSignature(const CoreExpr *e) {
+  std::string out;
+  appendCoreExprSignature(e, out);
+  return out;
+}
 
 struct CanonicalFsmSiteKey {
   std::string file;
@@ -416,9 +473,11 @@ struct SimCoverageTracker::BuildContext {
 
   bool shouldBindInstanceEval(const std::string &instPrefix,
                               const SourceLoc &loc, const std::string &kind,
+                              const CoreExpr *guardExpr,
                               const std::string &logicalTarget = {}) {
     InstanceGuardDedupKey key{instPrefix,
-                              makeGuardSiteKey(loc, kind, logicalTarget)};
+                              makeGuardSiteKey(loc, kind, logicalTarget),
+                              serializeCoreExprSignature(guardExpr)};
     return seenInstGuards.insert(std::move(key)).second;
   }
 
@@ -479,7 +538,7 @@ void SimCoverageTracker::bindCombSignalDrives(
       continue;
     size_t outIdx =
         bctx.internGuardSite(guardsOut_, gv.loc, kind, logicalTarget);
-    if (bctx.shouldBindInstanceEval(instPrefix, gv.loc, kind))
+    if (bctx.shouldBindInstanceEval(instPrefix, gv.loc, kind, guardExpr))
       combEvals_.push_back(BoundGuardEval{guardExpr, outIdx});
   }
 }
@@ -494,7 +553,7 @@ void SimCoverageTracker::bindNonFsmRegWrites(size_t regIdx, const CoreReg &r,
       continue;
     size_t outIdx =
         bctx.internGuardSite(guardsOut_, wr.loc, "reg", logicalTarget);
-    if (bctx.shouldBindInstanceEval(instPrefix, wr.loc, "reg"))
+    if (bctx.shouldBindInstanceEval(instPrefix, wr.loc, "reg", wr.guard.get()))
       regWriteEvals_[regIdx].push_back(BoundGuardEval{wr.guard.get(), outIdx});
   }
 }
@@ -561,7 +620,7 @@ void SimCoverageTracker::bindMemoryWrites(size_t memIdx, const CoreMem &m,
       continue;
     size_t outIdx =
         bctx.internGuardSite(guardsOut_, wr.loc, "mem", logicalTarget);
-    if (bctx.shouldBindInstanceEval(instPrefix, wr.loc, "mem"))
+    if (bctx.shouldBindInstanceEval(instPrefix, wr.loc, "mem", wr.guard.get()))
       memWriteEvals_[memIdx].push_back(BoundGuardEval{wr.guard.get(), outIdx});
   }
 }
