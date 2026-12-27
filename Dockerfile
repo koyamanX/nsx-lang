@@ -48,7 +48,7 @@ RUN NSX_VER="${NSX_VERSION:-$(head -n 1 /src/VERSION | tr -d '[:space:]')}" \
     -DNSX_EMBED_BUILD_PATHS=OFF \
     -DNSX_BUNDLE_FIRTOOL=ON \
     -DNSX_BUNDLE_FIRTOOL_PATH="/opt/firtool-bin/${CIRCT_TAG}/bin/firtool" \
-  && cmake --build /src/build --target nsx nsxc nsx-opt \
+  && cmake --build /src/build --target nsx nsxc nsxd nsx-opt \
   && cmake --install /src/build --prefix /opt/nsx-stage --strip
 
 FROM ubuntu:24.04 AS runtime

@@ -195,7 +195,7 @@ jobs:
             -DNSX_EMBED_BUILD_PATHS=OFF \
             -DNSX_BUNDLE_FIRTOOL=ON \
             -DNSX_BUNDLE_FIRTOOL_PATH="$PWD/.tools/firrtl-bin/${{ env.CIRCT_TAG }}/bin/firtool"
-          cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
+          cmake --build build --target nsx nsxc nsxd nsx-opt nsx-unit-tests
           ctest --test-dir build --output-on-failure
       - name: Create .tar.gz, .deb, and .rpm packages
         run: |
@@ -211,7 +211,7 @@ jobs:
           rm -rf /tmp/nsx-tgz-smoke /tmp/nsx-tgz-work
           mkdir -p /tmp/nsx-tgz-smoke /tmp/nsx-tgz-work
           tar -xzf dist/nsx-*.tar.gz -C /tmp/nsx-tgz-smoke --strip-components=1
-          for b in nsx nsxc nsx-opt firtool; do
+          for b in nsx nsxc nsxd nsx-opt firtool; do
             test -x "/tmp/nsx-tgz-smoke/bin/$b"
             ldd "/tmp/nsx-tgz-smoke/bin/$b" || true
             if ldd "/tmp/nsx-tgz-smoke/bin/$b" 2>&1 | grep -q "not found"; then
@@ -230,6 +230,7 @@ jobs:
             cd /tmp/nsx-tgz-work
             /tmp/nsx-tgz-smoke/bin/nsx --version
             /tmp/nsx-tgz-smoke/bin/nsxc --version
+            /tmp/nsx-tgz-smoke/bin/nsxd --version
             /tmp/nsx-tgz-smoke/bin/nsx new demo
             cd demo
             /tmp/nsx-tgz-smoke/bin/nsx check
@@ -303,7 +304,7 @@ jobs:
             -DNSX_PACKAGE_VERSION="${NSX_PKG_VERSION}" \
             -DNSX_EMBED_BUILD_PATHS=OFF \
             -DNSX_BUNDLE_FIRTOOL=ON
-          cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
+          cmake --build build --target nsx nsxc nsxd nsx-opt nsx-unit-tests
           ctest --test-dir build --output-on-failure
       - name: Create macOS .tar.gz package
         run: |
@@ -317,7 +318,7 @@ jobs:
           rm -rf /tmp/nsx-macos-smoke /tmp/nsx-macos-work
           mkdir -p /tmp/nsx-macos-smoke /tmp/nsx-macos-work
           tar -xzf dist/nsx-*.tar.gz -C /tmp/nsx-macos-smoke --strip-components=1
-          for b in nsx nsxc nsx-opt firtool; do
+          for b in nsx nsxc nsxd nsx-opt firtool; do
             test -x "/tmp/nsx-macos-smoke/bin/$b"
             otool -L "/tmp/nsx-macos-smoke/bin/$b"
             if otool -L "/tmp/nsx-macos-smoke/bin/$b" | grep -q "/Users/runner"; then
@@ -336,6 +337,7 @@ jobs:
             cd /tmp/nsx-macos-work
             /tmp/nsx-macos-smoke/bin/nsx --version
             /tmp/nsx-macos-smoke/bin/nsxc --version
+            /tmp/nsx-macos-smoke/bin/nsxd --version
             /tmp/nsx-macos-smoke/bin/nsx new demo
             cd demo
             /tmp/nsx-macos-smoke/bin/nsx check
@@ -421,7 +423,7 @@ jobs:
             -DNSX_PACKAGE_VERSION="${NSX_PKG_VERSION}" \
             -DNSX_EMBED_BUILD_PATHS=OFF \
             -DNSX_BUNDLE_FIRTOOL=ON
-          cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
+          cmake --build build --target nsx nsxc nsxd nsx-opt nsx-unit-tests
           ctest --test-dir build --output-on-failure
       - name: Create Windows .zip package
         shell: pwsh
@@ -446,7 +448,7 @@ jobs:
           Remove-Item -Path $smoke, $work -Recurse -Force -ErrorAction SilentlyContinue
           Expand-Archive -Path $zip.FullName -DestinationPath $smoke -Force
           $root = Get-ChildItem $smoke | Select-Object -First 1
-          foreach ($exe in @("nsx.exe", "nsxc.exe", "nsx-opt.exe", "firtool.exe")) {
+          foreach ($exe in @("nsx.exe", "nsxc.exe", "nsxd.exe", "nsx-opt.exe", "firtool.exe")) {
             if (-not (Test-Path (Join-Path $root.FullName "bin\$exe"))) { throw "Missing $exe" }
           }
           foreach ($doc in @("LICENSE.md", "NOTICE.md", "README.md", "THIRD_PARTY_NOTICES.md")) {
@@ -559,6 +561,7 @@ jobs:
         run: |
           test "$(docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsx --version | tr -d '\r')" = "nsx ${NSX_PKG_VERSION}"
           test "$(docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsxc --version | tr -d '\r')" = "nsxc ${NSX_PKG_VERSION}"
+          test "$(docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsxd --version | tr -d '\r')" = "nsxd ${NSX_PKG_VERSION}"
           docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" bash -ec '
             set -euo pipefail
             test -f /usr/local/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
