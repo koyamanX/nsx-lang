@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iomanip>
 #include <ios> // IWYU pragma: keep
 #include <iterator>
@@ -165,15 +166,22 @@ bool isTrackableCombDrive(const CoreGuardedValue &gv, const SourceLoc &declLoc,
   return !isSameLocPoint(gv.loc, declLoc);
 }
 
+std::string normalizeLocFileKey(const std::string &rawFile) {
+  if (rawFile.empty())
+    return {};
+  return std::filesystem::path(rawFile).lexically_normal().generic_string();
+}
+
 struct CanonicalGuardSiteKey {
   std::string file;
   int line = 1;
   int column = 1;
   std::string kind;
+  std::string subTarget;
 
   bool operator<(const CanonicalGuardSiteKey &o) const {
-    return std::tie(file, line, column, kind) <
-           std::tie(o.file, o.line, o.column, o.kind);
+    return std::tie(file, line, column, kind, subTarget) <
+           std::tie(o.file, o.line, o.column, o.kind, o.subTarget);
   }
 };
 
@@ -196,22 +204,18 @@ struct CanonicalFsmSiteKey {
   }
 };
 
-SimFsmHitEntry makeInitialFsmHitEntry(
-    const CoreModule &mod, const CoreReg &r,
-    const std::vector<CoreGuardedValue> &rawTrans) {
-  SimFsmHitEntry fe;
-  fe.loc = r.loc;
-  fe.fallbackName = mod.name.empty() ? r.displayName : mod.name;
-  fe.stateNames = r.fsmStateNames;
-  fe.stateHits.assign(r.fsmStateNames.size(), 0ULL);
-  for (const auto &tr : rawTrans) {
-    if (!tr.guard || !isValidUserLoc(tr.loc))
-      continue;
-    fe.transitions.push_back(SimFsmTransitionHitEntry{
-        resolveFsmFromState(r, tr), resolveFsmToState(r, tr), tr.loc, 0ULL});
+struct CanonicalFsmTransKey {
+  std::string file;
+  int line = 1;
+  int column = 1;
+  std::string fromState;
+  std::string toState;
+
+  bool operator<(const CanonicalFsmTransKey &o) const {
+    return std::tie(file, line, column, fromState, toState) <
+           std::tie(o.file, o.line, o.column, o.fromState, o.toState);
   }
-  return fe;
-}
+};
 
 std::string formatPercentFixed2(double pct) {
   std::ostringstream os;
@@ -363,11 +367,21 @@ struct SimCoverageTracker::BuildContext {
   std::map<CanonicalGuardSiteKey, size_t> guardIdxBySite;
   std::set<InstanceGuardDedupKey> seenInstGuards;
   std::map<CanonicalFsmSiteKey, size_t> fsmIdxBySite;
+  std::unordered_map<size_t, std::map<CanonicalFsmTransKey, size_t>>
+      fsmTransIdxByFsm;
+
+  static CanonicalGuardSiteKey makeGuardSiteKey(const SourceLoc &loc,
+                                                const std::string &kind,
+                                                const std::string &logicalTarget) {
+    std::string sub = (kind == "fsm_transition") ? logicalTarget : std::string{};
+    return CanonicalGuardSiteKey{normalizeLocFileKey(loc.file), loc.line,
+                                 loc.column, kind, std::move(sub)};
+  }
 
   size_t internGuardSite(std::vector<SimGuardHitEntry> &guardsOut,
                          const SourceLoc &loc, const std::string &kind,
                          const std::string &logicalTarget) {
-    CanonicalGuardSiteKey key{loc.file, loc.line, loc.column, kind};
+    CanonicalGuardSiteKey key = makeGuardSiteKey(loc, kind, logicalTarget);
     auto it = guardIdxBySite.find(key);
     if (it != guardIdxBySite.end())
       return it->second;
@@ -378,10 +392,40 @@ struct SimCoverageTracker::BuildContext {
   }
 
   bool shouldBindInstanceEval(const std::string &instPrefix,
-                              const SourceLoc &loc, const std::string &kind) {
-    InstanceGuardDedupKey key{
-        instPrefix, CanonicalGuardSiteKey{loc.file, loc.line, loc.column, kind}};
+                              const SourceLoc &loc, const std::string &kind,
+                              const std::string &logicalTarget = {}) {
+    InstanceGuardDedupKey key{instPrefix,
+                              makeGuardSiteKey(loc, kind, logicalTarget)};
     return seenInstGuards.insert(std::move(key)).second;
+  }
+
+  static size_t internFsmState(SimFsmHitEntry &fsmEntry,
+                               const std::string &stateName) {
+    auto it = std::find(fsmEntry.stateNames.begin(), fsmEntry.stateNames.end(),
+                        stateName);
+    if (it != fsmEntry.stateNames.end())
+      return static_cast<size_t>(std::distance(fsmEntry.stateNames.begin(), it));
+    size_t idx = fsmEntry.stateNames.size();
+    fsmEntry.stateNames.push_back(stateName);
+    fsmEntry.stateHits.push_back(0ULL);
+    return idx;
+  }
+
+  size_t internFsmTransition(SimFsmHitEntry &fsmEntry, size_t fsmOutIdx,
+                             const SourceLoc &loc,
+                             const std::string &fromState,
+                             const std::string &toState) {
+    CanonicalFsmTransKey key{normalizeLocFileKey(loc.file), loc.line,
+                             loc.column, fromState, toState};
+    auto &transMap = fsmTransIdxByFsm[fsmOutIdx];
+    auto it = transMap.find(key);
+    if (it != transMap.end())
+      return it->second;
+    size_t idx = fsmEntry.transitions.size();
+    fsmEntry.transitions.push_back(
+        SimFsmTransitionHitEntry{fromState, toState, loc, 0ULL});
+    transMap.emplace(std::move(key), idx);
+    return idx;
   }
 };
 
@@ -432,37 +476,55 @@ void SimCoverageTracker::bindNonFsmRegWrites(size_t regIdx, const CoreReg &r,
   }
 }
 
+void SimCoverageTracker::bindSingleFsmTransition(
+    const CoreReg &r, const CoreGuardedValue &tr, bool bindRuntime,
+    BoundFsmRuntime &rt, BuildContext &bctx) {
+  if (!tr.guard || !isValidUserLoc(tr.loc))
+    return;
+  std::string fromSt = resolveFsmFromState(r, tr);
+  std::string toSt = resolveFsmToState(r, tr);
+  size_t transIdx = bctx.internFsmTransition(
+      fsmsOut_[rt.fsmOutIdx], rt.fsmOutIdx, tr.loc, fromSt, toSt);
+  std::string label = fromSt + "->" + toSt;
+  size_t gIdx =
+      bctx.internGuardSite(guardsOut_, tr.loc, "fsm_transition", label);
+  if (bindRuntime) {
+    rt.transitions.push_back(
+        BoundFsmTransEval{tr.guard.get(), transIdx, gIdx, true});
+  }
+}
+
 void SimCoverageTracker::bindFsmRegister(const CoreModule &mod, size_t regIdx,
                                          const CoreReg &r, BuildContext &bctx) {
   if (!isValidUserLoc(r.loc) || r.fsmStateNames.empty())
     return;
-  CanonicalFsmSiteKey fsmKey{r.loc.file, r.loc.line, r.loc.column};
-  const auto &rawTrans =
-      !r.rawFsmTransitions.empty() ? r.rawFsmTransitions : r.writes;
+  CanonicalFsmSiteKey fsmKey{normalizeLocFileKey(r.loc.file), r.loc.line,
+                             r.loc.column};
   auto fIt = bctx.fsmIdxBySite.find(fsmKey);
   if (fIt == bctx.fsmIdxBySite.end()) {
     size_t newIdx = fsmsOut_.size();
-    fsmsOut_.push_back(makeInitialFsmHitEntry(mod, r, rawTrans));
-    fIt = bctx.fsmIdxBySite.emplace(fsmKey, newIdx).first;
+    SimFsmHitEntry fe;
+    fe.loc = r.loc;
+    fe.fallbackName = mod.name.empty() ? r.displayName : mod.name;
+    fsmsOut_.push_back(std::move(fe));
+    fIt = bctx.fsmIdxBySite.emplace(std::move(fsmKey), newIdx).first;
   }
 
   BoundFsmRuntime rt;
   rt.fsmOutIdx = fIt->second;
-  const auto &targetFsm = fsmsOut_[rt.fsmOutIdx];
-  size_t validTransIdx = 0;
-  for (const auto &tr : rawTrans) {
-    if (!tr.guard || !isValidUserLoc(tr.loc))
-      continue;
-    if (validTransIdx >= targetFsm.transitions.size())
-      break;
-    const auto &trEntry = targetFsm.transitions[validTransIdx];
-    std::string label = trEntry.fromState + "->" + trEntry.toState;
-    size_t gIdx =
-        bctx.internGuardSite(guardsOut_, tr.loc, "fsm_transition", label);
-    rt.transitions.push_back(
-        BoundFsmTransEval{tr.guard.get(), validTransIdx, gIdx, true});
-    ++validTransIdx;
-  }
+  auto &targetFsm = fsmsOut_[rt.fsmOutIdx];
+  rt.stateIdxMap.reserve(r.fsmStateNames.size());
+  for (const auto &sn : r.fsmStateNames)
+    rt.stateIdxMap.push_back(BuildContext::internFsmState(targetFsm, sn));
+
+  const auto &activeTrans =
+      (!r.rawFsmTransitions.empty() || !r.deadFsmTransitions.empty())
+          ? r.rawFsmTransitions
+          : r.writes;
+  for (const auto &tr : activeTrans)
+    bindSingleFsmTransition(r, tr, /*bindRuntime=*/true, rt, bctx);
+  for (const auto &tr : r.deadFsmTransitions)
+    bindSingleFsmTransition(r, tr, /*bindRuntime=*/false, rt, bctx);
   fsmByRegIdx_.emplace(regIdx, std::move(rt));
 }
 
@@ -496,8 +558,14 @@ void SimCoverageTracker::reset(const CoreModule &mod, bool enable) {
 
   BuildContext bctx;
   for (const auto &w : mod.wires) {
-    if (!isSyntheticCtrlWire(w.name))
+    if (isSyntheticCtrlWire(w.name))
+      continue;
+    if (!w.resolvedInoutDrivers.empty()) {
+      bindCombSignalDrives(w.name, w.loc, w.resolvedInoutDrivers, "inout", true,
+                           bctx);
+    } else {
       bindCombSignalDrives(w.name, w.loc, w.drives, "wire", false, bctx);
+    }
   }
   for (const auto &o : mod.outputs)
     bindCombSignalDrives(o.name, o.loc, o.drives, "output", false, bctx);
@@ -543,12 +611,17 @@ void SimCoverageTracker::sampleRegisterStep(size_t regIdx, const Vec4 &curVal,
   auto fsmIt = fsmByRegIdx_.find(regIdx);
   if (fsmIt == fsmByRegIdx_.end())
     return;
-  auto &fsmOut = fsmsOut_[fsmIt->second.fsmOutIdx];
+  auto &rt = fsmIt->second;
+  rt.hasPendingPostState = false;
+  auto &fsmOut = fsmsOut_[rt.fsmOutIdx];
   auto curStateIdx = curVal.toUint64();
-  if (curStateIdx.has_value() && *curStateIdx < fsmOut.stateHits.size())
-    ++fsmOut.stateHits[static_cast<size_t>(*curStateIdx)];
+  if (curStateIdx.has_value() && *curStateIdx < rt.stateIdxMap.size()) {
+    size_t mappedIdx = rt.stateIdxMap[static_cast<size_t>(*curStateIdx)];
+    if (mappedIdx < fsmOut.stateHits.size())
+      ++fsmOut.stateHits[mappedIdx];
+  }
 
-  for (const auto &bt : fsmIt->second.transitions) {
+  for (const auto &bt : rt.transitions) {
     if (evalTruth(*bt.guard) == Bit4::B1) {
       ++fsmOut.transitions[bt.transIdx].hits;
       if (bt.hasGuardOut)
@@ -567,7 +640,23 @@ void SimCoverageTracker::sampleMemoryStep(size_t memIdx,
   }
 }
 
-void SimCoverageTracker::recordTerminalFsmNextState(size_t regIdx,
+void SimCoverageTracker::applyPendingFsmPostState(
+    const BoundFsmRuntime &rt, std::vector<SimFsmHitEntry> &fsms) {
+  if (!rt.hasPendingPostState)
+    return;
+  auto curIdx = rt.lastPreVal.toUint64();
+  auto nextIdx = rt.lastPostVal.toUint64();
+  if (!nextIdx.has_value() || *nextIdx >= rt.stateIdxMap.size())
+    return;
+  if (curIdx.has_value() && *nextIdx == *curIdx)
+    return;
+  size_t mappedNext = rt.stateIdxMap[static_cast<size_t>(*nextIdx)];
+  auto &fsmOut = fsms[rt.fsmOutIdx];
+  if (mappedNext < fsmOut.stateHits.size())
+    ++fsmOut.stateHits[mappedNext];
+}
+
+void SimCoverageTracker::noteCommittedRegisterState(size_t regIdx,
                                                     const Vec4 &curVal,
                                                     const Vec4 &nextVal) {
   if (!enabled_)
@@ -575,13 +664,20 @@ void SimCoverageTracker::recordTerminalFsmNextState(size_t regIdx,
   auto fsmIt = fsmByRegIdx_.find(regIdx);
   if (fsmIt == fsmByRegIdx_.end())
     return;
-  auto &fsmOut = fsmsOut_[fsmIt->second.fsmOutIdx];
-  auto curIdx = curVal.toUint64();
-  auto nextIdx = nextVal.toUint64();
-  if (nextIdx.has_value() && *nextIdx < fsmOut.stateHits.size() &&
-      (!curIdx.has_value() || *nextIdx != *curIdx)) {
-    ++fsmOut.stateHits[static_cast<size_t>(*nextIdx)];
-  }
+  auto &rt = fsmIt->second;
+  rt.hasPendingPostState = true;
+  rt.lastPreVal = curVal;
+  rt.lastPostVal = nextVal;
+}
+
+void SimCoverageTracker::flushPendingFsmPostState(size_t regIdx) {
+  if (!enabled_)
+    return;
+  auto fsmIt = fsmByRegIdx_.find(regIdx);
+  if (fsmIt == fsmByRegIdx_.end())
+    return;
+  applyPendingFsmPostState(fsmIt->second, fsmsOut_);
+  fsmIt->second.hasPendingPostState = false;
 }
 
 SimModuleCoverage SimCoverageTracker::exportCoverage() const {
@@ -589,6 +685,10 @@ SimModuleCoverage SimCoverageTracker::exportCoverage() const {
   out.enabled = enabled_;
   out.guards = guardsOut_;
   out.fsms = fsmsOut_;
+  for (const auto &[regIdx, rt] : fsmByRegIdx_) {
+    (void)regIdx;
+    applyPendingFsmPostState(rt, out.fsms);
+  }
   return out;
 }
 

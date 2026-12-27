@@ -407,6 +407,348 @@ def check_invalid_coverage_json_and_collisions(nsx_bin: Path, work: Path) -> Non
         assert rc_sym.returncode == 2
         assert src_p.read_text(encoding="utf-8") == snapshots[src_p]
 
+        # Intermediate directory symlink (direct and via `..` traversal) -> exit 2
+        real_out_dir = work / "real_out_dir"
+        real_out_dir.mkdir(parents=True, exist_ok=True)
+        sym_dir = work / "sym_out_dir"
+        sym_dir.symlink_to(real_out_dir)
+        rc_sym_dir = _run_nsx(
+            nsx_bin,
+            ["test", "--coverage-json", str(sym_dir / "cov.json")],
+            cwd=proj,
+        )
+        assert rc_sym_dir.returncode == 2
+        assert not (real_out_dir / "cov.json").exists()
+
+        rc_sym_dotdot = _run_nsx(
+            nsx_bin,
+            ["test", "--coverage-json", f"{sym_dir}/../via_sym_dotdot.json"],
+            cwd=proj,
+        )
+        assert rc_sym_dotdot.returncode == 2
+        assert not (work / "via_sym_dotdot.json").exists()
+
+        # Hardlink to protected source file -> rejected by (st_dev, st_ino) check before ftruncate!
+        hard_alias = work / "hardlink_to_src.json"
+        os.link(src_p, hard_alias)
+        rc_hard = _run_nsx(nsx_bin, ["test", "--coverage-json", str(hard_alias)], cwd=proj)
+        assert rc_hard.returncode == 2
+        assert src_p.read_text(encoding="utf-8") == snapshots[src_p]
+
+    # Overwriting a longer pre-existing regular file truncates cleanly to valid JSON
+    preexisting = work / "preexisting_long.json"
+    preexisting.write_text("X" * 16384, encoding="utf-8", newline="\n")
+    rc_over = _run_nsx(nsx_bin, ["test", "--coverage-json", str(preexisting)], cwd=proj)
+    assert rc_over.returncode == 0, rc_over.stderr
+    over_json = json.loads(preexisting.read_text(encoding="utf-8"))
+    assert over_json["schema_version"] == "1.0"
+
+
+def check_child_inout_driver_coverage(nsx_bin: Path, work: Path) -> None:
+    proj = work / "child_inout_proj"
+    (proj / "src").mkdir(parents=True)
+    (proj / "tests").mkdir(parents=True)
+    (proj / "nsx.toml").write_text(
+        '[package]\nname = "child_inout_proj"\n'
+        '[build]\nsources = ["src/bidir.nsx"]\ntop = "BidirChild"\n'
+        '[test]\nsources = ["tests/tb_bidir.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    # Line numbers in src/bidir.nsx:
+    # 1: declare BidirChild { input oe_a, oe_b; inout bus[8]; output rx[8]; }
+    # 2: module BidirChild {
+    # 3:     if (oe_a) bus = 8'hA1;
+    # 4:     if (oe_b) bus = 8'hB2;
+    # 5:     rx = bus;
+    # 6: }
+    (proj / "src" / "bidir.nsx").write_text(
+        "declare BidirChild { input oe_a, oe_b; inout bus[8]; output rx[8]; }\n"
+        "module BidirChild {\n"
+        "    if (oe_a) bus = 8'hA1;\n"
+        "    if (oe_b) bus = 8'hB2;\n"
+        "    rx = bus;\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (proj / "tests" / "tb_bidir.nsx").write_text(
+        "declare TbBidir simulation { output ok; }\n"
+        "module TbBidir {\n"
+        "    BidirChild dut;\n"
+        "    reg cyc[2] = 2'd0;\n"
+        "    dut.oe_a = (cyc == 2'd0);\n"
+        "    dut.oe_b = 1'b0;\n"
+        "    if (cyc == 2'd1) dut.bus = 8'h5C;\n"
+        "    cyc := cyc + 2'd1;\n"
+        "    ok = (dut.rx == 8'h5C);\n"
+        "    if (cyc == 2'd1) {\n"
+        "        if (dut.rx == 8'h5C) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    cov_p = work / "child_inout_cov.json"
+    res = _run_nsx(nsx_bin, ["test", "--coverage-json", str(cov_p)], cwd=proj)
+    assert res.returncode == 0, res.stderr
+    rep = json.loads(cov_p.read_text(encoding="utf-8"))
+    assert rep["summary"]["guards"] == {"covered": 2, "total": 3, "percent": 66.67}
+    f0 = rep["files"][0]
+    assert f0["file"] == "src/bidir.nsx"
+    assert f0["covered_lines"] == [3, 5]
+    assert f0["uncovered_lines"] == [4]
+    guards_by_line = {g["line"]: g for g in f0["guards"]}
+    assert guards_by_line[3]["kind"] == "inout" and guards_by_line[3]["target"] == "bus"
+    assert guards_by_line[3]["hits"] > 0
+    assert guards_by_line[4]["kind"] == "inout" and guards_by_line[4]["target"] == "bus"
+    assert guards_by_line[4]["hits"] == 0
+
+
+def check_dead_and_parameterized_fsm_transitions(nsx_bin: Path, work: Path) -> None:
+    proj = work / "param_fsm_proj"
+    (proj / "src").mkdir(parents=True)
+    (proj / "tests").mkdir(parents=True)
+    (proj / "nsx.toml").write_text(
+        '[package]\nname = "param_fsm_proj"\n'
+        '[build]\nsources = ["src/param_fsm.nsx"]\ntop = "ParamFsm"\n'
+        '[test]\nsources = ["tests/tb_param_fsm.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    # Line numbers in src/param_fsm.nsx:
+    #  1: declare ParamFsm { param_int MODE = 0; input go; output tag[2]; }
+    #  2: module ParamFsm {
+    #  3:     state_name IDLE, S_A, S_B, S_DEAD;
+    #  4:     state IDLE {
+    #  5:         tag = 2'd0;
+    #  6:         if (0) goto S_DEAD;
+    #  7:         if (MODE == 0) {
+    #  8:             if (go) goto S_A;
+    #  9:         } else {
+    # 10:             if (go) goto S_B;
+    # 11:         }
+    # 12:     }
+    # 13:     state S_A {
+    # 14:         tag = 2'd1;
+    # 15:         goto IDLE;
+    # 16:     }
+    # 17:     state S_B {
+    # 18:         tag = 2'd2;
+    # 19:         goto IDLE;
+    # 20:     }
+    # 21:     state S_DEAD {
+    # 22:         tag = 2'd3;
+    # 23:         goto IDLE;
+    # 24:     }
+    # 25: }
+    (proj / "src" / "param_fsm.nsx").write_text(
+        "declare ParamFsm { param_int MODE = 0; input go; output tag[2]; }\n"
+        "module ParamFsm {\n"
+        "    state_name IDLE, S_A, S_B, S_DEAD;\n"
+        "    state IDLE {\n"
+        "        tag = 2'd0;\n"
+        "        if (0) goto S_DEAD;\n"
+        "        if (MODE == 0) {\n"
+        "            if (go) goto S_A;\n"
+        "        } else {\n"
+        "            if (go) goto S_B;\n"
+        "        }\n"
+        "    }\n"
+        "    state S_A {\n"
+        "        tag = 2'd1;\n"
+        "        goto IDLE;\n"
+        "    }\n"
+        "    state S_B {\n"
+        "        tag = 2'd2;\n"
+        "        goto IDLE;\n"
+        "    }\n"
+        "    state S_DEAD {\n"
+        "        tag = 2'd3;\n"
+        "        goto IDLE;\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    # Instantiate MODE=0 (u0, kept idle with go=0) and MODE=1 (u1, pulsed with go=1).
+    (proj / "tests" / "tb_param_fsm.nsx").write_text(
+        "declare TbParamFsm simulation { output ok; }\n"
+        "module TbParamFsm {\n"
+        "    ParamFsm u0(0);\n"
+        "    ParamFsm u1(1);\n"
+        "    reg cyc[2] = 2'd0;\n"
+        "    u0.go = 1'b0;\n"
+        "    u1.go = (cyc == 2'd0);\n"
+        "    cyc := cyc + 2'd1;\n"
+        "    ok = (u0.tag == 2'd0) & (u1.tag == 2'd2);\n"
+        "    if (cyc == 2'd1) {\n"
+        "        if (ok) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    cov_p = work / "param_fsm_cov.json"
+    res = _run_nsx(nsx_bin, ["test", "--coverage-json", str(cov_p)], cwd=proj)
+    assert res.returncode == 0, res.stderr
+    rep = json.loads(cov_p.read_text(encoding="utf-8"))
+    f0 = rep["files"][0]
+    assert 6 in f0["uncovered_lines"], f0["uncovered_lines"]
+    assert 8 in f0["uncovered_lines"], f0["uncovered_lines"]
+    assert 10 in f0["covered_lines"], f0["covered_lines"]
+
+    fsm0 = rep["fsms"][0]
+    assert fsm0["visited_states"] == ["IDLE", "S_B"]
+    assert fsm0["unvisited_states"] == ["S_A", "S_DEAD"]
+    trans_hits = {
+        (t["from_state"], t["to_state"], t["line"]): t["hits"]
+        for t in fsm0["transitions"]
+    }
+    assert trans_hits[("IDLE", "S_DEAD", 6)] == 0
+    assert trans_hits[("IDLE", "S_A", 8)] == 0
+    assert trans_hits[("IDLE", "S_B", 10)] > 0
+
+
+def check_reset_time_noinit_reg_and_readmem_suppression(
+    nsx_bin: Path,
+    work: Path,
+) -> None:
+    proj = work / "rst_write_proj"
+    (proj / "src").mkdir(parents=True)
+    (proj / "tests").mkdir(parents=True)
+    (proj / "nsx.toml").write_text(
+        '[package]\nname = "rst_write_proj"\n'
+        '[build]\nsources = ["src/rst_dut.nsx"]\ntop = "RstWriteDut"\n'
+        '[test]\nsources = ["tests/tb_rst.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (proj / "rom.hex").write_text("10\n20\n", encoding="utf-8", newline="\n")
+    # Line numbers in src/rst_dut.nsx:
+    #  1: declare RstWriteDut { input rst_wr; output y[8]; }
+    #  2: module RstWriteDut {
+    #  3:     mem rom_m[2][8];
+    #  4:     reg r_noinit[8];
+    #  5:     reg r_inited[8] = 8'h00;
+    #  6:     _readmemh("rom.hex", rom_m);
+    #  7:     if (rst_wr) r_noinit := 8'hA5;
+    #  8:     if (rst_wr) r_inited := 8'h5A;
+    #  9:     if (rst_wr) rom_m[1'b0] := 8'hFF;
+    # 10:     y = (r_noinit ^ r_inited) + rom_m[1'b0];
+    # 11: }
+    (proj / "src" / "rst_dut.nsx").write_text(
+        "declare RstWriteDut { input rst_wr; output y[8]; }\n"
+        "module RstWriteDut {\n"
+        "    mem rom_m[2][8];\n"
+        "    reg r_noinit[8];\n"
+        "    reg r_inited[8] = 8'h00;\n"
+        '    _readmemh("rom.hex", rom_m);\n'
+        "    if (rst_wr) r_noinit := 8'hA5;\n"
+        "    if (rst_wr) r_inited := 8'h5A;\n"
+        "    if (rst_wr) rom_m[1'b0] := 8'hFF;\n"
+        "    y = (r_noinit ^ r_inited) + rom_m[1'b0];\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    # `_init` fires on cycle 3, which is still inside `--reset-cycles 3`!
+    # Post-reset (cycle 4+), `dut.rst_wr` is 0.
+    (proj / "tests" / "tb_rst.nsx").write_text(
+        "declare TbRstWrite simulation { output ok; }\n"
+        "module TbRstWrite {\n"
+        "    RstWriteDut dut;\n"
+        "    reg post_rst = 1'b0;\n"
+        "    _init {\n"
+        "        dut.rst_wr = 1'b1;\n"
+        "    }\n"
+        "    post_rst := 1'b1;\n"
+        "    ok = (dut.y == 8'hB5);\n"
+        "    if (post_rst) {\n"
+        "        if (dut.y == 8'hB5) _finish(); else _stop();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    cov_p = work / "rst_write_cov.json"
+    res = _run_nsx(
+        nsx_bin,
+        ["test", "--reset-cycles", "3", "--coverage-json", str(cov_p)],
+        cwd=proj,
+    )
+    assert res.returncode == 0, res.stderr
+    rep = json.loads(cov_p.read_text(encoding="utf-8"))
+    f0 = rep["files"][0]
+    assert f0["covered_lines"] == [7, 10], f0
+    assert f0["uncovered_lines"] == [8, 9], f0
+
+
+def check_max_cycles_terminal_fsm_state(nsx_bin: Path, work: Path) -> None:
+    proj = work / "max_cyc_fsm_proj"
+    (proj / "src").mkdir(parents=True)
+    (proj / "tests").mkdir(parents=True)
+    (proj / "nsx.toml").write_text(
+        '[package]\nname = "max_cyc_fsm_proj"\n'
+        '[build]\nsources = ["src/one_step.nsx"]\ntop = "OneStepFsm"\n'
+        '[test]\nsources = ["tests/tb_one_step.nsx"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (proj / "src" / "one_step.nsx").write_text(
+        "declare OneStepFsm { input go; output done_f; }\n"
+        "module OneStepFsm {\n"
+        "    state_name IDLE, DONE;\n"
+        "    state IDLE {\n"
+        "        done_f = 1'b0;\n"
+        "        if (go) goto DONE;\n"
+        "    }\n"
+        "    state DONE {\n"
+        "        done_f = 1'b1;\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (proj / "tests" / "tb_one_step.nsx").write_text(
+        "declare TbMaxCycFsm simulation { output ok; }\n"
+        "module TbMaxCycFsm {\n"
+        "    OneStepFsm dut;\n"
+        "    dut.go = 1'b1;\n"
+        "    ok = dut.done_f;\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    # 1 reset cycle + 1 active cycle (--max-cycles 2): cycle 2 transitions IDLE -> DONE
+    # and MaxCycles terminates right after the step! DONE must be counted as visited.
+    cov_2 = work / "max_cyc_2.json"
+    res_2 = _run_nsx(
+        nsx_bin,
+        ["test", "--reset-cycles", "1", "--max-cycles", "2", "--coverage-json", str(cov_2)],
+        cwd=proj,
+    )
+    assert res_2.returncode == 1
+    rep_2 = json.loads(cov_2.read_text(encoding="utf-8"))
+    fsm_2 = rep_2["fsms"][0]
+    assert fsm_2["visited_states"] == ["IDLE", "DONE"], fsm_2
+    assert fsm_2["unvisited_states"] == [], fsm_2
+    assert {s["name"]: s["hits"] for s in fsm_2["states"]} == {"IDLE": 1, "DONE": 1}
+
+    # Reset-only run (--reset-cycles 1 --max-cycles 1, 0 active post-reset steps):
+    # neither state was actively stepped, so visited_states must remain empty.
+    cov_1 = work / "max_cyc_1.json"
+    res_1 = _run_nsx(
+        nsx_bin,
+        ["test", "--reset-cycles", "1", "--max-cycles", "1", "--coverage-json", str(cov_1)],
+        cwd=proj,
+    )
+    assert res_1.returncode == 1
+    rep_1 = json.loads(cov_1.read_text(encoding="utf-8"))
+    fsm_1 = rep_1["fsms"][0]
+    assert fsm_1["visited_states"] == [], fsm_1
+    assert fsm_1["unvisited_states"] == ["IDLE", "DONE"], fsm_1
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -422,6 +764,10 @@ def main() -> int:
         check_partial_fsm_and_alt_branch_coverage(nsx_bin, work)
         check_parallel_multi_testbench_union(nsx_bin, work)
         check_invalid_coverage_json_and_collisions(nsx_bin, work)
+        check_child_inout_driver_coverage(nsx_bin, work)
+        check_dead_and_parameterized_fsm_transitions(nsx_bin, work)
+        check_reset_time_noinit_reg_and_readmem_suppression(nsx_bin, work)
+        check_max_cycles_terminal_fsm_state(nsx_bin, work)
 
     print("[e2e] check_nsx_coverage.py: ALL PASSED")
     return 0

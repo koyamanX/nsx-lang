@@ -132,6 +132,8 @@ private:
 
   void addDistinctClock(const std::string &clkSignal);
   void initTraceDescriptors();
+  bool applyAsyncResetToRegisters();
+  bool applyAsyncResetToMemories();
   bool applySingleAsyncResetPass();
   void applyAsyncReset();
   void evaluateWiresAndOutputs();
@@ -158,7 +160,7 @@ private:
       std::unordered_map<std::string, std::vector<Vec4>> &nextMems,
       std::vector<std::string> &hazardousMems,
       std::vector<std::string> &normalTickMems);
-  void commitTerminalFsmCoverage(
+  void commitStepFsmCoverage(
       const std::vector<size_t> &activeNonResetRegs,
       const std::unordered_map<std::string, Vec4> &nextRegs);
   void executeClockStep(const std::unordered_map<std::string, bool> &fired);

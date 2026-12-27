@@ -441,39 +441,53 @@ SimExprTruthEval SimEngine::makeExprTruthEval() const {
   return SimExprTruthEval{this, &SimEngine::evalExprTruthThunk};
 }
 
-bool SimEngine::applySingleAsyncResetPass() {
-  evaluateWiresAndOutputs();
+bool SimEngine::applyAsyncResetToRegisters() {
   bool mutated = false;
-  for (const auto &r : mod_.registers) {
+  for (size_t regIdx = 0; regIdx < mod_.registers.size(); ++regIdx) {
+    const auto &r = mod_.registers[regIdx];
     if (!r.hasInit || !r.hasReset)
       continue;
     const std::string &rstSig =
         r.resetSignal.empty() ? mod_.config.resetName : r.resetSignal;
-    if (isSignalResetActive(rstSig)) {
-      Vec4 iv = makeRegInitVec(r).resizeUnsigned(r.width);
-      if (regVals_[r.name] != iv) {
-        regVals_[r.name] = std::move(iv);
-        mutated = true;
-      }
+    if (!isSignalResetActive(rstSig))
+      continue;
+    if (cfg_.collectCoverage)
+      coverageTracker_.flushPendingFsmPostState(regIdx);
+    Vec4 iv = makeRegInitVec(r).resizeUnsigned(r.width);
+    if (regVals_[r.name] != iv) {
+      regVals_[r.name] = std::move(iv);
+      mutated = true;
     }
   }
+  return mutated;
+}
+
+bool SimEngine::applyAsyncResetToMemories() {
+  bool mutated = false;
   for (const auto &m : mod_.memories) {
     if (!m.hasSimReset || !hasMemoryRunNormalTick(m.name))
       continue;
     const std::string &rstSig =
         m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
-    if (isSignalResetActive(rstSig)) {
-      Vec4 xWord = Vec4::allX(m.width);
-      auto &words = memVals_[m.name];
-      if (words.size() != m.depth ||
-          std::any_of(words.begin(), words.end(),
-                      [&](const Vec4 &w) { return w != xWord; })) {
-        words.assign(m.depth, xWord);
-        mutated = true;
-      }
+    if (!isSignalResetActive(rstSig))
+      continue;
+    Vec4 xWord = Vec4::allX(m.width);
+    auto &words = memVals_[m.name];
+    if (words.size() != m.depth ||
+        std::any_of(words.begin(), words.end(),
+                    [&](const Vec4 &w) { return w != xWord; })) {
+      words.assign(m.depth, xWord);
+      mutated = true;
     }
   }
   return mutated;
+}
+
+bool SimEngine::applySingleAsyncResetPass() {
+  evaluateWiresAndOutputs();
+  const bool regMut = applyAsyncResetToRegisters();
+  const bool memMut = applyAsyncResetToMemories();
+  return regMut || memMut;
 }
 
 void SimEngine::applyAsyncReset() {
@@ -864,10 +878,15 @@ void SimEngine::stepFiredRegisters(
     const std::string &rstSig =
         r.resetSignal.empty() ? mod_.config.resetName : r.resetSignal;
     const bool rstActive = r.hasReset && isSignalResetActive(rstSig);
-    if (cfg_.collectCoverage && !rstActive) {
-      coverageTracker_.sampleRegisterStep(regIdx, regVals_[r.name],
-                                          makeExprTruthEval());
-      activeNonResetRegs.push_back(regIdx);
+    const bool resetSubstituted = rstActive && r.hasInit;
+    if (cfg_.collectCoverage) {
+      if (!resetSubstituted) {
+        coverageTracker_.sampleRegisterStep(regIdx, regVals_[r.name],
+                                            makeExprTruthEval());
+        activeNonResetRegs.push_back(regIdx);
+      } else {
+        coverageTracker_.flushPendingFsmPostState(regIdx);
+      }
     }
     nextRegs[r.name] = computeRegisterNext(r, regVals_[r.name]);
   }
@@ -885,10 +904,10 @@ bool SimEngine::stepFiredMemories(
       continue;
     const std::string &mRstSig =
         m.resetSignal.empty() ? mod_.config.resetName : m.resetSignal;
-    const bool mRstActive = m.hasReset && isSignalResetActive(mRstSig);
-    if (cfg_.collectCoverage && !mRstActive)
+    const bool mRstSuppressed = m.hasSimReset && isSignalResetActive(mRstSig);
+    if (cfg_.collectCoverage && !mRstSuppressed)
       coverageTracker_.sampleMemoryStep(memIdx, makeExprTruthEval());
-    if (!m.hasSimReset || !isSignalResetActive(mRstSig))
+    if (!mRstSuppressed)
       normalTickMems.push_back(m.name);
     bool thisMemHazard = false;
     nextMems[m.name] = computeMemoryNext(m, memVals_[m.name], thisMemHazard);
@@ -900,10 +919,10 @@ bool SimEngine::stepFiredMemories(
   return fatalMemHazard;
 }
 
-void SimEngine::commitTerminalFsmCoverage(
+void SimEngine::commitStepFsmCoverage(
     const std::vector<size_t> &activeNonResetRegs,
     const std::unordered_map<std::string, Vec4> &nextRegs) {
-  if (!cfg_.collectCoverage || !stopped_)
+  if (!cfg_.collectCoverage)
     return;
   for (size_t regIdx : activeNonResetRegs) {
     const auto &r = mod_.registers[regIdx];
@@ -911,7 +930,7 @@ void SimEngine::commitTerminalFsmCoverage(
       continue;
     auto nIt = nextRegs.find(r.name);
     if (nIt != nextRegs.end()) {
-      coverageTracker_.recordTerminalFsmNextState(regIdx, regVals_[r.name],
+      coverageTracker_.noteCommittedRegisterState(regIdx, regVals_[r.name],
                                                   nIt->second);
     }
   }
@@ -936,7 +955,7 @@ void SimEngine::executeClockStep(
     return;
   }
 
-  commitTerminalFsmCoverage(activeNonResetRegs, nextRegs);
+  commitStepFsmCoverage(activeNonResetRegs, nextRegs);
   memVals_ = std::move(nextMems);
   regVals_ = std::move(nextRegs);
   for (const auto &mName : normalTickMems)

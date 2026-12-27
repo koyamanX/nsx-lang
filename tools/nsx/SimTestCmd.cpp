@@ -32,6 +32,14 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h> // IWYU pragma: keep
+#include <unistd.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace nsx::cli {
@@ -1122,6 +1130,229 @@ bool validateCoverageJsonPostCompile(const TestCmdConfig &cfg,
                                     "$readmemh/$readmemb file");
 }
 
+#ifndef _WIN32
+struct OwnedCoverageFd {
+  int fd = -1;
+  explicit OwnedCoverageFd(int raw = -1) : fd(raw) {}
+  OwnedCoverageFd(const OwnedCoverageFd &) = delete;
+  OwnedCoverageFd &operator=(const OwnedCoverageFd &) = delete;
+  ~OwnedCoverageFd() {
+    if (fd >= 0)
+      (void)::close(fd);
+  }
+  void reset(int next = -1) {
+    if (fd >= 0)
+      (void)::close(fd);
+    fd = next;
+  }
+  bool closeChecked(const std::string &rawPath, std::string &errOut) {
+    if (fd < 0)
+      return true;
+    int toClose = fd;
+    fd = -1;
+    if (::close(toClose) != 0 && errno != EINTR) {
+      errOut = "failed closing '" + rawPath + "': " +
+               std::error_code(errno, std::generic_category()).message();
+      return false;
+    }
+    return true;
+  }
+};
+
+using PosixInodeKey = std::pair<dev_t, ino_t>;
+
+void recordForbiddenInode(const fs::path &p, std::set<PosixInodeKey> &out) {
+  if (p.empty())
+    return;
+  struct stat st {};
+  if (::stat(p.c_str(), &st) == 0)
+    out.emplace(st.st_dev, st.st_ino);
+}
+
+void recordForbiddenInodeList(const fs::path &baseDir,
+                              const std::vector<std::string> &items,
+                              std::set<PosixInodeKey> &out) {
+  for (const auto &item : items)
+    recordForbiddenInode(resolveRelativeTo(baseDir, item), out);
+}
+
+std::set<PosixInodeKey>
+collectForbiddenCoverageInodes(const Manifest &m, const ResolvedBuildPlan &plan,
+                               const FrontendCompileResult &feRes) {
+  std::set<PosixInodeKey> out;
+  recordForbiddenInode(m.manifestPath, out);
+  for (const auto &pkg : plan.packages)
+    recordForbiddenInode(pkg.manifestPath, out);
+  recordForbiddenInodeList(m.rootDir, collectSimAndTestCompileSources(m, plan),
+                           out);
+  recordForbiddenInodeList(m.rootDir, feRes.includedFiles, out);
+  recordForbiddenInodeList(m.rootDir, feRes.readMemFiles, out);
+  return out;
+}
+
+struct PosixCoveragePathParts {
+  bool isAbs = false;
+  std::vector<std::string> dirComps;
+  std::string baseName;
+};
+
+bool splitPosixCoveragePath(const std::string &rawPath,
+                            PosixCoveragePathParts &partsOut,
+                            std::string &errOut) {
+  if (rawPath.empty() || rawPath.back() == '/' || rawPath.back() == '\\') {
+    errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
+    return false;
+  }
+  partsOut.isAbs = (rawPath.front() == '/');
+  std::vector<std::string> segs;
+  size_t pos = 0;
+  while (pos < rawPath.size()) {
+    size_t slash = rawPath.find('/', pos);
+    std::string part = (slash == std::string::npos)
+                           ? rawPath.substr(pos)
+                           : rawPath.substr(pos, slash - pos);
+    if (!part.empty())
+      segs.push_back(std::move(part));
+    if (slash == std::string::npos)
+      break;
+    pos = slash + 1U;
+  }
+  if (segs.empty() || segs.back() == "." || segs.back() == "..") {
+    errOut = "--coverage-json path '" + rawPath + "' must not be a directory";
+    return false;
+  }
+  partsOut.baseName = std::move(segs.back());
+  segs.pop_back();
+  partsOut.dirComps.clear();
+  for (auto &comp : segs) {
+    if (comp != ".")
+      partsOut.dirComps.push_back(std::move(comp));
+  }
+  return true;
+}
+
+bool openCoverageParentChainPosix(const std::string &rawPath,
+                                  const PosixCoveragePathParts &parts,
+                                  OwnedCoverageFd &ownedDir, int &dirFdOut,
+                                  std::string &errOut) {
+  ownedDir.reset(-1);
+  if (parts.isAbs) {
+    int rootFd = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (rootFd < 0) {
+      errOut = "cannot open root directory for '" + rawPath + "': " +
+               std::error_code(errno, std::generic_category()).message();
+      return false;
+    }
+    ownedDir.reset(rootFd);
+    dirFdOut = ownedDir.fd;
+  } else {
+    dirFdOut = AT_FDCWD;
+  }
+  for (const auto &comp : parts.dirComps) {
+    int nextFd = ::openat(dirFdOut, comp.c_str(),
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (nextFd < 0) {
+      errOut = "cannot open parent directory for --coverage-json '" + rawPath +
+               "': " +
+               std::error_code(errno, std::generic_category()).message();
+      return false;
+    }
+    ownedDir.reset(nextFd);
+    dirFdOut = ownedDir.fd;
+  }
+  return true;
+}
+
+bool verifyAndTruncateCoverageFdPosix(
+    int fd, const std::string &rawPath,
+    const std::set<PosixInodeKey> &forbidden, std::string &errOut) {
+  struct stat st {};
+  if (::fstat(fd, &st) != 0) {
+    errOut = "cannot stat --coverage-json output '" + rawPath + "': " +
+             std::error_code(errno, std::generic_category()).message();
+    return false;
+  }
+  if (!S_ISREG(st.st_mode)) {
+    errOut = "--coverage-json output '" + rawPath + "' must be a regular file";
+    return false;
+  }
+  if (forbidden.count({st.st_dev, st.st_ino}) > 0U) {
+    errOut = "--coverage-json output '" + rawPath +
+             "' must not alias an input, manifest, included, or readmem file";
+    return false;
+  }
+  if (::ftruncate(fd, 0) != 0) {
+    errOut = "failed truncating '" + rawPath + "': " +
+             std::error_code(errno, std::generic_category()).message();
+    return false;
+  }
+  return true;
+}
+
+bool writeAllPayloadPosix(int fd, const std::string &payload,
+                          const std::string &rawPath, std::string &errOut) {
+  size_t written = 0;
+  while (written < payload.size()) {
+    ssize_t n =
+        ::write(fd, payload.data() + written, payload.size() - written);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      errOut = "failed writing '" + rawPath + "': " +
+               std::error_code(errno, std::generic_category()).message();
+      return false;
+    }
+    written += static_cast<size_t>(n);
+  }
+  return true;
+}
+#endif
+
+struct SafeCoverageWriteRequest {
+  const std::string &rawPath;
+  const fs::path &covAbsPath;
+  const std::string &payload;
+  const Manifest &manifest;
+  const ResolvedBuildPlan &plan;
+  const FrontendCompileResult &feRes;
+};
+
+bool writeCoverageJsonSafely(const SafeCoverageWriteRequest &req,
+                             std::string &errOut) {
+#ifdef _WIN32
+  return writeTextFile(req.covAbsPath, req.payload, errOut);
+#else
+  const std::set<PosixInodeKey> forbidden =
+      collectForbiddenCoverageInodes(req.manifest, req.plan, req.feRes);
+  PosixCoveragePathParts parts;
+  if (!splitPosixCoveragePath(req.rawPath, parts, errOut))
+    return false;
+
+  OwnedCoverageFd ownedDir;
+  int dirFd = AT_FDCWD;
+  if (!openCoverageParentChainPosix(req.rawPath, parts, ownedDir, dirFd,
+                                    errOut)) {
+    return false;
+  }
+
+  OwnedCoverageFd outFd(::openat(
+      dirFd, parts.baseName.c_str(),
+      O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0666));
+  if (outFd.fd < 0) {
+    errOut = "cannot open --coverage-json output '" + req.rawPath + "': " +
+             std::error_code(errno, std::generic_category()).message();
+    return false;
+  }
+  if (!verifyAndTruncateCoverageFdPosix(outFd.fd, req.rawPath, forbidden,
+                                        errOut)) {
+    return false;
+  }
+  if (!writeAllPayloadPosix(outFd.fd, req.payload, req.rawPath, errOut))
+    return false;
+  return outFd.closeChecked(req.rawPath, errOut);
+#endif
+}
+
 int compileSimSources(const SimCmdConfig &cfg, const SimCompileSetup &setup,
                       const fs::path &waveAbsPath,
                       FrontendCompileResult &feRes) {
@@ -1392,8 +1623,11 @@ int cmdTest(const std::vector<std::string> &args) {
 
   if (!covAbsPath.empty() && covRep.has_value()) {
     std::string writeErr;
-    if (!writeTextFile(covAbsPath, nsx::sim::renderSimCoverageJson(*covRep),
-                       writeErr)) {
+    const std::string covJson = nsx::sim::renderSimCoverageJson(*covRep);
+    const SafeCoverageWriteRequest writeReq{cfg.coverageJsonPath, covAbsPath,
+                                            covJson,              m,
+                                            plan,                 feRes};
+    if (!writeCoverageJsonSafely(writeReq, writeErr)) {
       // @req CLI-1.5-007
       std::cerr << "nsx test: " << writeErr << "\n";
       return 2;

@@ -63,8 +63,9 @@ public:
   void sampleRegisterStep(size_t regIdx, const Vec4 &curVal,
                           SimExprTruthEval evalTruth);
   void sampleMemoryStep(size_t memIdx, SimExprTruthEval evalTruth);
-  void recordTerminalFsmNextState(size_t regIdx, const Vec4 &curVal,
+  void noteCommittedRegisterState(size_t regIdx, const Vec4 &curVal,
                                   const Vec4 &nextVal);
+  void flushPendingFsmPostState(size_t regIdx);
 
   SimModuleCoverage exportCoverage() const;
 
@@ -83,11 +84,17 @@ private:
 
   struct BoundFsmRuntime {
     size_t fsmOutIdx = 0;
+    std::vector<size_t> stateIdxMap;
     std::vector<BoundFsmTransEval> transitions;
+    bool hasPendingPostState = false;
+    Vec4 lastPreVal;
+    Vec4 lastPostVal;
   };
 
   struct BuildContext;
 
+  static void applyPendingFsmPostState(const BoundFsmRuntime &rt,
+                                       std::vector<SimFsmHitEntry> &fsms);
   void bindCombSignalDrives(const std::string &rawName,
                             const nsx::fe::SourceLoc &declLoc,
                             const std::vector<nsx::fe::CoreGuardedValue> &drives,
@@ -95,6 +102,10 @@ private:
                             BuildContext &bctx);
   void bindNonFsmRegWrites(size_t regIdx, const nsx::fe::CoreReg &r,
                            BuildContext &bctx);
+  void bindSingleFsmTransition(const nsx::fe::CoreReg &r,
+                               const nsx::fe::CoreGuardedValue &tr,
+                               bool bindRuntime, BoundFsmRuntime &rt,
+                               BuildContext &bctx);
   void bindFsmRegister(const nsx::fe::CoreModule &mod, size_t regIdx,
                        const nsx::fe::CoreReg &r, BuildContext &bctx);
   void bindMemoryWrites(size_t memIdx, const nsx::fe::CoreMem &m,
