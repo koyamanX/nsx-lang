@@ -293,6 +293,12 @@ std::string resolveTargetBaseSv(const StructuredAssignTarget &t,
                                 bool &isVariableOut);
 std::string resolveAssignWriteKey(const StructuredAssignTarget &t,
                                   const BehaviorSymTable &syms, bool isComb);
+std::vector<std::string>
+resolveSymbolRegLeafWriteKeys(const BehaviorSymInfo &info,
+                              const BehaviorSymTable &syms);
+std::vector<std::string>
+resolveRegLeafWriteKeys(const StructuredAssignTarget &t,
+                        const BehaviorSymTable &syms);
 StructuredExpr::CallKind invokeKindToCallKind(StructuredStmt::InvokeKind ik);
 
 void prepareBehaviorEmitEnv(std::unordered_set<std::string> &usedIdents,

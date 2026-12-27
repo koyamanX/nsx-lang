@@ -129,18 +129,83 @@ void collectExprRegReads(const StructuredExpr *e, const BehaviorSymTable &syms,
     collectExprRegReads(ca.expr.get(), syms, outRegs);
 }
 
+bool callArgsWriteAnyRegInSet(const std::vector<StructuredCallArg> &callArgs,
+                              const std::unordered_set<std::string> &regs);
+
+bool exprWritesAnyRegInSet(const StructuredExpr *e,
+                           const std::unordered_set<std::string> &regs) {
+  if (e == nullptr || regs.empty())
+    return false;
+  if (e->kind == StructuredExpr::Kind::IncDec && regs.count(e->name) > 0)
+    return true;
+  if (e->kind == StructuredExpr::Kind::Call &&
+      (e->callKind == StructuredExpr::CallKind::ProcCall ||
+       e->callKind == StructuredExpr::CallKind::ProcInvoke) &&
+      callArgsWriteAnyRegInSet(e->callArgs, regs)) {
+    return true;
+  }
+  if (std::any_of(e->args.begin(), e->args.end(), [&](const auto &ch) {
+        return exprWritesAnyRegInSet(ch.get(), regs);
+      })) {
+    return true;
+  }
+  return std::any_of(e->callArgs.begin(), e->callArgs.end(),
+                     [&](const auto &ca) {
+                       return exprWritesAnyRegInSet(ca.expr.get(), regs);
+                     });
+}
+
+bool callArgsWriteAnyRegInSet(const std::vector<StructuredCallArg> &callArgs,
+                              const std::unordered_set<std::string> &regs) {
+  return std::any_of(callArgs.begin(), callArgs.end(), [&](const auto &ca) {
+    return regs.count(ca.paramName) > 0 ||
+           exprWritesAnyRegInSet(ca.expr.get(), regs);
+  });
+}
+
+bool leafStmtWritesAnyRegInSet(const StructuredStmt &st,
+                               const std::unordered_set<std::string> &regs) {
+  if (exprWritesAnyRegInSet(st.target.indexExpr.get(), regs) ||
+      exprWritesAnyRegInSet(st.rhs.get(), regs) ||
+      exprWritesAnyRegInSet(st.cond.get(), regs)) {
+    return true;
+  }
+  if (std::any_of(st.simArgs.begin(), st.simArgs.end(), [&](const auto &sa) {
+        return exprWritesAnyRegInSet(sa.get(), regs);
+      })) {
+    return true;
+  }
+  if (st.kind == StructuredStmt::Kind::RegAssign) {
+    if (st.isUnpack) {
+      return std::any_of(
+          st.unpackTargets.begin(), st.unpackTargets.end(),
+          [&](const StructuredAssignTarget &t) { return regs.count(t.name) > 0; });
+    }
+    return regs.count(st.target.name) > 0;
+  }
+  if (st.kind == StructuredStmt::Kind::InvokeStmt) {
+    if ((st.invokeKind == StructuredStmt::InvokeKind::ProcCall ||
+         st.invokeKind == StructuredStmt::InvokeKind::ProcInvoke) &&
+        callArgsWriteAnyRegInSet(st.callArgs, regs)) {
+      return true;
+    }
+    return std::any_of(st.callArgs.begin(), st.callArgs.end(),
+                       [&](const auto &ca) {
+                         return exprWritesAnyRegInSet(ca.expr.get(), regs);
+                       });
+  }
+  return false;
+}
+
+bool stageWritesAnyRegInSet(const StructuredSeqStage &stg,
+                            const std::unordered_set<std::string> &regs);
+
 bool stmtWritesAnyRegInSet(const StructuredStmt *st,
                            const std::unordered_set<std::string> &regs) {
   if (st == nullptr || regs.empty())
     return false;
-  if (st->kind == StructuredStmt::Kind::RegAssign) {
-    if (st->isUnpack) {
-      return std::any_of(
-          st->unpackTargets.begin(), st->unpackTargets.end(),
-          [&](const StructuredAssignTarget &t) { return regs.count(t.name) > 0; });
-    }
-    return regs.count(st->target.name) > 0;
-  }
+  if (leafStmtWritesAnyRegInSet(*st, regs))
+    return true;
   for (const auto &s : st->thenBody) {
     if (stmtWritesAnyRegInSet(s.get(), regs))
       return true;
@@ -150,10 +215,18 @@ bool stmtWritesAnyRegInSet(const StructuredStmt *st,
       return true;
   }
   for (const auto &br : st->branches) {
+    if (exprWritesAnyRegInSet(br.cond.get(), regs))
+      return true;
     for (const auto &s : br.body) {
       if (stmtWritesAnyRegInSet(s.get(), regs))
         return true;
     }
+  }
+  if (std::any_of(st->seqStages.begin(), st->seqStages.end(),
+                  [&](const auto &sub) {
+                    return stageWritesAnyRegInSet(sub, regs);
+                  })) {
+    return true;
   }
   return std::any_of(st->stmts.begin(), st->stmts.end(), [&](const auto &s) {
     return stmtWritesAnyRegInSet(s.get(), regs);
@@ -164,9 +237,15 @@ bool stageWritesAnyRegInSet(const StructuredSeqStage &stg,
                             const std::unordered_set<std::string> &regs) {
   if (regs.empty())
     return false;
-  if (std::any_of(stg.body.begin(), stg.body.end(), [&](const auto &s) {
-        return stmtWritesAnyRegInSet(s.get(), regs);
-      })) {
+  if (exprWritesAnyRegInSet(stg.cond.get(), regs))
+    return true;
+  auto listHits = [&](const std::vector<std::shared_ptr<StructuredStmt>> &lst) {
+    return std::any_of(lst.begin(), lst.end(), [&](const auto &s) {
+      return stmtWritesAnyRegInSet(s.get(), regs);
+    });
+  };
+  if (listHits(stg.initStmts) || listHits(stg.updateStmts) ||
+      listHits(stg.body)) {
     return true;
   }
   return std::any_of(
@@ -552,7 +631,7 @@ private:
   }
 
   void lowerDelayStage(ActiveSeqCtx &ctx, const StructuredSeqStage &stg,
-                       ChainFlow &flow) {
+                       bool isEntryCandidate, ChainFlow &flow) {
     std::vector<std::string> delayIn = std::move(flow.ffIncoming);
     for (const auto &ce : flow.combEntry)
       delayIn.push_back(ce);
@@ -563,42 +642,55 @@ private:
       flow.combEntry = std::move(delayIn);
       return;
     }
-    if (stg.delayCycles <= 32ULL) {
-      for (uint64_t k = 0; k < stg.delayCycles; ++k) {
-        size_t dIdx = allocSeqFF(
-            ctx, "dly" + std::to_string(ctx.nextStepIdx++), 1U, false, delayIn,
-            stg.loc);
-        if (k == 0ULL) {
-          for (const auto &lbl : stg.labels)
-            ctx.labelToFFIdx[lbl] = dIdx;
-        }
-        delayIn = {formatDebugSVIdent(bundle_.seqFFs[dIdx].svIdent)};
-      }
-      flow.ffIncoming = std::move(delayIn);
-      return;
-    }
 
-    if (!stg.labels.empty()) {
-      size_t lblFF = allocSeqFF(
-          ctx, "dly_lbl" + std::to_string(ctx.nextStepIdx++), 1U, false,
-          delayIn, stg.loc);
-      for (const auto &lbl : stg.labels)
-        ctx.labelToFFIdx[lbl] = lblFF;
-      delayIn = {formatDebugSVIdent(bundle_.seqFFs[lblFF].svIdent)};
+    size_t d0Idx =
+        allocSeqFF(ctx, "dly" + std::to_string(ctx.nextStepIdx++), 1U,
+                   isEntryCandidate && ctx.isProcOwned, delayIn, stg.loc);
+    for (const auto &lbl : stg.labels)
+      ctx.labelToFFIdx[lbl] = d0Idx;
+    std::string prevBit = formatDebugSVIdent(bundle_.seqFFs[d0Idx].svIdent);
+
+    uint64_t rem = stg.delayCycles - 1ULL;
+    while (rem > 0ULL) {
+      if (rem == 1ULL) {
+        size_t d1Idx =
+            allocSeqFF(ctx, "dly" + std::to_string(ctx.nextStepIdx++), 1U,
+                       false, {prevBit}, stg.loc);
+        prevBit = formatDebugSVIdent(bundle_.seqFFs[d1Idx].svIdent);
+        break;
+      }
+      const auto chunkW =
+          static_cast<unsigned>(std::min<uint64_t>(rem, 1024ULL));
+      size_t srIdx =
+          allocSeqFF(ctx, "dly_sr" + std::to_string(ctx.nextStepIdx++), chunkW,
+                     false, {}, stg.loc);
+      std::string srId = formatDebugSVIdent(bundle_.seqFFs[srIdx].svIdent);
+      std::string shifted = "{";
+      shifted.append(srId)
+          .append("[")
+          .append(std::to_string(chunkW - 2U))
+          .append(":0], ")
+          .append(prevBit)
+          .push_back('}');
+      if (ctx.isProcOwned && bundle_.procs.count(ctx.meta.ownerName) > 0) {
+        const auto &pr = bundle_.procs.at(ctx.meta.ownerName);
+        std::string muxExpr = "(";
+        muxExpr.append(formatDebugSVIdent(pr.activeRegSv))
+            .append(" & ~")
+            .append(formatDebugSVIdent(pr.finishWireSv))
+            .append(") ? ")
+            .append(shifted)
+            .append(" : ")
+            .append(std::to_string(chunkW))
+            .append("'h0");
+        bundle_.seqFFs[srIdx].directNextExpr = std::move(muxExpr);
+      } else {
+        bundle_.seqFFs[srIdx].directNextExpr = std::move(shifted);
+      }
+      prevBit = srId + "[" + std::to_string(chunkW - 1U) + "]";
+      rem -= chunkW;
     }
-    size_t cntIdx = allocSeqFF(
-        ctx, "dcnt" + std::to_string(ctx.nextStepIdx++), 32U, false, {},
-        stg.loc);
-    std::string cntId = formatDebugSVIdent(bundle_.seqFFs[cntIdx].svIdent);
-    std::string startE = joinParenOr(delayIn);
-    std::string loadEn = "(" + startE + ") & (" + cntId + " == 32'd0)";
-    std::string runEn = "(" + cntId + " != 32'd0)";
-    bundle_.seqFFs[cntIdx].directWriteEnExpr =
-        "(" + loadEn + ") | (" + runEn + ")";
-    bundle_.seqFFs[cntIdx].directNextExpr =
-        "(" + loadEn + ") ? 32'd" + std::to_string(stg.delayCycles) + " : (" +
-        cntId + " - 32'd1)";
-    flow.ffIncoming = {"(" + cntId + " == 32'd1)"};
+    flow.ffIncoming = {std::move(prevBit)};
   }
 
   void lowerStepOrEmptyStage(ActiveSeqCtx &ctx, const StructuredSeqStage &stg,
@@ -728,9 +820,15 @@ private:
     }
 
     if (stg.updateStmts.size() == 1U && stg.cond) {
+      std::unordered_set<std::string> condRegs;
+      collectExprRegReads(stg.cond.get(), syms_, condRegs);
+      const bool concurrentBodyWritesCond =
+          !stg.subStages.empty() && !stageMayJumpSeqLabel(stg.subStages.back()) &&
+          stageWritesAnyRegInSet(stg.subStages.back(), condRegs);
       const auto &upd = stg.updateStmts.front();
-      if (upd && upd->isIncDec && upd->kind == StructuredStmt::Kind::RegAssign &&
-          upd->rhs && upd->rhs->kind == StructuredExpr::Kind::Binary) {
+      if (!concurrentBodyWritesCond && upd && upd->isIncDec &&
+          upd->kind == StructuredStmt::Kind::RegAssign && upd->rhs &&
+          upd->rhs->kind == StructuredExpr::Kind::Binary) {
         const bool isAdd = (upd->rhs->binaryOp == BinaryOpKind::Add);
         auto substCond = cloneExprWithRegDelta(
             stg.cond, upd->target.name, isAdd, std::max(1U, upd->target.width));
@@ -808,12 +906,16 @@ private:
   void lowerStageChain(ActiveSeqCtx &ctx,
                        const std::vector<StructuredSeqStage> &stages,
                        bool isTopChain, ChainFlow &flow) {
-    for (size_t i = 0; i < stages.size(); ++i) {
-      const auto &stg = stages[i];
-      const bool isEntryCandidate = isTopChain && (i == 0U);
+    bool pendingEntry = isTopChain;
+    for (const auto &stg : stages) {
+      const bool isEntryCandidate = pendingEntry;
+      if (stg.kind != StructuredSeqStage::Kind::Delay ||
+          stg.delayCycles > 0ULL) {
+        pendingEntry = false;
+      }
       switch (stg.kind) {
       case StructuredSeqStage::Kind::Delay:
-        lowerDelayStage(ctx, stg, flow);
+        lowerDelayStage(ctx, stg, isEntryCandidate, flow);
         break;
       case StructuredSeqStage::Kind::While:
         lowerWhileStage(ctx, stg, isEntryCandidate, flow);

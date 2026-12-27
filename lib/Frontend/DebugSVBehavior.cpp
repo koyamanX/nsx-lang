@@ -125,9 +125,75 @@ std::string resolveAssignWriteKey(const StructuredAssignTarget &t,
     return {};
   if (t.arrayIndex >= 0)
     baseSv += "[" + std::to_string(t.arrayIndex) + "]";
-  if (isComb && t.kind == StructuredAssignTarget::Kind::StructMember)
+  if ((isComb || t.kind == StructuredAssignTarget::Kind::StructMember) &&
+      !t.memberName.empty()) {
     baseSv += "." + t.memberName;
+  }
   return baseSv;
+}
+
+namespace {
+
+void appendStructElemLeafKeys(const std::string &elemPrefix,
+                              const std::string &structSvType,
+                              const BehaviorSymTable &syms,
+                              std::vector<std::string> &out) {
+  auto sit = syms.structDefsBySv.find(structSvType);
+  if (sit == syms.structDefsBySv.end() || sit->second.members.empty()) {
+    out.push_back(elemPrefix);
+    return;
+  }
+  for (const auto &m : sit->second.members)
+    out.push_back(elemPrefix + "." + m.name);
+}
+
+} // namespace
+
+std::vector<std::string>
+resolveSymbolRegLeafWriteKeys(const BehaviorSymInfo &info,
+                              const BehaviorSymTable &syms) {
+  std::vector<std::string> out;
+  if (!info.isReg || info.svIdent.empty())
+    return out;
+  if (info.structSvType.empty()) {
+    out.push_back(info.svIdent);
+    return out;
+  }
+  if (info.depth > 0U) {
+    for (unsigned k = 0; k < info.depth; ++k) {
+      appendStructElemLeafKeys(info.svIdent + "[" + std::to_string(k) + "]",
+                               info.structSvType, syms, out);
+    }
+    return out;
+  }
+  appendStructElemLeafKeys(info.svIdent, info.structSvType, syms, out);
+  return out;
+}
+
+std::vector<std::string>
+resolveRegLeafWriteKeys(const StructuredAssignTarget &t,
+                        const BehaviorSymTable &syms) {
+  bool isIo = false;
+  bool isVar = false;
+  std::string baseSv = resolveTargetBaseSv(t, syms, isIo, isVar);
+  if (isIo || isVar || baseSv.empty())
+    return {};
+  std::string elemPrefix = baseSv;
+  if (t.arrayIndex >= 0)
+    elemPrefix += "[" + std::to_string(t.arrayIndex) + "]";
+  if (t.kind == StructuredAssignTarget::Kind::StructMember &&
+      !t.memberName.empty()) {
+    return {elemPrefix + "." + t.memberName};
+  }
+  auto it = syms.bySv.find(baseSv);
+  if (it != syms.bySv.end() && !it->second.structSvType.empty()) {
+    std::vector<std::string> out;
+    if (t.arrayIndex < 0 && it->second.depth > 0U)
+      return resolveSymbolRegLeafWriteKeys(it->second, syms);
+    appendStructElemLeafKeys(elemPrefix, it->second.structSvType, syms, out);
+    return out;
+  }
+  return {elemPrefix};
 }
 
 StructuredExpr::CallKind invokeKindToCallKind(StructuredStmt::InvokeKind ik) {
@@ -290,9 +356,9 @@ std::string formatBitSelectExpr(const StructuredExpr &e,
   if (isDirectVectorSignalRef(base, syms))
     return baseText + "[" + idxText + "]";
   const unsigned bw = std::max(1U, base.width);
-  return "((" + idxText + ") < " + std::to_string(std::max(bw, idx.width)) +
+  return "(((" + idxText + ") < " + std::to_string(std::max(bw, idx.width)) +
          "'d" + std::to_string(bw) + ") ? 1'((" + baseText + ") >> (" +
-         idxText + ")) : 1'bx";
+         idxText + ")) : 1'bx)";
 }
 
 std::string formatSliceExpr(const StructuredExpr &e,
@@ -714,6 +780,22 @@ void scanExprForSimBuiltins(const StructuredExpr *e, bool &usesTime,
 }
 
 void scanStmtForSimBuiltins(const StructuredStmt *st, bool &usesTime,
+                            bool &usesRand);
+
+void scanSeqStageForSimBuiltins(const StructuredSeqStage &stg, bool &usesTime,
+                                bool &usesRand) {
+  scanExprForSimBuiltins(stg.cond.get(), usesTime, usesRand);
+  for (const auto &s : stg.initStmts)
+    scanStmtForSimBuiltins(s.get(), usesTime, usesRand);
+  for (const auto &s : stg.updateStmts)
+    scanStmtForSimBuiltins(s.get(), usesTime, usesRand);
+  for (const auto &s : stg.body)
+    scanStmtForSimBuiltins(s.get(), usesTime, usesRand);
+  for (const auto &sub : stg.subStages)
+    scanSeqStageForSimBuiltins(sub, usesTime, usesRand);
+}
+
+void scanStmtForSimBuiltins(const StructuredStmt *st, bool &usesTime,
                             bool &usesRand) {
   if (st == nullptr)
     return;
@@ -735,6 +817,8 @@ void scanStmtForSimBuiltins(const StructuredStmt *st, bool &usesTime,
   }
   for (const auto &s : st->stmts)
     scanStmtForSimBuiltins(s.get(), usesTime, usesRand);
+  for (const auto &stg : st->seqStages)
+    scanSeqStageForSimBuiltins(stg, usesTime, usesRand);
 }
 
 void registerSimBuiltinsIfNeeded(std::unordered_set<std::string> &usedIdents,
@@ -743,17 +827,17 @@ void registerSimBuiltinsIfNeeded(std::unordered_set<std::string> &usedIdents,
     return;
   bool usesTime = false;
   bool usesRand = false;
-  for (const auto &st : env.regions.topStmts)
+  for (const auto &st : env.mod.topStmts)
     scanStmtForSimBuiltins(st.get(), usesTime, usesRand);
-  for (const auto &fd : env.regions.funcDefs) {
+  for (const auto &fd : env.mod.funcDefs) {
     for (const auto &st : fd.body)
       scanStmtForSimBuiltins(st.get(), usesTime, usesRand);
   }
-  for (const auto &pd : env.regions.procDefs) {
+  for (const auto &pd : env.mod.procDefs) {
     for (const auto &st : pd.body)
       scanStmtForSimBuiltins(st.get(), usesTime, usesRand);
   }
-  for (const auto &sb : env.regions.stateBlocks) {
+  for (const auto &sb : env.mod.stateBlocks) {
     for (const auto &st : sb.body)
       scanStmtForSimBuiltins(st.get(), usesTime, usesRand);
   }
@@ -795,16 +879,38 @@ void mergeMaxCounts(CountMap &dst, const CountMap &src) {
 struct SubtreeCounts {
   CountMap comb;
   CountMap reg;
+  std::unordered_set<std::string> directReg;
   CountMap fsm;
   CountMap mem;
 
-  void addSum(const SubtreeCounts &o) {
+  void recordDirectRegKeys(const std::vector<std::string> &keys) {
+    for (const auto &k : keys) {
+      if (!k.empty())
+        directReg.insert(k);
+    }
+  }
+  void sealRegPath() {
+    for (const auto &k : directReg)
+      reg[k] += 1U;
+    directReg.clear();
+  }
+  void addSeqPathSum(const SubtreeCounts &o) {
+    mergeSumCounts(comb, o.comb);
+    mergeSumCounts(reg, o.reg);
+    directReg.insert(o.directReg.begin(), o.directReg.end());
+    mergeSumCounts(fsm, o.fsm);
+    mergeSumCounts(mem, o.mem);
+  }
+  void addSum(SubtreeCounts o) {
+    o.sealRegPath();
     mergeSumCounts(comb, o.comb);
     mergeSumCounts(reg, o.reg);
     mergeSumCounts(fsm, o.fsm);
     mergeSumCounts(mem, o.mem);
   }
-  void addMax(const SubtreeCounts &o) {
+  void addMax(SubtreeCounts o) {
+    o.sealRegPath();
+    sealRegPath();
     mergeMaxCounts(comb, o.comb);
     mergeMaxCounts(reg, o.reg);
     mergeMaxCounts(fsm, o.fsm);
@@ -834,8 +940,10 @@ void recordProcCallWriteCounts(const CallDescriptor &call,
     if (call.args != nullptr) {
       for (const auto &ca : *call.args) {
         auto rit = env.syms.byLogical.find(ca.paramName);
-        if (rit != env.syms.byLogical.end())
-          addToCountMap(out.reg, rit->second.svIdent);
+        if (rit != env.syms.byLogical.end()) {
+          out.recordDirectRegKeys(
+              resolveSymbolRegLeafWriteKeys(rit->second, env.syms));
+        }
       }
     }
   }
@@ -904,10 +1012,22 @@ void collectExprSideWriteCounts(const StructuredExpr *e,
                                 SubtreeCounts &out) {
   if (e == nullptr)
     return;
+  if (e->kind == StructuredExpr::Kind::Ternary && e->args.size() >= 3U) {
+    collectExprSideWriteCounts(e->args[0].get(), scope, env, out);
+    SubtreeCounts tArm;
+    SubtreeCounts fArm;
+    collectExprSideWriteCounts(e->args[1].get(), scope, env, tArm);
+    collectExprSideWriteCounts(e->args[2].get(), scope, env, fArm);
+    tArm.addMax(std::move(fArm));
+    out.addSum(std::move(tArm));
+    return;
+  }
   if (e->kind == StructuredExpr::Kind::IncDec) {
     auto it = env.syms.byLogical.find(e->name);
-    if (it != env.syms.byLogical.end() && it->second.isReg)
-      addToCountMap(out.reg, it->second.svIdent);
+    if (it != env.syms.byLogical.end() && it->second.isReg) {
+      out.recordDirectRegKeys(
+          resolveSymbolRegLeafWriteKeys(it->second, env.syms));
+    }
   } else if (e->kind == StructuredExpr::Kind::Call) {
     recordCallWriteCounts({e->callKind, e->instanceName, e->name, &e->callArgs},
                           scope, env, out);
@@ -1020,7 +1140,7 @@ void analyzeRegAssignCounts(const StructuredStmt &st, BehaviorEmitEnv &env,
     unsigned sumW = 0;
     for (const auto &ut : st.unpackTargets) {
       sumW += std::max(1U, ut.width);
-      addToCountMap(res.reg, resolveAssignWriteKey(ut, env.syms, false));
+      res.recordDirectRegKeys(resolveRegLeafWriteKeys(ut, env.syms));
     }
     env.stats.maxUnpackWidthSeq = std::max(env.stats.maxUnpackWidthSeq, sumW);
     return;
@@ -1035,7 +1155,7 @@ void analyzeRegAssignCounts(const StructuredStmt &st, BehaviorEmitEnv &env,
     env.stats.memMaxAddrWidth[mSv] = std::max(env.stats.memMaxAddrWidth[mSv], aw);
     return;
   }
-  addToCountMap(res.reg, resolveAssignWriteKey(st.target, env.syms, false));
+  res.recordDirectRegKeys(resolveRegLeafWriteKeys(st.target, env.syms));
 }
 
 void analyzeLeafStmtCounts(const StructuredStmt &st, const WalkScopeCtx &scope,
@@ -1115,13 +1235,12 @@ SubtreeCounts analyzeSingleStmtCounts(const StructuredStmt &st,
     res.addSum(arms);
     return res;
   }
-  if (st.kind == StructuredStmt::Kind::BlockStmt ||
-      st.kind == StructuredStmt::Kind::StateBlockStmt) {
-    WalkScopeCtx subScope{
-        scope.activeProc,
-        st.kind == StructuredStmt::Kind::StateBlockStmt ? st.fsmName
-                                                        : scope.activeFsm,
-        scope.usedIdents};
+  if (st.kind == StructuredStmt::Kind::BlockStmt) {
+    res.addSeqPathSum(analyzeStmtListCounts(st.stmts, scope, env));
+    return res;
+  }
+  if (st.kind == StructuredStmt::Kind::StateBlockStmt) {
+    WalkScopeCtx subScope{scope.activeProc, st.fsmName, scope.usedIdents};
     res.addSum(analyzeStmtListCounts(st.stmts, subScope, env));
     return res;
   }
@@ -1150,10 +1269,10 @@ SubtreeCounts analyzeStmtListCounts(
         caseMax.addMax(analyzeStmtListCounts(list[i]->stmts, stScope, env));
         ++i;
       }
-      total.addSum(caseMax);
+      total.addSum(std::move(caseMax));
       continue;
     }
-    total.addSum(analyzeSingleStmtCounts(*st, scope, env));
+    total.addSeqPathSum(analyzeSingleStmtCounts(*st, scope, env));
     ++i;
   }
   return total;
@@ -1199,8 +1318,9 @@ void allocateConflictAndUnpackLocals(std::unordered_set<std::string> &used,
 
 void analyzeModuleWriteStats(std::unordered_set<std::string> &usedIdents,
                              BehaviorEmitEnv &env) {
-  SubtreeCounts total =
-      analyzeStmtListCounts(env.regions.topStmts, {{}, {}, usedIdents}, env);
+  SubtreeCounts total;
+  total.addSum(
+      analyzeStmtListCounts(env.regions.topStmts, {{}, {}, usedIdents}, env));
 
   std::unordered_map<std::string, SubtreeCounts> byTopFsm;
   std::vector<std::string> fsmOrder;
@@ -1230,9 +1350,9 @@ void analyzeModuleWriteStats(std::unordered_set<std::string> &usedIdents,
 void prepareBehaviorEmitEnv(std::unordered_set<std::string> &usedIdents,
                             BehaviorEmitEnv &env) {
   populateControlAndChildSymbols(env.mod, env.plan, env.structs, env.syms);
+  registerSimBuiltinsIfNeeded(usedIdents, env);
   lowerProcsAndSeqsForModule(env.mod, env.opts, env.syms, usedIdents,
                              env.seqBundle, env.regions);
-  registerSimBuiltinsIfNeeded(usedIdents, env);
   analyzeModuleWriteStats(usedIdents, env);
 }
 

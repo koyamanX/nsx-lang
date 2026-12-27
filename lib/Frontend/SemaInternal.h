@@ -899,6 +899,10 @@ private:
   static bool stmtMayJumpSeqLabel(const StmtAST *st, const SeqScopeCtx &sctx);
   void collectExprRegReads(const ExprAST *e, unsigned scopeId,
                            std::set<std::string> &regsOut);
+  bool regFqMatchesAnyInSet(const std::string &fq,
+                            const std::set<std::string> &regs) const;
+  bool exprWritesAnyRegInSet(const ExprAST *e, unsigned scopeId,
+                             const std::set<std::string> &regs) const;
   bool assignStmtWritesAnyRegInSet(const StmtAST *st, unsigned scopeId,
                                    const std::set<std::string> &regs) const;
   bool stmtWritesAnyRegInSet(const StmtAST *st, unsigned scopeId,
@@ -946,7 +950,12 @@ private:
   void buildSeqForItem(const StmtAST *st, bool isEntryCandidate,
                        const std::vector<std::string> &attachedLabels,
                        SeqChainCtx &flow);
-  void buildSeqSimDelayItem(const StmtAST *st, SeqChainCtx &flow);
+  void emitSeqDelayShiftChunks(const SourceLoc &loc, uint64_t rem,
+                               std::shared_ptr<CoreExpr> &prevBit,
+                               SeqChainCtx &flow);
+  bool buildSeqSimDelayItem(const StmtAST *st, bool isEntryCandidate,
+                            const std::vector<std::string> &attachedLabels,
+                            SeqChainCtx &flow);
   void buildSeqSingleStepItem(const StmtAST *st, bool isEntryCandidate,
                               const std::vector<std::string> &attachedLabels,
                               SeqChainCtx &flow);

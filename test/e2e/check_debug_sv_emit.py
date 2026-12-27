@@ -396,6 +396,183 @@ module AutoSimBench {
 }
 """
 
+# 7. Regression suite for PR #222 review findings:
+#    - Distinct struct member parallel updates (p.lo := ...; p.hi := ...;) without conflict
+#    - Parenthesized dynamic bit-selection ternary under !a[i] and ~a[i]
+#    - Expression-level IncDec register writes (y := x++) in final stage of multi-stage seq while/for
+SCENARIO_REVIEW_LOCKSTEP_NSX = """\
+struct PairNib {
+    hi[4];
+    lo[4];
+};
+
+declare ReviewSynthRegressions {
+    input upd_split;
+    input upd_whole;
+    input in_hi[4];
+    input in_lo[4];
+    input scalar_a;
+    input scalar_b;
+    input bit_idx[2];
+    input start_while;
+    input start_for;
+    output pair_out[8];
+    output not_a_bit;
+    output inv_a_bit;
+    output not_xor_bit;
+    output while_stages[4];
+    output while_last_y[4];
+    output for_stages[4];
+}
+module ReviewSynthRegressions {
+    PairNib reg p = {4'hA, 4'h5};
+    reg wx[4] = 4'd0;
+    reg wy[4] = 4'd0;
+    reg witers[4] = 4'd0;
+    reg wstages[4] = 4'd0;
+    reg fi[4] = 4'd0;
+    reg fz[4] = 4'd0;
+    reg fy[4] = 4'd0;
+    reg fstages[4] = 4'd0;
+
+    if (upd_split) {
+        p.lo := in_lo;
+        p.hi := in_hi;
+    }
+    if (upd_whole) {
+        p := {in_hi, in_lo};
+    }
+
+    if (start_while) {
+        seq {
+            {
+                wx := 4'd1;
+                witers := 4'd0;
+                wstages := 4'd0;
+            }
+            while (wx != 4'd0) {
+                {
+                    wx := 4'd0;
+                    wstages := wstages + 4'd1;
+                }
+                if (witers < 4'd2) {
+                    wy := wx++;
+                    witers := witers + 4'd1;
+                }
+            }
+        }
+    }
+
+    if (start_for) {
+        seq {
+            {
+                fz := 4'd1;
+                fstages := 4'd0;
+            }
+            for (fi := 4'd0; (fi < 4'd3) && (fz != 4'd0); fi++) {
+                {
+                    fz := 4'd0;
+                    fstages := fstages + 4'd1;
+                }
+                if (fi < 4'd2) {
+                    fy := fz++;
+                }
+            }
+        }
+    }
+
+    pair_out = {p.hi, p.lo};
+    not_a_bit = !scalar_a[bit_idx];
+    inv_a_bit = ~scalar_a[bit_idx];
+    not_xor_bit = !(scalar_a ^ scalar_b)[bit_idx];
+    while_stages = wstages;
+    while_last_y = wy;
+    for_stages = fstages;
+}
+"""
+
+# 8. Simulation builtin (_time) in seq guard + overlapping long _delay(40) in proc seq
+SCENARIO_SIM_GUARD_LONG_DELAY_NSX = """\
+declare SimGuardLongDelay simulation {
+    input kick_q;
+    output time_seq_out[8];
+    output second_hits[8];
+    output q_active;
+}
+module SimGuardLongDelay {
+    reg time_r[8] = 8'h00;
+    reg hits_r[8] = 8'h00;
+    func_self second();
+    proc_name Q();
+
+    func second {
+        hits_r := hits_r + 8'd1;
+    }
+
+    if (_time == 64'd4) {
+        seq {
+            time_r := 8'hA1;
+            time_r := time_r + 8'h05;
+        }
+    }
+
+    if (kick_q) {
+        Q();
+    }
+
+    proc Q {
+        seq {
+            _delay(40);
+            second();
+        }
+    }
+
+    time_seq_out = time_r;
+    second_hits = hits_r;
+    q_active = Q;
+}
+"""
+
+# 9. Struct member vs whole-struct parallel write conflict hazard probe
+SCENARIO_STRUCT_CONFLICT_NSX = """\
+struct SplitByte {
+    hi[4];
+    lo[4];
+};
+
+declare StructHazardProbe {
+    input wr_split;
+    input wr_whole;
+    input wr_lo_a;
+    input wr_lo_b;
+    input val_hi[4];
+    input val_lo[4];
+    input alt_lo[4];
+    output q_hi[4];
+    output q_lo[4];
+}
+module StructHazardProbe {
+    SplitByte reg p = {4'h3, 4'hC};
+
+    if (wr_split) {
+        p.lo := val_lo;
+        p.hi := val_hi;
+    }
+    if (wr_whole) {
+        p := {val_hi, val_lo};
+    }
+    if (wr_lo_a) {
+        p.lo := alt_lo;
+    }
+    if (wr_lo_b) {
+        p.lo := 4'hE;
+    }
+
+    q_hi = p.hi;
+    q_lo = p.lo;
+}
+"""
+
 
 def invoke_proc(cmd: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
@@ -1157,6 +1334,238 @@ module KwTop {
     return kw_txt
 
 
+def verify_review_regressions(
+    runner: Path,
+    nsxc: Path | None,
+    firtool: Path | None,
+    circt_verilog: Path | None,
+    verilator: Path | None,
+    area: Path,
+) -> tuple[str, str, str]:
+    r_dir = area / "s7_regressions"
+    r_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. 3-way lockstep: distinct struct member writes (p.lo + p.hi), in-bounds !a[i]/~a[i],
+    #    and multi-stage seq while/for loops where final-stage y := x++ restores false->true condition.
+    synth_vecs: list[dict[str, int | str]] = [
+        {"upd_split": 1, "upd_whole": 0, "in_hi": 0x9, "in_lo": 0x4, "scalar_a": 0, "scalar_b": 0, "bit_idx": 0},
+        {"upd_split": 0, "upd_whole": 1, "in_hi": 0x6, "in_lo": 0xB, "scalar_a": 1, "scalar_b": 0, "bit_idx": 0},
+        {"upd_split": 1, "upd_whole": 0, "in_hi": 0xD, "in_lo": 0x2, "scalar_a": 1, "scalar_b": 1, "bit_idx": 0, "start_while": 1},
+        *([{"scalar_a": 0, "scalar_b": 1, "bit_idx": 0}] * 10),
+        {"start_for": 1, "scalar_a": 1, "scalar_b": 0, "bit_idx": 0},
+        *([{"scalar_a": 0, "scalar_b": 0, "bit_idx": 0}] * 12),
+    ]
+    sv_synth = run_three_way_lockstep(
+        runner_exe=runner,
+        nsxc_exe=nsxc,
+        firtool=firtool,
+        circt_verilog=circt_verilog,
+        verilator=verilator,
+        work_dir=r_dir / "synth_reg",
+        tag="review_synth",
+        nsx_source=SCENARIO_REVIEW_LOCKSTEP_NSX,
+        top_module="ReviewSynthRegressions",
+        inputs=[
+            ("upd_split", 1),
+            ("upd_whole", 1),
+            ("in_hi", 4),
+            ("in_lo", 4),
+            ("scalar_a", 1),
+            ("scalar_b", 1),
+            ("bit_idx", 2),
+            ("start_while", 1),
+            ("start_for", 1),
+        ],
+        outputs=[
+            ("pair_out", 8),
+            ("not_a_bit", 1),
+            ("inv_a_bit", 1),
+            ("not_xor_bit", 1),
+            ("while_stages", 4),
+            ("while_last_y", 4),
+            ("for_stages", 4),
+        ],
+        inouts=[],
+        vectors=synth_vecs,
+    )
+    assert "(!(((bit_idx) < 2'd1) ? 1'((scalar_a) >> (bit_idx)) : 1'bx))" in sv_synth, sv_synth
+    assert "(~(((bit_idx) < 2'd1) ? 1'((scalar_a) >> (bit_idx)) : 1'bx))" in sv_synth, sv_synth
+
+    synth_sim_json = json.loads((r_dir / "synth_reg" / "review_synth.sim.json").read_text(encoding="utf-8"))
+    final_smp = synth_sim_json["scripted_samples"][-1]
+    assert final_smp["pair_out"]["bin"] == "11010010", final_smp
+    assert final_smp["while_stages"]["bin"] == "0011", f"expected 3 while iterations, got {final_smp}"
+    assert final_smp["for_stages"]["bin"] == "0011", f"expected 3 for iterations, got {final_smp}"
+
+    # Verify out-of-bounds !a[idx] and ~a[idx] produce 4-state X in NSXSim (and match SV ternary semantics)
+    oob_stim = r_dir / "synth_reg" / "oob_bits.stim"
+    oob_stim.write_text(
+        "reset_on\ntick\nreset_off\n"
+        "drive scalar_a=1'd0 scalar_b=1'd1 bit_idx=2'd2\n"
+        "sample not_a_bit inv_a_bit not_xor_bit\n"
+        "drive scalar_a=1'd1 scalar_b=1'd1 bit_idx=2'd3\n"
+        "sample not_a_bit inv_a_bit not_xor_bit\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    oob_json = r_dir / "synth_reg" / "oob_bits.sim.json"
+    r_oob = invoke_proc(
+        [
+            str(runner),
+            "--sim",
+            "--top",
+            "ReviewSynthRegressions",
+            "--sim-stim",
+            str(oob_stim),
+            "--sim-json",
+            str(oob_json),
+            str(r_dir / "synth_reg" / "review_synth.nsx"),
+        ]
+    )
+    assert r_oob.returncode == 0, r_oob.stderr
+    for smp in json.loads(oob_json.read_text(encoding="utf-8"))["scripted_samples"]:
+        assert smp["not_a_bit"]["bin"].lower() == "x", smp
+        assert smp["inv_a_bit"]["bin"].lower() == "x", smp
+        assert smp["not_xor_bit"]["bin"].lower() == "x", smp
+
+    # 2. 3-way lockstep: _time in seq guard + overlapping 40-cycle _delay(40) activations in proc Q seq
+    sim_vecs: list[dict[str, int | str]] = [{"kick_q": 0} for _ in range(60)]
+    sim_vecs[1] = {"kick_q": 1}
+    sim_vecs[11] = {"kick_q": 1}
+    sv_sim_delay = run_three_way_lockstep(
+        runner_exe=runner,
+        nsxc_exe=nsxc,
+        firtool=firtool,
+        circt_verilog=circt_verilog,
+        verilator=verilator,
+        work_dir=r_dir / "sim_delay",
+        tag="sim_guard_long_delay",
+        nsx_source=SCENARIO_SIM_GUARD_LONG_DELAY_NSX,
+        top_module="SimGuardLongDelay",
+        inputs=[("kick_q", 1)],
+        outputs=[("time_seq_out", 8), ("second_hits", 8), ("q_active", 1)],
+        inouts=[],
+        vectors=sim_vecs,
+        extra_compile_flags=["--target", "sim"],
+    )
+    assert "((__nsx_sim_time) == (64'h4))" in sv_sim_delay, sv_sim_delay
+    sim_delay_samples = json.loads(
+        (r_dir / "sim_delay" / "sim_guard_long_delay.sim.json").read_text(encoding="utf-8")
+    )["scripted_samples"]
+    assert sim_delay_samples[-1]["time_seq_out"]["bin"] == "10100110", sim_delay_samples[-1]
+    assert sim_delay_samples[-1]["second_hits"]["bin"] == "00000010", (
+        f"expected both overlapping 40-cycle activations to hit second(), got {sim_delay_samples[-1]}"
+    )
+
+    # 3. Struct member conflict probe: distinct members never warn; whole+member & member+member warn on p.lo only
+    sh_dir = r_dir / "struct_hazard"
+    sh_dir.mkdir(parents=True, exist_ok=True)
+    sh_nsx = sh_dir / "struct_hazard.nsx"
+    sh_nsx.write_text(SCENARIO_STRUCT_CONFLICT_NSX, encoding="utf-8", newline="\n")
+    sh_sv = sh_dir / "struct_hazard.sim.sv"
+    r_sh = invoke_proc([str(runner), "--check", "--target", "sim", "--emit-debug-sv", str(sh_sv), str(sh_nsx)])
+    assert r_sh.returncode == 0, r_sh.stderr
+    sv_sh = assert_clean_1to1_sv(sh_sv, circt_verilog, "struct member conflict")
+
+    sh_stim = sh_dir / "struct_hazard.stim"
+    sh_stim.write_text(
+        "reset_on\ntick\nreset_off\n"
+        "drive wr_split=1'd1 wr_whole=1'd0 wr_lo_a=1'd0 wr_lo_b=1'd0 val_hi=4'd9 val_lo=4'd4 alt_lo=4'd0\n"
+        "tick\nsample q_hi q_lo\n"
+        "drive wr_split=1'd0 wr_whole=1'd1 wr_lo_a=1'd1 wr_lo_b=1'd0 val_hi=4'd11 val_lo=4'd3 alt_lo=4'd7\n"
+        "tick\nsample q_hi q_lo\n"
+        "drive wr_split=1'd0 wr_whole=1'd0 wr_lo_a=1'd1 wr_lo_b=1'd1 val_hi=4'd0 val_lo=4'd0 alt_lo=4'd2\n"
+        "tick\nsample q_hi q_lo\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    sh_json = sh_dir / "struct_hazard.sim.json"
+    r_sh_sim = invoke_proc(
+        [
+            str(runner),
+            "--sim",
+            "--top",
+            "StructHazardProbe",
+            "--sim-stim",
+            str(sh_stim),
+            "--sim-json",
+            str(sh_json),
+            str(sh_nsx),
+        ]
+    )
+    assert r_sh_sim.returncode == 0, r_sh_sim.stderr
+    sh_report = json.loads(sh_json.read_text(encoding="utf-8"))
+    sh_samps = sh_report["scripted_samples"]
+    assert sh_samps[0]["q_hi"]["bin"] == "1001" and sh_samps[0]["q_lo"]["bin"] == "0100", sh_samps[0]
+    assert sh_samps[1]["q_hi"]["bin"] == "1011" and sh_samps[1]["q_lo"]["bin"].lower() == "xxxx", sh_samps[1]
+    assert sh_samps[2]["q_hi"]["bin"] == "1011" and sh_samps[2]["q_lo"]["bin"].lower() == "xxxx", sh_samps[2]
+    sh_warns = sh_report.get("warnings", [])
+    assert len(sh_warns) == 2 and all("'p.lo'" in w for w in sh_warns), sh_warns
+
+    if verilator is not None:
+        tb_sh = sh_dir / "tb_struct_hazard.sv"
+        tb_sh.write_text(
+            """\
+module tb_lockstep;
+  logic m_clock = 1'b0, p_reset = 1'b1;
+  logic wr_split = 1'b0, wr_whole = 1'b0, wr_lo_a = 1'b0, wr_lo_b = 1'b0;
+  logic [3:0] val_hi = 4'h0, val_lo = 4'h0, alt_lo = 4'h0;
+  logic [3:0] q_hi, q_lo;
+
+  StructHazardProbe dut (
+    .m_clock(m_clock), .p_reset(p_reset),
+    .wr_split(wr_split), .wr_whole(wr_whole), .wr_lo_a(wr_lo_a), .wr_lo_b(wr_lo_b),
+    .val_hi(val_hi), .val_lo(val_lo), .alt_lo(alt_lo),
+    .q_hi(q_hi), .q_lo(q_lo)
+  );
+
+  task automatic tick_edge;
+    begin
+      #5 m_clock = 1'b1;
+      #5 m_clock = 1'b0;
+    end
+  endtask
+
+  initial begin
+    tick_edge();
+    p_reset = 1'b0;
+
+    // 1. p.lo := 4'h4; p.hi := 4'h9; -> distinct struct members update cleanly with NO warning
+    wr_split = 1'b1; val_hi = 4'h9; val_lo = 4'h4;
+    tick_edge();
+    #1;
+    if (q_hi !== 4'h9 || q_lo !== 4'h4) $fatal(1, "expected 0x9 and 0x4");
+    wr_split = 1'b0;
+
+    // 2. Whole-struct p := {0xB, 0x3} + member p.lo := 0x7 -> p.hi updates to 0xB, p.lo warns [NSX-3.2-018]
+    wr_whole = 1'b1; wr_lo_a = 1'b1; val_hi = 4'hB; val_lo = 4'h3; alt_lo = 4'h7;
+    tick_edge();
+    #1;
+    if (q_hi !== 4'hB) $fatal(1, "expected p.hi == 0xB on partial conflict");
+    wr_whole = 1'b0; wr_lo_a = 1'b0;
+
+    // 3. Parallel member writes p.lo := 0x2 and p.lo := 0xE -> p.hi holds 0xB, p.lo warns [NSX-3.2-018]
+    wr_lo_a = 1'b1; wr_lo_b = 1'b1; alt_lo = 4'h2;
+    tick_edge();
+    #1;
+    if (q_hi !== 4'hB) $fatal(1, "expected p.hi to hold 0xB");
+    $display("STRUCT_HAZARD_OK");
+    $finish;
+  end
+endmodule
+""",
+            encoding="utf-8",
+            newline="\n",
+        )
+        run_sh = build_and_run_verilator(verilator, [sh_sv, tb_sh], sh_dir, "struct_hazard_rt")
+        merged_sh = run_sh.stdout + run_sh.stderr
+        assert run_sh.returncode == 0 and "STRUCT_HAZARD_OK" in merged_sh, merged_sh
+        assert merged_sh.count("NSX runtime warning [NSX-3.2-018]: simultaneous writes to register 'p.lo'") == 2, merged_sh
+        assert "register 'p'" not in merged_sh and "register 'p.hi'" not in merged_sh, merged_sh
+
+    return sv_synth, sv_sim_delay, sv_sh
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--standalone", type=Path, default=None)
@@ -1185,7 +1594,7 @@ def main() -> int:
     circt_verilog = locate_tool(args.circt_verilog, "circt-verilog", peer_bin)
     verilator = locate_tool(args.verilator, "verilator", peer_bin)
 
-    emitted_snapshots: dict[str, tuple[str, str, str, str, str, str, str]] = {}
+    emitted_snapshots: dict[str, tuple[str, ...]] = {}
     with tempfile.TemporaryDirectory(prefix="nsx_dbg_sv_emit_") as tmp_dir:
         root = Path(tmp_dir)
         for label, bin_path, is_nsxc in targets:
@@ -1197,7 +1606,10 @@ def main() -> int:
             t4 = verify_struct_mem_hierarchy_scenario(bin_path, nsxc_resolved if is_nsxc else None, firtool, circt_verilog, verilator, sub)
             t5_sim, t5_syn = verify_conflict_guards_and_sim_runtime(bin_path, circt_verilog, verilator, sub)
             t6 = verify_cli_flags_escaping_and_guards(bin_path, is_nsxc, firtool, circt_verilog, sub)
-            emitted_snapshots[label] = (t1, t2, t3, t4, t5_sim, t5_syn, t6)
+            t7_syn, t7_sim, t7_sh = verify_review_regressions(
+                bin_path, nsxc_resolved if is_nsxc else None, firtool, circt_verilog, verilator, sub
+            )
+            emitted_snapshots[label] = (t1, t2, t3, t4, t5_sim, t5_syn, t6, t7_syn, t7_sim, t7_sh)
 
     if "standalone" in emitted_snapshots and "nsxc" in emitted_snapshots:
         assert emitted_snapshots["standalone"] == emitted_snapshots["nsxc"], (
