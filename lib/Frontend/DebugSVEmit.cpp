@@ -2788,7 +2788,8 @@ void writeModuleBehavioral(std::ostringstream &os, const StructuredModule &mod,
                            const ResolvedModulePlan &plan,
                            const StructRegistry &structs,
                            const DebugSVOptions &opts) {
-  writeModuleOpenHeader(os, mod, plan);
+  const bool emitVis = opts.emitVisibilityAttrs && !mod.isExternal;
+  writeModuleOpenHeader(os, mod, plan, emitVis);
   if (mod.isExternal) {
     os << "endmodule\n";
     return;
@@ -2799,13 +2800,13 @@ void writeModuleBehavioral(std::ostringstream &os, const StructuredModule &mod,
                       {},  {},   {},      {},   {}, {}};
   prepareBehaviorEmitEnv(usedIdents, env);
 
-  writeFsmDeclarations(os, plan.fsms, opts.emitInitComments);
+  writeFsmDeclarations(os, plan.fsms, opts.emitInitComments, emitVis);
   for (const auto &s : plan.signals)
-    os << formatSignalDeclLine(s, opts.emitInitComments) << "\n";
+    os << formatSignalDeclLine(s, opts.emitInitComments, emitVis) << "\n";
   for (const auto &es : env.seqBundle.extraSignals)
-    os << formatSignalDeclLine(es, false) << "\n";
+    os << formatSignalDeclLine(es, false, emitVis) << "\n";
   for (const auto &net : plan.interconnectNets)
-    os << formatSignalDeclLine(net, false) << "\n";
+    os << formatSignalDeclLine(net, false, emitVis) << "\n";
   writeChildInstances(os, plan.instances);
 
   writeInitialBlockIfNeeded(os, env);

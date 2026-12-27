@@ -358,6 +358,7 @@ ValuedFlagResult handleEmitValuedFlag(const std::string &arg,
     }
     app.fe.usedEmitFlag = true;
     app.fe.usedOptOrDebugFlag = true;
+    app.fe.buildStructuredIR = true;
     app.fe.config.emitDebugMapPath = val;
     return ValuedFlagResult::Handled;
   }
@@ -1053,8 +1054,10 @@ bool emitStandaloneDebugMap(const StandaloneAppConfig &app,
                  "--emit-debug-map\n";
     return false;
   }
-  return emitDestination(app.fe.config.emitDebugMapPath,
-                         coreModuleToDebugMapJson(*res.selectedModule));
+  return emitDestination(
+      app.fe.config.emitDebugMapPath,
+      emitDebugSymbolMapJson(res.structuredProgram, res.selectedModule,
+                             app.fe.config));
 }
 
 nsx::verify::EquivCliRequest

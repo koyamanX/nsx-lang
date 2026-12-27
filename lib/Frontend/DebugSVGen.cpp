@@ -82,16 +82,8 @@ std::string sanitizeEscapedBody(std::string_view ident) {
   return out;
 }
 
-std::vector<StructuredStructMember>
-sortedMembersMsbToLsb(const StructuredStructDef &sd) {
-  std::vector<StructuredStructMember> members = sd.members;
-  std::stable_sort(members.begin(), members.end(),
-                   [](const StructuredStructMember &a,
-                      const StructuredStructMember &b) {
-                     return a.msb > b.msb;
-                   });
-  return members;
-}
+constexpr std::string_view kVerilatorPublicFlatRdAttr =
+    "/* verilator public_flat_rd */";
 
 bool sameStructLayout(const StructuredStructDef &a,
                       const StructuredStructDef &b) {
@@ -581,28 +573,8 @@ void resolveInstanceSpecs(const StructuredModule &mod,
   }
 }
 
-ResolvedModulePlan buildModulePlan(const StructuredModule &mod,
-                                   const StructRegistry &structs,
-                                   const ChildPortMap *childPortMap) {
-  ResolvedModulePlan plan;
-  std::unordered_map<std::string, size_t> portIdx;
-  collectBasePortsAndSignals(mod, structs, plan, plan.usedIdents, portIdx);
-
-  for (const auto &cp : mod.controlPorts) {
-    if (cp.kind == StructuredControlPort::Kind::FuncIn ||
-        cp.kind == StructuredControlPort::Kind::FuncOut) {
-      expandBoundaryControlPort(cp, structs, plan, plan.usedIdents, portIdx);
-    } else {
-      expandInternalControlPort(cp, structs, plan, plan.usedIdents);
-    }
-  }
-
-  resolveFsmSpecs(mod, plan, plan.usedIdents);
-  resolveInstanceSpecs(mod, childPortMap, plan, plan.usedIdents);
-  return plan;
-}
-
-std::string formatPortDeclLine(const EmittedPortSpec &p) {
+std::string formatPortDeclLine(const EmittedPortSpec &p,
+                               bool emitVisibilityAttrs) {
   const char *dirKw = "inout";
   if (p.dir == StructuredPort::Dir::Input)
     dirKw = "input";
@@ -617,6 +589,10 @@ std::string formatPortDeclLine(const EmittedPortSpec &p) {
       formatStructOrLogicType(p.structTypeName, isInout, p.isSigned, p.width);
   appendSepSpaceIfNeeded(line);
   line += formatDebugSVIdent(p.svIdent);
+  if (emitVisibilityAttrs) {
+    appendSepSpaceIfNeeded(line);
+    line += kVerilatorPublicFlatRdAttr;
+  }
   return line;
 }
 
@@ -745,56 +721,6 @@ filterModulesForSynthTarget(const std::vector<const StructuredModule *> &all) {
   return out;
 }
 
-std::vector<const StructuredModule *>
-collectOrderedModules(const StructuredProgram &prog,
-                      std::vector<StructuredModule> &synthExternalStubs,
-                      bool filterSynthOnly = false) {
-  std::unordered_map<std::string, const StructuredModule *> byName;
-  for (const auto &m : prog.modules) {
-    std::string nm = effectiveModuleName(m);
-    if (!nm.empty() && byName.count(nm) == 0)
-      byName[nm] = &m;
-  }
-
-  for (const auto &m : prog.modules) {
-    for (const auto &inst : m.instances) {
-      std::string target = effectiveInstanceTarget(inst);
-      if (!inst.isExternal || target.empty() || byName.count(target) > 0)
-        continue;
-      synthExternalStubs.push_back(synthesizeExternalStubModule(inst));
-      byName[target] = nullptr;
-    }
-  }
-  for (const auto &stub : synthExternalStubs)
-    byName[effectiveModuleName(stub)] = &stub;
-
-  TopoOrderTracker tracker{byName, {}, {}, {}};
-  for (const auto &stub : synthExternalStubs)
-    tracker.visit(effectiveModuleName(stub));
-  for (const auto &m : prog.modules) {
-    std::string nm = effectiveModuleName(m);
-    if (!m.isTop && nm != prog.topModule)
-      tracker.visit(nm);
-  }
-  for (const auto &m : prog.modules)
-    tracker.visit(effectiveModuleName(m));
-
-  if (filterSynthOnly)
-    return filterModulesForSynthTarget(tracker.ordered);
-  return std::move(tracker.ordered);
-}
-
-StructRegistry buildProgramStructRegistry(
-    const std::vector<const StructuredModule *> &ordered) {
-  StructRegistry structs;
-  std::unordered_set<std::string> usedTypeNames;
-  for (const StructuredModule *mod : ordered)
-    usedTypeNames.insert(effectiveModuleName(*mod));
-  for (const StructuredModule *mod : ordered)
-    registerModuleStructs(*mod, structs, usedTypeNames);
-  return structs;
-}
-
 StructRegistry buildSingleModuleStructRegistry(const StructuredModule &mod) {
   StructRegistry structs;
   std::unordered_set<std::string> usedTypeNames;
@@ -888,7 +814,95 @@ std::string emitProgramImpl(const StructuredProgram &prog,
   return os.str();
 }
 
+void populateExternalStubModules(
+    const StructuredProgram &prog,
+    std::unordered_map<std::string, const StructuredModule *> &byName,
+    std::vector<StructuredModule> &synthExternalStubs) {
+  for (const auto &m : prog.modules) {
+    for (const auto &inst : m.instances) {
+      std::string target = effectiveInstanceTarget(inst);
+      if (!inst.isExternal || target.empty() || byName.count(target) > 0)
+        continue;
+      synthExternalStubs.push_back(synthesizeExternalStubModule(inst));
+      byName[target] = nullptr;
+    }
+  }
+  for (const auto &stub : synthExternalStubs)
+    byName[effectiveModuleName(stub)] = &stub;
+}
+
 } // namespace
+
+std::vector<StructuredStructMember>
+sortedMembersMsbToLsb(const StructuredStructDef &sd) {
+  std::vector<StructuredStructMember> members = sd.members;
+  std::stable_sort(members.begin(), members.end(),
+                   [](const StructuredStructMember &a,
+                      const StructuredStructMember &b) {
+                     return a.msb > b.msb;
+                   });
+  return members;
+}
+
+std::vector<const StructuredModule *>
+collectOrderedModules(const StructuredProgram &prog,
+                      std::vector<StructuredModule> &synthExternalStubs,
+                      bool filterSynthOnly) {
+  std::unordered_map<std::string, const StructuredModule *> byName;
+  for (const auto &m : prog.modules) {
+    std::string nm = effectiveModuleName(m);
+    if (!nm.empty() && byName.count(nm) == 0)
+      byName[nm] = &m;
+  }
+  populateExternalStubModules(prog, byName, synthExternalStubs);
+
+  TopoOrderTracker tracker{byName, {}, {}, {}};
+  for (const auto &stub : synthExternalStubs)
+    tracker.visit(effectiveModuleName(stub));
+  for (const auto &m : prog.modules) {
+    std::string nm = effectiveModuleName(m);
+    if (!m.isTop && nm != prog.topModule)
+      tracker.visit(nm);
+  }
+  for (const auto &m : prog.modules)
+    tracker.visit(effectiveModuleName(m));
+
+  if (filterSynthOnly)
+    return filterModulesForSynthTarget(tracker.ordered);
+  return std::move(tracker.ordered);
+}
+
+StructRegistry buildProgramStructRegistry(
+    const std::vector<const StructuredModule *> &ordered) {
+  StructRegistry structs;
+  std::unordered_set<std::string> usedTypeNames;
+  for (const StructuredModule *mod : ordered)
+    usedTypeNames.insert(effectiveModuleName(*mod));
+  for (const StructuredModule *mod : ordered)
+    registerModuleStructs(*mod, structs, usedTypeNames);
+  return structs;
+}
+
+ResolvedModulePlan buildModulePlan(const StructuredModule &mod,
+                                   const StructRegistry &structs,
+                                   const ChildPortMap *childPortMap) {
+  ResolvedModulePlan plan;
+  std::unordered_map<std::string, size_t> portIdx;
+  collectBasePortsAndSignals(mod, structs, plan, plan.usedIdents, portIdx);
+
+  for (const auto &cp : mod.controlPorts) {
+    if (cp.kind == StructuredControlPort::Kind::FuncIn ||
+        cp.kind == StructuredControlPort::Kind::FuncOut) {
+      expandBoundaryControlPort(cp, structs, plan, plan.usedIdents, portIdx);
+    } else {
+      expandInternalControlPort(cp, structs, plan, plan.usedIdents);
+    }
+  }
+
+  resolveFsmSpecs(mod, plan, plan.usedIdents);
+  resolveInstanceSpecs(mod, childPortMap, plan, plan.usedIdents);
+  return plan;
+}
 
 std::string StructRegistry::resolveType(
     std::string_view modName, std::string_view logicalStructName) const {
@@ -1001,7 +1015,8 @@ std::string formatStructOrLogicType(std::string_view resolvedStructType,
 }
 
 std::string formatSignalDeclLine(const EmittedSignalSpec &s,
-                                 bool emitInitComments) {
+                                 bool emitInitComments,
+                                 bool emitVisibilityAttrs) {
   const bool useStructType = (s.kind == StructuredSignal::Kind::StructWire ||
                               s.kind == StructuredSignal::Kind::StructReg) &&
                              !s.structTypeName.empty();
@@ -1016,6 +1031,10 @@ std::string formatSignalDeclLine(const EmittedSignalSpec &s,
     unsigned elemCount = std::max(1U, s.depth);
     appendSepSpaceIfNeeded(line);
     line += "[0:" + std::to_string(elemCount - 1U) + "]";
+  }
+  if (emitVisibilityAttrs) {
+    appendSepSpaceIfNeeded(line);
+    line += kVerilatorPublicFlatRdAttr;
   }
   line.push_back(';');
   if (emitInitComments && !s.trailingComment.empty())
@@ -1037,7 +1056,8 @@ std::string formatSourceLocComment(const SourceLoc &loc,
 }
 
 void writeModuleOpenHeader(std::ostringstream &os, const StructuredModule &mod,
-                           const ResolvedModulePlan &plan) {
+                           const ResolvedModulePlan &plan,
+                           bool emitVisibilityAttrs) {
   const std::string modName = effectiveModuleName(mod);
   if (mod.isExternal)
     os << "(* blackbox *)\n";
@@ -1049,7 +1069,7 @@ void writeModuleOpenHeader(std::ostringstream &os, const StructuredModule &mod,
   }
   os << head << "(\n";
   for (size_t i = 0; i < plan.ports.size(); ++i) {
-    os << formatPortDeclLine(plan.ports[i]);
+    os << formatPortDeclLine(plan.ports[i], emitVisibilityAttrs);
     if (i + 1U < plan.ports.size())
       os << ",";
     os << "\n";
@@ -1059,7 +1079,7 @@ void writeModuleOpenHeader(std::ostringstream &os, const StructuredModule &mod,
 
 void writeFsmDeclarations(std::ostringstream &os,
                           const std::vector<EmittedFsmSpec> &fsms,
-                          bool emitInitComments) {
+                          bool emitInitComments, bool emitVisibilityAttrs) {
   for (const auto &fsm : fsms) {
     os << "  typedef enum logic [" << (fsm.encodingWidth - 1U) << ":0] {\n";
     for (size_t i = 0; i < fsm.stateEnumIdents.size(); ++i) {
@@ -1073,7 +1093,12 @@ void writeFsmDeclarations(std::ostringstream &os,
     os << "  } " << typeText << ";\n";
     std::string declLine = "  " + typeText;
     appendSepSpaceIfNeeded(declLine);
-    declLine += formatDebugSVIdent(fsm.stateVarIdent) + ";";
+    declLine += formatDebugSVIdent(fsm.stateVarIdent);
+    if (emitVisibilityAttrs) {
+      appendSepSpaceIfNeeded(declLine);
+      declLine += kVerilatorPublicFlatRdAttr;
+    }
+    declLine.push_back(';');
     if (emitInitComments && !fsm.initialStateIdent.empty())
       declLine += " // init: " + fsm.initialStateIdent;
     os << declLine << "\n";
@@ -1108,6 +1133,7 @@ void writeChildInstances(std::ostringstream &os,
 
 DebugSVOptions makeDebugSVOptions(const CompileConfig &cfg) {
   DebugSVOptions opts;
+  opts.emitVisibilityAttrs = cfg.debugMode;
   opts.clockEdge = cfg.clockEdge;
   opts.resetPolarity = cfg.resetPolarity;
   opts.resetMode = cfg.resetMode;
