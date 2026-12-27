@@ -882,9 +882,10 @@ def verify_fast_sim_semantics_and_security_regressions(
         assert r_ft2.returncode == 0, r_ft2.stderr
         assert len(list_cache_entries(ft_proj)) == 2
 
-        # 6. Read-only cwd uses private 0700 per-user fallback cache & rejects loose permissions
+        # 6. Unwritable cwd/target uses private 0700 per-user fallback cache & rejects loose permissions
         ro_cwd = work / "readonly_cwd"
         ro_cwd.mkdir()
+        (ro_cwd / "target").write_text("blocker\n", encoding="utf-8")
         xdg_root = work / "private_xdg_cache"
         xdg_root.mkdir(mode=0o700)
         ro_cwd.chmod(0o555)
