@@ -587,4 +587,55 @@ $end
   assert.equal(ctrlOverlay.edgeValues['e_u0_go']?.isActiveControl, true);
   assert.equal(ctrlOverlay.portValues['u1.go'], undefined);
   assert.equal(ctrlOverlay.edgeValues['valueOf'], undefined);
+
+  // Origin (0, 0) sized fsm_state with a self-loop keeps explicit (0, 0) coordinates and renders loop & label inside viewBox
+  const originFsm: DiagramGraphJson = {
+    schema_version: '1.0',
+    id: 'root',
+    kind: 'fsm',
+    module: 'OriginFsm',
+    nodes: [
+      {
+        id: 'st_origin',
+        kind: 'fsm_state',
+        label: 'IDLE',
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 52,
+        properties: { state_name: 'IDLE', is_initial: 'true' },
+      },
+    ],
+    edges: [
+      {
+        id: 'e_self',
+        sources: ['st_origin'],
+        targets: ['st_origin'],
+        label: '!go',
+        edge_kind: 'transition',
+        style: 'solid',
+      },
+    ],
+  };
+  const normOrigin = normalizeDiagramGraph(originFsm);
+  assert.equal(normOrigin.nodes[0]!.x, 0);
+  assert.equal(normOrigin.nodes[0]!.y, 0);
+  const originSvg = renderDiagramSvg(normOrigin);
+  const originDoc = parseStrictSvg(originSvg);
+  const [, , vbW, vbH] = (originDoc.attrs['viewBox'] ?? '').split(/\s+/).map(Number);
+  const selfGroup = findXmlById(originDoc, 'e_self')!;
+  const pathNode = findAllXmlNodes(selfGroup, (n) => n.tag === 'path')[0]!;
+  const pathD = pathNode.attrs['d'] ?? '';
+  const coords = [...pathD.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+  for (let idx = 0; idx < coords.length; idx += 2) {
+    const px = coords[idx]!;
+    const py = coords[idx + 1]!;
+    assert.ok(px >= 0 && px <= vbW!, `Self-loop x=${px} outside [0, ${vbW}]`);
+    assert.ok(py >= 0 && py <= vbH!, `Self-loop y=${py} outside [0, ${vbH}]`);
+  }
+  const lblEl = findAllXmlNodes(selfGroup, (n) => n.tag === 'text')[0]!;
+  const lx = Number(lblEl.attrs['x']);
+  const ly = Number(lblEl.attrs['y']);
+  assert.ok(lx >= 0 && lx <= vbW!, `Self-loop label x=${lx} outside [0, ${vbW}]`);
+  assert.ok(ly >= 0 && ly <= vbH!, `Self-loop label y=${ly} outside [0, ${vbH}]`);
 });

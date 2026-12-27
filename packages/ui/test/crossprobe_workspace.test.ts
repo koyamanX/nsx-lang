@@ -496,3 +496,23 @@ test('mountNsxWorkspace preserves toolbar focus, synchronizes Fit viewport dimen
   assert.equal(doc.defaultView.listenerCount('blur'), 0);
   assert.equal(doc.defaultView.listenerCount('resize'), 0);
 });
+
+test('CrossProbeStore: preserves symbol-based correlation across setDebugMap and setWaveform refreshes', () => {
+  const store = createCrossProbeStore({
+    diagram: DEMO_BLOCK,
+    waveform: DEMO_WAVE,
+    debugMap: DEMO_DEBUG_MAP,
+  });
+
+  const s1 = store.selectWaveformSignal('mid_bus');
+  assert.equal(s1.activeSymbolName, 'mid_bus');
+  assert.ok(s1.highlightedEdgeIds.includes('e_res'));
+
+  const s2 = store.setDebugMap(DEMO_DEBUG_MAP);
+  assert.equal(s2.activeSymbolName, 'mid_bus');
+  assert.ok(s2.highlightedEdgeIds.includes('e_res'));
+
+  const s3 = store.setWaveform(DEMO_WAVE);
+  assert.equal(s3.activeSymbolName, 'mid_bus');
+  assert.ok(s3.highlightedEdgeIds.includes('e_res'));
+});

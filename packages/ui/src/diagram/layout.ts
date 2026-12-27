@@ -393,12 +393,16 @@ function ensureSelfLoopAndCanvasBounds(graph: NormalizedDiagramGraph, allowShift
     const labelHalfW = e.label ? e.label.length * 3.6 + 14 : 0;
     const reqMinX = Math.min(sn.x - 32, midX - labelHalfW);
     const reqTopY = sn.y - (e.label ? 54 : 44);
+    const routesBelow = !allowShift && sn.y < 48;
     if (allowShift) {
       if (reqMinX < 16) shiftX = Math.max(shiftX, 16 - reqMinX);
       if (reqTopY < 34) shiftY = Math.max(shiftY, 34 - reqTopY);
     }
     maxRight = Math.max(maxRight, sn.x + sn.width + 52, midX + labelHalfW + 24);
-    maxBottom = Math.max(maxBottom, sn.y + sn.height + 24);
+    maxBottom = Math.max(
+      maxBottom,
+      sn.y + sn.height + (routesBelow ? (e.label ? 64 : 52) : 24),
+    );
   }
 
   if (allowShift && (shiftX > 0 || shiftY > 0)) {

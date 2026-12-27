@@ -68,9 +68,10 @@ function resolveEdgeEndpoints(
   if (edge.sourceNode === edge.targetNode && sn && !srcPortPt && !dstPortPt) {
     const midX = sn.x + sn.width * 0.5;
     const dx = Math.min(18, sn.width * 0.25);
+    const edgeY = sn.y < 48 ? sn.y + sn.height : sn.y;
     return {
-      src: { x: midX - dx, y: sn.y },
-      dst: { x: midX + dx, y: sn.y },
+      src: { x: midX - dx, y: edgeY },
+      dst: { x: midX + dx, y: edgeY },
     };
   }
 
@@ -245,15 +246,19 @@ function renderSingleEdge(
   } else if (edge.sourceNode === edge.targetNode) {
     const selfNode = anchors.nodesById.get(edge.sourceNode);
     const topBaseY = selfNode ? selfNode.y : Math.min(src.y, dst.y);
-    const ctrlY = topBaseY - 38;
+    const routeBelow = topBaseY < 48;
+    const bottomBaseY = selfNode ? selfNode.y + selfNode.height : Math.max(src.y, dst.y);
+    const ctrlY = routeBelow ? bottomBaseY + 38 : topBaseY - 38;
     const spread = dst.x - src.x < 8 ? 28 : 18;
-    const c1x = src.x <= dst.x ? src.x - spread : src.x + 28;
-    const c2x = src.x <= dst.x ? dst.x + spread : dst.x - 28;
+    const c1x = Math.max(4, src.x <= dst.x ? src.x - spread : src.x + 28);
+    const c2x = Math.max(4, src.x <= dst.x ? dst.x + spread : dst.x - 28);
     pathD += ` C ${fmtSvgNum(c1x)} ${fmtSvgNum(ctrlY)}, ${fmtSvgNum(c2x)} ${fmtSvgNum(ctrlY)}, ${fmtSvgNum(dst.x)} ${fmtSvgNum(dst.y)}`;
     if (selfNode) {
       labelX = selfNode.x + selfNode.width * 0.5;
     }
-    labelY = topBaseY - 34;
+    const minLabelX = edge.label ? edge.label.length * 3.6 + 8 : 8;
+    labelX = Math.max(minLabelX, labelX);
+    labelY = routeBelow ? bottomBaseY + 46 : topBaseY - 34;
   } else if (dst.x < src.x) {
     const arcY = Math.min(src.y, dst.y) - 36;
     pathD += ` C ${fmtSvgNum(src.x - 24)} ${fmtSvgNum(arcY)}, ${fmtSvgNum(dst.x + 24)} ${fmtSvgNum(arcY)}, ${fmtSvgNum(dst.x)} ${fmtSvgNum(dst.y)}`;

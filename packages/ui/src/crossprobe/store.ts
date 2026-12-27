@@ -113,6 +113,8 @@ export class CrossProbeController {
 
   private activeSource: SourceLocation | null = null;
   private activeSymbolName: string | null = null;
+  private activeDiagramTarget: { nodeId?: string; portId?: string; edgeId?: string } | null = null;
+  private activeWaveformSignalKey: string | null = null;
   private highlightedNodeIds: string[] = [];
   private highlightedPortIds: string[] = [];
   private highlightedEdgeIds: string[] = [];
@@ -222,9 +224,7 @@ export class CrossProbeController {
   public setActiveDiagramKind(kind: DiagramKind): CrossProbeSnapshot {
     this.activeDiagramKind = kind;
     this.recomputeOverlayOnly();
-    if (this.activeSource) {
-      this.applySourceHighlights(this.activeSource.file, this.activeSource.line);
-    }
+    this.reapplyActiveSelectionHighlights();
     return this.notifySelection();
   }
 
@@ -261,9 +261,31 @@ export class CrossProbeController {
     target: { nodeId?: string; portId?: string; edgeId?: string },
     origin: CrossProbeOrigin = 'diagram',
   ): CrossProbeSnapshot {
+    if (!this.applyDiagramTargetSelection(target)) {
+      return this.getSnapshot();
+    }
+
+    if (this.activeSource && origin !== 'editor') {
+      this.callbacks.onRevealSource?.({
+        file: this.activeSource.file,
+        line: this.activeSource.line,
+        column: this.activeSource.column,
+        ...(this.activeSymbolName ? { symbolName: this.activeSymbolName } : {}),
+        origin,
+      });
+    }
+
+    return this.notifySelection();
+  }
+
+  private applyDiagramTargetSelection(target: {
+    nodeId?: string;
+    portId?: string;
+    edgeId?: string;
+  }): boolean {
     const graph = this.getActiveDiagram();
     if (!graph) {
-      return this.getSnapshot();
+      return false;
     }
 
     let chosenLoc: SourceLocation | null = null;
@@ -306,6 +328,10 @@ export class CrossProbeController {
       }
     }
 
+    if (nodeHighlights.size === 0 && portHighlights.size === 0 && edgeHighlights.size === 0) {
+      return false;
+    }
+
     const sigHighlights = new Set<string>();
     if (this.presentedWaveform) {
       for (const row of this.presentedWaveform.rows) {
@@ -324,17 +350,29 @@ export class CrossProbeController {
 
     this.activeSource = isValidSourceLocation(chosenLoc) ? { ...chosenLoc } : null;
     this.activeSymbolName = symbolName;
+    this.activeDiagramTarget = { ...target };
+    this.activeWaveformSignalKey = null;
     this.highlightedNodeIds = [...nodeHighlights];
     this.highlightedPortIds = [...portHighlights];
     this.highlightedEdgeIds = [...edgeHighlights];
     this.highlightedSignalIds = [...sigHighlights];
+    return true;
+  }
 
-    if (this.activeSource && origin !== 'editor') {
+  public selectWaveformSignal(
+    signalIdOrName: string,
+    origin: CrossProbeOrigin = 'waveform',
+  ): CrossProbeSnapshot {
+    if (!this.applyWaveformSignalSelection(signalIdOrName)) {
+      return this.getSnapshot();
+    }
+
+    if (this.activeSource && origin !== 'editor' && this.activeSymbolName) {
       this.callbacks.onRevealSource?.({
         file: this.activeSource.file,
         line: this.activeSource.line,
         column: this.activeSource.column,
-        ...(symbolName ? { symbolName } : {}),
+        symbolName: this.activeSymbolName,
         origin,
       });
     }
@@ -342,13 +380,10 @@ export class CrossProbeController {
     return this.notifySelection();
   }
 
-  public selectWaveformSignal(
-    signalIdOrName: string,
-    origin: CrossProbeOrigin = 'waveform',
-  ): CrossProbeSnapshot {
+  private applyWaveformSignalSelection(signalIdOrName: string): boolean {
     const model = this.presentedWaveform;
     if (!model) {
-      return this.getSnapshot();
+      return false;
     }
 
     const row =
@@ -358,7 +393,7 @@ export class CrossProbeController {
       ) ??
       model.rows.find((r) => r.aliases.includes(signalIdOrName));
     if (!row) {
-      return this.getSnapshot();
+      return false;
     }
 
     const symbols = new Set<string>([
@@ -423,22 +458,13 @@ export class CrossProbeController {
 
     this.activeSource = fallbackLoc ? { ...fallbackLoc } : null;
     this.activeSymbolName = row.logicalName;
+    this.activeWaveformSignalKey = row.logicalName;
+    this.activeDiagramTarget = null;
     this.highlightedSignalIds = [row.id];
     this.highlightedNodeIds = [...nodeHighlights];
     this.highlightedPortIds = [...portHighlights];
     this.highlightedEdgeIds = [...edgeHighlights];
-
-    if (this.activeSource && origin !== 'editor') {
-      this.callbacks.onRevealSource?.({
-        file: this.activeSource.file,
-        line: this.activeSource.line,
-        column: this.activeSource.column,
-        symbolName: row.logicalName,
-        origin,
-      });
-    }
-
-    return this.notifySelection();
+    return true;
   }
 
   public selectSourceLocation(file: string, line: number, column = 1): CrossProbeSnapshot {
@@ -448,6 +474,8 @@ export class CrossProbeController {
       column: Math.max(1, Math.trunc(column)),
     };
     this.activeSymbolName = null;
+    this.activeDiagramTarget = null;
+    this.activeWaveformSignalKey = null;
     this.applySourceHighlights(this.activeSource.file, this.activeSource.line);
     return this.notifySelection();
   }
@@ -455,6 +483,8 @@ export class CrossProbeController {
   public clearSelection(): CrossProbeSnapshot {
     this.activeSource = null;
     this.activeSymbolName = null;
+    this.activeDiagramTarget = null;
+    this.activeWaveformSignalKey = null;
     this.highlightedNodeIds = [];
     this.highlightedPortIds = [];
     this.highlightedEdgeIds = [];
@@ -588,6 +618,63 @@ export class CrossProbeController {
     );
   }
 
+  private reapplyActiveSelectionHighlights(): void {
+    if (this.activeSymbolName !== null) {
+      if (
+        this.activeWaveformSignalKey &&
+        this.applyWaveformSignalSelection(this.activeWaveformSignalKey)
+      ) {
+        return;
+      }
+      if (this.activeDiagramTarget && this.applyDiagramTargetSelection(this.activeDiagramTarget)) {
+        return;
+      }
+      if (this.applySymbolCorrelationHighlights(this.activeSymbolName)) {
+        return;
+      }
+    }
+    if (this.activeSource) {
+      this.applySourceHighlights(this.activeSource.file, this.activeSource.line);
+    }
+  }
+
+  private applySymbolCorrelationHighlights(symbolName: string): boolean {
+    if (this.applyWaveformSignalSelection(symbolName)) {
+      return true;
+    }
+    const symbols = new Set<string>([symbolName]);
+    const nodes = new Set<string>();
+    const ports = new Set<string>();
+    const edges = new Set<string>();
+    const graph = this.getActiveDiagram();
+    if (graph) {
+      for (const node of graph.nodes) {
+        if (extractNodeSymbols(node).some((s) => symbols.has(s))) {
+          nodes.add(node.id);
+        }
+        for (const port of node.ports) {
+          if (extractPortSymbols(node, port).some((s) => symbols.has(s))) {
+            ports.add(port.id);
+            nodes.add(node.id);
+          }
+        }
+      }
+      for (const edge of graph.edges) {
+        if (extractEdgeSymbols(edge).some((s) => symbols.has(s))) {
+          edges.add(edge.id);
+        }
+      }
+    }
+    if (nodes.size === 0 && ports.size === 0 && edges.size === 0) {
+      return false;
+    }
+    this.highlightedNodeIds = [...nodes];
+    this.highlightedPortIds = [...ports];
+    this.highlightedEdgeIds = [...edges];
+    this.highlightedSignalIds = [];
+    return true;
+  }
+
   private rebuildPresentationAndOverlay(): void {
     if (!this.rawWaveform) {
       this.presentedWaveform = null;
@@ -601,9 +688,7 @@ export class CrossProbeController {
       });
       this.recomputeOverlayOnly();
     }
-    if (this.activeSource) {
-      this.applySourceHighlights(this.activeSource.file, this.activeSource.line);
-    }
+    this.reapplyActiveSelectionHighlights();
   }
 
   private recomputeOverlayOnly(): void {
