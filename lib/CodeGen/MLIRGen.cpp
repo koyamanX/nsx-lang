@@ -805,9 +805,11 @@ private:
     llvm::raw_string_ostream os(fmt);
     os << '$' << svName << '(';
     if (st.hasFormat) {
-      os << '"'
-         << escapeVerbatimSVString(normalizeNsxFormatToSvFormat(st.formatStr))
-         << '"';
+      const std::string svFmt =
+          (mod_.config.compatMode == CompatMode::Nsl)
+              ? st.formatStr
+              : normalizeNsxFormatToSvFormat(st.formatStr);
+      os << '"' << escapeVerbatimSVString(svFmt) << '"';
       for (size_t ai = 0; ai < et.args.size(); ++ai)
         os << ", {{" << ai << "}}";
     }

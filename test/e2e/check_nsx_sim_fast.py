@@ -542,6 +542,28 @@ def verify_parallel_test_fast_parity(
     entries_after = list_cache_entries(pkg)
     assert {k: p.stat().st_mtime_ns for k, p in entries_after.items()} == mtimes_before
 
+    # 4. Legacy NSL (--compat nsl / .nsl) preserves Verilog width-padded $display formatting
+    nsl_dir = work / "nsl_fmt"
+    nsl_dir.mkdir(parents=True, exist_ok=True)
+    nsl_p = nsl_dir / "tut_fmt.nsl"
+    nsl_p.write_text(
+        "declare tut_fmt simulation {}\n"
+        "module tut_fmt {\n"
+        "    reg v[8] = 0;\n"
+        '    _display("Value = %d, Hex = %x", v, v);\n'
+        "    _finish();\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    r_nsl_fast = call_nsx(
+        nsx_bin,
+        ["sim", "--fast", "--verilator", str(verilator_bin), str(nsl_p)],
+        nsl_dir,
+        env,
+    )
+    assert r_nsl_fast.returncode == 0, r_nsl_fast.stderr
+    assert "Value =   0, Hex = 00" in r_nsl_fast.stdout, r_nsl_fast.stdout
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
