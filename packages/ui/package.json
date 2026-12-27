@@ -1,0 +1,49 @@
+{
+  "name": "@nsx/ui",
+  "version": "1.0.0",
+  "description": "Shared NSX interactive diagram renderer, 4-state waveform viewer, and 3-way cross-probing frontend components for VS Code and Web Studio",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./diagram": {
+      "types": "./dist/diagram/index.d.ts",
+      "import": "./dist/diagram/index.js",
+      "default": "./dist/diagram/index.js"
+    },
+    "./waveform": {
+      "types": "./dist/waveform/index.d.ts",
+      "import": "./dist/waveform/index.js",
+      "default": "./dist/waveform/index.js"
+    },
+    "./crossprobe": {
+      "types": "./dist/crossprobe/index.d.ts",
+      "import": "./dist/crossprobe/index.js",
+      "default": "./dist/crossprobe/index.js"
+    },
+    "./styles.css": "./dist/styles/nsx-ui.css"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "build": "node ./scripts/build.mjs",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "typescript": "^5.8.2"
+  }
+}
