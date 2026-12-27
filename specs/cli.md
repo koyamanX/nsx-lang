@@ -18,6 +18,7 @@
 | `nsx lec <LHS> <RHS> [OPTIONS]` | 2つの NSX・NSL 回路間の有界等価性検査または k-帰納法等価性証明を実行し、不一致時は差分箇所診断および反例波形を出力する。 |
 | `nsx lec --codegen [OPTIONS] [FILE...]` | NSX・NSL ソース（省略時は `nsx.toml`）と生成 SystemVerilog の翻訳等価検証を内蔵 SMT ソルバまたは Lean 4 翻訳検証器で実行する。 |
 | `nsx diagram [OPTIONS] [FILE...]` | 対象モジュールの階層ブロック図・FSM状態遷移図・または手続きフロー図を JSON・SVG・または Mermaid 形式で生成する。 |
+| `nsx ppa [OPTIONS] [FILE...]` | 対象モジュールを Yosys で論理合成し、ゲートセル数・フリップフロップビット数・メモリビット数・および NSX 信号名対応付きの最大論理段数を見積もる。 |
 | `nsx build [OPTIONS]` | `nsx check` と同じソース順・回路設定（コマンドラインの `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` で上書き・追加可）でコンパイルし、`target/<package.name>.sv` を生成する。 |
 
 - <a id="cli-1.0-001"></a>**CLI-1.0-001** `[SHALL]` `nsx new NAME` は、`package.name` を `NAME`、`build.sources` を `["src/main.nsx"]` とした `NAME/nsx.toml` および `NAME/src/main.nsx` を生成し、生成直後に `nsx build` が成功するプロジェクトを作成しなければならない。
@@ -26,7 +27,7 @@
 - <a id="cli-1.0-004"></a>**CLI-1.0-004** `[SHALL NOT]` `nsx fmt --check` は、対象ファイルを書き換えてはならない。
 - <a id="cli-1.0-005"></a>**CLI-1.0-005** `[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug` が指定された場合は `build.options` の後に適用）を用いて `nsxc --check` 相当の構文・意味検査を実行しなければならない。
 - <a id="cli-1.0-006"></a>**CLI-1.0-006** `[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` が指定された場合は `build.options` の後に適用）でコンパイルし、`target/<package.name>.sv` を生成しなければならない。
-- <a id="cli-1.0-007"></a>**CLI-1.0-007** `[SHALL]` `nsx` の `fmt`・`lint`・`check`・`test`・`build`、ならびに入力ファイル引数を省略した `nsx verify`・`nsx sim`・`nsx lec --codegen`・および `nsx diagram` は、カレントディレクトリから親方向に探索して最初に見つけた `nsx.toml` を使用し、見つからない場合はエラーを報告しなければならない。
+- <a id="cli-1.0-007"></a>**CLI-1.0-007** `[SHALL]` `nsx` の `fmt`・`lint`・`check`・`test`・`build`、ならびに入力ファイル引数を省略した `nsx verify`・`nsx sim`・`nsx lec --codegen`・`nsx diagram`・および `nsx ppa` は、カレントディレクトリから親方向に探索して最初に見つけた `nsx.toml` を使用し、見つからない場合はエラーを報告しなければならない。
 - <a id="cli-1.0-008"></a>**CLI-1.0-008** `[SHALL]` `nsx` は、各マニフェスト内の相対パスをその `nsx.toml` のあるディレクトリを基準として解決し、`target/` 出力先をルートパッケージの `nsx.toml` のあるディレクトリを基準として解決しなければならない。
 - <a id="cli-1.0-009"></a>**CLI-1.0-009** `[SHALL NOT]` `nsx fmt` および `nsx fmt --check` は、`dependencies` で参照された外部依存パッケージのファイルを検査または書き換えてはならない。
 
@@ -204,6 +205,23 @@ nsx diagram [--kind block|fsm|flow] [--format json|svg|mermaid] [--top NAME] [--
 - <a id="cli-1.7-003"></a>**CLI-1.7-003** `[SHALL]` `nsx diagram` は、出力形式を `--format json|svg|mermaid`（省略時は `--output FILE` が未指定または `-` ならば `json`、それ以外は `FILE` の拡張子 `.json` を `json`、`.svg` を `svg`、`.mmd`・`.mermaid` を `mermaid` に解決）に決定し、ELK 互換グラフ JSON（`json`）、単体で整形式 XML となる SVG（`svg`）、または Mermaid 記法（`mermaid`）へ変換して、`--output FILE` 指定時（`-` を除く）は `FILE` に、未指定または `-` 指定時は標準出力に書き出さなければならない。
 - <a id="cli-1.7-004"></a>**CLI-1.7-004** `[SHALL]` `nsx diagram` は、コンパイルエラーがなく構造図の出力が完了したとき終了コード `0` を返し、構文・意味エラーまたは対象トップモジュール未検出があるとき既存の出力先ファイルを保持したまま終了コード `1` を返し、未知のオプション・引数値の欠落・規定外の `--kind` や `--format` 値・`--format` 省略時の未知の `--output` 拡張子・出力先と入力ファイルやディレクトリとの衝突・マニフェスト不正・依存解決失敗・または入出力エラーによって生成を完了できないとき終了コード `2` を返さなければならない。
 
+### 1.8 早期 PPA（面積・最大論理段数）見積もり
+
+```text
+nsx ppa [--top NAME] [--yosys PATH] [-O0|-O1|-O2|--debug] [--compat strict|nsl] [-I DIR] [-D NAME[=VALUE]] [--json] [FILE...]
+```
+
+| `nsx ppa` の終了コード | 意味 |
+| --- | --- |
+| `0` | コンパイルエラーがなく、Yosys による面積・最大論理段数見積もりの出力が完了 |
+| `1` | 構文エラー・意味エラー・対象トップモジュール未検出等のコンパイルエラー、または生成 HDL に対する Yosys 合成失敗がある |
+| `2` | オプション不正・マニフェスト不正・依存解決失敗・必要な外部ツール（`nsxc`・`firtool`・`yosys`）の未検出・または入出力エラー等で見積もりを完了できない |
+
+- <a id="cli-1.8-001"></a>**CLI-1.8-001** `[SHALL]` `nsx ppa` は、入力ファイル引数が省略されたときは依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインの `--top NAME`・`-O0`・`-O1`・`-O2`・`--debug`・`--compat strict|nsl`・`-I DIR`・`-D NAME[=VALUE]` で上書き・追加可）を用い、1個以上の入力ファイル引数が指定されたときはそれらのファイルを指定順に1つのコンパイル単位（`--compat` 省略時に全入力ファイルが `.nsl` 拡張子を持つ場合は `nsl` 互換モード、それ以外は指定された互換モード、既定値 `strict`）として解析し、対象モジュール（`--top NAME` 指定時は `NAME`、省略時はマニフェストの `build.top` または最終モジュール）の SystemVerilog を一時領域に生成して外部論理合成器 `yosys`（`--yosys PATH`、環境変数 `YOSYS`、または実行環境パスから解決）による早期 PPA 見積もりを実行しなければならない。
+- <a id="cli-1.8-002"></a>**CLI-1.8-002** `[SHALL]` `nsx ppa` は、対象モジュールおよび到達可能な階層サブモジュールについて Yosys 論理合成後の総ゲートセル数・組み合わせ論理セル数・フリップフロップビット数・メモリビット数・およびフリップフロップ境界で区切った最長組み合わせ論理段数を算出し、クリティカルパスの始点および終点の SystemVerilog ネット名を NSX の論理信号名（端子・レジスタ・構造体メンバ・状態機械の状態レジスタ・メモリ・サブモジュール階層パスおよびビット位置）とソース位置（ファイル名および行番号）へ逆対応付けしなければならない。
+- <a id="cli-1.8-003"></a>**CLI-1.8-003** `[SHALL]` `nsx ppa` は、`--json` 未指定時はモジュール別内訳・全体集計・およびクリティカルパス情報（最大論理段数・始点・終点）の整形表を標準出力に表示し、`--json` 指定時は `schema_version` が `"1.0"` で `top_module`・`yosys_version`・`summary`・`critical_path`・および `modules` を含む JSON レポートを標準出力に出力しなければならない。
+- <a id="cli-1.8-004"></a>**CLI-1.8-004** `[SHALL]` `nsx ppa` は、終了経路にかかわらず作成した一時ファイルを削除した上で、コンパイルおよび Yosys 見積もりが完了したとき終了コード `0` を返し、構文・意味エラー・対象トップモジュール未検出・または生成 HDL の Yosys 合成失敗があるとき終了コード `1` を返し、未知のオプション・引数値の欠落・マニフェスト不正・依存解決失敗・外部ツール（`nsxc`・`firtool`・`yosys`）の未検出（`yosys` 未検出時は導入方法および `--yosys PATH`・環境変数 `YOSYS` の案内を標準エラー出力に含める）・または入出力エラーによって見積もりを完了できないとき終了コード `2` を返さなければならない。
+
 ## 2. コンパイラ `nsxc`
 
 ```text
@@ -268,5 +286,5 @@ nsxc [OPTIONS] FILE...
 
 - <a id="cli-3.0-001"></a>**CLI-3.0-001** `[SHALL]` `nsx` と `nsxc` は、診断メッセージを標準エラー出力に出力しなければならない。
 - <a id="cli-3.0-002"></a>**CLI-3.0-002** `[SHALL]` `nsx` と `nsxc` は、未知のオプション、引数値の欠落、または規定外のオプション値をエラーとして拒否しなければならない。
-- <a id="cli-3.0-003"></a>**CLI-3.0-003** `[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、第1.5節の `nsx sim`・`nsx test`、第1.6節の `nsx lec`、および第1.7節の `nsx diagram` の終了コード（`0`/`1`/`2`）に従いつつ、エラー終了時に非ゼロの終了コードを返さなければならない。
+- <a id="cli-3.0-003"></a>**CLI-3.0-003** `[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、第1.5節の `nsx sim`・`nsx test`、第1.6節の `nsx lec`、第1.7節の `nsx diagram`、および第1.8節の `nsx ppa` の終了コード（`0`/`1`/`2`）に従いつつ、エラー終了時に非ゼロの終了コードを返さなければならない。
 - <a id="cli-3.0-004"></a>**CLI-3.0-004** `[SHALL]` コンパイルまたは整形の検査に失敗した場合、`nsx` と `nsxc` は既存の出力ファイルおよび対象ファイルを書き換えずに保持しなければならない。

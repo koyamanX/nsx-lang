@@ -2315,18 +2315,56 @@ void dfsTopoSortModules(
   orderedOut.push_back(it->second);
 }
 
+void prependSpecializedCoreModules(
+    const StructuredProgram &structuredProg,
+    const std::unordered_map<std::string, SpecializationTask> &taskByName,
+    const SemaSharedEnv &sharedEnv, CoreProgram &coreProg) {
+  std::unordered_set<std::string> existingNames;
+  for (const auto &cm : coreProg.modules)
+    existingNames.insert(cm.name);
+
+  std::vector<CoreModule> extraMods;
+  for (const auto &sm : structuredProg.modules) {
+    if (sm.isExternal || existingNames.count(sm.specializedName) > 0)
+      continue;
+    if (sharedEnv.config.target == CompileTarget::Synth && sm.isSimulation)
+      continue;
+    auto tit = taskByName.find(sm.specializedName);
+    if (tit == taskByName.end() || tit->second.mod == nullptr)
+      continue;
+    DiagnosticEngine specDiag;
+    std::vector<std::string> specReqs;
+    ModuleElaborator fullElab(*tit->second.decl, *tit->second.mod, sharedEnv,
+                              specDiag, specReqs);
+    CoreModule specCm =
+        fullElab.run(&tit->second.overrides, sm.specializedName);
+    if (!specDiag.hasError) {
+      existingNames.insert(sm.specializedName);
+      extraMods.push_back(std::move(specCm));
+    }
+  }
+  if (!extraMods.empty()) {
+    extraMods.insert(extraMods.end(),
+                     std::make_move_iterator(coreProg.modules.begin()),
+                     std::make_move_iterator(coreProg.modules.end()));
+    coreProg.modules = std::move(extraMods);
+  }
+}
+
 } // namespace
 
 void buildStructuredProgram(const SourceUnitAST &unit,
                             const SemaSharedEnv &sharedEnv,
                             const StructuredUnitSummary &summary,
-                            StructuredProgram &out) {
+                            StructuredProgram &out,
+                            CoreProgram *specializedCoreOut) {
   SpecializationRegistry registry(sharedEnv);
   std::vector<std::string> roots =
       seedRootSpecializations(unit, sharedEnv, summary, registry);
 
   std::vector<std::string> buildOrder;
   std::unordered_map<std::string, StructuredModule> builtByName;
+  std::unordered_map<std::string, SpecializationTask> taskByName;
   while (registry.hasPending()) {
     SpecializationTask task = registry.popNext();
     DiagnosticEngine scratchDiag;
@@ -2345,6 +2383,7 @@ void buildStructuredProgram(const SourceUnitAST &unit,
     StructuredModuleExtractor extractor(elab, shallowCm, registry, specName);
     StructuredModule sm = extractor.extract(task.mod == nullptr);
     buildOrder.push_back(specName);
+    taskByName.emplace(specName, std::move(task));
     builtByName.emplace(std::move(specName), std::move(sm));
   }
 
@@ -2369,6 +2408,11 @@ void buildStructuredProgram(const SourceUnitAST &unit,
 
   for (auto &m : out.modules)
     m.isTop = (m.specializedName == out.topModule);
+
+  if (specializedCoreOut != nullptr) {
+    prependSpecializedCoreModules(out, taskByName, sharedEnv,
+                                  *specializedCoreOut);
+  }
 }
 
 } // namespace nsx::fe::sema_detail

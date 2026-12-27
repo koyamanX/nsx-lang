@@ -335,7 +335,8 @@ struct StructuredUnitSummary {
 void buildStructuredProgram(const SourceUnitAST &unit,
                             const SemaSharedEnv &sharedEnv,
                             const StructuredUnitSummary &summary,
-                            StructuredProgram &out);
+                            StructuredProgram &out,
+                            CoreProgram *specializedCoreOut = nullptr);
 
 class StructuredModuleExtractor;
 
@@ -352,7 +353,8 @@ public:
         poisonedDeclares_(sharedEnv.poisonedDeclares),
         index_(sharedEnv.index), indexMaps_(sharedEnv.indexMaps) {}
 
-  CoreModule run();
+  CoreModule run(const ModuleParamOverrides *overrides = nullptr,
+                 const std::string &overrideName = {});
   CoreModule runShallowForStructured(const ModuleParamOverrides *overrides);
 
 private:
