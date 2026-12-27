@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace nsx::sim {
 
@@ -16,6 +17,8 @@ enum class SimWaveFormat {
 };
 
 bool detectSimWaveFormat(const std::string &path, SimWaveFormat &fmtOut);
+
+std::string jsonEscapeSimText(std::string_view text);
 
 std::string renderSimWaveformVcd(const nsx::fe::CoreModule &mod,
                                  const SimRunResult &res);
