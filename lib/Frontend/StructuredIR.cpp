@@ -1799,10 +1799,13 @@ private:
         startIdx = 1;
       } else if (fmtE->kind == ExprAST::Kind::Ident) {
         auto it = elab_.scopes_[0].paramStrs.find(fmtE->name);
-        if (it != elab_.scopes_[0].paramStrs.end() && it->second.has_value()) {
-          node->hasFormat = true;
-          node->formatStr = *it->second;
-          startIdx = 1;
+        if (it != elab_.scopes_[0].paramStrs.end()) {
+          const std::optional<std::string> &optFmt = it->second;
+          if (optFmt.has_value()) {
+            node->hasFormat = true;
+            node->formatStr = *optFmt;
+            startIdx = 1;
+          }
         }
       }
     }
