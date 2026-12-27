@@ -1581,6 +1581,140 @@ def test_nsx_sim_and_test_subcommands(nsx: Path, nsxc: Path) -> None:
         assert _run([str(nsx), "test", "-j", "0"], cwd=proj).returncode == 2
 
 
+def test_nsx_test_coverage_and_json_report(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.5-007, CLI-1.5-008: nsx test --coverage / --coverage-json ガード・行・FSM カバレッジ計測と合算。"""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_cov_") as tmp:
+        root = Path(tmp)
+
+        # 外部依存パッケージのモジュールは自パッケージのカバレッジ集計から除外されることを確認する。
+        ext_dep = root / "ext_cov_dep"
+        (ext_dep / "src").mkdir(parents=True)
+        (ext_dep / "nsx.toml").write_text(
+            '[package]\nname = "ext_cov_dep"\n[build]\nsources = ["src/ext.nsx"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (ext_dep / "src" / "ext.nsx").write_text(
+            "declare ExtBias { input x[8]; output y[8]; }\n"
+            "module ExtBias {\n"
+            "    if (x == 8'hFF) y = 8'h00;\n"
+            "    else y = x + 8'd1;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        # 未訪問状態 S_ERR を含む FSM と分岐を持つ自パッケージ DUT を用意し、複数テストベンチの並列合算を確認する。
+        proj = root / "cov_proj"
+        (proj / "src").mkdir(parents=True)
+        (proj / "tests").mkdir(parents=True)
+        (proj / "nsx.toml").write_text(
+            '[package]\nname = "cov_proj"\n'
+            '[build]\nsources = ["src/ctrl.nsx"]\ntop = "CtrlFsm"\n'
+            '[test]\nsources = ["tests/tb_ctrl.nsx"]\n'
+            '[dependencies]\next_cov_dep = { path = "../ext_cov_dep" }\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "src" / "ctrl.nsx").write_text(
+            "declare CtrlFsm { input go_a, go_b, err_in; output out_v[8]; }\n"
+            "module CtrlFsm {\n"
+            "    ExtBias b;\n"
+            "    reg acc[8] = 8'd0;\n"
+            "    state_name IDLE, PATH_A, PATH_B, S_ERR;\n"
+            "    b.x = acc;\n"
+            "    out_v = b.y;\n"
+            "    state IDLE {\n"
+            "        if (go_a) goto PATH_A;\n"
+            "        if (go_b) goto PATH_B;\n"
+            "        if (err_in) goto S_ERR;\n"
+            "    }\n"
+            "    state PATH_A {\n"
+            "        acc := 8'h10;\n"
+            "        goto IDLE;\n"
+            "    }\n"
+            "    state PATH_B {\n"
+            "        acc := 8'h20;\n"
+            "        goto IDLE;\n"
+            "    }\n"
+            "    state S_ERR {\n"
+            "        acc := 8'hEE;\n"
+            "        goto IDLE;\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "tests" / "tb_ctrl.nsx").write_text(
+            "declare TbOnlyA simulation { output ok; }\n"
+            "module TbOnlyA {\n"
+            "    CtrlFsm dut;\n"
+            "    reg step[3] = 3'd0;\n"
+            "    dut.go_a = (step == 3'd0);\n"
+            "    dut.go_b = 1'b0;\n"
+            "    dut.err_in = 1'b0;\n"
+            "    step := step + 3'd1;\n"
+            "    ok = (dut.out_v == 8'h11);\n"
+            "    if (step == 3'd3) {\n"
+            "        if (dut.out_v == 8'h11) _finish(); else _stop();\n"
+            "    }\n"
+            "}\n"
+            "declare TbOnlyB simulation { output ok; }\n"
+            "module TbOnlyB {\n"
+            "    CtrlFsm dut;\n"
+            "    reg step[3] = 3'd0;\n"
+            "    dut.go_a = 1'b0;\n"
+            "    dut.go_b = (step == 3'd0);\n"
+            "    dut.err_in = 1'b0;\n"
+            "    step := step + 3'd1;\n"
+            "    ok = (dut.out_v == 8'h21);\n"
+            "    if (step == 3'd3) {\n"
+            "        if (dut.out_v == 8'h21) _finish(); else _stop();\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        # 単一テストのみ選択時は PATH_B と S_ERR が未訪問となることを確認する。
+        cov_a = root / "cov_a.json"
+        r_a = _run(
+            [str(nsx), "test", "--filter", "TbOnlyA", "--coverage", "--coverage-json", str(cov_a)],
+            cwd=proj,
+        )
+        assert r_a.returncode == 0, r_a.stderr
+        assert "Coverage Summary:" in r_a.stdout and "S_ERR" in r_a.stdout
+        rep_a = json.loads(cov_a.read_text(encoding="utf-8"))
+        assert rep_a["schema_version"] == "1.0"
+        assert [f["file"] for f in rep_a["files"]] == ["src/ctrl.nsx"]
+        assert rep_a["fsms"][0]["unvisited_states"] == ["PATH_B", "S_ERR"]
+
+        # 並列実行 (-j 2) 時は TbOnlyA と TbOnlyB の訪問状態・発火ガードが合算され、S_ERR のみ未訪問となることを確認する。
+        cov_ab = root / "cov_ab.json"
+        r_ab = _run(
+            [str(nsx), "test", "-j", "2", "--coverage", f"--coverage-json={cov_ab}", "--json"],
+            cwd=proj / "src",
+        )
+        assert r_ab.returncode == 0, r_ab.stderr
+        stdout_json = json.loads(r_ab.stdout)
+        file_json = json.loads(cov_ab.read_text(encoding="utf-8"))
+        assert stdout_json["coverage"] == file_json
+        fsm_ab = file_json["fsms"][0]
+        assert fsm_ab["visited_states"] == ["IDLE", "PATH_A", "PATH_B"]
+        assert fsm_ab["unvisited_states"] == ["S_ERR"]
+        assert fsm_ab["states_covered"] == 3 and fsm_ab["states_total"] == 4
+        assert fsm_ab["transitions_covered"] == 4 and fsm_ab["transitions_total"] == 6
+        assert file_json["files"][0]["uncovered_lines"] == [11, 22, 23]
+
+        # 入力ファイル衝突および不正な --coverage-json 指定は終了コード 2 で拒否され既存ファイルを破壊しないことを確認する。
+        ctrl_path = proj / "src" / "ctrl.nsx"
+        orig_ctrl = ctrl_path.read_text(encoding="utf-8")
+        r_col = _run([str(nsx), "test", "--coverage-json", str(ctrl_path)], cwd=proj)
+        assert r_col.returncode == 2 and ctrl_path.read_text(encoding="utf-8") == orig_ctrl
+        assert _run([str(nsx), "test", "--coverage-json"], cwd=proj).returncode == 2
+        assert _run([str(nsx), "test", "--coverage-json", str(proj)], cwd=proj).returncode == 2
+
+
 def test_nsx_lec_circuits_and_codegen(nsx: Path, nsxc: Path) -> None:
     """CLI-1.6-001..007: nsx lec 回路間等価検証および --codegen SystemVerilog 翻訳等価検証。"""
     with tempfile.TemporaryDirectory(prefix="nsx_cli_lec_") as tmp:
@@ -2051,6 +2185,14 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
         ],
         test_nsx_sim_and_test_subcommands,
+    ),
+    (
+        "nsx_test_coverage_and_json_report",
+        [
+            "CLI-1.5-007", "CLI-1.5-008",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_nsx_test_coverage_and_json_report,
     ),
     (
         "nsx_lec_circuits_and_codegen",

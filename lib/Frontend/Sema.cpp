@@ -373,8 +373,18 @@ CoreWire ModuleElaborator::buildCoreWire(
     // @req NSX-3.1-019
     if (inoutDrives_[rawIoName].size() > 1)
       addReqOnce("NSX-3.1-018");
-    for (const auto &ws : inoutDrives_[rawIoName])
-      resNode->args.push_back(buildInoutDriverExpr(ws, sym.width));
+    for (const auto &ws : inoutDrives_[rawIoName]) {
+      auto drvExpr = buildInoutDriverExpr(ws, sym.width);
+      if (rawIoName == wName) {
+        CoreGuardedValue drvGv;
+        drvGv.loc = ws.loc;
+        drvGv.guard = makeConst(1, FeAPInt(256, 1), ws.loc);
+        drvGv.value = drvExpr;
+        drvGv.coverageGuard = buildGuardExpr(ws.conds, ws.loc);
+        cw.resolvedInoutDrivers.push_back(std::move(drvGv));
+      }
+      resNode->args.push_back(std::move(drvExpr));
+    }
     CoreGuardedValue gv;
     gv.loc = sym.loc;
     gv.guard = makeConst(1, FeAPInt(256, 1), sym.loc);
@@ -436,6 +446,7 @@ void ModuleElaborator::flushCoreRegs(CoreModule &out, size_t &emittedRegIdx) {
     cr.displayName = sym.displayName;
     cr.fsmStateNames = sym.fsmStateNames;
     cr.rawFsmTransitions = sym.rawFsmTransitions;
+    cr.deadFsmTransitions = sym.deadFsmTransitions;
     cr.loc = sym.loc;
     // @req NSX-3.1-009
     // @req NSX-3.1-010
@@ -588,6 +599,7 @@ void ModuleElaborator::emitCoreOutputsAndInouts(
       gv.loc = ws.loc;
       gv.guard = makeConst(1, FeAPInt(256, 1), ws.loc);
       gv.value = buildInoutDriverExpr(ws, sym.width);
+      gv.coverageGuard = buildGuardExpr(ws.conds, ws.loc);
       cio.drives.push_back(std::move(gv));
     }
     out.inouts.push_back(std::move(cio));
@@ -692,19 +704,26 @@ void ModuleElaborator::remapCoreExpr(std::shared_ptr<CoreExpr> &e) {
     remapCoreExpr(a);
 }
 
+void ModuleElaborator::remapGuardedList(std::vector<CoreGuardedValue> &list) {
+  for (auto &d : list) {
+    remapCoreExpr(d.guard);
+    remapCoreExpr(d.value);
+    remapCoreExpr(d.coverageGuard);
+  }
+}
+
 void ModuleElaborator::remapOutputShadowInModule(CoreModule &out) {
   if (outputShadow_.empty())
     return;
-  for (auto &w : out.wires)
-    for (auto &d : w.drives) {
-      remapCoreExpr(d.guard);
-      remapCoreExpr(d.value);
-    }
-  for (auto &r : out.registers)
-    for (auto &w : r.writes) {
-      remapCoreExpr(w.guard);
-      remapCoreExpr(w.value);
-    }
+  for (auto &w : out.wires) {
+    remapGuardedList(w.drives);
+    remapGuardedList(w.resolvedInoutDrivers);
+  }
+  for (auto &r : out.registers) {
+    remapGuardedList(r.writes);
+    remapGuardedList(r.rawFsmTransitions);
+    remapGuardedList(r.deadFsmTransitions);
+  }
   for (auto &m : out.memories)
     for (auto &w : m.writes) {
       remapCoreExpr(w.guard);
@@ -712,21 +731,12 @@ void ModuleElaborator::remapOutputShadowInModule(CoreModule &out) {
       remapCoreExpr(w.data);
     }
   for (auto &o : out.outputs)
-    for (auto &d : o.drives) {
-      remapCoreExpr(d.guard);
-      remapCoreExpr(d.value);
-    }
+    remapGuardedList(o.drives);
   for (auto &io : out.inouts)
-    for (auto &d : io.drives) {
-      remapCoreExpr(d.guard);
-      remapCoreExpr(d.value);
-    }
+    remapGuardedList(io.drives);
   for (auto &ei : out.externalInstances)
     for (auto &idrv : ei.inputDrives)
-      for (auto &d : idrv.second) {
-        remapCoreExpr(d.guard);
-        remapCoreExpr(d.value);
-      }
+      remapGuardedList(idrv.second);
   for (auto &st : out.simTasks) {
     remapCoreExpr(st.guard);
     for (auto &a : st.args)
@@ -1616,6 +1626,17 @@ SemanticSymbolKind toPortSemanticKind(PortDeclAST::Dir dir) {
   return SemanticSymbolKind::Inout;
 }
 
+bool takePureIntVal(
+    const ExprAST *e, FeAPInt &out,
+    const std::unordered_map<std::string, std::optional<int32_t>> *params =
+        nullptr) {
+  auto ev = evalPureIntExpr(e, params);
+  if (!ev)
+    return false;
+  out = std::move(*ev);
+  return true;
+}
+
 void indexDeclarePorts(
     const DeclareAST &d, UnitElabContext &ctx,
     const std::unordered_map<std::string, std::optional<int32_t>> &paramMap,
@@ -1631,9 +1652,10 @@ void indexDeclarePorts(
         if (s.widthExpr) {
           indexPureExprParamRefs(s.widthExpr.get(), d.name, *ctx.index,
                                  &memberIds, ctx.indexMaps.topParamIds);
-          auto ev = evalPureIntExpr(s.widthExpr.get(), &paramMap);
-          if (ev && ev->sgt(0) && ev->ult(65536))
-            w = static_cast<unsigned>(ev->getZExtValue());
+          FeAPInt ev(1, 0);
+          if (takePureIntVal(s.widthExpr.get(), ev, &paramMap) && ev.sgt(0) &&
+              ev.ult(65536))
+            w = static_cast<unsigned>(ev.getZExtValue());
           else
             resolved = false;
         } else if (s.width >= 1 && s.width <= 65535) {
@@ -1742,9 +1764,10 @@ void indexTopDeclareSymbols(const DeclareAST &d, UnitElabContext &ctx) {
     if (!pr.isString && pr.defaultIntExpr) {
       indexPureExprParamRefs(pr.defaultIntExpr.get(), d.name, *ctx.index,
                              &memberIds, ctx.indexMaps.topParamIds);
-      if (auto pv = evalPureIntExpr(pr.defaultIntExpr.get(), &localParams)) {
-        if (pv->getSignificantBits() <= 64)
-          resolvedVal = static_cast<int32_t>(pv->getSExtValue());
+      FeAPInt pv(1, 0);
+      if (takePureIntVal(pr.defaultIntExpr.get(), pv, &localParams) &&
+          pv.getSignificantBits() <= 64) {
+        resolvedVal = static_cast<int32_t>(pv.getSExtValue());
       }
     }
     if (!pr.isString)
@@ -1828,14 +1851,15 @@ StructMemberLayout evalSingleStructMember(const StructMemberAST &m,
       memberPoisoned = true;
       structErr = true;
     } else {
-      auto ev = evalPureIntExpr(m.widthExpr.get());
-      if (!ev || ev->sle(0) || ev->uge(65536)) {
+      FeAPInt ev(1, 0);
+      if (!takePureIntVal(m.widthExpr.get(), ev) || ev.sle(0) ||
+          ev.uge(65536)) {
         diag.error("E4010", "sema", m.widthLoc,
                    "struct member width must be a positive integer");
         memberPoisoned = true;
         structErr = true;
       } else {
-        mw = static_cast<unsigned>(ev->getZExtValue());
+        mw = static_cast<unsigned>(ev.getZExtValue());
       }
     }
   }
@@ -1921,9 +1945,10 @@ void evalTopParamCandidate(
     return;
   }
   if (pr.hasDefault && pr.defaultIntExpr) {
-    if (auto pv = evalPureIntExpr(pr.defaultIntExpr.get(), &topParamInts)) {
-      if (pv->getSignificantBits() <= 64)
-        candInt = static_cast<int32_t>(pv->getSExtValue());
+    FeAPInt pv(1, 0);
+    if (takePureIntVal(pr.defaultIntExpr.get(), pv, &topParamInts) &&
+        pv.getSignificantBits() <= 64) {
+      candInt = static_cast<int32_t>(pv.getSExtValue());
     }
   }
 }

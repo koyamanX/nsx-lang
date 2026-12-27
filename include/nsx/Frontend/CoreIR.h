@@ -99,6 +99,7 @@ struct CoreExpr {
 struct CoreGuardedValue {
   std::shared_ptr<CoreExpr> guard; // 1-bit expression
   std::shared_ptr<CoreExpr> value; // same width as target
+  std::shared_ptr<CoreExpr> coverageGuard;
   SourceLoc loc;
 };
 
@@ -117,6 +118,7 @@ struct CoreWire {
   std::string name;
   unsigned width = 1;
   std::vector<CoreGuardedValue> drives;
+  std::vector<CoreGuardedValue> resolvedInoutDrivers;
   SourceLoc loc;
   std::vector<std::string> reqIds;
 };
@@ -137,6 +139,7 @@ struct CoreReg {
   std::vector<CoreGuardedValue> writes;
   std::vector<std::string> fsmStateNames;
   std::vector<CoreGuardedValue> rawFsmTransitions;
+  std::vector<CoreGuardedValue> deadFsmTransitions;
   SourceLoc loc;
   std::vector<std::string> reqIds;
 };

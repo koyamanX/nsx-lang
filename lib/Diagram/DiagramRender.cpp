@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <iomanip>
 #include <ios> // IWYU pragma: keep
+#include <locale>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -649,6 +650,7 @@ std::string mermaidStateIdent(const DiagramNode &n) {
 
 std::string renderFsmMermaid(const DiagramGraph &graph) {
   std::ostringstream os;
+  os.imbue(std::locale::classic());
   os << "stateDiagram-v2\n";
 
   std::unordered_map<std::string, size_t> labelCounts;
@@ -690,6 +692,7 @@ std::string renderFsmMermaid(const DiagramGraph &graph) {
 
 std::string renderFlowchartMermaid(const DiagramGraph &graph, const char *dir) {
   std::ostringstream os;
+  os.imbue(std::locale::classic());
   os << "flowchart " << dir << "\n";
   for (const auto &n : graph.nodes) {
     os << "  " << mermaidFlowId(n.id) << "[\""
@@ -711,6 +714,7 @@ std::string renderFlowchartMermaid(const DiagramGraph &graph, const char *dir) {
 
 std::string renderDiagramJson(const DiagramGraph &graph) {
   std::ostringstream os;
+  os.imbue(std::locale::classic());
   os << "{\"schema_version\":\"1.0\",\"id\":\"root\",\"kind\":";
   writeJsonStr(os, diagramKindToString(graph.kind));
   os << ",\"module\":";
@@ -743,6 +747,7 @@ std::string renderDiagramSvg(const DiagramGraph &graph) {
   auto [canvasW, canvasH] = computeSvgCanvasDimensions(graph, anchorTbl);
 
   std::ostringstream os;
+  os.imbue(std::locale::classic());
   os << "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ";
   writeFixedNum(os, canvasW);
   os << ' ';
