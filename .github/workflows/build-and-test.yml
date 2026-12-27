@@ -13,6 +13,7 @@ on:
       - 'scripts/**'
       - 'cmake/**'
       - 'stdlib/**'
+      - 'packages/ui/**'
       - 'third_party/**'
       - '.clang-tidy'
       - '.jscpd.json'
@@ -39,6 +40,7 @@ jobs:
       core: ${{ steps.filter.outputs.core }}
       cpp: ${{ steps.filter.outputs.cpp }}
       submodules: ${{ steps.filter.outputs.submodules }}
+      ui: ${{ steps.filter.outputs.ui }}
     steps:
       - name: Detect changed components
         id: filter
@@ -61,6 +63,9 @@ jobs:
           SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "third_party"}
           SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "cmake/", "third_party/")
 
+          UI_EXACT = {".github/workflows/build-and-test.yml"}
+          UI_PREFIXES = ("packages/ui/",)
+
           def is_core(path):
               return path in CORE_EXACT or path.startswith(CORE_PREFIXES)
 
@@ -70,9 +75,13 @@ jobs:
           def is_submodule(path):
               return path in SUB_EXACT or path.startswith(SUB_PREFIXES)
 
+          def is_ui(path):
+              return path in UI_EXACT or path.startswith(UI_PREFIXES)
+
           run_core = True
           run_cpp = True
           run_submodules = True
+          run_ui = True
           if os.environ.get("EVENT_NAME") == "pull_request":
               repo = os.environ["GITHUB_REPOSITORY"]
               pr = os.environ["PR_NUMBER"]
@@ -93,16 +102,19 @@ jobs:
                       run_core = any(is_core(p) for p in changed)
                       run_cpp = any(is_cpp(p) for p in changed)
                       run_submodules = any(is_submodule(p) for p in changed)
+                      run_ui = any(is_ui(p) for p in changed)
               except Exception as exc:
                   print(f"::warning::Failed to detect PR changed files ({exc}); running full checks.")
                   run_core = True
                   run_cpp = True
                   run_submodules = True
+                  run_ui = True
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"core={'true' if run_core else 'false'}\n")
               fh.write(f"cpp={'true' if run_cpp else 'false'}\n")
               fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
+              fh.write(f"ui={'true' if run_ui else 'false'}\n")
 
   clang-tidy:
     name: Static analysis (clang-tidy, cppcheck, lizard, jscpd, include-cleaner, iwyu)
@@ -395,9 +407,34 @@ jobs:
             cat "build/verify-${{ matrix.submodule }}.md" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+  ui-package:
+    name: Shared UI package (packages/ui)
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/ui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: packages/ui/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+      - name: Run unit and rendering tests
+        run: npm test
+      - name: Build package
+        run: npm run build
+
   build-and-tests:
     name: NSX build and tests
-    needs: [changes, clang-tidy, standalone-and-wasm, compiler-and-compliance, submodule-regression]
+    needs: [changes, clang-tidy, standalone-and-wasm, compiler-and-compliance, submodule-regression, ui-package]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -409,7 +446,8 @@ jobs:
           standalone_result="${{ needs.standalone-and-wasm.result }}"
           core_result="${{ needs.compiler-and-compliance.result }}"
           sub_result="${{ needs.submodule-regression.result }}"
-          echo "changes=$changes_result clang-tidy=$tidy_result standalone-and-wasm=$standalone_result compiler-and-compliance=$core_result submodule-regression=$sub_result"
+          ui_result="${{ needs.ui-package.result }}"
+          echo "changes=$changes_result clang-tidy=$tidy_result standalone-and-wasm=$standalone_result compiler-and-compliance=$core_result submodule-regression=$sub_result ui-package=$ui_result"
           if [[ "$changes_result" != "success" ]]; then
             exit 1
           fi
@@ -423,5 +461,8 @@ jobs:
             exit 1
           fi
           if [[ "$sub_result" != "success" && "$sub_result" != "skipped" ]]; then
+            exit 1
+          fi
+          if [[ "$ui_result" != "success" && "$ui_result" != "skipped" ]]; then
             exit 1
           fi
