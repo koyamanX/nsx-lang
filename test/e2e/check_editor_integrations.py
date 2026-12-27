@@ -249,42 +249,47 @@ def verify_headless_vim(repo_root: Path) -> None:
 
     with tempfile.TemporaryDirectory(prefix="nsx_vim_check_") as td:
         work = Path(td)
-        sample_nsx = work / "sample.nsx"
-        sample_nsl = work / "legacy.nsl"
-        sample_nsx.write_text(
-            "declare Counter {\ninput en;\noutput y[4];\n}\n",
-            encoding="utf-8",
+        shutil.copytree(vim_dir, work / "vim_rtp")
+        (work / "sample.nsx").write_bytes(
+            b"declare Counter {\ninput en;\noutput y[4];\n}\n"
         )
-        sample_nsl.write_text("declare Legacy { input a; }\n", encoding="utf-8")
+        (work / "legacy.nsl").write_bytes(b"declare Legacy { input a; }\n")
         report_file = work / "vim_report.txt"
         vim_script = work / "check.vim"
-        vim_script.write_text(
-            "filetype off\n"
-            f"set runtimepath^={vim_dir.as_posix()}\n"
-            "filetype plugin indent on\n"
-            "syntax enable\n"
-            "set shiftwidth=4 expandtab hidden\n"
-            f"execute 'edit! ' . fnameescape('{sample_nsx.as_posix()}')\n"
-            "normal! gg=G\n"
-            "let g:nsx_ft1 = &filetype\n"
-            "let g:nsx_syn1 = get(b:, 'current_syntax', '')\n"
-            "let g:nsx_cms1 = &commentstring\n"
-            "let g:nsx_ind2 = indent(2)\n"
-            "let g:nsx_ind4 = indent(4)\n"
-            f"execute 'edit! ' . fnameescape('{sample_nsl.as_posix()}')\n"
-            "let g:nsx_ft2 = &filetype\n"
-            f"call writefile([g:nsx_ft1, g:nsx_syn1, g:nsx_cms1, string(g:nsx_ind2), string(g:nsx_ind4), g:nsx_ft2], '{report_file.as_posix()}')\n"
-            "qall!\n",
-            encoding="utf-8",
+        vim_script.write_bytes(
+            b"filetype off\n"
+            b"set runtimepath^=./vim_rtp\n"
+            b"filetype plugin indent on\n"
+            b"syntax enable\n"
+            b"set shiftwidth=4 expandtab hidden\n"
+            b"edit! sample.nsx\n"
+            b"normal! gg=G\n"
+            b"let g:nsx_ft1 = &filetype\n"
+            b"let g:nsx_syn1 = get(b:, 'current_syntax', '')\n"
+            b"let g:nsx_cms1 = &commentstring\n"
+            b"let g:nsx_ind2 = indent(2)\n"
+            b"let g:nsx_ind4 = indent(4)\n"
+            b"edit! legacy.nsl\n"
+            b"let g:nsx_ft2 = &filetype\n"
+            b"call writefile([g:nsx_ft1, g:nsx_syn1, g:nsx_cms1, string(g:nsx_ind2), string(g:nsx_ind4), g:nsx_ft2], 'vim_report.txt')\n"
+            b"qall!\n"
         )
 
         res = subprocess.run(
-            [vim_bin, "--clean", "-n", "-es", "-S", str(vim_script)],
+            [vim_bin, "--clean", "-n", "-es", "-V1vim_err.log", "-S", "check.vim"],
+            cwd=str(work),
             capture_output=True,
             text=True,
             timeout=15,
         )
-        assert res.returncode == 0, f"Headless Vim failed: rc={res.returncode} stderr={res.stderr}"
+        err_log = (
+            (work / "vim_err.log").read_text(encoding="utf-8", errors="replace")
+            if (work / "vim_err.log").is_file()
+            else ""
+        )
+        assert res.returncode == 0, (
+            f"Headless Vim failed: rc={res.returncode} stderr={res.stderr} log={err_log}"
+        )
         lines = report_file.read_text(encoding="utf-8").splitlines()
         assert lines == ["nsx", "nsx", "// %s", "4", "0", "nsx"], (
             f"Unexpected Vim headless verification output: {lines}"
