@@ -50,7 +50,7 @@ Downstream modules can either `#include "<pkg>.nsxh"` (e.g. `#include "fifo.nsxh
   - **Semantics**: Combinational fixed-priority one-hot arbiter (`req[0]` highest priority, `req[N - 1]` lowest).
 - **`RoundRobinArbiter`** (`param_int N = 4`):
   - **Ports**: `input req[N]`, `input ack`, `output gnt[N]`, `output valid`.
-  - **Semantics**: Thermometer-mask fair round-robin one-hot arbiter. Holds the active grant while `ack == 0` and rotates priority past the granted requester on `ack & valid`, guaranteeing zero starvation.
+  - **Semantics**: Thermometer-mask fair round-robin one-hot arbiter. Holds the active grant across stall cycles (`ack == 0`) while the granted requester keeps asserting `req`, and rotates priority past the granted requester on `ack & valid`, guaranteeing zero starvation.
 
 ### 3. `nsx_std_sram` (`stdlib/sram`)
 - **`Sram1RW`** (`param_int DATA_W = 8`, `param_int ADDR_W = 4`; depth `1 << ADDR_W`):
@@ -70,12 +70,15 @@ Downstream modules can either `#include "<pkg>.nsxh"` (e.g. `#include "fifo.nsxh
 
 ### 5. `nsx_std_io` (`stdlib/io`)
 - **`UartTx`** (`param_int CLKS_PER_BIT = 4`, `param_int DIV_W = 16`):
+  - **Parameter Constraints**: `CLKS_PER_BIT >= 1`, `DIV_W >= 1`, and `CLKS_PER_BIT <= (1 << DIV_W)` (enforced at elaboration).
   - **Ports**: `input start`, `input tx_data[8]`, `output tx`, `output busy, done`.
-  - **Semantics**: 8N1 serial transmitter (idle high, 1 start bit, 8 LSB-first data bits, 1 stop bit) supporting zero-gap back-to-back byte transmission.
+  - **Semantics**: 8N1 serial transmitter (idle high, 1 start bit, 8 LSB-first data bits, 1 stop bit). Completing `TX_STOP` pulses `done`, clears `busy`, and returns to `TX_IDLE`, accepting the next byte on the following clock (back-to-back framing with 1 idle high clock in `TX_IDLE` between frames, i.e., `10 * CLKS_PER_BIT + 1` clocks between consecutive frame starts).
 - **`UartRx`** (`param_int CLKS_PER_BIT = 4`, `param_int DIV_W = 16`):
+  - **Parameter Constraints**: `CLKS_PER_BIT >= 2`, `DIV_W >= 1`, and `CLKS_PER_BIT <= (1 << DIV_W)` (enforced at elaboration).
   - **Ports**: `input rx`, `output rx_data[8]`, `output rx_valid, busy, frame_err`.
   - **Semantics**: 8N1 serial receiver with internal 2-FF input synchronization, mid-bit start-bit glitch rejection, mid-bit data/stop oversampling, and framing-error reporting.
 - **`SpiMaster`** (`param_int CLK_DIV = 2`, `param_int DIV_W = 8`):
+  - **Parameter Constraints**: `CLK_DIV >= 1`, `DIV_W >= 1`, and `CLK_DIV <= (1 << DIV_W)` (enforced at elaboration).
   - **Ports**: `input start`, `input tx_data[8]`, `input miso`, `output rx_data[8]`, `output busy, done`, `output cs_n, sclk, mosi`.
   - **Semantics**: SPI Mode 0 (`CPOL = 0, CPHA = 0`) 8-bit MSB-first full-duplex master with half-period clock divider `CLK_DIV`.
 

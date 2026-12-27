@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -156,6 +157,10 @@ module TbSocPeriphIntegration {
     reg cyc[9] = 9'd0;
     reg rx_cnt[2] = 2'd0;
     reg spi_cnt[2] = 2'd0;
+    reg rx_pass[2] = 2'd0;
+    reg spi_pass[2] = 2'd0;
+    reg err_free = 1'b1;
+    reg trig_ok = 1'b0;
 
     cyc := cyc + 9'd1;
     if (cyc == 9'd320) _stop();
@@ -178,40 +183,98 @@ module TbSocPeriphIntegration {
         dut.host_byte = 8'h00;
     }
 
-    if ((cyc == 9'd3) & ~dut.trig_sync) _stop();
-    if (dut.rx_err | mon_uart.frame_err) _stop();
+    if (cyc == 9'd3) {
+        if (dut.trig_sync == 1'b1) {
+            trig_ok := 1'b1;
+        } else {
+            _stop();
+        }
+    }
+    if ((dut.rx_err == 1'b0) & (mon_uart.frame_err == 1'b0)) {
+        err_free := err_free;
+    } else {
+        err_free := 1'b0;
+        _stop();
+    }
 
-    if (dut.spi_done) {
+    if (dut.spi_done == 1'b1) {
         if (spi_cnt == 2'd0) {
-            if (dut.spi_rx_byte != 8'h69) _stop();
-            spi_cnt := 2'd1;
+            if (dut.spi_rx_byte == 8'h69) {
+                spi_pass := spi_pass + 2'd1;
+                spi_cnt := 2'd1;
+            } else {
+                _stop();
+            }
         } else if (spi_cnt == 2'd1) {
-            if (dut.spi_rx_byte != 8'hB4) _stop();
-            spi_cnt := 2'd2;
+            if (dut.spi_rx_byte == 8'hB4) {
+                spi_pass := spi_pass + 2'd1;
+                spi_cnt := 2'd2;
+            } else {
+                _stop();
+            }
         } else {
             _stop();
         }
     }
 
-    if (mon_uart.rx_valid) {
+    if (mon_uart.rx_valid == 1'b1) {
         if (rx_cnt == 2'd0) {
-            if ((mon_uart.rx_data != 8'h96) | (dut.log_rdata != 8'h96)) _stop();
-            rx_cnt := 2'd1;
+            if ((mon_uart.rx_data == 8'h96) & (dut.log_rdata == 8'h96)) {
+                rx_pass := rx_pass + 2'd1;
+                rx_cnt := 2'd1;
+            } else {
+                _stop();
+            }
         } else if (rx_cnt == 2'd1) {
-            if ((mon_uart.rx_data != 8'h4B) | (dut.log_rdata != 8'h4B)) _stop();
-            rx_cnt := 2'd2;
+            if ((mon_uart.rx_data == 8'h4B) & (dut.log_rdata == 8'h4B)) {
+                rx_pass := rx_pass + 2'd1;
+                rx_cnt := 2'd2;
+            } else {
+                _stop();
+            }
         } else {
             _stop();
         }
     }
 
-    if ((rx_cnt == 2'd2) & (spi_cnt == 2'd2)) {
+    if ((err_free == 1'b1) & (trig_ok == 1'b1) &
+        (rx_pass == 2'd2) & (spi_pass == 2'd2) &
+        (rx_cnt == 2'd2) & (spi_cnt == 2'd2)) {
         _finish();
     }
 
-    ok = (rx_cnt == 2'd2) & (spi_cnt == 2'd2);
+    ok = (err_free == 1'b1) & (trig_ok == 1'b1) & (rx_pass == 2'd2) & (spi_pass == 2'd2);
 }
 """
+
+INVALID_IO_CASES: tuple[tuple[str, str], ...] = (
+    (
+        "uart_rx_clks_lt_2",
+        "declare Bad { input rx; output v; }\n"
+        "module Bad { UartRx u(CLKS_PER_BIT = 1); u.rx = rx; v = u.rx_valid; }\n",
+    ),
+    (
+        "uart_tx_div_overflow",
+        "declare Bad { input s; output tx; }\n"
+        "module Bad {\n"
+        "    UartTx u(CLKS_PER_BIT = 5, DIV_W = 2);\n"
+        "    u.start = s; u.tx_data = 8'h00; tx = u.tx;\n"
+        "}\n",
+    ),
+    (
+        "uart_rx_div_overflow",
+        "declare Bad { input rx; output v; }\n"
+        "module Bad { UartRx u(CLKS_PER_BIT = 5, DIV_W = 2); u.rx = rx; v = u.rx_valid; }\n",
+    ),
+    (
+        "spi_div_overflow",
+        "declare Bad { input s, m; output d; }\n"
+        "module Bad {\n"
+        "    SpiMaster u(CLK_DIV = 257, DIV_W = 8);\n"
+        "    u.start = s; u.tx_data = 8'h00; u.miso = m; d = u.done;\n"
+        "}\n",
+    ),
+)
 
 
 def find_optional_firtool(explicit_arg: Path | None, skip_firtool: bool, nsxc_exe: Path) -> Path | None:
@@ -247,36 +310,52 @@ def exec_tool(argv: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Com
 
 def check_repo_stdlib_hygiene() -> None:
     assert (STDLIB_SRC_DIR / "README.md").is_file(), "stdlib/README.md is missing"
+    if shutil.which("git") is not None and (REPO_ROOT / ".git").exists():
+        ls_proc = subprocess.run(
+            ["git", "ls-files", "stdlib"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if ls_proc.returncode == 0:
+            for rel_line in ls_proc.stdout.splitlines():
+                rel_parts = Path(rel_line).parts
+                assert "target" not in rel_parts, f"Tracked build artifact in stdlib: {rel_line}"
     for path in sorted(STDLIB_SRC_DIR.rglob("*")):
-        assert path.name != "target", f"stdlib source tree must not contain build artifact dir: {path}"
+        if "target" in path.relative_to(STDLIB_SRC_DIR).parts:
+            continue
         if path.is_file() and path.suffix in {".toml", ".nsx", ".nsxh", ".md"}:
             head = "\n".join(path.read_text(encoding="utf-8").splitlines()[:3])
             assert "SPDX-License-Identifier: Apache-2.0" in head, f"Missing SPDX license header in {path}"
 
 
+@dataclass(frozen=True)
+class ToolContext:
+    nsx_exe: Path
+    firtool_exe: Path | None
+    circt_verilog_exe: Path | None
+    env: dict[str, str]
+
+
 def verify_project_gate(
-    *,
     proj_dir: Path,
     pkg_name: str,
     synth_modules: tuple[str, ...],
     expected_tests: int,
-    nsx_exe: Path,
-    firtool_exe: Path | None,
-    circt_verilog_exe: Path | None,
-    env: dict[str, str],
+    ctx: ToolContext,
 ) -> dict[str, int]:
-    fmt_proc = exec_tool([str(nsx_exe), "fmt", "--check"], proj_dir, env)
+    fmt_proc = exec_tool([str(ctx.nsx_exe), "fmt", "--check"], proj_dir, ctx.env)
     assert fmt_proc.stdout.strip() == "", f"Unformatted files in {pkg_name}: {fmt_proc.stdout}"
 
     diag_json = proj_dir / "lint_report.json"
-    exec_tool([str(nsx_exe), "lint", "--deny-warnings", "--diagnostics-json", str(diag_json)], proj_dir, env)
+    exec_tool([str(ctx.nsx_exe), "lint", "--deny-warnings", "--diagnostics-json", str(diag_json)], proj_dir, ctx.env)
     lint_items = json.loads(diag_json.read_text(encoding="utf-8"))
     assert lint_items == [], f"Unexpected lint diagnostics in {pkg_name}: {lint_items}"
     diag_json.unlink()
 
     proof_depths: dict[str, int] = {}
     for mod in synth_modules:
-        v_proc = exec_tool([str(nsx_exe), "verify", "--prove", "--top", mod, "--json"], proj_dir, env)
+        v_proc = exec_tool([str(ctx.nsx_exe), "verify", "--prove", "--top", mod, "--json"], proj_dir, ctx.env)
         v_rep = json.loads(v_proc.stdout)
         assert v_rep["passed"] is True, v_rep
         assert v_rep["overall_status"] == "PROVED", v_rep
@@ -287,31 +366,25 @@ def verify_project_gate(
             max_k = max(max_k, int(prop.get("induction_depth", 0)))
         proof_depths[mod] = max_k
 
-    t_proc = exec_tool([str(nsx_exe), "test", "-j", "2", "--json"], proj_dir, env)
+    t_proc = exec_tool([str(ctx.nsx_exe), "test", "-j", "2", "--json"], proj_dir, ctx.env)
     t_rep = json.loads(t_proc.stdout)
     assert t_rep["passed"] is True, t_rep
     assert t_rep["total"] == expected_tests and t_rep["failed_count"] == 0, t_rep
     assert all(item["passed"] is True for item in t_rep["tests"]), t_rep
 
-    exec_tool([str(nsx_exe), "check"], proj_dir, env)
+    exec_tool([str(ctx.nsx_exe), "check"], proj_dir, ctx.env)
 
-    if firtool_exe is not None:
-        exec_tool([str(nsx_exe), "build"], proj_dir, env)
+    if ctx.firtool_exe is not None:
+        exec_tool([str(ctx.nsx_exe), "build"], proj_dir, ctx.env)
         sv_out = proj_dir / "target" / f"{pkg_name}.sv"
         assert sv_out.is_file() and sv_out.stat().st_size > 0, f"Missing SV output: {sv_out}"
-        if circt_verilog_exe is not None:
-            exec_tool([str(circt_verilog_exe), "--parse-only", str(sv_out)], proj_dir, env)
+        if ctx.circt_verilog_exe is not None:
+            exec_tool([str(ctx.circt_verilog_exe), "--parse-only", str(sv_out)], proj_dir, ctx.env)
 
     return proof_depths
 
 
-def build_and_verify_consumer_soc(
-    work_root: Path,
-    nsx_exe: Path,
-    firtool_exe: Path | None,
-    circt_verilog_exe: Path | None,
-    env: dict[str, str],
-) -> dict[str, int]:
+def build_and_verify_consumer_soc(work_root: Path, ctx: ToolContext) -> dict[str, int]:
     soc_dir = work_root / "soc_consumer"
     (soc_dir / "src").mkdir(parents=True)
     (soc_dir / "tests").mkdir(parents=True)
@@ -340,17 +413,53 @@ def build_and_verify_consumer_soc(
     (soc_dir / "src" / "soc_top.nsx").write_text(SOC_TOP_NSX, encoding="utf-8", newline="\n")
     (soc_dir / "tests" / "tb_soc.nsx").write_text(SOC_TB_NSX, encoding="utf-8", newline="\n")
 
-    exec_tool([str(nsx_exe), "fmt"], soc_dir, env)
+    exec_tool([str(ctx.nsx_exe), "fmt"], soc_dir, ctx.env)
     return verify_project_gate(
         proj_dir=soc_dir,
         pkg_name="soc_periph_demo",
         synth_modules=("SocIngressStage", "SocPeriphTop"),
         expected_tests=1,
-        nsx_exe=nsx_exe,
-        firtool_exe=firtool_exe,
-        circt_verilog_exe=circt_verilog_exe,
-        env=env,
+        ctx=ctx,
     )
+
+
+def verify_invalid_io_param_rejections(
+    work_root: Path,
+    nsx_exe: Path,
+    env: dict[str, str],
+) -> None:
+    for case_name, bad_src in INVALID_IO_CASES:
+        bad_dir = work_root / f"neg_{case_name}"
+        (bad_dir / "src").mkdir(parents=True)
+        (bad_dir / "nsx.toml").write_text(
+            "# SPDX-License-Identifier: Apache-2.0\n"
+            "[package]\n"
+            f'name = "neg_{case_name}"\n'
+            'version = "0.1.0"\n'
+            'edition = "1.0"\n\n'
+            "[build]\n"
+            'sources = ["src/bad.nsx"]\n'
+            'top = "Bad"\n\n'
+            "[dependencies]\n"
+            'nsx_std_io = { path = "../stdlib/io" }\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (bad_dir / "src" / "bad.nsx").write_text(
+            f"// SPDX-License-Identifier: Apache-2.0\n{bad_src}",
+            encoding="utf-8",
+            newline="\n",
+        )
+        proc = subprocess.run(
+            [str(nsx_exe), "check"],
+            cwd=bad_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        combined = f"{proc.stdout}\n{proc.stderr}"
+        assert proc.returncode != 0, f"Expected compile failure for {case_name}, but succeeded!"
+        assert "E4010" in combined, f"Expected E4010 elaboration diagnostic for {case_name}:\n{combined}"
 
 
 def main() -> int:
@@ -380,11 +489,18 @@ def main() -> int:
     if firtool_exe is not None:
         tool_env["NSX_FIRTOOL"] = str(firtool_exe)
 
+    ctx = ToolContext(
+        nsx_exe=nsx_exe,
+        firtool_exe=firtool_exe,
+        circt_verilog_exe=circt_verilog_exe,
+        env=tool_env,
+    )
+
     all_depths: dict[str, int] = {}
     with tempfile.TemporaryDirectory(prefix="nsx_stdlib_e2e_") as tmp:
         work_root = Path(tmp)
         copied_stdlib = work_root / "stdlib"
-        shutil.copytree(STDLIB_SRC_DIR, copied_stdlib)
+        shutil.copytree(STDLIB_SRC_DIR, copied_stdlib, ignore=shutil.ignore_patterns("target"))
 
         for folder, pkg_name, synth_mods, num_tbs in STDLIB_PACKAGES:
             pkg_depths = verify_project_gate(
@@ -392,17 +508,13 @@ def main() -> int:
                 pkg_name=pkg_name,
                 synth_modules=synth_mods,
                 expected_tests=num_tbs,
-                nsx_exe=nsx_exe,
-                firtool_exe=firtool_exe,
-                circt_verilog_exe=circt_verilog_exe,
-                env=tool_env,
+                ctx=ctx,
             )
             all_depths.update(pkg_depths)
 
-        soc_depths = build_and_verify_consumer_soc(
-            work_root, nsx_exe, firtool_exe, circt_verilog_exe, tool_env
-        )
+        soc_depths = build_and_verify_consumer_soc(work_root, ctx)
         all_depths.update(soc_depths)
+        verify_invalid_io_param_rejections(work_root, nsx_exe, tool_env)
 
     depth_summary = ", ".join(f"{m}:k={k}" for m, k in all_depths.items())
     print(f"[check_stdlib] ALL STDLIB PACKAGES & SOC INTEGRATION PROVED ({depth_summary})")

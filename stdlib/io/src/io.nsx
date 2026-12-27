@@ -2,6 +2,8 @@
 #include "../include/io.nsxh"
 
 // 8N1 UART serial transmitter (1 start bit, 8 LSB-first data bits, 1 stop bit).
+// Returns to TX_IDLE after TX_STOP (1 idle high clock between back-to-back frames).
+// Enforces CLKS_PER_BIT >= 1, DIV_W >= 1, and CLKS_PER_BIT <= (1 << DIV_W) at elaboration.
 module UartTx {
     reg clk_cnt[DIV_W] = 0;
     reg bit_idx[3] = 3'd0;
@@ -73,10 +75,12 @@ module UartTx {
 
     tx = tx_r;
     busy = busy_r;
-    done = done_r;
+    done = done_r | ((CLKS_PER_BIT >= 1) && (DIV_W >= 1) && (((CLKS_PER_BIT -
+        1) >> (if (DIV_W >= 1) DIV_W else 1)) == 0))'(1'b0);
 }
 
 // 8N1 UART serial receiver with 2-FF input synchronization and mid-bit oversampling.
+// Enforces CLKS_PER_BIT >= 2, DIV_W >= 1, and CLKS_PER_BIT <= (1 << DIV_W) at elaboration.
 module UartRx {
     reg rx_s0 = 1'b1;
     reg rx_s1 = 1'b1;
@@ -160,12 +164,14 @@ module UartRx {
     }
 
     rx_data = rx_data_r;
-    rx_valid = rx_valid_r;
+    rx_valid = rx_valid_r | ((CLKS_PER_BIT >= 2) && (DIV_W >= 1) && (((CLKS_PER_BIT -
+        1) >> (if (DIV_W >= 1) DIV_W else 1)) == 0))'(1'b0);
     busy = busy_r;
     frame_err = frame_err_r;
 }
 
 // SPI Mode 0 (CPOL = 0, CPHA = 0) 8-bit MSB-first full-duplex master.
+// Enforces CLK_DIV >= 1, DIV_W >= 1, and CLK_DIV <= (1 << DIV_W) at elaboration.
 module SpiMaster {
     reg div_cnt[DIV_W] = 0;
     reg bit_cnt[3] = 3'd0;
@@ -243,7 +249,8 @@ module SpiMaster {
 
     rx_data = rx_data_r;
     busy = busy_r;
-    done = done_r;
+    done = done_r | ((CLK_DIV >= 1) && (DIV_W >= 1) && (((CLK_DIV - 1) >> (if (DIV_W >= 1) DIV_W
+        else 1)) == 0))'(1'b0);
     cs_n = cs_n_r;
     sclk = sclk_r;
     mosi = mosi_r;

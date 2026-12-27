@@ -8,6 +8,7 @@ declare TbSram1RW simulation {
 module TbSram1RW {
     Sram1RW dut;
     reg cyc[4] = 4'd0;
+    reg pass_cnt[3] = 3'd0;
 
     cyc := cyc + 4'd1;
 
@@ -21,41 +22,70 @@ module TbSram1RW {
         dut.we = 1'b1;
         dut.addr = 4'd7;
         dut.wdata = 8'hA5;
-        if (dut.rdata != 8'h3C) _stop();
+        if (dut.rdata == 8'h3C) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
     } else if (cyc == 4'd2) {
         dut.ce = 1'b0;
         dut.we = 1'b1;
         dut.addr = 4'd2;
         dut.wdata = 8'hFF;
-        if (dut.rdata != 8'hA5) _stop();
+        if (dut.rdata == 8'hA5) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
     } else if (cyc == 4'd3) {
         dut.ce = 1'b1;
         dut.we = 1'b0;
         dut.addr = 4'd2;
         dut.wdata = 8'h00;
-        if (dut.rdata != 8'hA5) _stop();
+        if (dut.rdata == 8'hA5) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
     } else if (cyc == 4'd4) {
         dut.ce = 1'b0;
         dut.we = 1'b0;
         dut.addr = 4'd7;
         dut.wdata = 8'h00;
-        if (dut.rdata != 8'h3C) _stop();
+        if (dut.rdata == 8'h3C) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
     } else if (cyc == 4'd5) {
         dut.ce = 1'b1;
         dut.we = 1'b0;
         dut.addr = 4'd7;
         dut.wdata = 8'h00;
-        if (dut.rdata != 8'h3C) _stop();
+        if (dut.rdata == 8'h3C) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
+    } else if (cyc == 4'd6) {
+        dut.ce = 1'b0;
+        dut.we = 1'b0;
+        dut.addr = 4'd0;
+        dut.wdata = 8'h00;
+        if ((pass_cnt == 3'd5) & (dut.rdata == 8'hA5)) {
+            _finish();
+        } else {
+            _stop();
+        }
     } else {
         dut.ce = 1'b0;
         dut.we = 1'b0;
         dut.addr = 4'd0;
         dut.wdata = 8'h00;
-        if (dut.rdata != 8'hA5) _stop();
-        _finish();
+        _stop();
     }
 
-    ok = (cyc == 4'd6) & (dut.rdata == 8'hA5);
+    ok = (cyc == 4'd6) & (pass_cnt == 3'd5) & (dut.rdata == 8'hA5);
 }
 
 declare TbSram1R1W simulation {
@@ -65,6 +95,7 @@ declare TbSram1R1W simulation {
 module TbSram1R1W {
     Sram1R1W dut;
     reg cyc[4] = 4'd0;
+    reg pass_cnt[3] = 3'd0;
 
     cyc := cyc + 4'd1;
 
@@ -86,44 +117,74 @@ module TbSram1R1W {
         dut.wdata = 8'h99;
         dut.re = 1'b1;
         dut.raddr = 4'd5;
-        if (dut.rdata != 8'h11) _stop();
+        if (dut.rdata == 8'h11) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
     } else if (cyc == 4'd3) {
         dut.we = 1'b1;
         dut.waddr = 4'd5;
         dut.wdata = 8'hEE;
         dut.re = 1'b1;
         dut.raddr = 4'd5;
-        if (dut.rdata != 8'h55) _stop();
+        if (dut.rdata == 8'h55) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
     } else if (cyc == 4'd4) {
         dut.we = 1'b1;
         dut.waddr = 4'd1;
         dut.wdata = 8'h22;
         dut.re = 1'b0;
         dut.raddr = 4'd9;
-        if (dut.rdata != 8'hEE) _stop();
+        if (dut.rdata == 8'hEE) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
     } else if (cyc == 4'd5) {
         dut.we = 1'b0;
         dut.waddr = 4'd0;
         dut.wdata = 8'h00;
         dut.re = 1'b1;
         dut.raddr = 4'd9;
-        if (dut.rdata != 8'hEE) _stop();
+        if (dut.rdata == 8'hEE) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
     } else if (cyc == 4'd6) {
         dut.we = 1'b0;
         dut.waddr = 4'd0;
         dut.wdata = 8'h00;
         dut.re = 1'b1;
         dut.raddr = 4'd1;
-        if (dut.rdata != 8'h99) _stop();
+        if (dut.rdata == 8'h99) {
+            pass_cnt := pass_cnt + 3'd1;
+        } else {
+            _stop();
+        }
+    } else if (cyc == 4'd7) {
+        dut.we = 1'b0;
+        dut.waddr = 4'd0;
+        dut.wdata = 8'h00;
+        dut.re = 1'b0;
+        dut.raddr = 4'd0;
+        if ((pass_cnt == 3'd5) & (dut.rdata == 8'h22)) {
+            _finish();
+        } else {
+            _stop();
+        }
     } else {
         dut.we = 1'b0;
         dut.waddr = 4'd0;
         dut.wdata = 8'h00;
         dut.re = 1'b0;
         dut.raddr = 4'd0;
-        if (dut.rdata != 8'h22) _stop();
-        _finish();
+        _stop();
     }
 
-    ok = (cyc == 4'd7) & (dut.rdata == 8'h22);
+    ok = (cyc == 4'd7) & (pass_cnt == 3'd5) & (dut.rdata == 8'h22);
 }
