@@ -880,6 +880,44 @@ def verify_errors_and_collisions(
             ]
 
 
+def verify_synth_retains_instantiated_sim_child(
+    tool_bin: Path, work_dir: Path
+) -> None:
+    """--target synth 時に非 simulation モジュールから実体化された simulation 子モジュールが欠落しないことを検証する。"""
+    src = work_dir / "synth_with_sim_child.nsx"
+    out_sir = work_dir / "synth_with_sim_child.sir.json"
+    src.write_text(
+        "declare SimChild simulation { input a[4]; output y[4]; }\n"
+        "module SimChild { y = a ^ 4'hA; }\n"
+        "declare SynthWrapper { input x[4]; output z[4]; }\n"
+        "module SynthWrapper { SimChild sc; sc.a = x; z = sc.y; }\n"
+        "declare UnreferencedTb simulation { output done; }\n"
+        "module UnreferencedTb { done = 1'b1; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res = run_cli(
+        [
+            str(tool_bin),
+            "--target",
+            "synth",
+            "--emit-structured-ir",
+            str(out_sir),
+            str(src),
+        ]
+    )
+    assert res.returncode == 0, res.stderr
+    payload = json.loads(out_sir.read_text(encoding="utf-8"))
+    mod_names = {m["specialized_name"] for m in payload["modules"]}
+    assert "SynthWrapper" in mod_names
+    assert "SimChild" in mod_names
+    assert "UnreferencedTb" not in mod_names
+    for m in payload["modules"]:
+        for inst in m["instances"]:
+            if not inst["is_external"]:
+                assert inst["target_module_name"] in mod_names
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--standalone", type=Path, default=None)
@@ -912,6 +950,7 @@ def main() -> int:
             verify_unflattened_hierarchy(tool_path, sub)
             verify_parameterized_specializations(tool_path, sub)
             verify_behavioral_and_sim_constructs(tool_path, sub)
+            verify_synth_retains_instantiated_sim_child(tool_path, sub)
             verify_errors_and_collisions(tool_path, is_nsxc, firtool_bin, sub)
 
     print(

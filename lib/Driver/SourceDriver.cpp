@@ -1665,11 +1665,11 @@ void filterSynthStructuredModules(StructuredProgram &sp) {
   std::unordered_map<std::string, const StructuredModule *> byName;
   std::unordered_set<std::string> instantiatedBySynth;
   for (const auto &m : sp.modules) {
-    if (m.isSimulation)
-      continue;
     byName[m.specializedName] = &m;
-    for (const auto &inst : m.instances)
-      instantiatedBySynth.insert(inst.targetModuleName);
+    if (!m.isSimulation) {
+      for (const auto &inst : m.instances)
+        instantiatedBySynth.insert(inst.targetModuleName);
+    }
   }
   std::unordered_set<std::string> keep;
   for (const auto &m : sp.modules) {
@@ -1679,7 +1679,7 @@ void filterSynthStructuredModules(StructuredProgram &sp) {
   std::vector<StructuredModule> filtered;
   filtered.reserve(sp.modules.size());
   for (auto &m : sp.modules) {
-    if (!m.isSimulation && keep.count(m.specializedName) > 0)
+    if (keep.count(m.specializedName) > 0)
       filtered.push_back(std::move(m));
   }
   sp.modules = std::move(filtered);
