@@ -122,6 +122,8 @@ collectExistingReadMemPaths(const nsx::fe::ReadMemSnapshotCache &cache);
 
 /// Checks NSX/NSL non-reserved identifier validity (no "__").
 bool isValidNsxIdentifier(const std::string &s);
+bool isValidNsxIdentifier(const std::string &s,
+                          nsx::fe::CompatMode compatMode);
 
 /// Replaces internal __nsx_svkw_<ident> placeholders with IEEE 1800 `\ident ` escaped identifiers.
 void unescapeCompatSvKeywords(std::string &svText);

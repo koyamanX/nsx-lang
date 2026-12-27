@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -173,6 +174,50 @@ def invoke_cmd(args: list[str], cwd: Path | None = None) -> subprocess.Completed
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
 
 
+def line_of(source_text: str, needle: str) -> int:
+    hits = [
+        idx
+        for idx, raw_line in enumerate(source_text.splitlines(), start=1)
+        if needle in raw_line
+    ]
+    assert len(hits) == 1, f"expected unique line matching {needle!r}, got {hits}"
+    return hits[0]
+
+
+def svg_elem_by_id(root: ET.Element, elem_id: str) -> ET.Element:
+    matches = [el for el in root.iter() if el.attrib.get("id") == elem_id]
+    assert len(matches) == 1, f"expected unique SVG id={elem_id!r}, got {len(matches)}"
+    return matches[0]
+
+
+def assert_svg_self_loop_in_bounds(root: ET.Element, edge_id: str) -> None:
+    svg_w = float(root.attrib["width"])
+    svg_h = float(root.attrib["height"])
+    grp = svg_elem_by_id(root, edge_id)
+    path_el = grp.find("{http://www.w3.org/2000/svg}path")
+    assert path_el is not None, f"missing <path> in self-loop {edge_id}"
+    nums = [float(tok) for tok in re.findall(r"-?\d+(?:\.\d+)?", path_el.attrib["d"])]
+    assert len(nums) == 8, f"expected cubic Bezier (8 numbers), got {path_el.attrib['d']!r}"
+    sx, sy, c1x, c1y, c2x, c2y, dx, dy = nums
+    assert sx < dx, f"expected top self-loop sx < dx, got sx={sx}, dx={dx}"
+    assert c1y < sy - 20.0 and c2y < dy - 20.0, (
+        f"expected upward self-loop control points, got {nums}"
+    )
+    for px, py in ((sx, sy), (c1x, c1y), (c2x, c2y), (dx, dy)):
+        assert 0.0 <= px <= svg_w and 0.0 <= py <= svg_h, (
+            f"self-loop point ({px}, {py}) outside canvas ({svg_w}x{svg_h})"
+        )
+    text_el = grp.find("{http://www.w3.org/2000/svg}text")
+    if text_el is not None:
+        tx = float(text_el.attrib["x"])
+        ty = float(text_el.attrib["y"])
+        half_est = len(text_el.text or "") * 3.3
+        assert 0.0 <= tx - half_est and tx + half_est <= svg_w, (
+            f"self-loop label x={tx} (text={text_el.text!r}) exceeds width {svg_w}"
+        )
+        assert 10.0 <= ty <= svg_h, f"self-loop label y={ty} outside height {svg_h}"
+
+
 def check_loc_fields(loc: object, expected_suffix: str, ctx: str) -> None:
     assert isinstance(loc, dict), f"missing loc object in {ctx}: {loc!r}"
     file_val = loc.get("file")
@@ -250,6 +295,7 @@ def verify_block_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | 
     assert payload["kind"] == "block"
     assert payload["module"] == "AudioHub"
     check_loc_fields(payload["loc"], "audio_hub.nsx", "block.root")
+    assert payload["loc"]["line"] == line_of(BLOCK_DESIGN_NSX, "module AudioHub {")
     nodes = payload["children"]
     assert nodes == payload["nodes"]
     node_kinds = {n["id"]: n["kind"] for n in nodes}
@@ -257,6 +303,8 @@ def verify_block_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | 
     assert "inst_u_stage1" in node_kinds and node_kinds["inst_u_stage1"] == "instance"
     assert "ctrl_in_host_exec" in node_kinds
     assert "ctrl_out_host_alert" in node_kinds
+    assert "port_host_exec" not in node_kinds
+    assert "port_host_alert" not in node_kinds
 
     for n in nodes:
         check_loc_fields(n["loc"], "audio_hub.nsx", f"node({n['id']})")
@@ -264,12 +312,26 @@ def verify_block_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | 
             check_loc_fields(p["loc"], "audio_hub.nsx", f"port({p['id']})")
             assert p["port_kind"] in ("data", "control")
 
-    u0 = next(n for n in nodes if n["id"] == "inst_u_stage0")
+    node_by_id = {n["id"]: n for n in nodes}
+    assert node_by_id["port_stream_x"]["loc"]["line"] == line_of(
+        BLOCK_DESIGN_NSX, "input stream_x[16];"
+    )
+    assert node_by_id["ctrl_in_host_exec"]["loc"]["line"] == line_of(
+        BLOCK_DESIGN_NSX, "func_in host_exec(host_cmd) : host_resp;"
+    )
+    u0 = node_by_id["inst_u_stage0"]
+    assert u0["loc"]["line"] == line_of(BLOCK_DESIGN_NSX, "DspCore u_stage0, u_stage1;")
     port_by_name = {p["name"]: p for p in u0["ports"]}
     assert port_by_name["sample_in"]["port_kind"] == "data"
     assert port_by_name["sample_in"]["bit_width"] == 16
+    assert port_by_name["sample_in"]["loc"]["line"] == line_of(
+        BLOCK_DESIGN_NSX, "input sample_in[16];"
+    )
     assert port_by_name["issue"]["port_kind"] == "control"
     assert port_by_name["issue"]["control_kind"] == "func_in"
+    assert port_by_name["issue"]["loc"]["line"] == line_of(
+        BLOCK_DESIGN_NSX, "func_in issue(cmd_op) : cmd_ack;"
+    )
     assert port_by_name["raise_irq"]["port_kind"] == "control"
     assert port_by_name["raise_irq"]["control_kind"] == "func_out"
 
@@ -285,18 +347,25 @@ def verify_block_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | 
         assert e["style"] == "dashed"
         check_loc_fields(e["loc"], "audio_hub.nsx", f"ctrl_edge({e['id']})")
 
-    assert any(
-        e["source_node"] == "inst_u_stage0"
-        and e["target_node"] == "inst_u_stage1"
-        and e["edge_kind"] == "data"
-        and "mid_stream[16]" in e["label"]
+    mid_edge = next(
+        e
         for e in data_edges
+        if e["source_node"] == "inst_u_stage0"
+        and e["target_node"] == "inst_u_stage1"
+        and "mid_stream[16]" in e["label"]
     )
-    assert any(
-        e["source_node"] == "ctrl_in_host_exec"
+    assert mid_edge["loc"]["line"] == line_of(
+        BLOCK_DESIGN_NSX, "u_stage1.sample_in = mid_stream;"
+    )
+    host_exec_edge = next(
+        e
+        for e in ctrl_edges
+        if e["source_node"] == "ctrl_in_host_exec"
         and e["target_node"] == "inst_u_stage0"
         and e["control_kind"] == "func_in"
-        for e in ctrl_edges
+    )
+    assert host_exec_edge["loc"]["line"] == line_of(
+        BLOCK_DESIGN_NSX, "return u_stage0.issue(host_cmd);"
     )
     assert any(
         e["source_node"] == "inst_u_stage0"
@@ -313,6 +382,18 @@ def verify_block_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | 
 
     svg_text = emit("svg")
     svg_root = verify_svg_xml(svg_text, "block", "AudioHub")
+    assert int(svg_root.attrib["data-source-line"]) == line_of(
+        BLOCK_DESIGN_NSX, "module AudioHub {"
+    )
+    assert int(svg_elem_by_id(svg_root, "inst_u_stage0").attrib["data-source-line"]) == line_of(
+        BLOCK_DESIGN_NSX, "DspCore u_stage0, u_stage1;"
+    )
+    assert int(
+        svg_elem_by_id(svg_root, "inst_u_stage0.port.sample_in").attrib["data-source-line"]
+    ) == line_of(BLOCK_DESIGN_NSX, "input sample_in[16];")
+    assert int(svg_elem_by_id(svg_root, mid_edge["id"]).attrib["data-source-line"]) == line_of(
+        BLOCK_DESIGN_NSX, "u_stage1.sample_in = mid_stream;"
+    )
     assert "nsx-edge-data" in svg_text
     assert "nsx-edge-control" in svg_text
     assert 'stroke-dasharray="6,4"' in svg_text
@@ -350,6 +431,7 @@ def verify_fsm_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | No
     fsm_json = json.loads(run_fmt("json"))
     assert fsm_json["kind"] == "fsm"
     assert fsm_json["module"] == "PacketFsm"
+    assert fsm_json["loc"]["line"] == line_of(FSM_DESIGN_NSX, "module PacketFsm {")
     state_nodes = [n for n in fsm_json["nodes"] if n["kind"] == "fsm_state"]
     state_labels = [n["label"] for n in state_nodes]
     assert state_labels == ["S_RESET", "S_HEADER", "S_PAYLOAD", "S_DONE"]
@@ -357,19 +439,47 @@ def verify_fsm_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | No
     assert init_states == ["S_RESET"]
     for n in fsm_json["nodes"]:
         check_loc_fields(n["loc"], "packet_fsm.nsx", f"fsm_node({n['id']})")
+    fsm_node_by_id = {n["id"]: n for n in fsm_json["nodes"]}
+    assert fsm_node_by_id["state_S_RESET"]["loc"]["line"] == line_of(
+        FSM_DESIGN_NSX, "state S_RESET {"
+    )
+    assert fsm_node_by_id["state_S_PAYLOAD"]["loc"]["line"] == line_of(
+        FSM_DESIGN_NSX, "state S_PAYLOAD {"
+    )
 
     edges = fsm_json["edges"]
     assert len(edges) >= 7
     for e in edges:
         assert e["edge_kind"] == "transition"
         check_loc_fields(e["loc"], "packet_fsm.nsx", f"fsm_edge({e['id']})")
+    reset_to_hdr = next(
+        e
+        for e in edges
+        if e["source_node"] == "state_S_RESET" and e["target_node"] == "state_S_HEADER"
+    )
+    assert reset_to_hdr["loc"]["line"] == line_of(FSM_DESIGN_NSX, "goto S_HEADER;")
+    payload_self = next(
+        e
+        for e in edges
+        if e["source_node"] == "state_S_PAYLOAD" and e["target_node"] == "state_S_PAYLOAD"
+    )
+    assert payload_self["loc"]["line"] == line_of(
+        FSM_DESIGN_NSX, "            goto S_PAYLOAD;"
+    )
     edge_labels = [e["label"] for e in edges]
     assert any("start_req && !abort_req" in lbl for lbl in edge_labels)
     assert any("<" in lbl and "||" in lbl for lbl in edge_labels)
     assert any(">=" in lbl and ">" in lbl and "&" in lbl for lbl in edge_labels)
 
     fsm_svg = run_fmt("svg")
-    verify_svg_xml(fsm_svg, "fsm", "PacketFsm")
+    fsm_svg_root = verify_svg_xml(fsm_svg, "fsm", "PacketFsm")
+    assert int(
+        svg_elem_by_id(fsm_svg_root, "state_S_PAYLOAD").attrib["data-source-line"]
+    ) == line_of(FSM_DESIGN_NSX, "state S_PAYLOAD {")
+    assert int(
+        svg_elem_by_id(fsm_svg_root, payload_self["id"]).attrib["data-source-line"]
+    ) == line_of(FSM_DESIGN_NSX, "            goto S_PAYLOAD;")
+    assert_svg_self_loop_in_bounds(fsm_svg_root, payload_self["id"])
     assert "&amp;&amp;" in fsm_svg
     assert "&lt;" in fsm_svg
     assert "&gt;" in fsm_svg
@@ -424,6 +534,7 @@ def verify_flow_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | N
     flow_json = json.loads(run_flow(src, "json"))
     assert flow_json["kind"] == "flow"
     assert flow_json["module"] == "PipelineFlow"
+    assert flow_json["loc"]["line"] == line_of(FLOW_DESIGN_NSX, "module PipelineFlow {")
     kinds = {n["kind"] for n in flow_json["nodes"]}
     assert {"proc", "proc_trigger", "proc_finish", "seq_entry", "seq_stage"}.issubset(kinds)
     for n in flow_json["nodes"]:
@@ -431,10 +542,21 @@ def verify_flow_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | N
     for e in flow_json["edges"]:
         assert e["edge_kind"] == "flow"
         check_loc_fields(e["loc"], "pipeline_flow.nsx", f"flow_edge({e['id']})")
+    flow_nodes = {n["id"]: n for n in flow_json["nodes"]}
+    assert flow_nodes["proc_p_prepare"]["loc"]["line"] == line_of(
+        FLOW_DESIGN_NSX, "proc p_prepare {"
+    )
+    assert flow_nodes["proc_p_commit"]["loc"]["line"] == line_of(
+        FLOW_DESIGN_NSX, "proc p_commit {"
+    )
 
-    assert any(
-        e["source_node"] == "proc_p_prepare" and e["target_node"] == "proc_p_commit"
+    prep_to_commit = next(
+        e
         for e in flow_json["edges"]
+        if e["source_node"] == "proc_p_prepare" and e["target_node"] == "proc_p_commit"
+    )
+    assert prep_to_commit["loc"]["line"] == line_of(
+        FLOW_DESIGN_NSX, "p_commit(work_reg + 8'h03);"
     )
     assert any(e["target_node"].startswith("finish_") for e in flow_json["edges"])
     assert any(
@@ -455,7 +577,13 @@ def verify_flow_views(work: Path, nsx_bin: Path | None, standalone_bin: Path | N
     )
 
     flow_svg = run_flow(src, "svg")
-    verify_svg_xml(flow_svg, "flow", "PipelineFlow")
+    flow_svg_root = verify_svg_xml(flow_svg, "flow", "PipelineFlow")
+    assert int(
+        svg_elem_by_id(flow_svg_root, "proc_p_prepare").attrib["data-source-line"]
+    ) == line_of(FLOW_DESIGN_NSX, "proc p_prepare {")
+    assert int(
+        svg_elem_by_id(flow_svg_root, prep_to_commit["id"]).attrib["data-source-line"]
+    ) == line_of(FLOW_DESIGN_NSX, "p_commit(work_reg + 8'h03);")
 
     flow_mmd = run_flow(src, "mermaid")
     assert flow_mmd.startswith("flowchart TD\n")
@@ -581,6 +709,234 @@ def verify_cli_modes_and_errors(
         assert rc2.returncode == 2, f"expected rc=2 for {bad_args}, got {rc2.returncode}"
 
 
+def emit_diagram_text(
+    nsx_bin: Path | None, standalone_bin: Path | None, src: Path, kind: str, fmt: str
+) -> str:
+    if nsx_bin is not None:
+        res = invoke_cmd([str(nsx_bin), "diagram", "--kind", kind, "--format", fmt, str(src)])
+    else:
+        assert standalone_bin is not None
+        res = invoke_cmd(
+            [
+                str(standalone_bin),
+                "--diagram-kind",
+                kind,
+                "--diagram-format",
+                fmt,
+                "--emit-diagram",
+                "-",
+                str(src),
+            ]
+        )
+    assert res.returncode == 0, res.stderr
+    return res.stdout
+
+
+def verify_review_regressions(
+    work: Path, nsx_bin: Path | None, standalone_bin: Path | None
+) -> None:
+    block_reg_text = (
+        "declare AskLeaf {\n"
+        "    input d[8];\n"
+        "    input arg[8];\n"
+        "    input reply[8];\n"
+        "    output q[8];\n"
+        "    func_in push(arg);\n"
+        "    func_out ask() : reply;\n"
+        "}\n"
+        "module AskLeaf {\n"
+        "    q = d ^ arg ^ reply;\n"
+        "    func push {}\n"
+        "}\n"
+        "declare BlockRegTop {\n"
+        "    input a[8];\n"
+        "    input cb_data[8];\n"
+        "    output y[8];\n"
+        "    output z1[8];\n"
+        "    output z2[8];\n"
+        "    func_in start();\n"
+        "}\n"
+        "module BlockRegTop {\n"
+        "    AskLeaf u[2];\n"
+        "    AskLeaf u_0_;\n"
+        "    wire ret_w[8];\n"
+        "    func_self compute() : ret_w;\n"
+        "    func_self uncalled_push();\n"
+        "    func_self start_helper();\n"
+        "    y = a;\n"
+        "    u[0].d = y;\n"
+        "    u[1].d = u[0].q;\n"
+        "    u_0_.d = u[1].q;\n"
+        "    func compute { return a; }\n"
+        "    z1 = compute();\n"
+        "    z2 = ret_w;\n"
+        "    func u[0].ask { return cb_data; }\n"
+        "    func u[1].ask { return a; }\n"
+        "    func u_0_.ask { return a; }\n"
+        "    func uncalled_push { u[1].push(a); }\n"
+        "    func start_helper { u_0_.push(a); }\n"
+        "    func start { start_helper(); }\n"
+        "}\n"
+    )
+    block_reg_src = work / "block_regressions.nsx"
+    block_reg_src.write_text(block_reg_text, encoding="utf-8")
+
+    blk = json.loads(emit_diagram_text(nsx_bin, standalone_bin, block_reg_src, "block", "json"))
+    node_ids = [n["id"] for n in blk["nodes"]]
+    assert len(node_ids) == len(set(node_ids)), f"duplicate node IDs: {node_ids}"
+    port_ids = [p["id"] for n in blk["nodes"] for p in n["ports"]]
+    assert len(port_ids) == len(set(port_ids)), f"duplicate port IDs: {port_ids}"
+    assert "port_start" not in node_ids and "ctrl_in_start" in node_ids
+
+    inst_by_raw = {
+        n["properties"]["instance_name"]: n
+        for n in blk["nodes"]
+        if n["kind"] == "instance"
+    }
+    assert set(inst_by_raw) == {"u[0]", "u[1]", "u_0_"}
+    u0_id = inst_by_raw["u[0]"]["id"]
+    u1_id = inst_by_raw["u[1]"]["id"]
+    u_scalar_id = inst_by_raw["u_0_"]["id"]
+    assert len({u0_id, u1_id, u_scalar_id}) == 3
+
+    # Output port y = a; u[0].d = y traces source port_a -> u[0].d
+    assert any(
+        e["edge_kind"] == "data"
+        and e["source_node"] == "port_a"
+        and e["target_port"] == f"{u0_id}.port.d"
+        and "y[8]" in e["label"]
+        for e in blk["edges"]
+    )
+    # func_self return signal ret_w resolves to port_a for both z1 = compute() and z2 = ret_w
+    for z_node in ("port_z1", "port_z2"):
+        assert any(
+            e["edge_kind"] == "data"
+            and e["source_node"] == "port_a"
+            and e["target_node"] == z_node
+            and "ret_w[8]" in e["label"]
+            for e in blk["edges"]
+        ), f"missing func_self return data edge to {z_node}"
+    # ChildFuncOut `func u[0].ask { return cb_data; }` targets u[0]'s input port `reply`
+    assert any(
+        e["edge_kind"] == "data"
+        and e["source_node"] == "port_cb_data"
+        and e["target_port"] == f"{u0_id}.port.reply"
+        for e in blk["edges"]
+    )
+    # Data-only func_self walk connects data args without spurious ctrl_module -> callee edges
+    assert any(
+        e["edge_kind"] == "data"
+        and e["source_node"] == "port_a"
+        and e["target_port"] == f"{u1_id}.port.arg"
+        for e in blk["edges"]
+    )
+    ctrl_edges = [e for e in blk["edges"] if e["edge_kind"] == "control"]
+    assert not any(e["target_port"] == f"{u1_id}.port.push" for e in ctrl_edges)
+    assert any(
+        e["source_node"] == "ctrl_in_start" and e["target_port"] == f"{u_scalar_id}.port.push"
+        for e in ctrl_edges
+    )
+    assert not any(e["source_node"] == "ctrl_module" for e in ctrl_edges)
+
+    blk_svg_root = verify_svg_xml(
+        emit_diagram_text(nsx_bin, standalone_bin, block_reg_src, "block", "svg"),
+        "block",
+        "BlockRegTop",
+    )
+    svg_ids = [el.attrib["id"] for el in blk_svg_root.iter() if "id" in el.attrib]
+    assert len(svg_ids) == len(set(svg_ids)), f"duplicate SVG element IDs: {svg_ids}"
+
+    # FSM regressions: guard precedence `(a || b) && c`, FuncSelf expansion, self-loop SVG bounds
+    fsm_reg_text = (
+        "declare FsmReg {\n"
+        "    input a, b, c, long_self_loop_condition_flag;\n"
+        "    output active_o;\n"
+        "}\n"
+        "module FsmReg {\n"
+        "    state_name S0, S1;\n"
+        "    first_state S0;\n"
+        "    func_self advance();\n"
+        "    active_o = a;\n"
+        "    func advance {\n"
+        "        if (c) {\n"
+        "            goto S1; // via_helper\n"
+        "        }\n"
+        "    }\n"
+        "    state S0 {\n"
+        "        if (a || b) {\n"
+        "            advance();\n"
+        "        }\n"
+        "    }\n"
+        "    state S1 {\n"
+        "        if (a || long_self_loop_condition_flag) {\n"
+        "            if (c) {\n"
+        "                goto S1; // self_loop\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    fsm_reg_src = work / "fsm_regressions.nsx"
+    fsm_reg_src.write_text(fsm_reg_text, encoding="utf-8")
+    fsm_reg = json.loads(emit_diagram_text(nsx_bin, standalone_bin, fsm_reg_src, "fsm", "json"))
+    assert all(n["kind"] != "fsm_trigger" for n in fsm_reg["nodes"])
+    s0_to_s1 = next(
+        e
+        for e in fsm_reg["edges"]
+        if e["source_node"] == "state_S0" and e["target_node"] == "state_S1"
+    )
+    assert s0_to_s1["label"] == "(a || b) && c"
+    assert s0_to_s1["loc"]["line"] == line_of(fsm_reg_text, "goto S1; // via_helper")
+
+    s1_self = next(
+        e
+        for e in fsm_reg["edges"]
+        if e["source_node"] == "state_S1" and e["target_node"] == "state_S1"
+    )
+    assert s1_self["label"] == "(a || long_self_loop_condition_flag) && c"
+    assert s1_self["loc"]["line"] == line_of(fsm_reg_text, "goto S1; // self_loop")
+    fsm_reg_svg_root = verify_svg_xml(
+        emit_diagram_text(nsx_bin, standalone_bin, fsm_reg_src, "fsm", "svg"),
+        "fsm",
+        "FsmReg",
+    )
+    assert_svg_self_loop_in_bounds(fsm_reg_svg_root, s1_self["id"])
+
+    # CLI `--top logic` validation with effective `--compat nsl` (before, after, and manifest)
+    if nsx_bin is not None:
+        nsl_dir = work / "nsl_top_proj"
+        nsl_dir.mkdir(parents=True)
+        nsl_src = nsl_dir / "legacy_logic.nsl"
+        nsl_src.write_text(
+            "declare logic { input d; output q; }\n"
+            "module logic { q = d; }\n"
+            "declare WrapperMod { input x; output y; }\n"
+            "module WrapperMod { y = x; }\n",
+            encoding="utf-8",
+        )
+        for cli_args in (
+            ["--top", "logic", "--compat", "nsl", str(nsl_src)],
+            ["--compat", "nsl", "--top", "logic", str(nsl_src)],
+        ):
+            ok_res = invoke_cmd([str(nsx_bin), "diagram", *cli_args])
+            assert ok_res.returncode == 0, ok_res.stderr
+            assert json.loads(ok_res.stdout)["module"] == "logic"
+
+        (nsl_dir / "nsx.toml").write_text(
+            '[package]\nname = "nsl_pkg"\n\n'
+            '[build]\nsources = ["legacy_logic.nsl"]\n'
+            'options = ["--compat", "nsl"]\n',
+            encoding="utf-8",
+        )
+        manifest_ok = invoke_cmd([str(nsx_bin), "diagram", "--top", "logic"], cwd=nsl_dir)
+        assert manifest_ok.returncode == 0, manifest_ok.stderr
+        assert json.loads(manifest_ok.stdout)["module"] == "logic"
+
+        strict_reject = invoke_cmd([str(nsx_bin), "diagram", "--top", "logic", str(nsl_src)])
+        assert strict_reject.returncode == 2
+        assert "invalid --top" in strict_reject.stderr
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsx", type=Path, default=None)
@@ -603,6 +959,7 @@ def main() -> int:
         verify_fsm_views(work, nsx_bin, standalone_bin)
         verify_flow_views(work, nsx_bin, standalone_bin)
         verify_cli_modes_and_errors(work, nsx_bin, standalone_bin)
+        verify_review_regressions(work, nsx_bin, standalone_bin)
 
     print("[nsx_diagram_e2e] ALL checks passed.")
     return 0

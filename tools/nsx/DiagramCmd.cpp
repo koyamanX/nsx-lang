@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map> // IWYU pragma: keep
 #include <utility>
 #include <vector>
 
@@ -86,7 +87,7 @@ bool applyDiagramCompatOpt(std::string_view raw, DiagramCmdConfig &cfg) {
 }
 
 bool applyDiagramTopOpt(const std::string &raw, DiagramCmdConfig &cfg) {
-  if (raw.empty() || !isValidNsxIdentifier(raw)) {
+  if (raw.empty()) {
     // @req CLI-1.7-001
     // @req CLI-1.7-004
     // @req CLI-3.0-002
@@ -238,6 +239,21 @@ void applyCliPreprocessorOverrides(const DiagramCmdConfig &cfg,
     addPreprocessorDefineSpec(feOpts.ppOpts, defSpec);
 }
 
+bool validateDiagramTopOverride(const DiagramCmdConfig &cfg,
+                                CompatMode effectiveCompat) {
+  if (cfg.topOverride.empty())
+    return true;
+  if (!isValidNsxIdentifier(cfg.topOverride, effectiveCompat)) {
+    // @req CLI-1.7-001
+    // @req CLI-1.7-004
+    // @req CLI-3.0-002
+    std::cerr << "nsx diagram: invalid --top module identifier '"
+              << cfg.topOverride << "'\n";
+    return false;
+  }
+  return true;
+}
+
 // @req CLI-1.0-007
 // @req CLI-1.7-001
 bool prepareDiagramCompilation(const DiagramCmdConfig &cfg,
@@ -252,6 +268,8 @@ bool prepareDiagramCompilation(const DiagramCmdConfig &cfg,
   if (!cfg.directFiles.empty()) {
     prepOut.feOpts.topName = cfg.topOverride;
     applyCliPreprocessorOverrides(cfg, callerCwd, prepOut.feOpts);
+    if (!validateDiagramTopOverride(cfg, prepOut.feOpts.config.compatMode))
+      return false;
     prepOut.compileSources = cfg.directFiles;
     for (const auto &src : prepOut.compileSources)
       prepOut.preCompileCandidates.push_back({"input file", src});
@@ -274,6 +292,8 @@ bool prepareDiagramCompilation(const DiagramCmdConfig &cfg,
   for (const auto &inc : plan.includeDirs)
     prepOut.feOpts.ppOpts.includeDirs.push_back(inc);
   applyCliPreprocessorOverrides(cfg, callerCwd, prepOut.feOpts);
+  if (!validateDiagramTopOverride(cfg, prepOut.feOpts.config.compatMode))
+    return false;
 
   if (!cwdGuard.enter(m.rootDir, err)) {
     std::cerr << "nsx diagram: " << err << "\n";

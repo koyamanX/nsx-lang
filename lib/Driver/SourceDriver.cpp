@@ -1125,7 +1125,7 @@ collectExistingReadMemPaths(const ReadMemSnapshotCache &cache) {
   return paths;
 }
 
-bool isValidNsxIdentifier(const std::string &s) {
+bool isValidNsxIdentifier(const std::string &s, CompatMode compatMode) {
   if (s.empty())
     return false;
   auto c0 = static_cast<unsigned char>(s[0]);
@@ -1136,7 +1136,14 @@ bool isValidNsxIdentifier(const std::string &s) {
     if (!isAsciiIdentContinue(c))
       return false;
   }
-  return s.find("__") == std::string::npos && !isReservedWord271(s);
+  if (s.find("__") != std::string::npos)
+    return false;
+  return (compatMode == CompatMode::Nsl) ? !isNslReservedWord40(s)
+                                         : !isReservedWord271(s);
+}
+
+bool isValidNsxIdentifier(const std::string &s) {
+  return isValidNsxIdentifier(s, CompatMode::Strict);
 }
 
 void unescapeCompatSvKeywords(std::string &svText) {

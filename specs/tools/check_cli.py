@@ -1833,7 +1833,7 @@ def test_nsx_diagram_views_formats_and_errors(nsx: Path, nsxc: Path) -> None:
         inc.mkdir(parents=True)
         (inc / "cfg.nsxh").write_text("#ifndef W\n#define W 8\n#endif\n", encoding="utf-8")
 
-        (pkg / "src" / "unit.nsx").write_text(
+        unit_src_text = (
             '#include "cfg.nsxh"\n'
             "declare SubUnit {\n"
             "    input din[W];\n"
@@ -1851,10 +1851,9 @@ def test_nsx_diagram_views_formats_and_errors(nsx: Path, nsxc: Path) -> None:
             "        done_cb();\n"
             "        return arg_v;\n"
             "    }\n"
-            "}\n",
-            encoding="utf-8",
+            "}\n"
         )
-        (pkg / "src" / "system.nsx").write_text(
+        sys_src_text = (
             '#include "cfg.nsxh"\n'
             "declare SysTop {\n"
             "    input go;\n"
@@ -1880,9 +1879,10 @@ def test_nsx_diagram_views_formats_and_errors(nsx: Path, nsxc: Path) -> None:
             "    proc p_end {\n"
             "        seq { st_cnt := st_cnt + 1; finish; }\n"
             "    }\n"
-            "}\n",
-            encoding="utf-8",
+            "}\n"
         )
+        (pkg / "src" / "unit.nsx").write_text(unit_src_text, encoding="utf-8")
+        (pkg / "src" / "system.nsx").write_text(sys_src_text, encoding="utf-8")
         (pkg / "nsx.toml").write_text(
             '[package]\nname = "diag_suite"\n\n'
             '[build]\nsources = ["src/unit.nsx", "src/system.nsx"]\n'
@@ -1890,14 +1890,33 @@ def test_nsx_diagram_views_formats_and_errors(nsx: Path, nsxc: Path) -> None:
             encoding="utf-8",
         )
 
+        def find_line(text: str, snippet: str) -> int:
+            return next(i for i, ln in enumerate(text.splitlines(), 1) if snippet in ln)
+
         # CLI-1.7-001 / CLI-1.7-002 / CLI-1.7-003: サブディレクトリからマニフェストを解決し既定 block/json を標準出力へ出す。
         blk_res = _run([str(nsx), "diagram", "-I", str(inc), "-D", "W=12"], cwd=nested)
         assert blk_res.returncode == 0, blk_res.stderr
         blk = json.loads(blk_res.stdout)
         assert blk["kind"] == "block" and blk["module"] == "SysTop"
-        assert any(e["edge_kind"] == "data" and e["style"] == "solid" and e["bit_width"] == 12 for e in blk["edges"])
+        assert blk["loc"]["line"] == find_line(sys_src_text, "module SysTop {")
+        blk_nodes = {n["id"]: n for n in blk["nodes"]}
+        assert "port_trigger" not in blk_nodes and "port_finished" not in blk_nodes
+        assert blk_nodes["inst_u_core"]["loc"]["line"] == find_line(sys_src_text, "SubUnit u_core;")
+        assert blk_nodes["ctrl_in_trigger"]["loc"]["line"] == find_line(
+            sys_src_text, "func_in trigger(bus_in) : bus_out;"
+        )
+        din_port = next(p for p in blk_nodes["inst_u_core"]["ports"] if p["name"] == "din")
+        assert din_port["loc"]["line"] == find_line(unit_src_text, "input din[W];")
+        din_edge = next(
+            e
+            for e in blk["edges"]
+            if e["edge_kind"] == "data"
+            and e["source_node"] == "port_bus_in"
+            and e["target_port"] == "inst_u_core.port.din"
+        )
+        assert din_edge["style"] == "solid" and din_edge["bit_width"] == 12
+        assert din_edge["loc"]["line"] == find_line(sys_src_text, "u_core.din = bus_in;")
         assert any(e["edge_kind"] == "control" and e["style"] == "dashed" for e in blk["edges"])
-        assert all(n["loc"]["line"] >= 1 for n in blk["nodes"])
 
         # CLI-1.7-002 / CLI-1.7-003: 出力拡張子 (.svg / .mermaid) から形式を推論し、FSM・Flow の整形式出力を検証する。
         fsm_svg_path = work / "fsm_view.svg"
@@ -1906,7 +1925,17 @@ def test_nsx_diagram_views_formats_and_errors(nsx: Path, nsxc: Path) -> None:
             cwd=pkg,
         )
         assert fsm_res.returncode == 0, fsm_res.stderr
-        ET.fromstring(fsm_svg_path.read_text(encoding="utf-8"))
+        fsm_svg_root = ET.fromstring(fsm_svg_path.read_text(encoding="utf-8"))
+        assert int(fsm_svg_root.attrib["data-source-line"]) == find_line(
+            sys_src_text, "module SysTop {"
+        )
+        svg_by_id = {el.attrib["id"]: el for el in fsm_svg_root.iter() if "id" in el.attrib}
+        assert int(svg_by_id["state_ST_A"].attrib["data-source-line"]) == find_line(
+            sys_src_text, "state ST_A {"
+        )
+        assert int(svg_by_id["state_ST_B"].attrib["data-source-line"]) == find_line(
+            sys_src_text, "state ST_B {"
+        )
 
         flow_mmd_path = work / "flow_view.mermaid"
         flow_res = _run(

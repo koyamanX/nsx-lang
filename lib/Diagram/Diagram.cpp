@@ -111,14 +111,40 @@ SourceLoc moduleBestLoc(const StructuredModule &mod) {
   return ensureLoc(mod.declareLoc, SourceLoc{"<module>", 1, 1});
 }
 
+bool guardNeedsParensForAnd(std::string_view g) {
+  int depth = 0;
+  for (size_t i = 0; i < g.size(); ++i) {
+    char c = g[i];
+    if (c == '(' || c == '[' || c == '{') {
+      ++depth;
+    } else if (c == ')' || c == ']' || c == '}') {
+      depth = std::max(0, depth - 1);
+    } else if (depth == 0) {
+      if (c == '?')
+        return true;
+      if (c == '|' && i + 1U < g.size() && g[i + 1U] == '|')
+        return true;
+    }
+  }
+  return false;
+}
+
 std::string joinGuards(const std::vector<std::string> &guards) {
+  size_t count = 0;
+  for (const auto &g : guards) {
+    if (!g.empty())
+      ++count;
+  }
   std::string out;
   for (const auto &g : guards) {
     if (g.empty())
       continue;
     if (!out.empty())
       out += " && ";
-    out += g;
+    if (count > 1U && guardNeedsParensForAnd(g))
+      out += "(" + g + ")";
+    else
+      out += g;
   }
   return out;
 }
@@ -382,7 +408,7 @@ private:
   std::unordered_map<std::string, std::unordered_map<std::string, EndpointRef>>
       instCtrlOut_;
 
-  std::unordered_map<std::string, unsigned> internalSigWidths_;
+  std::unordered_map<std::string, unsigned> traceableSigWidths_;
   std::unordered_map<std::string, std::vector<SignalDriverLink>> sigDrivers_;
   std::unordered_map<std::string, const StructuredFuncDef *> funcSelfDefs_;
   std::set<std::tuple<std::string, std::string, std::string>> seenEdgeKeys_;
@@ -390,6 +416,10 @@ private:
   bool hasModuleCtrlNode_ = false;
   EndpointRef moduleCtrlRef_;
   size_t moduleCtrlInsertPos_ = 0;
+
+  static bool isControlRolePort(const StructuredPort &p) {
+    return p.role == "func_in" || p.role == "func_out";
+  }
 
   void addBoundaryDataNode(const StructuredPort &p, bool isLeft) {
     DiagramNode node;
@@ -462,8 +492,10 @@ private:
 
   void createLeftBoundaryNodes() {
     for (const auto &p : mod_.ports) {
-      if (!p.isImplicit && p.dir != StructuredPort::Dir::Output)
+      if (!p.isImplicit && !isControlRolePort(p) &&
+          p.dir != StructuredPort::Dir::Output) {
         addBoundaryDataNode(p, /*isLeft=*/true);
+      }
     }
     for (const auto &cp : mod_.controlPorts) {
       if (cp.kind == StructuredControlPort::Kind::FuncIn)
@@ -473,8 +505,10 @@ private:
 
   void createRightBoundaryNodes() {
     for (const auto &p : mod_.ports) {
-      if (!p.isImplicit && p.dir == StructuredPort::Dir::Output)
+      if (!p.isImplicit && !isControlRolePort(p) &&
+          p.dir == StructuredPort::Dir::Output) {
         addBoundaryDataNode(p, /*isLeft=*/false);
+      }
     }
     for (const auto &cp : mod_.controlPorts) {
       if (cp.kind == StructuredControlPort::Kind::FuncOut)
@@ -586,7 +620,13 @@ private:
 
   void indexFuncMetadata() {
     for (const auto &sig : mod_.signals)
-      internalSigWidths_[sig.name] = sig.width;
+      traceableSigWidths_[sig.name] = sig.width;
+    for (const auto &p : mod_.ports) {
+      if (!p.isImplicit && !isControlRolePort(p) &&
+          p.dir == StructuredPort::Dir::Output) {
+        traceableSigWidths_[p.name] = p.width;
+      }
+    }
     for (const auto &fd : mod_.funcDefs) {
       if (fd.kind == StructuredFuncDef::Kind::FuncSelf)
         funcSelfDefs_[fd.name] = &fd;
@@ -611,6 +651,20 @@ private:
     out.push_back(std::move(link));
   }
 
+  void tryPushTraceableSignalLink(const std::string &sigName,
+                                  const SourceLoc &exprLoc,
+                                  std::vector<SignalDriverLink> &out) const {
+    auto tit = traceableSigWidths_.find(sigName);
+    if (tit == traceableSigWidths_.end())
+      return;
+    SignalDriverLink link;
+    link.isDirectEndpoint = false;
+    link.upstreamSignal = sigName;
+    link.width = tit->second;
+    link.loc = ensureLoc(exprLoc, modLoc_);
+    out.push_back(std::move(link));
+  }
+
   void collectExprEndpointRefs(const StructuredExpr *e,
                                std::vector<SignalDriverLink> &out) const {
     if (e == nullptr)
@@ -626,14 +680,7 @@ private:
         out.push_back(std::move(link));
         return;
       }
-      if (internalSigWidths_.count(e->name) > 0U) {
-        SignalDriverLink link;
-        link.isDirectEndpoint = false;
-        link.upstreamSignal = e->name;
-        link.width = internalSigWidths_.at(e->name);
-        link.loc = ensureLoc(e->loc, modLoc_);
-        out.push_back(std::move(link));
-      }
+      tryPushTraceableSignalLink(e->name, e->loc, out);
       return;
     }
     if (e->kind == StructuredExpr::Kind::SubmodulePortRef &&
@@ -642,9 +689,12 @@ private:
       return;
     }
     if (e->kind == StructuredExpr::Kind::Call &&
-        e->callKind == StructuredExpr::CallKind::SubmoduleFuncIn &&
         !e->returnSignalName.empty()) {
-      tryPushInstDataOutLink(e->instanceName, e->returnSignalName, e->loc, out);
+      if (e->callKind == StructuredExpr::CallKind::SubmoduleFuncIn)
+        tryPushInstDataOutLink(e->instanceName, e->returnSignalName, e->loc,
+                               out);
+      else if (e->callKind == StructuredExpr::CallKind::FuncSelf)
+        tryPushTraceableSignalLink(e->returnSignalName, e->loc, out);
     }
     for (const auto &ch : e->args)
       collectExprEndpointRefs(ch.get(), out);
@@ -654,67 +704,113 @@ private:
 
   void recordAssignDriversForTarget(const StructuredAssignTarget &tgt,
                                     const StructuredExpr *rhs) {
-    bool isInternal =
+    bool isTraceableTarget =
         (tgt.kind == StructuredAssignTarget::Kind::Signal ||
          tgt.kind == StructuredAssignTarget::Kind::StructMember ||
          tgt.kind == StructuredAssignTarget::Kind::WholeStruct ||
          tgt.kind == StructuredAssignTarget::Kind::MemWord ||
          tgt.kind == StructuredAssignTarget::Kind::VariableBitSelect ||
          tgt.kind == StructuredAssignTarget::Kind::VariableSlice) &&
-        internalSigWidths_.count(tgt.name) > 0U;
-    if (!isInternal)
+        traceableSigWidths_.count(tgt.name) > 0U;
+    if (!isTraceableTarget)
       return;
     collectExprEndpointRefs(rhs, sigDrivers_[tgt.name]);
   }
 
-  void walkSeqStagesPass1(const std::vector<StructuredSeqStage> &stages) {
-    for (const auto &stg : stages) {
-      for (const auto &s : stg.initStmts)
-        walkStmtPass1(s.get());
-      for (const auto &s : stg.updateStmts)
-        walkStmtPass1(s.get());
-      for (const auto &s : stg.body)
-        walkStmtPass1(s.get());
-      walkSeqStagesPass1(stg.subStages);
+  void recordBoundCallArgDrivers(const std::vector<StructuredCallArg> &callArgs) {
+    for (const auto &ca : callArgs) {
+      if (traceableSigWidths_.count(ca.paramName) > 0U)
+        collectExprEndpointRefs(ca.expr.get(), sigDrivers_[ca.paramName]);
     }
   }
 
-  void walkStmtPass1(const StructuredStmt *st) {
+  void recordExprCallDriversPass1(const StructuredExpr *e) {
+    if (e == nullptr)
+      return;
+    if (e->kind == StructuredExpr::Kind::Call &&
+        (e->callKind == StructuredExpr::CallKind::FuncOut ||
+         e->callKind == StructuredExpr::CallKind::FuncSelf)) {
+      recordBoundCallArgDrivers(e->callArgs);
+    }
+    for (const auto &ch : e->args)
+      recordExprCallDriversPass1(ch.get());
+    for (const auto &ca : e->callArgs)
+      recordExprCallDriversPass1(ca.expr.get());
+  }
+
+  void walkStmtListPass1(
+      const std::vector<std::shared_ptr<StructuredStmt>> &stmts,
+      bool inChildFuncOut) {
+    for (const auto &s : stmts)
+      walkStmtPass1(s.get(), inChildFuncOut);
+  }
+
+  void walkSeqStagesPass1(const std::vector<StructuredSeqStage> &stages,
+                          bool inChildFuncOut) {
+    for (const auto &stg : stages) {
+      recordExprCallDriversPass1(stg.cond.get());
+      walkStmtListPass1(stg.initStmts, inChildFuncOut);
+      walkStmtListPass1(stg.updateStmts, inChildFuncOut);
+      walkStmtListPass1(stg.body, inChildFuncOut);
+      walkSeqStagesPass1(stg.subStages, inChildFuncOut);
+    }
+  }
+
+  void handleAssignStmtPass1(const StructuredStmt &st) {
+    recordExprCallDriversPass1(st.rhs.get());
+    if (st.isUnpack) {
+      for (const auto &ut : st.unpackTargets)
+        recordAssignDriversForTarget(ut, st.rhs.get());
+    } else {
+      recordAssignDriversForTarget(st.target, st.rhs.get());
+    }
+  }
+
+  void handleInvokeStmtPass1(const StructuredStmt &st) {
+    for (const auto &ca : st.callArgs)
+      recordExprCallDriversPass1(ca.expr.get());
+    if (st.invokeKind == StructuredStmt::InvokeKind::FuncOut ||
+        st.invokeKind == StructuredStmt::InvokeKind::FuncSelf) {
+      recordBoundCallArgDrivers(st.callArgs);
+    }
+  }
+
+  void walkStmtPass1(const StructuredStmt *st, bool inChildFuncOut) {
     if (st == nullptr)
       return;
     switch (st->kind) {
     case StructuredStmt::Kind::ContinuousAssign:
     case StructuredStmt::Kind::RegAssign:
     case StructuredStmt::Kind::VarAssign:
-      if (st->isUnpack) {
-        for (const auto &ut : st->unpackTargets)
-          recordAssignDriversForTarget(ut, st->rhs.get());
-      } else {
+      handleAssignStmtPass1(*st);
+      return;
+    case StructuredStmt::Kind::ReturnStmt:
+      recordExprCallDriversPass1(st->rhs.get());
+      if (!inChildFuncOut)
         recordAssignDriversForTarget(st->target, st->rhs.get());
-      }
+      return;
+    case StructuredStmt::Kind::InvokeStmt:
+      handleInvokeStmtPass1(*st);
       return;
     case StructuredStmt::Kind::IfStmt:
-      for (const auto &s : st->thenBody)
-        walkStmtPass1(s.get());
-      for (const auto &s : st->elseBody)
-        walkStmtPass1(s.get());
+      recordExprCallDriversPass1(st->cond.get());
+      walkStmtListPass1(st->thenBody, inChildFuncOut);
+      walkStmtListPass1(st->elseBody, inChildFuncOut);
       return;
     case StructuredStmt::Kind::AltStmt:
     case StructuredStmt::Kind::AnyStmt:
       for (const auto &br : st->branches) {
-        for (const auto &s : br.body)
-          walkStmtPass1(s.get());
+        recordExprCallDriversPass1(br.cond.get());
+        walkStmtListPass1(br.body, inChildFuncOut);
       }
-      for (const auto &s : st->elseBody)
-        walkStmtPass1(s.get());
+      walkStmtListPass1(st->elseBody, inChildFuncOut);
       return;
     case StructuredStmt::Kind::BlockStmt:
     case StructuredStmt::Kind::StateBlockStmt:
-      for (const auto &s : st->stmts)
-        walkStmtPass1(s.get());
+      walkStmtListPass1(st->stmts, inChildFuncOut);
       return;
     case StructuredStmt::Kind::SeqBlock:
-      walkSeqStagesPass1(st->seqStages);
+      walkSeqStagesPass1(st->seqStages, inChildFuncOut);
       return;
     default:
       return;
@@ -723,18 +819,19 @@ private:
 
   void collectSignalDriversAllRegions() {
     for (const auto &s : mod_.topStmts)
-      walkStmtPass1(s.get());
+      walkStmtPass1(s.get(), /*inChildFuncOut=*/false);
     for (const auto &fd : mod_.funcDefs) {
+      bool inChild = (fd.kind == StructuredFuncDef::Kind::ChildFuncOut);
       for (const auto &s : fd.body)
-        walkStmtPass1(s.get());
+        walkStmtPass1(s.get(), inChild);
     }
     for (const auto &pd : mod_.procDefs) {
       for (const auto &s : pd.body)
-        walkStmtPass1(s.get());
+        walkStmtPass1(s.get(), /*inChildFuncOut=*/false);
     }
     for (const auto &sb : mod_.stateBlocks) {
       for (const auto &s : sb.body)
-        walkStmtPass1(s.get());
+        walkStmtPass1(s.get(), /*inChildFuncOut=*/false);
     }
   }
 
@@ -840,10 +937,46 @@ private:
 
   struct ControlTraceContext {
     bool hasExplicitSource = false;
+    bool emitControlEdges = true;
+    const StructuredFuncDef *enclosingFunc = nullptr;
     EndpointRef sourceRef;
     std::unordered_set<std::string> activeFuncSelfs;
     size_t emittedControlCount = 0;
   };
+
+  bool lookupReturnDestination(const StructuredStmt &st,
+                               const ControlTraceContext &ctx,
+                               EndpointRef &dstOut) const {
+    if (ctx.enclosingFunc != nullptr &&
+        ctx.enclosingFunc->kind == StructuredFuncDef::Kind::ChildFuncOut) {
+      auto iit = instDataIn_.find(ctx.enclosingFunc->instanceName);
+      if (iit == instDataIn_.end())
+        return false;
+      const std::string &portName =
+          ctx.enclosingFunc->returnPortName.empty()
+              ? st.target.name
+              : ctx.enclosingFunc->returnPortName;
+      auto pit = iit->second.find(portName);
+      if (pit == iit->second.end())
+        return false;
+      dstOut = pit->second;
+      return true;
+    }
+    if (ctx.enclosingFunc != nullptr &&
+        ctx.enclosingFunc->kind == StructuredFuncDef::Kind::FuncSelf) {
+      return false;
+    }
+    const std::string &outName =
+        (ctx.enclosingFunc != nullptr &&
+         !ctx.enclosingFunc->returnPortName.empty())
+            ? ctx.enclosingFunc->returnPortName
+            : st.target.name;
+    auto bit = boundDataOut_.find(outName);
+    if (bit == boundDataOut_.end())
+      return false;
+    dstOut = bit->second;
+    return true;
+  }
 
   EndpointRef activeControlSource(const ControlTraceContext &ctx) {
     if (ctx.hasExplicitSource)
@@ -891,6 +1024,8 @@ private:
     if (call.target == CalleeCallSpec::Target::ChildFuncIn) {
       if (call.callArgs != nullptr)
         bindChildCallDataArgs(call.instName, *call.callArgs, call.loc);
+      if (!ctx.emitControlEdges)
+        return;
       auto iit = instCtrlIn_.find(call.instName);
       if (iit != instCtrlIn_.end()) {
         auto pit = iit->second.find(call.calleeName);
@@ -906,6 +1041,8 @@ private:
     if (call.target == CalleeCallSpec::Target::ParentFuncOut) {
       if (call.callArgs != nullptr)
         bindParentFuncOutArgs(*call.callArgs, call.loc);
+      if (!ctx.emitControlEdges)
+        return;
       auto bit = boundCtrlOut_.find(call.calleeName);
       if (bit != boundCtrlOut_.end()) {
         EndpointRef src = activeControlSource(ctx);
@@ -915,7 +1052,8 @@ private:
       }
       return;
     }
-    if (call.target == CalleeCallSpec::Target::FuncSelf &&
+    if (ctx.emitControlEdges &&
+        call.target == CalleeCallSpec::Target::FuncSelf &&
         ctx.activeFuncSelfs.insert(call.calleeName).second) {
       auto fit = funcSelfDefs_.find(call.calleeName);
       if (fit != funcSelfDefs_.end()) {
@@ -978,6 +1116,16 @@ private:
       connectExprToDataDestination(st.rhs.get(), dst, st.loc);
   }
 
+  void handleReturnStmtPass2(const StructuredStmt &st, ControlTraceContext &ctx,
+                             bool emitData) {
+    traceExprCallsPass2(st.rhs.get(), ctx);
+    if (!emitData)
+      return;
+    EndpointRef dst;
+    if (lookupReturnDestination(st, ctx, dst))
+      connectExprToDataDestination(st.rhs.get(), dst, st.loc);
+  }
+
   void walkStmtPass2(const StructuredStmt *st, ControlTraceContext &ctx,
                      bool emitData) {
     if (st == nullptr)
@@ -986,8 +1134,10 @@ private:
     case StructuredStmt::Kind::ContinuousAssign:
     case StructuredStmt::Kind::RegAssign:
     case StructuredStmt::Kind::VarAssign:
-    case StructuredStmt::Kind::ReturnStmt:
       handleAssignStmtPass2(*st, ctx, emitData);
+      return;
+    case StructuredStmt::Kind::ReturnStmt:
+      handleReturnStmtPass2(*st, ctx, emitData);
       return;
     case StructuredStmt::Kind::InvokeStmt: {
       for (const auto &ca : st->callArgs)
@@ -1035,7 +1185,18 @@ private:
   }
 
   void emitFuncDefConnections(const StructuredFuncDef &fd) {
+    if (fd.kind == StructuredFuncDef::Kind::FuncSelf) {
+      ControlTraceContext dataOnlyCtx;
+      dataOnlyCtx.emitControlEdges = false;
+      dataOnlyCtx.enclosingFunc = &fd;
+      dataOnlyCtx.activeFuncSelfs = modFuncSelfNames();
+      for (const auto &s : fd.body)
+        walkStmtPass2(s.get(), dataOnlyCtx, /*emitData=*/true);
+      return;
+    }
+
     ControlTraceContext ctx;
+    ctx.enclosingFunc = &fd;
     if (fd.kind == StructuredFuncDef::Kind::FuncIn) {
       auto bit = boundCtrlIn_.find(fd.name);
       if (bit != boundCtrlIn_.end()) {
@@ -1051,20 +1212,10 @@ private:
           ctx.sourceRef = pit->second;
         }
       }
-    } else {
-      ctx.activeFuncSelfs.insert(fd.name);
     }
 
-    bool traceCtrlHere = (fd.kind != StructuredFuncDef::Kind::FuncSelf);
-    for (const auto &s : fd.body) {
-      if (traceCtrlHere) {
-        walkStmtPass2(s.get(), ctx, /*emitData=*/true);
-      } else {
-        ControlTraceContext dataOnlyCtx;
-        dataOnlyCtx.activeFuncSelfs = modFuncSelfNames();
-        walkStmtPass2(s.get(), dataOnlyCtx, /*emitData=*/true);
-      }
-    }
+    for (const auto &s : fd.body)
+      walkStmtPass2(s.get(), ctx, /*emitData=*/true);
 
     if (fd.kind == StructuredFuncDef::Kind::ChildFuncOut &&
         ctx.hasExplicitSource && ctx.emittedControlCount == 0U) {
@@ -1127,6 +1278,7 @@ public:
   }
 
   DiagramGraph build() {
+    indexFuncSelfDefs();
     collectAllStateBodies();
     createFsmNodes();
     emitStateTransitions();
@@ -1136,14 +1288,30 @@ public:
   }
 
 private:
+  struct FsmWalkContext {
+    std::string srcNodeId;
+    std::string fsmName;
+    std::vector<std::string> guards;
+    std::unordered_set<std::string> activeHelpers;
+    bool skipNestedStateBlocks = true;
+  };
+
   const StructuredModule &mod_;
   SourceLoc modLoc_;
   DiagramGraph graph_;
   std::vector<CollectedStateBody> stateBodies_;
+  std::unordered_map<std::string, const StructuredFuncDef *> funcSelfDefs_;
   std::unordered_map<std::string, SourceLoc> stateLocByKey_;
   std::unordered_map<std::string, std::string> stateNodeIdByKey_;
   std::unordered_map<std::string, std::string> stateNodeIdByName_;
   std::unordered_map<std::string, std::string> triggerNodeByKey_;
+
+  void indexFuncSelfDefs() {
+    for (const auto &fd : mod_.funcDefs) {
+      if (fd.kind == StructuredFuncDef::Kind::FuncSelf)
+        funcSelfDefs_[fd.name] = &fd;
+    }
+  }
 
   static std::string makeStateKey(const std::string &fsmName,
                                   const std::string &stateName) {
@@ -1265,100 +1433,102 @@ private:
     graph_.edges.push_back(std::move(edge));
   }
 
-  void scanExprStateTransitions(const StructuredExpr *e,
-                                const std::string &srcNodeId,
-                                const std::string &fsmName,
-                                const std::vector<std::string> &guards) {
+  void expandFuncSelfTransitions(const std::string &calleeName,
+                                 FsmWalkContext &ctx) {
+    auto fit = funcSelfDefs_.find(calleeName);
+    if (fit == funcSelfDefs_.end())
+      return;
+    if (!ctx.activeHelpers.insert(calleeName).second)
+      return;
+    walkStateStmtList(fit->second->body, ctx);
+    ctx.activeHelpers.erase(calleeName);
+  }
+
+  void scanExprStateTransitions(const StructuredExpr *e, FsmWalkContext &ctx) {
     if (e == nullptr)
       return;
-    if (e->kind == StructuredExpr::Kind::Call &&
-        e->callKind == StructuredExpr::CallKind::StateTransition) {
-      std::string dst = resolveStateNodeId(fsmName, e->name);
-      addTransitionEdge(srcNodeId, dst, joinGuards(guards), e->loc);
+    if (e->kind == StructuredExpr::Kind::Call) {
+      if (e->callKind == StructuredExpr::CallKind::StateTransition) {
+        std::string dst = resolveStateNodeId(ctx.fsmName, e->name);
+        addTransitionEdge(ctx.srcNodeId, dst, joinGuards(ctx.guards), e->loc);
+      } else if (e->callKind == StructuredExpr::CallKind::FuncSelf) {
+        expandFuncSelfTransitions(e->name, ctx);
+      }
     }
     for (const auto &ch : e->args)
-      scanExprStateTransitions(ch.get(), srcNodeId, fsmName, guards);
+      scanExprStateTransitions(ch.get(), ctx);
     for (const auto &ca : e->callArgs)
-      scanExprStateTransitions(ca.expr.get(), srcNodeId, fsmName, guards);
+      scanExprStateTransitions(ca.expr.get(), ctx);
   }
 
   void walkStateStmtList(
       const std::vector<std::shared_ptr<StructuredStmt>> &stmts,
-      const std::string &srcNodeId, const std::string &fsmName,
-      std::vector<std::string> &guards, bool skipNestedStateBlocks) {
+      FsmWalkContext &ctx) {
     for (const auto &sp : stmts) {
       if (!sp)
         continue;
-      walkSingleStateStmt(*sp, srcNodeId, fsmName, guards,
-                          skipNestedStateBlocks);
+      walkSingleStateStmt(*sp, ctx);
     }
   }
 
-  void walkSingleStateStmt(const StructuredStmt &st,
-                           const std::string &srcNodeId,
-                           const std::string &fsmName,
-                           std::vector<std::string> &guards,
-                           bool skipNestedStateBlocks) {
+  void walkSingleStateStmt(const StructuredStmt &st, FsmWalkContext &ctx) {
     switch (st.kind) {
     case StructuredStmt::Kind::GotoStmt:
       if (!st.isSeqLabel) {
-        std::string effFsm = st.fsmName.empty() ? fsmName : st.fsmName;
+        std::string effFsm = st.fsmName.empty() ? ctx.fsmName : st.fsmName;
         std::string dst = resolveStateNodeId(effFsm, st.targetName);
-        addTransitionEdge(srcNodeId, dst, joinGuards(guards), st.loc);
+        addTransitionEdge(ctx.srcNodeId, dst, joinGuards(ctx.guards), st.loc);
       }
       return;
     case StructuredStmt::Kind::InvokeStmt:
-      if (st.invokeKind == StructuredStmt::InvokeKind::StateCall) {
-        std::string dst = resolveStateNodeId(fsmName, st.calleeName);
-        addTransitionEdge(srcNodeId, dst, joinGuards(guards), st.loc);
-      }
       for (const auto &ca : st.callArgs)
-        scanExprStateTransitions(ca.expr.get(), srcNodeId, fsmName, guards);
+        scanExprStateTransitions(ca.expr.get(), ctx);
+      if (st.invokeKind == StructuredStmt::InvokeKind::StateCall) {
+        std::string dst = resolveStateNodeId(ctx.fsmName, st.calleeName);
+        addTransitionEdge(ctx.srcNodeId, dst, joinGuards(ctx.guards), st.loc);
+      } else if (st.invokeKind == StructuredStmt::InvokeKind::FuncSelf) {
+        expandFuncSelfTransitions(st.calleeName, ctx);
+      }
       return;
     case StructuredStmt::Kind::ContinuousAssign:
     case StructuredStmt::Kind::RegAssign:
     case StructuredStmt::Kind::VarAssign:
     case StructuredStmt::Kind::ReturnStmt:
-      scanExprStateTransitions(st.rhs.get(), srcNodeId, fsmName, guards);
+      scanExprStateTransitions(st.rhs.get(), ctx);
       return;
     case StructuredStmt::Kind::IfStmt: {
+      scanExprStateTransitions(st.cond.get(), ctx);
       std::string cText = detail::formatDiagramExpr(st.cond.get());
-      guards.push_back(cText);
-      walkStateStmtList(st.thenBody, srcNodeId, fsmName, guards,
-                        skipNestedStateBlocks);
-      guards.pop_back();
+      ctx.guards.push_back(cText);
+      walkStateStmtList(st.thenBody, ctx);
+      ctx.guards.pop_back();
       if (!st.elseBody.empty()) {
-        guards.push_back(negateGuard(cText));
-        walkStateStmtList(st.elseBody, srcNodeId, fsmName, guards,
-                          skipNestedStateBlocks);
-        guards.pop_back();
+        ctx.guards.push_back(negateGuard(cText));
+        walkStateStmtList(st.elseBody, ctx);
+        ctx.guards.pop_back();
       }
       return;
     }
     case StructuredStmt::Kind::AltStmt:
     case StructuredStmt::Kind::AnyStmt:
       for (const auto &br : st.branches) {
-        guards.push_back(detail::formatDiagramExpr(br.cond.get()));
-        walkStateStmtList(br.body, srcNodeId, fsmName, guards,
-                          skipNestedStateBlocks);
-        guards.pop_back();
+        scanExprStateTransitions(br.cond.get(), ctx);
+        ctx.guards.push_back(detail::formatDiagramExpr(br.cond.get()));
+        walkStateStmtList(br.body, ctx);
+        ctx.guards.pop_back();
       }
       if (!st.elseBody.empty()) {
-        guards.emplace_back("else");
-        walkStateStmtList(st.elseBody, srcNodeId, fsmName, guards,
-                          skipNestedStateBlocks);
-        guards.pop_back();
+        ctx.guards.emplace_back("else");
+        walkStateStmtList(st.elseBody, ctx);
+        ctx.guards.pop_back();
       }
       return;
     case StructuredStmt::Kind::BlockStmt:
-      walkStateStmtList(st.stmts, srcNodeId, fsmName, guards,
-                        skipNestedStateBlocks);
+      walkStateStmtList(st.stmts, ctx);
       return;
     case StructuredStmt::Kind::StateBlockStmt:
-      if (!skipNestedStateBlocks) {
-        walkStateStmtList(st.stmts, srcNodeId, fsmName, guards,
-                          skipNestedStateBlocks);
-      }
+      if (!ctx.skipNestedStateBlocks)
+        walkStateStmtList(st.stmts, ctx);
       return;
     default:
       return;
@@ -1372,9 +1542,11 @@ private:
       std::string srcId = resolveStateNodeId(sb.fsmName, sb.stateName);
       if (srcId.empty())
         continue;
-      std::vector<std::string> guards;
-      walkStateStmtList(*sb.stmts, srcId, sb.fsmName, guards,
-                        /*skipNestedStateBlocks=*/true);
+      FsmWalkContext ctx;
+      ctx.srcNodeId = std::move(srcId);
+      ctx.fsmName = sb.fsmName;
+      ctx.skipNestedStateBlocks = true;
+      walkStateStmtList(*sb.stmts, ctx);
     }
   }
 
@@ -1396,47 +1568,113 @@ private:
     return id;
   }
 
-  static bool regionHasExternalStateJump(
-      const std::vector<std::shared_ptr<StructuredStmt>> &stmts) {
-    for (const auto &sp : stmts) {
-      if (!sp || sp->kind == StructuredStmt::Kind::StateBlockStmt)
-        continue;
-      if (sp->kind == StructuredStmt::Kind::GotoStmt && !sp->isSeqLabel)
+  bool exprHasExternalStateJump(
+      const StructuredExpr *e,
+      std::unordered_set<std::string> &activeHelpers) const {
+    if (e == nullptr)
+      return false;
+    if (e->kind == StructuredExpr::Kind::Call) {
+      if (e->callKind == StructuredExpr::CallKind::StateTransition)
         return true;
-      if (sp->kind == StructuredStmt::Kind::InvokeStmt &&
-          sp->invokeKind == StructuredStmt::InvokeKind::StateCall) {
-        return true;
-      }
-      if (regionHasExternalStateJump(sp->thenBody) ||
-          regionHasExternalStateJump(sp->elseBody) ||
-          regionHasExternalStateJump(sp->stmts)) {
+      if (e->callKind == StructuredExpr::CallKind::FuncSelf &&
+          funcSelfHasExternalStateJump(e->name, activeHelpers)) {
         return true;
       }
-      for (const auto &br : sp->branches) {
-        if (regionHasExternalStateJump(br.body))
+    }
+    return std::any_of(e->args.begin(), e->args.end(),
+                       [&](const auto &ch) {
+                         return exprHasExternalStateJump(ch.get(),
+                                                         activeHelpers);
+                       }) ||
+           std::any_of(e->callArgs.begin(), e->callArgs.end(),
+                       [&](const StructuredCallArg &ca) {
+                         return exprHasExternalStateJump(ca.expr.get(),
+                                                         activeHelpers);
+                       });
+  }
+
+  bool funcSelfHasExternalStateJump(
+      const std::string &calleeName,
+      std::unordered_set<std::string> &activeHelpers) const {
+    auto fit = funcSelfDefs_.find(calleeName);
+    if (fit == funcSelfDefs_.end() || !activeHelpers.insert(calleeName).second)
+      return false;
+    bool hit = regionHasExternalStateJump(fit->second->body, activeHelpers);
+    activeHelpers.erase(calleeName);
+    return hit;
+  }
+
+  bool stmtHasExternalStateJump(
+      const StructuredStmt &st,
+      std::unordered_set<std::string> &activeHelpers) const {
+    if (st.kind == StructuredStmt::Kind::StateBlockStmt)
+      return false;
+    if (st.kind == StructuredStmt::Kind::GotoStmt && !st.isSeqLabel)
+      return true;
+    if (st.kind == StructuredStmt::Kind::InvokeStmt) {
+      if (st.invokeKind == StructuredStmt::InvokeKind::StateCall)
+        return true;
+      if (st.invokeKind == StructuredStmt::InvokeKind::FuncSelf &&
+          funcSelfHasExternalStateJump(st.calleeName, activeHelpers)) {
+        return true;
+      }
+      for (const auto &ca : st.callArgs) {
+        if (exprHasExternalStateJump(ca.expr.get(), activeHelpers))
           return true;
       }
     }
-    return false;
+    if (exprHasExternalStateJump(st.rhs.get(), activeHelpers) ||
+        exprHasExternalStateJump(st.cond.get(), activeHelpers)) {
+      return true;
+    }
+    if (regionHasExternalStateJump(st.thenBody, activeHelpers) ||
+        regionHasExternalStateJump(st.elseBody, activeHelpers) ||
+        regionHasExternalStateJump(st.stmts, activeHelpers)) {
+      return true;
+    }
+    return std::any_of(st.branches.begin(), st.branches.end(),
+                       [&](const StructuredGuardedBranch &br) {
+                         return exprHasExternalStateJump(br.cond.get(),
+                                                         activeHelpers) ||
+                                regionHasExternalStateJump(br.body,
+                                                           activeHelpers);
+                       });
+  }
+
+  bool regionHasExternalStateJump(
+      const std::vector<std::shared_ptr<StructuredStmt>> &stmts,
+      std::unordered_set<std::string> &activeHelpers) const {
+    return std::any_of(stmts.begin(), stmts.end(), [&](const auto &sp) {
+      return sp && stmtHasExternalStateJump(*sp, activeHelpers);
+    });
   }
 
   void scanExternalRegion(
       const std::string &ownerKind, const std::string &ownerName,
       const SourceLoc &ownerLoc,
       const std::vector<std::shared_ptr<StructuredStmt>> &stmts) {
-    if (mod_.fsmStates.empty() || !regionHasExternalStateJump(stmts))
+    std::unordered_set<std::string> probeHelpers;
+    if (mod_.fsmStates.empty() ||
+        !regionHasExternalStateJump(stmts, probeHelpers)) {
       return;
+    }
     std::string srcId =
         getOrCreateExternalTriggerNode(ownerKind, ownerName, ownerLoc);
-    std::vector<std::string> guards;
-    walkStateStmtList(stmts, srcId, "", guards,
-                      /*skipNestedStateBlocks=*/true);
+    FsmWalkContext ctx;
+    ctx.srcNodeId = std::move(srcId);
+    ctx.skipNestedStateBlocks = true;
+    walkStateStmtList(stmts, ctx);
   }
 
   void emitExternalTransitions() {
     scanExternalRegion("module", graph_.moduleName, modLoc_, mod_.topStmts);
-    for (const auto &fd : mod_.funcDefs)
-      scanExternalRegion("func", fd.name, fd.loc, fd.body);
+    for (const auto &fd : mod_.funcDefs) {
+      if (fd.kind == StructuredFuncDef::Kind::FuncSelf)
+        continue;
+      std::string labelName =
+          fd.instanceName.empty() ? fd.name : (fd.instanceName + "." + fd.name);
+      scanExternalRegion("func", labelName, fd.loc, fd.body);
+    }
     for (const auto &pd : mod_.procDefs)
       scanExternalRegion("proc", pd.name, pd.loc, pd.body);
   }
@@ -1498,6 +1736,7 @@ private:
   std::unordered_map<std::string, std::string> procNodeByName_;
   std::unordered_map<std::string, std::string> triggerNodeByKey_;
   std::unordered_map<std::string, std::string> finishNodeByProc_;
+  unsigned nextAnonSeqIdx_ = 0;
 
   static std::string formatProcLabel(
       const std::string &name,
@@ -1572,12 +1811,14 @@ private:
 
   std::string ensureFinishNode(const std::string &procName,
                                const SourceLoc &loc) {
-    std::string key = procName.empty() ? "__anon" : procName;
+    std::string key = procName.empty() ? "__anon" : ("p:" + procName);
     auto it = finishNodeByProc_.find(key);
     if (it != finishNodeByProc_.end())
       return it->second;
     DiagramNode node;
-    node.id = "finish_" + detail::sanitizeDiagramId(key);
+    node.id = procName.empty()
+                  ? std::string("finish__anon")
+                  : ("finish_" + detail::sanitizeDiagramId(procName));
     node.label = procName.empty() ? "finish" : ("finish (" + procName + ")");
     node.kind = "proc_finish";
     node.loc = ensureLoc(loc, modLoc_);
@@ -1684,8 +1925,8 @@ private:
   std::string createSeqStageNode(const std::string &seqId,
                                  const StructuredSeqStage &stg) {
     DiagramNode node;
-    node.id = detail::sanitizeDiagramId(seqId) + "_stage_" +
-              std::to_string(stg.stageIndex);
+    node.id = "seq_stage_" + std::to_string(stg.stageIndex) + "_" +
+              detail::sanitizeDiagramId(seqId);
     node.label = buildSeqStageLabel(stg);
     node.kind = "seq_stage";
     node.loc = ensureLoc(stg.loc, modLoc_);
@@ -1778,7 +2019,9 @@ private:
     if (st.seqStages.empty())
       return;
     SeqBuildEnv env;
-    env.seqId = st.seqMeta.seqId.empty() ? "__seq" : st.seqMeta.seqId;
+    env.seqId = st.seqMeta.seqId.empty()
+                    ? ("__seq_anon_" + std::to_string(nextAnonSeqIdx_++))
+                    : st.seqMeta.seqId;
     env.currentProcName = ctx.currentProcName;
     for (const auto &[lbl, sIdx] : st.seqMeta.labelStages)
       env.labelToStageIdx[lbl] = sIdx;
@@ -2071,7 +2314,51 @@ void assignDirectedLayers(DiagramGraph &graph,
   }
 }
 
-void placeLayeredCoordinates(DiagramGraph &graph) {
+void adjustCanvasForSelfLoops(
+    DiagramGraph &graph,
+    const std::unordered_map<std::string, size_t> &byId) {
+  double shiftX = 0.0;
+  double shiftY = 0.0;
+  double maxRight = 0.0;
+  double maxBottom = 0.0;
+  for (const auto &e : graph.edges) {
+    if (e.sourceNode != e.targetNode)
+      continue;
+    auto it = byId.find(e.sourceNode);
+    if (it == byId.end())
+      continue;
+    const auto &sn = graph.nodes[it->second];
+    double midX = sn.x + (sn.width * 0.5);
+    double labelHalfW =
+        e.label.empty() ? 0.0
+                        : ((static_cast<double>(e.label.size()) * 3.6) + 12.0);
+    double reqMinX = std::min(sn.x - 32.0, midX - labelHalfW);
+    double reqTopY = sn.y - (e.label.empty() ? 42.0 : 52.0);
+    if (reqMinX < 16.0)
+      shiftX = std::max(shiftX, 16.0 - reqMinX);
+    if (reqTopY < 32.0)
+      shiftY = std::max(shiftY, 32.0 - reqTopY);
+    maxRight =
+        std::max({maxRight, sn.x + sn.width + 52.0, midX + labelHalfW + 20.0});
+    maxBottom = std::max(maxBottom, sn.y + sn.height + 24.0);
+  }
+  if (shiftX > 0.0 || shiftY > 0.0) {
+    for (auto &n : graph.nodes) {
+      n.x += shiftX;
+      n.y += shiftY;
+    }
+    graph.width += shiftX;
+    graph.height += shiftY;
+  }
+  if (maxRight > 0.0) {
+    graph.width = std::max(graph.width, maxRight + shiftX);
+    graph.height = std::max(graph.height, maxBottom + shiftY);
+  }
+}
+
+void placeLayeredCoordinates(
+    DiagramGraph &graph,
+    const std::unordered_map<std::string, size_t> &byId) {
   std::map<int, std::vector<size_t>> layers;
   for (size_t i = 0; i < graph.nodes.size(); ++i) {
     graph.nodes[i].order = static_cast<int>(layers[graph.nodes[i].layer].size());
@@ -2116,6 +2403,24 @@ void placeLayeredCoordinates(DiagramGraph &graph) {
   double totalH = kTopHeader + maxColHeight + 36.0;
   graph.width = std::max(360.0, totalW);
   graph.height = std::max(180.0, totalH);
+  adjustCanvasForSelfLoops(graph, byId);
+}
+
+bool isDiagramAsciiAlpha(unsigned char ch) {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+bool isDiagramAsciiAlnum(unsigned char ch) {
+  return isDiagramAsciiAlpha(ch) || (ch >= '0' && ch <= '9');
+}
+
+void appendDiagramHexEscape(std::string &out, unsigned char ch) {
+  static constexpr std::array<char, 16> kHex = {
+      '0', '1', '2', '3', '4', '5', '6', '7',
+      '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+  out += "__";
+  out.push_back(kHex[(ch >> 4U) & 0x0FU]);
+  out.push_back(kHex[ch & 0x0FU]);
 }
 
 } // namespace
@@ -2124,17 +2429,33 @@ namespace detail {
 
 std::string sanitizeDiagramId(std::string_view raw) {
   if (raw.empty())
-    return "item";
+    return "__empty";
   std::string out;
-  out.reserve(raw.size());
-  for (unsigned char ch : raw) {
-    if (std::isalnum(ch) != 0 || ch == '_')
+  out.reserve(raw.size() + 8U);
+  for (size_t i = 0; i < raw.size(); ++i) {
+    auto ch = static_cast<unsigned char>(raw[i]);
+    if (i == 0U) {
+      if (isDiagramAsciiAlpha(ch))
+        out.push_back(static_cast<char>(ch));
+      else
+        appendDiagramHexEscape(out, ch);
+      continue;
+    }
+    if (isDiagramAsciiAlnum(ch)) {
       out.push_back(static_cast<char>(ch));
-    else
+      continue;
+    }
+    bool isolatedUnderscore =
+        (ch == '_') &&
+        (i > 1U || isDiagramAsciiAlpha(static_cast<unsigned char>(raw[0]))) &&
+        isDiagramAsciiAlnum(static_cast<unsigned char>(raw[i - 1U])) &&
+        (i + 1U < raw.size()) &&
+        isDiagramAsciiAlnum(static_cast<unsigned char>(raw[i + 1U]));
+    if (isolatedUnderscore)
       out.push_back('_');
+    else
+      appendDiagramHexEscape(out, ch);
   }
-  if (std::isdigit(static_cast<unsigned char>(out.front())) != 0)
-    out.insert(out.begin(), 'n');
   return out;
 }
 
@@ -2156,7 +2477,7 @@ void computeDiagramLayout(DiagramGraph &graph) {
     assignBlockLayers(graph, byId);
   else
     assignDirectedLayers(graph, byId);
-  placeLayeredCoordinates(graph);
+  placeLayeredCoordinates(graph, byId);
 }
 
 } // namespace detail

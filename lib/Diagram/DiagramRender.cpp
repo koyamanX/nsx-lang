@@ -249,6 +249,13 @@ resolveEdgeEndpoints(const DiagramEdge &e, const SvgAnchorTable &tbl) {
       tbl.nodesById.count(e.targetNode) > 0U ? tbl.nodesById.at(e.targetNode)
                                              : nullptr;
 
+  if (e.sourceNode == e.targetNode && sn != nullptr &&
+      spit == tbl.portPts.end() && tpit == tbl.portPts.end()) {
+    double midX = sn->x + (sn->width * 0.5);
+    double dx = std::min(18.0, sn->width * 0.25);
+    return {{midX - dx, sn->y}, {midX + dx, sn->y}};
+  }
+
   if (spit != tbl.portPts.end()) {
     src = spit->second;
   } else if (sn != nullptr) {
@@ -302,13 +309,41 @@ void writeSvgDefsAndStyles(std::ostringstream &os) {
      << "  </defs>\n";
 }
 
-void writeSvgHeaderAndLegend(std::ostringstream &os, const DiagramGraph &graph) {
+std::pair<double, double>
+computeSvgCanvasDimensions(const DiagramGraph &graph,
+                           const SvgAnchorTable &tbl) {
+  double maxW = std::max(360.0, graph.width);
+  double maxH = std::max(180.0, graph.height);
+  for (const auto &n : graph.nodes) {
+    maxW = std::max(maxW, n.x + n.width + 20.0);
+    maxH = std::max(maxH, n.y + n.height + 20.0);
+  }
+  for (const auto &e : graph.edges) {
+    if (e.sourceNode != e.targetNode)
+      continue;
+    auto [src, dst] = resolveEdgeEndpoints(e, tbl);
+    auto nit = tbl.nodesById.find(e.sourceNode);
+    const DiagramNode *sn = (nit != tbl.nodesById.end()) ? nit->second : nullptr;
+    double labelX =
+        (sn != nullptr) ? (sn->x + (sn->width * 0.5)) : ((src.x + dst.x) * 0.5);
+    double labelHalfW =
+        e.label.empty() ? 0.0
+                        : ((static_cast<double>(e.label.size()) * 3.6) + 12.0);
+    double loopRight =
+        std::max({src.x + 32.0, dst.x + 32.0, labelX + labelHalfW});
+    maxW = std::max(maxW, loopRight + 20.0);
+  }
+  return {maxW, maxH};
+}
+
+void writeSvgHeaderAndLegend(std::ostringstream &os, const DiagramGraph &graph,
+                             double canvasWidth) {
   os << "  <g class=\"nsx-header\">\n"
      << "    <text x=\"20\" y=\"24\" class=\"nsx-title\">"
      << xmlEscape(graph.moduleName) << " ("
      << diagramKindToString(graph.kind) << ")</text>\n";
   if (graph.kind == DiagramKind::Block) {
-    double lx = std::max(220.0, graph.width - 280.0);
+    double lx = std::max(220.0, canvasWidth - 280.0);
     os << "    <g class=\"nsx-legend\">\n"
        << "      <line x1=\"";
     writeFixedNum(os, lx);
@@ -351,6 +386,37 @@ const char *edgeMarkerUrl(const DiagramEdge &e) {
   return "url(#nsx-arrow-data)";
 }
 
+void writeSelfLoopBezier(std::ostringstream &os, const SvgAnchorPoint &src,
+                         const SvgAnchorPoint &dst,
+                         const DiagramNode *selfNode, double &labelXOut,
+                         double &labelYOut) {
+  double topBaseY =
+      (selfNode != nullptr) ? selfNode->y : std::min(src.y, dst.y);
+  double ctrlY = topBaseY - 38.0;
+  double c1x = 0.0;
+  double c2x = 0.0;
+  if (src.x <= dst.x) {
+    double spread = (dst.x - src.x < 8.0) ? 28.0 : 18.0;
+    c1x = src.x - spread;
+    c2x = dst.x + spread;
+  } else {
+    c1x = src.x + 28.0;
+    c2x = dst.x - 28.0;
+  }
+  os << " C ";
+  writeFixedNum(os, c1x);
+  os << ' ';
+  writeFixedNum(os, ctrlY);
+  os << ", ";
+  writeFixedNum(os, c2x);
+  os << ' ';
+  writeFixedNum(os, ctrlY);
+  os << ", ";
+  if (selfNode != nullptr)
+    labelXOut = selfNode->x + (selfNode->width * 0.5);
+  labelYOut = topBaseY - 34.0;
+}
+
 void writeSingleSvgEdge(std::ostringstream &os, const DiagramEdge &e,
                         const SvgAnchorTable &tbl) {
   auto [src, dst] = resolveEdgeEndpoints(e, tbl);
@@ -361,6 +427,7 @@ void writeSingleSvgEdge(std::ostringstream &os, const DiagramEdge &e,
   writeSvgSourceAttrs(os, e.loc);
   os << ">\n";
 
+  double labelX = (src.x + dst.x) * 0.5;
   double labelY = ((src.y + dst.y) * 0.5) - 6.0;
   os << "      <path class=\"" << edgeCssClass(e) << "\"";
   if (e.style == "dashed")
@@ -370,17 +437,11 @@ void writeSingleSvgEdge(std::ostringstream &os, const DiagramEdge &e,
   os << ' ';
   writeFixedNum(os, src.y);
 
-  if (e.sourceNode == e.targetNode && std::hypot(dst.x - src.x, dst.y - src.y) < 4.0) {
-    os << " C ";
-    writeFixedNum(os, src.x + 36.0);
-    os << ' ';
-    writeFixedNum(os, src.y - 38.0);
-    os << ", ";
-    writeFixedNum(os, dst.x - 36.0);
-    os << ' ';
-    writeFixedNum(os, dst.y - 38.0);
-    os << ", ";
-    labelY = src.y - 32.0;
+  if (e.sourceNode == e.targetNode) {
+    auto nit = tbl.nodesById.find(e.sourceNode);
+    const DiagramNode *selfNode =
+        (nit != tbl.nodesById.end()) ? nit->second : nullptr;
+    writeSelfLoopBezier(os, src, dst, selfNode, labelX, labelY);
   } else if (dst.x < src.x) {
     double arcY = std::min(src.y, dst.y) - 36.0;
     os << " C ";
@@ -411,7 +472,6 @@ void writeSingleSvgEdge(std::ostringstream &os, const DiagramEdge &e,
   os << "\"/>\n";
 
   if (!e.label.empty()) {
-    double labelX = (src.x + dst.x) * 0.5;
     os << "      <text x=\"";
     writeFixedNum(os, labelX);
     os << "\" y=\"";
@@ -575,7 +635,8 @@ std::string mermaidEscapeQuoted(std::string_view text) {
 }
 
 std::string mermaidStateIdent(const DiagramNode &n) {
-  bool validIdent = !n.label.empty();
+  bool validIdent =
+      !n.label.empty() && n.label.find("__") == std::string::npos;
   for (size_t i = 0; i < n.label.size() && validIdent; ++i) {
     auto ch = static_cast<unsigned char>(n.label[i]);
     if (i == 0U)
@@ -583,7 +644,7 @@ std::string mermaidStateIdent(const DiagramNode &n) {
     else
       validIdent = (std::isalnum(ch) != 0 || ch == '_');
   }
-  return validIdent ? n.label : ("s_" + detail::sanitizeDiagramId(n.id));
+  return validIdent ? n.label : ("s__" + detail::sanitizeDiagramId(n.id));
 }
 
 std::string renderFsmMermaid(const DiagramGraph &graph) {
@@ -604,7 +665,7 @@ std::string renderFsmMermaid(const DiagramGraph &graph) {
     }
     std::string chosen = (labelCounts[n.label] == 1U)
                              ? mermaidStateIdent(n)
-                             : ("s_" + detail::sanitizeDiagramId(n.id));
+                             : ("s__" + detail::sanitizeDiagramId(n.id));
     stateIdMap[n.id] = chosen;
     if (chosen == n.label) {
       os << "  state " << chosen << "\n";
@@ -678,15 +739,18 @@ std::string renderDiagramJson(const DiagramGraph &graph) {
 }
 
 std::string renderDiagramSvg(const DiagramGraph &graph) {
+  SvgAnchorTable anchorTbl = buildSvgAnchorTable(graph);
+  auto [canvasW, canvasH] = computeSvgCanvasDimensions(graph, anchorTbl);
+
   std::ostringstream os;
   os << "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ";
-  writeFixedNum(os, graph.width);
+  writeFixedNum(os, canvasW);
   os << ' ';
-  writeFixedNum(os, graph.height);
+  writeFixedNum(os, canvasH);
   os << "\" width=\"";
-  writeFixedNum(os, graph.width);
+  writeFixedNum(os, canvasW);
   os << "\" height=\"";
-  writeFixedNum(os, graph.height);
+  writeFixedNum(os, canvasH);
   os << "\" data-diagram-kind=\"" << diagramKindToString(graph.kind)
      << "\" data-module=\"" << xmlEscape(graph.moduleName) << "\"";
   writeSvgSourceAttrs(os, graph.loc);
@@ -694,13 +758,12 @@ std::string renderDiagramSvg(const DiagramGraph &graph) {
 
   writeSvgDefsAndStyles(os);
   os << "  <rect class=\"nsx-bg\" x=\"0\" y=\"0\" width=\"";
-  writeFixedNum(os, graph.width);
+  writeFixedNum(os, canvasW);
   os << "\" height=\"";
-  writeFixedNum(os, graph.height);
+  writeFixedNum(os, canvasH);
   os << "\"/>\n";
-  writeSvgHeaderAndLegend(os, graph);
+  writeSvgHeaderAndLegend(os, graph, canvasW);
 
-  SvgAnchorTable anchorTbl = buildSvgAnchorTable(graph);
   os << "  <g class=\"nsx-edges\">\n";
   for (const auto &e : graph.edges)
     writeSingleSvgEdge(os, e, anchorTbl);
