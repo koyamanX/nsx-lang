@@ -32006,7 +32006,7 @@
         },
         {
           "file": "tools/nsx/LecCmd.cpp",
-          "line": 1136,
+          "line": 1145,
           "via": "req-tag"
         }
       ],
@@ -32026,7 +32026,8 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen"
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
+        "specs/tools/check_cli.py::nsx_lec_codegen_lean_backend"
       ],
       "compiler": [
         {
@@ -32036,12 +32037,12 @@
         },
         {
           "file": "tools/nsx/LecCmd.cpp",
-          "line": 998,
+          "line": 1008,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/LecCmd.cpp",
-          "line": 1137,
+          "line": 1146,
           "via": "req-tag"
         }
       ],
@@ -32096,7 +32097,8 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen"
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
+        "specs/tools/check_cli.py::nsx_lec_codegen_lean_backend"
       ],
       "compiler": [
         {
@@ -32106,7 +32108,7 @@
         },
         {
           "file": "tools/nsx/LecCmd.cpp",
-          "line": 1138,
+          "line": 1147,
           "via": "req-tag"
         }
       ],
@@ -32126,7 +32128,8 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen"
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
+        "specs/tools/check_cli.py::nsx_lec_codegen_lean_backend"
       ],
       "compiler": [
         {
@@ -32216,17 +32219,22 @@
         },
         {
           "file": "tools/nsx/LecCmd.cpp",
-          "line": 1007,
+          "line": 1017,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/LecCmd.cpp",
-          "line": 1015,
+          "line": 1025,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/LecCmd.cpp",
-          "line": 1139,
+          "line": 1052,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1148,
           "via": "req-tag"
         }
       ],
@@ -32704,7 +32712,7 @@
       "compiler": [
         {
           "file": "tools/nsx/LecCmd.cpp",
-          "line": 1312,
+          "line": 1322,
           "via": "req-tag"
         },
         {

@@ -17,6 +17,91 @@ def run_lec(nsx_bin: Path, argv: list[str], *, cwd: Path, env: dict[str, str]) -
     return subprocess.run([str(nsx_bin), "lec", *argv], cwd=cwd, env=env, capture_output=True, text=True)
 
 
+def _discover_win_cxx_compiler(build_dir: Path) -> str | None:
+    cache_file = build_dir / "CMakeCache.txt"
+    if cache_file.is_file():
+        for raw in cache_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if raw.startswith("CMAKE_CXX_COMPILER:") and "=" in raw:
+                cand = raw.split("=", 1)[1].strip()
+                if cand and Path(cand).is_file():
+                    return cand
+    for name in ("cl", "clang++", "g++"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _get_or_build_win_py_shim(work_dir: Path, build_dir: Path) -> Path:
+    """Windows CreateProcessW で直接起動可能な PE .exe Python ラッパーを1回コンパイルする。"""
+    shim_exe = work_dir / "_win_py_shim_base.exe"
+    if shim_exe.is_file():
+        return shim_exe
+    cxx = _discover_win_cxx_compiler(build_dir)
+    assert cxx is not None, "Windows C++ compiler not found for building PE wrapper shim"
+    py_escaped = str(Path(sys.executable).resolve()).replace("\\", "\\\\")
+    shim_cpp = work_dir / "_win_py_shim_base.cpp"
+    shim_cpp.write_text(
+        "#include <windows.h>\n"
+        "#include <string>\n"
+        "static std::wstring quoteWin(const std::wstring &s) {\n"
+        '  if (!s.empty() && s.find_first_of(L" \\t\\n\\v\\"") == std::wstring::npos) return s;\n'
+        '  std::wstring r = L"\\"";\n'
+        "  for (size_t i = 0; ; ++i) {\n"
+        "    size_t bs = 0;\n"
+        "    while (i < s.size() && s[i] == L'\\\\') { ++i; ++bs; }\n"
+        "    if (i == s.size()) { r.append(bs * 2, L'\\\\'); break; }\n"
+        "    if (s[i] == L'\"') { r.append(bs * 2 + 1, L'\\\\'); r.push_back(L'\"'); }\n"
+        "    else { r.append(bs, L'\\\\'); r.push_back(s[i]); }\n"
+        "  }\n"
+        '  r.push_back(L"\\""[0]);\n'
+        "  return r;\n"
+        "}\n"
+        "int wmain(int argc, wchar_t **argv) {\n"
+        "  wchar_t buf[32768];\n"
+        "  DWORD n = GetModuleFileNameW(nullptr, buf, 32768);\n"
+        "  if (n == 0 || n >= 32768) return 2;\n"
+        "  std::wstring pyFile(buf, n);\n"
+        "  if (pyFile.size() >= 4) pyFile.replace(pyFile.size() - 4, 4, L\".py\");\n"
+        f'  std::wstring pyExe = L"{py_escaped}";\n'
+        '  std::wstring cmd = quoteWin(pyExe) + L" " + quoteWin(pyFile);\n'
+        '  for (int i = 1; i < argc; ++i) cmd += L" " + quoteWin(argv[i]);\n'
+        "  STARTUPINFOW si{}; si.cb = sizeof(si);\n"
+        "  PROCESS_INFORMATION pi{};\n"
+        "  if (!CreateProcessW(pyExe.c_str(), cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))\n"
+        "    return 2;\n"
+        "  WaitForSingleObject(pi.hProcess, INFINITE);\n"
+        "  DWORD code = 2; GetExitCodeProcess(pi.hProcess, &code);\n"
+        "  CloseHandle(pi.hThread); CloseHandle(pi.hProcess);\n"
+        "  return static_cast<int>(code);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    cxx_low = Path(cxx).stem.lower()
+    if cxx_low in ("cl", "clang-cl"):
+        comp_cmd = [cxx, "/nologo", "/std:c++17", "/EHsc", str(shim_cpp), f"/Fe:{shim_exe}"]
+    else:
+        comp_cmd = [cxx, "-std=c++17", "-municode", str(shim_cpp), "-o", str(shim_exe)]
+    comp = subprocess.run(comp_cmd, cwd=work_dir, capture_output=True, text=True)
+    assert comp.returncode == 0 and shim_exe.is_file(), f"failed building shim:\n{comp.stdout}\n{comp.stderr}"
+    return shim_exe
+
+
+def make_python_tool_wrapper(work_dir: Path, build_dir: Path, label: str, py_body: str) -> Path:
+    """POSIX (.sh) および Windows (ネイティブ PE .exe) の両方で直接実行できる Python ツールラッパーを作成する。"""
+    py_script = work_dir / f"wrap_{label}.py"
+    py_script.write_text(py_body, encoding="utf-8")
+    if os.name == "nt":
+        base_shim = _get_or_build_win_py_shim(work_dir, build_dir)
+        exe_p = work_dir / f"wrap_{label}.exe"
+        shutil.copy2(base_shim, exe_p)
+        return exe_p
+    sh_p = work_dir / f"wrap_{label}.sh"
+    sh_p.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{py_script}" "$@"\n', encoding="utf-8")
+    sh_p.chmod(0o755)
+    return sh_p
+
+
 def make_mutating_nsxc_wrapper(
     work_dir: Path,
     real_nsxc: Path,
@@ -25,19 +110,25 @@ def make_mutating_nsxc_wrapper(
     new_snippet: str,
     *,
     replace_whole_sv: str | None = None,
+    stub_only: bool = False,
 ) -> Path:
-    """本物の nsxc を実行した後に --output の生成 SystemVerilog を書き換えるラッパーを生成する。"""
-    py_script = work_dir / f"wrap_{label}.py"
-    py_script.write_text(
+    """nsxc を実行（または stub_only 時はダミー生成）した後に --output の生成 SystemVerilog を書き換える。"""
+    body = (
         "import pathlib, subprocess, sys\n"
         f"real_nsxc = {str(real_nsxc)!r}\n"
         f"old_s = {old_snippet!r}\n"
         f"new_s = {new_snippet!r}\n"
         f"whole_sv = {replace_whole_sv!r}\n"
+        f"stub_only = {stub_only!r}\n"
         "args = sys.argv[1:]\n"
-        "rc = subprocess.call([real_nsxc, *args])\n"
-        "if rc != 0:\n"
-        "    sys.exit(rc)\n"
+        "if stub_only:\n"
+        "    for flg in ('--emit-core-ir', '--emit-trace', '--emit-debug-map'):\n"
+        "        if flg in args:\n"
+        "            pathlib.Path(args[args.index(flg) + 1]).write_text('{}', encoding='utf-8')\n"
+        "else:\n"
+        "    rc = subprocess.call([real_nsxc, *args])\n"
+        "    if rc != 0:\n"
+        "        sys.exit(rc)\n"
         "if '--output' in args:\n"
         "    sv_p = pathlib.Path(args[args.index('--output') + 1])\n"
         "    if whole_sv is not None:\n"
@@ -46,17 +137,9 @@ def make_mutating_nsxc_wrapper(
         "        txt = sv_p.read_text(encoding='utf-8')\n"
         "        assert old_s in txt, f'expected {old_s!r} in generated SV:\\n{txt}'\n"
         "        sv_p.write_text(txt.replace(old_s, new_s, 1), encoding='utf-8')\n"
-        "sys.exit(0)\n",
-        encoding="utf-8",
+        "sys.exit(0)\n"
     )
-    if os.name == "nt":
-        cmd_p = work_dir / f"wrap_{label}.cmd"
-        cmd_p.write_text(f'@"{sys.executable}" "{py_script}" %*\r\n', encoding="utf-8")
-        return cmd_p
-    sh_p = work_dir / f"wrap_{label}.sh"
-    sh_p.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{py_script}" "$@"\n', encoding="utf-8")
-    sh_p.chmod(0o755)
-    return sh_p
+    return make_python_tool_wrapper(work_dir, real_nsxc.parent, label, body)
 
 
 def check_mode_a_nsl_migration_and_multicycle(nsx_bin: Path, work: Path, base_env: dict[str, str]) -> None:
@@ -213,21 +296,62 @@ def check_mode_a_nsl_migration_and_multicycle(nsx_bin: Path, work: Path, base_en
     j_wave = json.loads(json_out.read_text(encoding="utf-8"))
     assert j_wave["violation_cycle"] == 2 and j_wave["miter_diff"] == ["0", "0", "1"]
 
-    # 3. 入力ソースや #include ヘッダと衝突する --wave 指定が終了コード 2 で拒否され元ファイルが保護されることを確認する。
+    # 3. 有効な波形拡張子 (.json / .vcd) を持つ入力ソース・#include ヘッダ・シンボリックリンク経路と衝突する --wave 指定を検証する。
+    gold_wave_ext = work / "gold_input.json"
+    bug_wave_ext = work / "bug_input.vcd"
+    hdr_wave_ext = hdr_dir / "pipe_hdr.json"
     orig_gold = gold_seq.read_text(encoding="utf-8")
+    orig_bug = bug_seq.read_text(encoding="utf-8")
     orig_hdr = hdr_file.read_text(encoding="utf-8")
-    for collide_target in (gold_seq, bug_seq):
-        c_res = run_lec(nsx_bin, [str(gold_seq), str(bug_seq), "--wave", str(collide_target)], cwd=work, env=base_env)
-        assert c_res.returncode == 2 and c_res.stderr.strip()
+    gold_wave_ext.write_text(orig_gold, encoding="utf-8")
+    bug_wave_ext.write_text(orig_bug, encoding="utf-8")
+    hdr_wave_ext.write_text(orig_hdr, encoding="utf-8")
+
+    for collide_target in (gold_wave_ext, bug_wave_ext):
+        c_res = run_lec(
+            nsx_bin,
+            [str(gold_wave_ext), str(bug_wave_ext), "--wave", str(collide_target)],
+            cwd=work,
+            env=base_env,
+        )
+        assert c_res.returncode == 2 and "must not overwrite" in c_res.stderr, c_res.stderr
+
+    inc_src_a = work / "inc_a.nsx"
+    inc_src_b = work / "inc_b.nsx"
+    inc_body = (
+        '#include "pipe_hdr.json"\n'
+        "declare IncChk { input a[8]; output y[8]; }\n"
+        "module IncChk { y = a ^ INIT_BIAS; }\n"
+    )
+    inc_src_a.write_text(inc_body, encoding="utf-8")
+    inc_src_b.write_text(inc_body, encoding="utf-8")
     c_hdr = run_lec(
         nsx_bin,
-        [str(legacy_p), str(modern_p), "-I", str(hdr_dir), "-DSCALE_ADD=8'd5", "--wave", str(hdr_file)],
+        [str(inc_src_a), str(inc_src_b), "-I", str(hdr_dir), "--wave", str(hdr_wave_ext)],
         cwd=work,
         env=base_env,
     )
-    assert c_hdr.returncode == 2 and c_hdr.stderr.strip()
-    assert gold_seq.read_text(encoding="utf-8") == orig_gold
-    assert hdr_file.read_text(encoding="utf-8") == orig_hdr
+    assert c_hdr.returncode == 2 and "must not overwrite" in c_hdr.stderr, c_hdr.stderr
+    assert gold_wave_ext.read_text(encoding="utf-8") == orig_gold
+    assert bug_wave_ext.read_text(encoding="utf-8") == orig_bug
+    assert hdr_wave_ext.read_text(encoding="utf-8") == orig_hdr
+
+    if os.name == "posix":
+        # シンボリックリンク + '..' 経路でも字句正規化で実体先が潰れず衝突が拒否されることを確認する。
+        real_sub = work / "real_tree" / "deep"
+        real_sub.mkdir(parents=True)
+        real_gold = work / "real_tree" / "gold_sym.json"
+        real_gold.write_text(orig_gold, encoding="utf-8")
+        sym_link = work / "sym_hop"
+        sym_link.symlink_to(real_sub)
+        c_sym = run_lec(
+            nsx_bin,
+            ["sym_hop/../gold_sym.json", str(gold_wave_ext), "--wave", "real_tree/gold_sym.json"],
+            cwd=work,
+            env=base_env,
+        )
+        assert c_sym.returncode == 2 and "must not overwrite" in c_sym.stderr, c_sym.stderr
+        assert real_gold.read_text(encoding="utf-8") == orig_gold
 
     # 4. ポート不一致（PORT_MISMATCH）で終了コード 1 が返ることを確認する。
     mismatch_p = work / "port_mm.nsx"
@@ -306,6 +430,16 @@ def check_mode_b_codegen_smt_and_mutations(
         assert rep_ok["checked_registers"] >= 3
         assert rep_ok["checked_memories"] == 1
 
+    # サブディレクトリ起動時に相対パスの NSXC 環境変数を指定しても cwd 切替前に解決されることを確認する。
+    try:
+        rel_nsxc = os.path.relpath(nsxc_bin, app_pkg / "src")
+    except ValueError:
+        rel_nsxc = str(nsxc_bin)
+    rel_env = {**base_env, "NSXC": rel_nsxc}
+    p_rel = run_lec(nsx_bin, ["--codegen", "--json"], cwd=app_pkg / "src", env=rel_env)
+    assert p_rel.returncode == 0, p_rel.stderr
+    assert json.loads(p_rel.stdout)["status"] == "PROVED"
+
     # 2. ネガティブ検証: ラッパー NSXC で生成 SystemVerilog の演算子・レジスタ更新・クロック極性・構文を意図的に破壊し検出を確認する。
     target_nsx = work / "mut_target.nsx"
     target_nsx.write_text(
@@ -382,22 +516,16 @@ def check_mode_b_lean_backend(
     )
 
     if not has_firtool:
-        # firtool 未構成ビルドでもダミー NSXC で --nsx-tv 未検出時の終了コード 2 を検証する。
+        # firtool 未構成ビルドでも Windows/POSIX 共通の stub_only ラッパーで --nsx-tv 未検出時の終了コード 2 を検証する。
         noop_nsxc = make_mutating_nsxc_wrapper(
-            work, nsxc_bin, "stub", "", "", replace_whole_sv="module LeanTarget(input m_clock); endmodule\n"
+            work,
+            nsxc_bin,
+            "stub",
+            "",
+            "",
+            replace_whole_sv="module LeanTarget(input m_clock); endmodule\n",
+            stub_only=True,
         )
-        stub_py = work / "stub_nsxc.py"
-        stub_py.write_text(
-            "import pathlib, sys\n"
-            "args = sys.argv[1:]\n"
-            "for flag in ('--output', '--emit-core-ir', '--emit-trace'):\n"
-            "    if flag in args:\n"
-            "        pathlib.Path(args[args.index(flag) + 1]).write_text('{}', encoding='utf-8')\n",
-            encoding="utf-8",
-        )
-        if os.name != "nt":
-            noop_nsxc.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stub_py}" "$@"\n', encoding="utf-8")
-            noop_nsxc.chmod(0o755)
         no_tv_env = {**base_env, "NSXC": str(noop_nsxc)}
     else:
         no_tv_env = base_env
@@ -410,6 +538,48 @@ def check_mode_b_lean_backend(
     )
     assert p_no_tv.returncode == 2, p_no_tv.stderr
     assert json.loads(p_no_tv.stdout)["status"] == "TOOL_UNAVAILABLE"
+
+    # nsx-tv が Lean ツールチェイン起動不能（終了コード 2）と証明失敗（終了コード 1）を区別して伝達することを確認する。
+    fake_lake_dir = work / "fake_lake_bin"
+    fake_lake_dir.mkdir(exist_ok=True)
+    if os.name == "nt":
+        base_shim = _get_or_build_win_py_shim(work, nsxc_bin.parent)
+        shutil.copy2(base_shim, fake_lake_dir / "lake.exe")
+        (fake_lake_dir / "lake.py").write_text("import sys; sys.exit(127)\n", encoding="utf-8")
+    else:
+        fake_lake = fake_lake_dir / "lake"
+        fake_lake.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
+        fake_lake.chmod(0o755)
+    tv_env_fail = make_python_tool_wrapper(
+        work,
+        nsxc_bin.parent,
+        "tv_env_unavail",
+        'import sys\nsys.stderr.write("nsx-tv: Lean toolchain unavailable\\n")\nsys.exit(2)\n',
+    )
+    tv_proof_fail = make_python_tool_wrapper(
+        work,
+        nsxc_bin.parent,
+        "tv_proof_fail",
+        'import sys\nsys.stderr.write("nsx-tv: Lean proof verification FAILED\\n")\nsys.exit(1)\n',
+    )
+    broken_lake_env = {**no_tv_env, "PATH": f"{fake_lake_dir}{os.pathsep}{no_tv_env.get('PATH', '')}"}
+    p_tv_unavail = run_lec(
+        nsx_bin,
+        ["--codegen", "--backend", "lean", "--nsx-tv", str(tv_env_fail), "--json", str(simple_nsx)],
+        cwd=work,
+        env=broken_lake_env,
+    )
+    assert p_tv_unavail.returncode == 2, p_tv_unavail.stderr
+    assert json.loads(p_tv_unavail.stdout)["status"] == "TOOL_UNAVAILABLE"
+
+    p_tv_pfail = run_lec(
+        nsx_bin,
+        ["--codegen", "--backend", "lean", "--nsx-tv", str(tv_proof_fail), "--json", str(simple_nsx)],
+        cwd=work,
+        env=broken_lake_env,
+    )
+    assert p_tv_pfail.returncode == 1, p_tv_pfail.stderr
+    assert json.loads(p_tv_pfail.stdout)["status"] == "NOT_EQUIVALENT"
 
     if not has_firtool:
         return
@@ -465,21 +635,23 @@ def main() -> int:
     parser.add_argument("--without-firtool", action="store_true")
     args = parser.parse_args()
 
-    assert args.nsx.is_file(), f"nsx binary not found: {args.nsx}"
-    assert args.nsxc.is_file(), f"nsxc binary not found: {args.nsxc}"
+    nsx_bin = args.nsx.resolve()
+    nsxc_bin = args.nsxc.resolve()
+    assert nsx_bin.is_file(), f"nsx binary not found: {nsx_bin}"
+    assert nsxc_bin.is_file(), f"nsxc binary not found: {nsxc_bin}"
 
     base_env = os.environ.copy()
-    base_env["NSXC"] = str(args.nsxc.resolve())
-    firtool = None if args.without_firtool else resolve_firtool(args.firtool, args.nsxc)
+    base_env["NSXC"] = str(nsxc_bin)
+    firtool = None if args.without_firtool else resolve_firtool(args.firtool, nsxc_bin)
     if firtool:
-        base_env["NSX_FIRTOOL"] = firtool
+        base_env["NSX_FIRTOOL"] = str(Path(firtool).resolve())
 
     with tempfile.TemporaryDirectory(prefix="nsx_lec_e2e_") as tmp:
         work = Path(tmp)
-        check_mode_a_nsl_migration_and_multicycle(args.nsx, work, base_env)
+        check_mode_a_nsl_migration_and_multicycle(nsx_bin, work, base_env)
         if firtool:
-            check_mode_b_codegen_smt_and_mutations(args.nsx, args.nsxc, work, base_env)
-        check_mode_b_lean_backend(args.nsx, args.nsxc, work, base_env, bool(firtool))
+            check_mode_b_codegen_smt_and_mutations(nsx_bin, nsxc_bin, work, base_env)
+        check_mode_b_lean_backend(nsx_bin, nsxc_bin, work, base_env, bool(firtool))
 
     print("[check_nsx_lec] ALL E2E LEC & CODEGEN TRANSLATION VALIDATION TESTS PASSED")
     return 0

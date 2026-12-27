@@ -1562,19 +1562,98 @@ def test_nsx_lec_circuits_and_codegen(nsx: Path, nsxc: Path) -> None:
         )
         assert r_cg_nsl.returncode == 0, r_cg_nsl.stderr
 
-        # オプション不正・出力衝突・存在しない外部検証器指定で終了コード 2 が返ることを確認する。
+        # オプション不正・有効な波形拡張子 (.json/.vcd) を持つ入力ファイル衝突・存在しない外部検証器指定で終了コード 2 が返ることを確認する。
+        flat_orig = flat_p.read_text(encoding="utf-8")
+        collide_json = root / "collide_input.json"
+        collide_vcd = root / "collide_input.vcd"
+        collide_json.write_text(flat_orig, encoding="utf-8")
+        collide_vcd.write_text(flat_orig, encoding="utf-8")
+        for collide_dst in (collide_json, collide_vcd):
+            col_r = _run(
+                [str(nsx), "lec", "--wave", str(collide_dst), str(collide_json), str(collide_vcd)],
+                cwd=root,
+                env=env,
+            )
+            assert col_r.returncode == 2 and "must not overwrite" in col_r.stderr, col_r.stderr
+        assert collide_json.read_text(encoding="utf-8") == flat_orig
+        assert collide_vcd.read_text(encoding="utf-8") == flat_orig
+
         for bad_args in (
             ["lec", "--no-such-opt", str(flat_p), str(flat_p)],
             ["lec", str(flat_p)],
             ["lec", "--bound", "-2", str(flat_p), str(flat_p)],
             ["lec", "--wave", "bad.txt", str(flat_p), str(flat_p)],
-            ["lec", "--wave", f"{flat_p}", str(flat_p), str(flat_p)],
             ["lec", "--codegen", "--backend", "invalid", str(flat_p)],
             ["lec", "--codegen", "--prove", str(flat_p)],
             ["lec", "--codegen", "--backend", "lean", "--nsx-tv", str(root / "no_tv_bin"), str(flat_p)],
         ):
             bad_r = _run([str(nsx), *bad_args], cwd=root, env=env)
             assert bad_r.returncode == 2 and bad_r.stderr.strip(), f"{bad_args} -> {bad_r.returncode}"
+
+
+class _SkipCliCase(Exception):
+    """任意の外部前提（Lean ツールチェイン等）が未導入の構成で未検証のまま PASS と誤認させないためのスキップ例外。"""
+
+
+def test_nsx_lec_codegen_lean_backend(nsx: Path, nsxc: Path) -> None:
+    nsx = nsx.resolve()
+    nsxc = nsxc.resolve()
+    tv_exe_name = "nsx-tv.exe" if os.name == "nt" else "nsx-tv"
+    tv_bin = REPO_ROOT / "specs" / "lean" / ".lake" / "build" / "bin" / tv_exe_name
+    lake_exe_name = "lake.exe" if os.name == "nt" else "lake"
+    lake_bin = shutil.which("lake") or (
+        str(Path.home() / ".elan" / "bin" / lake_exe_name)
+        if (Path.home() / ".elan" / "bin" / lake_exe_name).is_file()
+        else None
+    )
+    if not tv_bin.is_file() or not lake_bin:
+        raise _SkipCliCase("nsx-tv / lake prerequisites not built in this environment")
+
+    ft_name = "firtool.exe" if os.name == "nt" else "firtool"
+    ft_bin = shutil.which("firtool")
+    if not ft_bin and (nsxc.parent / ft_name).is_file():
+        ft_bin = str(nsxc.parent / ft_name)
+    if not ft_bin and (REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0" / "bin" / ft_name).is_file():
+        ft_bin = str(REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0" / "bin" / ft_name)
+    if not ft_bin:
+        raise _SkipCliCase("firtool not available")
+
+    probe = subprocess.run(
+        [lake_bin, "env", "lean", "--version"],
+        cwd=REPO_ROOT / "specs" / "lean",
+        capture_output=True,
+        text=True,
+    )
+    if probe.returncode != 0:
+        raise _SkipCliCase("Lean toolchain inactive under lake env")
+
+    env = os.environ.copy()
+    env["NSXC"] = str(nsxc)
+    env["NSX_FIRTOOL"] = ft_bin
+
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_lec_lean_") as tmp:
+        work = Path(tmp)
+        src = work / "lean_cli_case.nsx"
+        src.write_text(
+            "declare LeanCliAcc { input go, d[8]; output q[8]; }\n"
+            "module LeanCliAcc {\n"
+            "    reg acc[8] = 8'd0;\n"
+            "    if (go) acc := acc + d; else acc := acc;\n"
+            "    q = acc ^ 8'h3C;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        res = _run(
+            [str(nsx), "lec", "--codegen", "--backend", "lean", "--nsx-tv", str(tv_bin), "--json", str(src)],
+            cwd=work,
+            env=env,
+        )
+        assert res.returncode == 0, f"{res.stderr}\n{res.stdout}"
+        payload = json.loads(res.stdout)
+        assert payload["mode"] == "codegen"
+        assert payload["backend"] == "lean"
+        assert payload["status"] == "PROVED"
+        assert payload["passed"] is True
 
 
 CLI_CASES = [
@@ -1665,6 +1744,13 @@ CLI_CASES = [
         ],
         test_nsx_lec_circuits_and_codegen,
     ),
+    (
+        "nsx_lec_codegen_lean_backend",
+        [
+            "CLI-1.6-004", "CLI-1.6-006", "CLI-1.6-007",
+        ],
+        test_nsx_lec_codegen_lean_backend,
+    ),
 ]
 
 
@@ -1684,12 +1770,20 @@ def main() -> int:
             print(f"{cid}: {', '.join(reqs)}")
         return 0
 
+    passed_count = 0
+    skipped_count = 0
     for cid, _, fn in CLI_CASES:
         print(f"[cli-check] running {cid}...", flush=True)
-        fn(args.nsx, args.nsxc)
+        try:
+            fn(args.nsx, args.nsxc)
+        except _SkipCliCase as sk:
+            skipped_count += 1
+            print(f"[cli-check] SKIP {cid} ({sk})", flush=True)
+            continue
+        passed_count += 1
         print(f"[cli-check] PASS {cid}", flush=True)
 
-    print(f"{len(CLI_CASES)} CLI case(s) passed, 0 failed")
+    print(f"{passed_count} CLI case(s) passed, {skipped_count} skipped, 0 failed")
     return 0
 
 

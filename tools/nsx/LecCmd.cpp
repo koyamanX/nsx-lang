@@ -995,6 +995,16 @@ bool ensureLakeToolchainAvailable(ScopedPathPrepend &pathGuard,
   return false;
 }
 
+std::string readCapturedTvDiag(const fs::path &tvOutLog,
+                               const fs::path &tvErrLog) {
+  std::string stderrText;
+  std::string stdoutText;
+  std::string ioErrIgnored;
+  (void)readTextFile(tvErrLog, stderrText, ioErrIgnored);
+  (void)readTextFile(tvOutLog, stdoutText, ioErrIgnored);
+  return !stderrText.empty() ? stderrText : stdoutText;
+}
+
 // @req CLI-1.6-004
 int runLeanCodegenBackend(const char *argv0, const fs::path &callerCwd,
                           const LecCmdConfig &cfg, const CoreModule &targetMod,
@@ -1038,10 +1048,15 @@ int runLeanCodegenBackend(const char *argv0, const fs::path &callerCwd,
   fs::path tvErrLog = tmpDir / "nsx_tv_err.log";
   std::string execErr;
   int rc = executeProgramCaptured(tvExe, tvArgs, tvOutLog, tvErrLog, execErr);
-  if (rc < 0) {
-    std::string msg = "failed executing nsx-tv: " + execErr;
-    std::cerr << "nsx lec: " << msg << "\n";
-    emitCodegenJsonError(cfg, targetMod.name, "TOOL_ERROR", msg);
+  if (rc < 0 || rc == 2) {
+    // @req CLI-1.6-007
+    std::string tvDiag =
+        (rc < 0) ? ("failed executing nsx-tv: " + execErr)
+                 : readCapturedTvDiag(tvOutLog, tvErrLog);
+    if (tvDiag.empty())
+      tvDiag = "Lean 4 execution environment unavailable";
+    std::cerr << (rc < 0 ? ("nsx lec: " + tvDiag + "\n") : tvDiag);
+    emitCodegenJsonError(cfg, targetMod.name, "TOOL_UNAVAILABLE", tvDiag);
     return 2;
   }
 
@@ -1054,15 +1069,9 @@ int runLeanCodegenBackend(const char *argv0, const fs::path &callerCwd,
   cgRes.checkedMemories = static_cast<unsigned>(targetMod.memories.size());
 
   if (rc != 0) {
-    std::string stderrText;
-    std::string stdoutText;
-    std::string ioErrIgnored;
-    (void)readTextFile(tvErrLog, stderrText, ioErrIgnored);
-    (void)readTextFile(tvOutLog, stdoutText, ioErrIgnored);
-    if (!stderrText.empty())
-      std::cerr << stderrText;
-    else if (!stdoutText.empty())
-      std::cerr << stdoutText;
+    std::string tvDiag = readCapturedTvDiag(tvOutLog, tvErrLog);
+    if (!tvDiag.empty())
+      std::cerr << tvDiag;
     cgRes.status = nsx::verify::CodegenEquivStatus::NotEquivalent;
     cgRes.errorMessage = "nsx-tv proof check failed";
   } else {
@@ -1146,6 +1155,7 @@ int runCodegenLec(const char *argv0, const fs::path &callerCwd,
     emitCodegenJsonError(cfg, cfg.topOverride, "TOOL_UNAVAILABLE", msg);
     return 2;
   }
+  nsxcExe = resolveAgainstCallerCwd(callerCwd, nsxcExe).string();
 
   ScopedWorkDir cwdGuard;
   std::vector<std::string> compileSources;
@@ -1332,7 +1342,8 @@ void emitRichCliDiagnostics(const std::vector<Diagnostic> &diags) {
 fs::path resolveAgainstCallerCwd(const fs::path &callerCwd,
                                  const std::string &raw) {
   fs::path p(raw);
-  return p.is_absolute() ? p : (callerCwd / p).lexically_normal();
+  // Preserve symlink components so '..' resolves via the OS filesystem.
+  return p.is_absolute() ? p : (callerCwd / p);
 }
 
 bool writeCliArtifactFile(const char *cmdLabel, const fs::path &callerCwd,
