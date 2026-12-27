@@ -161,9 +161,10 @@ void recordFsmLocPrefixes(const StructuredModule &sm,
 void walkHierarchyPrefixes(const StructuredProgram &prog,
                            const StructuredModule &curMod,
                            const std::string &irBase,
-                           const std::string &nsxBase, unsigned depth,
+                           const std::string &nsxBase,
+                           std::unordered_set<std::string> &ancestorSpecs,
                            HierarchyPrefixTables &tables) {
-  if (depth > 16U)
+  if (!ancestorSpecs.insert(curMod.specializedName).second)
     return;
   recordFsmLocPrefixes(curMod, nsxBase, tables);
   for (const auto &inst : curMod.instances) {
@@ -172,10 +173,11 @@ void walkHierarchyPrefixes(const StructuredProgram &prog,
     tables.prefixes.push_back({nextIr, nextNsx});
     if (const auto *childSm =
             findStructuredModuleByName(prog, inst.targetModuleName)) {
-      walkHierarchyPrefixes(prog, *childSm, nextIr, nextNsx, depth + 1U,
+      walkHierarchyPrefixes(prog, *childSm, nextIr, nextNsx, ancestorSpecs,
                             tables);
     }
   }
+  ancestorSpecs.erase(curMod.specializedName);
 }
 
 HierarchyPrefixTables buildPrefixTables(const StructuredProgram &prog,
@@ -188,8 +190,10 @@ HierarchyPrefixTables buildPrefixTables(const StructuredProgram &prog,
       break;
     }
   }
-  if (topSm != nullptr)
-    walkHierarchyPrefixes(prog, *topSm, "", "", 0U, tables);
+  if (topSm != nullptr) {
+    std::unordered_set<std::string> ancestorSpecs;
+    walkHierarchyPrefixes(prog, *topSm, "", "", ancestorSpecs, tables);
+  }
 
   std::sort(tables.prefixes.begin(), tables.prefixes.end(),
             [](const PrefixMapping &a, const PrefixMapping &b) {
@@ -539,9 +543,32 @@ void indexNetlistModuleNames(
   }
 }
 
+struct CoreMemLayout {
+  uint64_t totalBits = 0;
+  uint64_t wordWidth = 0;
+};
+
+uint64_t resolveMemoryMacroLayout(
+    const std::string &memId, const llvm::json::Object *params,
+    const std::unordered_map<std::string, CoreMemLayout> &coreMems,
+    uint64_t &memBitsAccum) {
+  uint64_t wordWidth = 0;
+  auto mit = coreMems.find(memId);
+  if (mit != coreMems.end()) {
+    memBitsAccum += mit->second.totalBits;
+    wordWidth = mit->second.wordWidth;
+  } else if (params != nullptr) {
+    wordWidth = parseRtlilParamUint(*params, "WIDTH");
+    memBitsAccum += parseRtlilParamUint(*params, "SIZE") * wordWidth;
+  }
+  if (wordWidth == 0ULL && params != nullptr)
+    wordWidth = parseRtlilParamUint(*params, "WIDTH");
+  return wordWidth;
+}
+
 void indexMemoryMacroCell(
     const std::string &cellName, const llvm::json::Object &cObj,
-    const std::unordered_map<std::string, uint64_t> &coreMemBits,
+    const std::unordered_map<std::string, CoreMemLayout> &coreMems,
     uint64_t &memBitsAccum, NetlistIndex *idxOut) {
   const auto *params = cObj.getObject("parameters");
   std::string memId = cellName;
@@ -549,13 +576,8 @@ void indexMemoryMacroCell(
     if (auto mid = params->getString("MEMID"))
       memId = stripRtlilSlash(*mid);
   }
-  auto mit = coreMemBits.find(memId);
-  if (mit != coreMemBits.end()) {
-    memBitsAccum += mit->second;
-  } else if (params != nullptr) {
-    memBitsAccum += parseRtlilParamUint(*params, "SIZE") *
-                    parseRtlilParamUint(*params, "WIDTH");
-  }
+  const uint64_t wordWidth =
+      resolveMemoryMacroLayout(memId, params, coreMems, memBitsAccum);
   if (idxOut == nullptr)
     return;
   idxOut->cellToSym[cellName] = {memId, 0, 5};
@@ -564,8 +586,9 @@ void indexMemoryMacroCell(
     return;
   auto rdBits = extractConnBitIds(conns->getArray("RD_DATA"));
   for (size_t k = 0; k < rdBits.size(); ++k) {
-    updateBitSymMapping(rdBits[k], {memId, static_cast<int>(k), 5},
-                        idxOut->bitToSym);
+    int memBit = (wordWidth > 0ULL) ? static_cast<int>(k % wordWidth)
+                                    : static_cast<int>(k);
+    updateBitSymMapping(rdBits[k], {memId, memBit, 5}, idxOut->bitToSym);
   }
 }
 
@@ -600,11 +623,11 @@ void indexGateCombCell(std::string cellName, const llvm::json::Object &conns,
 
 void indexSingleNetlistCell(
     std::string cellName, const llvm::json::Object &cObj,
-    const std::unordered_map<std::string, uint64_t> &coreMemBits,
+    const std::unordered_map<std::string, CoreMemLayout> &coreMems,
     uint64_t &memBitsAccum, NetlistIndex *idxOut) {
   std::string_view cType = cObj.getString("type").value_or("");
   if (isMemoryMacroCellType(cType)) {
-    indexMemoryMacroCell(cellName, cObj, coreMemBits, memBitsAccum, idxOut);
+    indexMemoryMacroCell(cellName, cObj, coreMems, memBitsAccum, idxOut);
     return;
   }
   const auto *conns = cObj.getObject("connections");
@@ -616,8 +639,31 @@ void indexSingleNetlistCell(
     indexGateCombCell(std::move(cellName), *conns, *idxOut);
 }
 
+std::unordered_map<std::string, CoreMemLayout>
+buildKnownMemLayouts(const PpaTargetModule &targetMod) {
+  std::unordered_map<std::string, CoreMemLayout> layouts;
+  if (targetMod.coreMod != nullptr) {
+    for (const auto &cm : targetMod.coreMod->memories) {
+      layouts[cm.name] = {static_cast<uint64_t>(cm.depth) *
+                              static_cast<uint64_t>(cm.width),
+                          static_cast<uint64_t>(cm.width)};
+    }
+    return layouts;
+  }
+  if (targetMod.structMod != nullptr) {
+    for (const auto &sig : targetMod.structMod->signals) {
+      if (sig.kind == StructuredSignal::Kind::Mem) {
+        layouts[sig.name] = {static_cast<uint64_t>(sig.depth) *
+                                 static_cast<uint64_t>(sig.width),
+                             static_cast<uint64_t>(sig.width)};
+      }
+    }
+  }
+  return layouts;
+}
+
 bool parseYosysNetlistJson(
-    const std::string &netText, const CoreModule &coreMod,
+    const std::string &netText, const PpaTargetModule &targetMod,
     const std::unordered_map<std::string, SvNsxSymbol> *symMap,
     uint64_t &memoryBitsOut, NetlistIndex *idxOut, std::string &errOut) {
   llvm::Expected<llvm::json::Value> parsed = llvm::json::parse(netText);
@@ -630,23 +676,20 @@ bool parseYosysNetlistJson(
   const auto *mods = root ? root->getObject("modules") : nullptr;
   const llvm::json::Object *modObj = nullptr;
   if (mods != nullptr) {
-    modObj = mods->getObject(coreMod.name);
+    modObj = mods->getObject(targetMod.moduleName);
     if (modObj == nullptr)
-      modObj = mods->getObject("\\" + coreMod.name);
+      modObj = mods->getObject("\\" + targetMod.moduleName);
   }
   if (modObj == nullptr) {
-    errOut = "missing module '" + coreMod.name + "' in Yosys netlist JSON";
+    errOut =
+        "missing module '" + targetMod.moduleName + "' in Yosys netlist JSON";
     return false;
   }
 
   if (idxOut != nullptr && symMap != nullptr)
     indexNetlistModuleNames(*modObj, *symMap, *idxOut);
 
-  std::unordered_map<std::string, uint64_t> coreMemBits;
-  for (const auto &cm : coreMod.memories) {
-    coreMemBits[cm.name] =
-        static_cast<uint64_t>(cm.depth) * static_cast<uint64_t>(cm.width);
-  }
+  auto coreMems = buildKnownMemLayouts(targetMod);
 
   memoryBitsOut = 0;
   if (const auto *cells = modObj->getObject("cells")) {
@@ -655,8 +698,8 @@ bool parseYosysNetlistJson(
       if (cObj == nullptr)
         continue;
       std::string cName = stripRtlilSlash(kv.first.str());
-      indexSingleNetlistCell(std::move(cName), *cObj, coreMemBits,
-                             memoryBitsOut, idxOut);
+      indexSingleNetlistCell(std::move(cName), *cObj, coreMems, memoryBitsOut,
+                             idxOut);
     }
   }
   return true;
@@ -973,9 +1016,10 @@ PpaEndpointInfo resolveEndpoint(
 struct ReachableWalkCtx {
   const CoreProgram &coreProg;
   const StructuredProgram &structProg;
+  const CoreModule &topMod;
   std::unordered_set<std::string> visitedSpecs;
-  std::unordered_set<std::string> seenCoreNames;
-  std::vector<const CoreModule *> ordered;
+  std::unordered_set<std::string> seenSpecNames;
+  std::vector<PpaTargetModule> ordered;
 };
 
 void walkReachableModulesDfs(const std::string &specName,
@@ -983,23 +1027,24 @@ void walkReachableModulesDfs(const std::string &specName,
   if (!ctx.visitedSpecs.insert(specName).second)
     return;
   const auto *sm = findStructuredModuleByName(ctx.structProg, specName);
-  if (sm == nullptr || sm->isExternal)
+  if (sm == nullptr || sm->isExternal || sm->isSimulation)
     return;
   for (const auto &inst : sm->instances)
     walkReachableModulesDfs(inst.targetModuleName, ctx);
 
+  if (!ctx.seenSpecNames.insert(sm->specializedName).second)
+    return;
   const CoreModule *cm =
       findCoreModuleByName(ctx.coreProg, sm->specializedName);
-  if (cm == nullptr && sm->specializedName != sm->baseModuleName)
-    cm = findCoreModuleByName(ctx.coreProg, sm->baseModuleName);
-  if (cm != nullptr && ctx.seenCoreNames.insert(cm->name).second)
-    ctx.ordered.push_back(cm);
+  if (cm == nullptr && sm->specializedName == ctx.topMod.name)
+    cm = &ctx.topMod;
+  ctx.ordered.push_back({sm->specializedName, sm, cm});
 }
 
 struct ModuleArtifactInputs {
   const fs::path &workDir;
   size_t index = 0;
-  const CoreModule &coreMod;
+  const PpaTargetModule &targetMod;
   const std::unordered_map<std::string, SvNsxSymbol> *topSymMap = nullptr;
 };
 
@@ -1025,21 +1070,22 @@ bool loadAndParseModulePpa(const ModuleArtifactInputs &in,
     return false;
   }
 
+  const std::string &modName = in.targetMod.moduleName;
   out.metrics = PpaModuleMetrics{};
-  out.metrics.moduleName = in.coreMod.name;
-  if (!parseYosysStatJson(statText, in.coreMod.name, out.metrics,
-                          out.yosysVersion, errOut)) {
+  out.metrics.moduleName = modName;
+  if (!parseYosysStatJson(statText, modName, out.metrics, out.yosysVersion,
+                          errOut)) {
     return false;
   }
   NetlistIndex *netIdxPtr =
       (in.topSymMap != nullptr) ? &out.netIdx : nullptr;
-  if (!parseYosysNetlistJson(netText, in.coreMod, in.topSymMap,
+  if (!parseYosysNetlistJson(netText, in.targetMod, in.topSymMap,
                              out.metrics.memoryBits, netIdxPtr, errOut)) {
     return false;
   }
   if (!parseLtpText(ltpText, out.ltp)) {
     errOut = "failed parsing Yosys longest topological path output for '" +
-             in.coreMod.name + "'";
+             modName + "'";
     return false;
   }
   out.metrics.maxLogicDepth = out.ltp.depth;
@@ -1049,33 +1095,34 @@ bool loadAndParseModulePpa(const ModuleArtifactInputs &in,
 } // namespace
 
 // @req CLI-1.8-002
-std::vector<const CoreModule *>
+std::vector<PpaTargetModule>
 collectReachablePpaModules(const CoreProgram &coreProg,
                            const StructuredProgram &structProg,
                            const CoreModule &topMod) {
-  ReachableWalkCtx ctx{coreProg, structProg, {}, {}, {}};
+  ReachableWalkCtx ctx{coreProg, structProg, topMod, {}, {}, {}};
   std::string rootSpec = topMod.name;
   for (const auto &sm : structProg.modules) {
-    if (sm.isTop) {
+    if (sm.isTop || sm.specializedName == topMod.name) {
       rootSpec = sm.specializedName;
-      break;
+      if (sm.isTop)
+        break;
     }
   }
   walkReachableModulesDfs(rootSpec, ctx);
-  if (ctx.seenCoreNames.insert(topMod.name).second)
-    ctx.ordered.push_back(&topMod);
+  if (ctx.seenSpecNames.insert(topMod.name).second)
+    ctx.ordered.push_back({topMod.name, nullptr, &topMod});
   return std::move(ctx.ordered);
 }
 
 // @req CLI-1.8-001
 // @req CLI-1.8-002
 std::string
-buildYosysPpaScript(const std::vector<const CoreModule *> &targetModules) {
+buildYosysPpaScript(const std::vector<PpaTargetModule> &targetModules) {
   std::ostringstream ys;
   ys << "read_verilog -sv mod.sv\n"
      << "design -save orig\n";
   for (size_t i = 0; i < targetModules.size(); ++i) {
-    const std::string &mName = targetModules[i]->name;
+    const std::string &mName = targetModules[i].moduleName;
     ys << "design -load orig\n"
        << "hierarchy -check -top \\" << mName << "\n"
        << "synth -top \\" << mName << " -nofsm -nordff -run :fine\n"
@@ -1092,26 +1139,25 @@ buildYosysPpaScript(const std::vector<const CoreModule *> &targetModules) {
 }
 
 // @req CLI-1.8-002
-bool extractYosysPpaReport(
-    const fs::path &workDir,
-    const std::vector<const CoreModule *> &targetModules,
-    const StructuredProgram &structProg, PpaReport &reportOut,
-    std::string &errOut) {
+bool extractYosysPpaReport(const fs::path &workDir,
+                           const std::vector<PpaTargetModule> &targetModules,
+                           const StructuredProgram &structProg,
+                           const CoreModule &topMod, PpaReport &reportOut,
+                           std::string &errOut) {
   if (targetModules.empty()) {
     errOut = "no target modules available for PPA extraction";
     return false;
   }
   reportOut = PpaReport{};
-  const CoreModule &topMod = *targetModules.back();
   reportOut.topModule = topMod.name;
   auto topSymMap = buildSvSymbolMap(topMod, structProg);
 
   for (size_t i = 0; i < targetModules.size(); ++i) {
-    const CoreModule &cm = *targetModules[i];
+    const PpaTargetModule &tm = targetModules[i];
     const bool isTop = (i + 1U == targetModules.size());
     ModuleArtifactOutputs modOut;
     if (!loadAndParseModulePpa(
-            {workDir, i, cm, isTop ? &topSymMap : nullptr}, modOut, errOut)) {
+            {workDir, i, tm, isTop ? &topSymMap : nullptr}, modOut, errOut)) {
       return false;
     }
     if (!modOut.yosysVersion.empty())

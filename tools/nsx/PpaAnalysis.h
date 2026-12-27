@@ -44,19 +44,25 @@ struct PpaReport {
   std::vector<PpaModuleMetrics> modules;
 };
 
-std::vector<const nsx::fe::CoreModule *>
+struct PpaTargetModule {
+  std::string moduleName;
+  const nsx::fe::StructuredModule *structMod = nullptr;
+  const nsx::fe::CoreModule *coreMod = nullptr;
+};
+
+std::vector<PpaTargetModule>
 collectReachablePpaModules(const nsx::fe::CoreProgram &coreProg,
                            const nsx::fe::StructuredProgram &structProg,
                            const nsx::fe::CoreModule &topMod);
 
-std::string buildYosysPpaScript(
-    const std::vector<const nsx::fe::CoreModule *> &targetModules);
+std::string
+buildYosysPpaScript(const std::vector<PpaTargetModule> &targetModules);
 
-bool extractYosysPpaReport(
-    const std::filesystem::path &workDir,
-    const std::vector<const nsx::fe::CoreModule *> &targetModules,
-    const nsx::fe::StructuredProgram &structProg, PpaReport &reportOut,
-    std::string &errOut);
+bool extractYosysPpaReport(const std::filesystem::path &workDir,
+                           const std::vector<PpaTargetModule> &targetModules,
+                           const nsx::fe::StructuredProgram &structProg,
+                           const nsx::fe::CoreModule &topMod,
+                           PpaReport &reportOut, std::string &errOut);
 
 } // namespace nsx::cli
 

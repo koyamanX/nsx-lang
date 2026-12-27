@@ -37,6 +37,7 @@ struct CompileConfig {
   CompatMode compatMode = CompatMode::Strict;
   OptLevel optLevel = OptLevel::O2;
   bool debugMode = false;
+  bool elaborateSpecializations = false;
   std::string emitDebugMapPath;
   std::string clockName = "m_clock";
   std::string resetName = "p_reset";

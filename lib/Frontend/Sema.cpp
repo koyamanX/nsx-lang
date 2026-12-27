@@ -242,15 +242,17 @@ void ModuleElaborator::preRegisterPoisonedNames(
   }
 }
 
-CoreModule ModuleElaborator::run() {
+CoreModule ModuleElaborator::run(const ModuleParamOverrides *overrides,
+                                 const std::string &overrideName) {
   modDiagStart_ = diag_.diags.size();
-  if (index_ && indexMaps_ &&
+  topParamOverrides_ = overrides;
+  if (index_ && indexMaps_ && overrides == nullptr &&
       indexMaps_->indexedModuleBodies.insert(mod_.name).second) {
     indexingScopeId_ = 0;
   }
 
   CoreModule out;
-  out.name = mod_.name;
+  out.name = overrideName.empty() ? mod_.name : overrideName;
   out.isInterface = decl_.isInterface;
   out.isSimulation = decl_.isSimulation;
   out.config = config_;
@@ -2097,6 +2099,34 @@ bool hasUnsetRequiredModuleParam(const DeclareAST &mDecl,
       });
 }
 
+void finalizeStructuredAndSpecializations(const SourceUnitAST &unit,
+                                          const CompileConfig &config,
+                                          const UnitElabContext &ctx,
+                                          bool hasError,
+                                          StructuredProgram *structuredOut,
+                                          CoreProgram &prog) {
+  if (structuredOut == nullptr && !config.elaborateSpecializations)
+    return;
+  std::string requestedTop;
+  if (structuredOut != nullptr) {
+    requestedTop = std::move(structuredOut->topModule);
+    *structuredOut = StructuredProgram{};
+  }
+  if (hasError)
+    return;
+  StructuredProgram localStruct;
+  StructuredProgram &targetStruct =
+      (structuredOut != nullptr) ? *structuredOut : localStruct;
+  const SemaSharedEnv cleanEnv{
+      config,          ctx.structDefs,     ctx.availDeclares,
+      ctx.allModules,  ctx.moduleEnvs,     ctx.poisonedStructs,
+      ctx.poisonedDeclares, nullptr,       nullptr};
+  buildStructuredProgram(unit, cleanEnv,
+                         {ctx.modulesToElaborate, std::move(requestedTop)},
+                         targetStruct,
+                         config.elaborateSpecializations ? &prog : nullptr);
+}
+
 } // namespace
 
 CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
@@ -2172,20 +2202,8 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
       prog.modules.push_back(std::move(cm));
   }
 
-  if (structuredOut != nullptr) {
-    std::string requestedTop = std::move(structuredOut->topModule);
-    *structuredOut = StructuredProgram{};
-    if (!diag.hasError) {
-      const SemaSharedEnv cleanEnv{
-          config,          ctx.structDefs,     ctx.availDeclares,
-          ctx.allModules,  ctx.moduleEnvs,     ctx.poisonedStructs,
-          ctx.poisonedDeclares, nullptr,       nullptr};
-      buildStructuredProgram(unit, cleanEnv,
-                             {ctx.modulesToElaborate, std::move(requestedTop)},
-                             *structuredOut);
-    }
-  }
-
+  finalizeStructuredAndSpecializations(unit, config, ctx, diag.hasError,
+                                       structuredOut, prog);
   return prog;
 }
 

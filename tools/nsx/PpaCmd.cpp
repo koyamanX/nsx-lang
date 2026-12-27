@@ -35,6 +35,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <stdlib.h> // IWYU pragma: keep // NOLINT(modernize-deprecated-headers)
+#endif
+
 namespace fs = std::filesystem;
 
 namespace nsx::cli {
@@ -75,6 +79,29 @@ struct PpaTempWorkspace {
       fs::remove_all(path, ec);
     }
   }
+};
+
+struct ScopedEnvVar {
+  const char *name;
+
+  ScopedEnvVar(const char *varName, const char *val) : name(varName) {
+#ifdef _WIN32
+    (void)_putenv_s(name, val);
+#else
+    (void)::setenv(name, val, 1);
+#endif
+  }
+
+  ~ScopedEnvVar() {
+#ifdef _WIN32
+    (void)_putenv_s(name, "");
+#else
+    (void)::unsetenv(name);
+#endif
+  }
+
+  ScopedEnvVar(const ScopedEnvVar &) = delete;
+  ScopedEnvVar &operator=(const ScopedEnvVar &) = delete;
 };
 
 struct PpaCliOptions {
@@ -378,8 +405,10 @@ struct PreparedPpaSession {
 bool preparePpaSession(const PpaCliOptions &opts, const fs::path &callerCwd,
                        ScopedWorkDir &cwdGuard, PreparedPpaSession &out) {
   out.feOpts = FrontendCompileOptions{};
-  out.feOpts.checkOnly = true;
+  out.feOpts.checkOnly = false;
   out.feOpts.buildStructuredIR = true;
+  out.feOpts.config.target = CompileTarget::Synth;
+  out.feOpts.config.elaborateSpecializations = true;
   out.diagBaseDir = callerCwd;
 
   if (!opts.sourceArgs.empty()) {
@@ -410,6 +439,8 @@ bool preparePpaSession(const PpaCliOptions &opts, const fs::path &callerCwd,
     std::cerr << "nsx ppa: " << err << "\n";
     return false;
   }
+  out.feOpts.config.target = CompileTarget::Synth;
+  out.feOpts.config.elaborateSpecializations = true;
   out.feOpts.topName = !opts.topOverride.empty() ? opts.topOverride : m.top;
   for (const auto &inc : plan.includeDirs)
     out.feOpts.ppOpts.includeDirs.push_back(inc);
@@ -498,18 +529,30 @@ void buildNsxcSvArgs(const std::string &nsxcExe, const fs::path &callerCwd,
     argvOut.push_back(src);
 }
 
-bool emitSvViaNsxc(const std::string &nsxcExe, const fs::path &callerCwd,
-                   const PpaCliOptions &cliOpts, const PreparedPpaSession &sess,
-                   const fs::path &workDir) {
+int classifyNsxcFailureExitCode(int rc, std::string_view errText) {
+  if (rc < 0)
+    return 2;
+  if (errText.find("error[E") != std::string_view::npos)
+    return 1;
+  return 2;
+}
+
+int emitSvViaNsxc(const std::string &nsxcExe, const fs::path &callerCwd,
+                  const PpaCliOptions &cliOpts, const PreparedPpaSession &sess,
+                  const fs::path &workDir) {
   std::vector<std::string> nsxcArgv;
   buildNsxcSvArgs(nsxcExe, callerCwd, cliOpts, sess, workDir / "mod.sv",
                   nsxcArgv);
   fs::path outLog = workDir / "nsxc_out.log";
   fs::path errLog = workDir / "nsxc_err.log";
   std::string osErr;
-  int rc = runSubprocessToLogs(nsxcExe, nsxcArgv, outLog, errLog, osErr);
+  int rc = 0;
+  {
+    ScopedEnvVar specGuard("NSX_ELABORATE_SPECIALIZATIONS", "1");
+    rc = runSubprocessToLogs(nsxcExe, nsxcArgv, outLog, errLog, osErr);
+  }
   if (rc == 0)
-    return true;
+    return 0;
 
   std::string errText;
   std::string ignored;
@@ -518,11 +561,11 @@ bool emitSvViaNsxc(const std::string &nsxcExe, const fs::path &callerCwd,
     std::cerr << errText;
   else
     std::cerr << "nsx ppa: failed executing nsxc: " << osErr << "\n";
-  return false;
+  return classifyNsxcFailureExitCode(rc, errText);
 }
 
 int executeYosysBatch(const std::string &yosysExe,
-                      const std::vector<const CoreModule *> &targetModules,
+                      const std::vector<PpaTargetModule> &targetModules,
                       const fs::path &workDir) {
   std::string ysScript = buildYosysPpaScript(targetModules);
   std::string ioErr;
@@ -681,10 +724,10 @@ int runPpaSynthesisBackend(const PpaBackendContext &ctx,
     return 2;
   }
 
-  if (!emitSvViaNsxc(ctx.nsxcExe, ctx.callerCwd, ctx.cliOpts, ctx.sess,
-                     tmpWork.path)) {
-    return 2;
-  }
+  int nsxcRc = emitSvViaNsxc(ctx.nsxcExe, ctx.callerCwd, ctx.cliOpts, ctx.sess,
+                             tmpWork.path);
+  if (nsxcRc != 0)
+    return nsxcRc;
 
   auto targetModules = collectReachablePpaModules(
       feRes.program, feRes.structuredProgram, topMod);
@@ -695,7 +738,8 @@ int runPpaSynthesisBackend(const PpaBackendContext &ctx,
   PpaReport report;
   std::string extractErr;
   if (!extractYosysPpaReport(tmpWork.path, targetModules,
-                             feRes.structuredProgram, report, extractErr)) {
+                             feRes.structuredProgram, topMod, report,
+                             extractErr)) {
     std::cerr << "nsx ppa: " << extractErr << "\n";
     return 2;
   }

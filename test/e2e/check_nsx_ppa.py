@@ -43,6 +43,108 @@ def locate_yosys_for_test(env: dict[str, str]) -> str | None:
     return shutil.which("yosys", path=env.get("PATH"))
 
 
+def parse_human_endpoint_field(raw: str) -> dict[str, object]:
+    raw = raw.strip()
+    if raw == "(none)":
+        return {"nsx_name": "", "kind": "none", "file": "", "line": 0}
+    assert raw.endswith(")"), f"malformed human endpoint: {raw!r}"
+    lp = raw.rfind(" (")
+    assert lp > 0, f"missing kind suffix in human endpoint: {raw!r}"
+    nsx_name = raw[:lp]
+    meta = raw[lp + 2 : -1]
+    if ", " in meta:
+        kind, loc = meta.split(", ", 1)
+        file_part, line_part = loc.rsplit(":", 1)
+        return {
+            "nsx_name": nsx_name,
+            "kind": kind,
+            "file": file_part,
+            "line": int(line_part),
+        }
+    return {"nsx_name": nsx_name, "kind": meta, "file": "", "line": 0}
+
+
+def parse_human_ppa_report(stdout: str) -> dict[str, object]:
+    lines = [ln.rstrip() for ln in stdout.splitlines() if ln.strip()]
+    assert lines, "empty human PPA report"
+    header = lines[0]
+    prefix = "NSX Early PPA Report - Top Module: "
+    assert header.startswith(prefix) and header.endswith(")"), f"bad header: {header!r}"
+    lp = header.find(" (", len(prefix))
+    assert lp > 0, f"missing Yosys version in header: {header!r}"
+    top_mod = header[len(prefix) : lp]
+    yosys_ver = header[lp + 2 : -1]
+
+    modules: list[dict[str, object]] = []
+    summary: dict[str, int] | None = None
+    logic_depth: int | None = None
+    startpoint: dict[str, object] | None = None
+    endpoint: dict[str, object] | None = None
+
+    for ln in lines[1:]:
+        stripped = ln.strip()
+        if stripped.startswith("Module") or stripped.startswith("---") or stripped == "Critical Path:":
+            continue
+        if stripped.startswith("Max Logic Depth:"):
+            val_str = stripped.removeprefix("Max Logic Depth:").removesuffix("levels").strip()
+            logic_depth = int(val_str)
+            continue
+        if stripped.startswith("Startpoint:"):
+            startpoint = parse_human_endpoint_field(stripped.removeprefix("Startpoint:"))
+            continue
+        if stripped.startswith("Endpoint:"):
+            endpoint = parse_human_endpoint_field(stripped.removeprefix("Endpoint:"))
+            continue
+        cols = stripped.split()
+        assert len(cols) == 6 and all(c.isdigit() for c in cols[1:]), f"unexpected table line: {ln!r}"
+        row_metrics = {
+            "gate_cells": int(cols[1]),
+            "comb_cells": int(cols[2]),
+            "ff_bits": int(cols[3]),
+            "memory_bits": int(cols[4]),
+            "max_logic_depth": int(cols[5]),
+        }
+        if cols[0] == "Total":
+            summary = row_metrics
+        else:
+            modules.append({"module": cols[0], **row_metrics})
+
+    assert summary is not None and logic_depth is not None
+    assert startpoint is not None and endpoint is not None
+    return {
+        "top_module": top_mod,
+        "yosys_version": yosys_ver,
+        "modules": modules,
+        "summary": summary,
+        "critical_path": {
+            "logic_depth": logic_depth,
+            "startpoint": startpoint,
+            "endpoint": endpoint,
+        },
+    }
+
+
+def assert_human_report_matches_json(human_text: str, json_rep: dict[str, object]) -> None:
+    parsed = parse_human_ppa_report(human_text)
+    assert parsed["top_module"] == json_rep["top_module"]
+    assert parsed["yosys_version"] == json_rep["yosys_version"]
+    assert parsed["modules"] == json_rep["modules"]
+    assert parsed["summary"] == json_rep["summary"]
+    cp_txt = parsed["critical_path"]
+    cp_js = json_rep["critical_path"]
+    assert isinstance(cp_txt, dict) and isinstance(cp_js, dict)
+    assert cp_txt["logic_depth"] == cp_js["logic_depth"]
+    for side in ("startpoint", "endpoint"):
+        s_txt = cp_txt[side]
+        s_js = cp_js[side]
+        assert isinstance(s_txt, dict) and isinstance(s_js, dict)
+        assert s_txt["nsx_name"] == s_js["nsx_name"]
+        assert s_txt["kind"] == s_js["kind"]
+        if s_js["file"] and s_js["line"] > 0:
+            assert s_txt["file"] == s_js["file"]
+            assert s_txt["line"] == s_js["line"]
+
+
 def verify_cli_and_error_contracts(nsx_bin: Path, work: Path, env: dict[str, str]) -> None:
     """Yosys の有無に依存しない CLI オプション・コンパイルエラー・Yosys 未検出終了コードを検証する。"""
     h_long = invoke_ppa(nsx_bin, ["--help"], cwd=work, env=env)
@@ -105,6 +207,27 @@ def verify_cli_and_error_contracts(nsx_bin: Path, work: Path, env: dict[str, str
 
     r_notop = invoke_ppa(nsx_bin, ["--top", "NoSuchModule", str(valid_file)], cwd=work, env=isolated_env)
     assert r_notop.returncode == 1 and r_notop.stderr.strip() != ""
+
+    # simulation モジュールに対する --top 指定や合成対象モジュール不在は、セットアップ失敗 (2) ではなくコンパイルエラー (1) を返すことを確認する。
+    sim_mixed = work / "sim_mixed.nsx"
+    sim_mixed.write_text(
+        "declare SynthLeaf { input a[4]; output y[4]; }\n"
+        "module SynthLeaf { y = a ^ 4'h5; }\n"
+        "declare SimOnlyTb simulation {}\n"
+        "module SimOnlyTb { SynthLeaf dut; dut.a = 4'd3; }\n",
+        encoding="utf-8",
+    )
+    r_sim_top = invoke_ppa(nsx_bin, ["--top", "SimOnlyTb", str(sim_mixed)], cwd=work, env=isolated_env)
+    assert r_sim_top.returncode == 1 and "E5001" in r_sim_top.stderr
+
+    sim_only = work / "sim_only.nsx"
+    sim_only.write_text(
+        "declare PureTb simulation {}\n"
+        "module PureTb { reg r[4] = 0; r := r + 1; }\n",
+        encoding="utf-8",
+    )
+    r_sim_only = invoke_ppa(nsx_bin, [str(sim_only)], cwd=work, env=isolated_env)
+    assert r_sim_only.returncode == 1 and "E5001" in r_sim_only.stderr
 
 
 def verify_combinational_and_sequential_paths(
@@ -295,17 +418,23 @@ def verify_hierarchical_deep_vs_pipelined_and_manifest(
     )
 
     # サブディレクトリからのマニフェスト上方探索と既定テーブル出力、および非致命警告 W1010 の stderr 出力を確認する。
-    r_deep_tbl = invoke_ppa(nsx_bin, ["-I", str(inc_dir)], cwd=nested_dir, env=env)
-    assert r_deep_tbl.returncode == 0, r_deep_tbl.stderr
-    assert "W1010" in r_deep_tbl.stderr and "early ppa hierarchical check" in r_deep_tbl.stderr
-    for expected_col in ("MacChild", "DeepHierTop", "Total", "Max Logic Depth:", "Startpoint:", "Endpoint:"):
-        assert expected_col in r_deep_tbl.stdout, f"missing {expected_col!r} in:\n{r_deep_tbl.stdout}"
+    r_deep_o2_tbl = invoke_ppa(nsx_bin, ["-I", str(inc_dir)], cwd=nested_dir, env=env)
+    assert r_deep_o2_tbl.returncode == 0, r_deep_o2_tbl.stderr
+    assert "W1010" in r_deep_o2_tbl.stderr and "early ppa hierarchical check" in r_deep_o2_tbl.stderr
+    r_deep_o2_js = invoke_ppa(nsx_bin, ["--json", "-I", str(inc_dir)], cwd=nested_dir, env=env)
+    assert r_deep_o2_js.returncode == 0, r_deep_o2_js.stderr
+    assert_human_report_matches_json(r_deep_o2_tbl.stdout, json.loads(r_deep_o2_js.stdout))
 
-    # DeepHierTop (--debug 上書き指定) と PipelinedHierTop (--top 上書き指定) の JSON PPA レポートを取得・比較する。
+    # DeepHierTop (--debug 上書き指定) のテキスト表と JSON、および PipelinedHierTop (--top 上書き指定) の JSON PPA レポートを取得・比較する。
+    r_deep_tbl = invoke_ppa(nsx_bin, ["--debug", "-I", str(inc_dir)], cwd=nested_dir, env=env)
+    assert r_deep_tbl.returncode == 0, r_deep_tbl.stderr
+    assert "W1010" in r_deep_tbl.stderr
+
     r_deep = invoke_ppa(nsx_bin, ["--json", "--debug", "-I", str(inc_dir)], cwd=nested_dir, env=env)
     assert r_deep.returncode == 0, r_deep.stderr
     assert "W1010" in r_deep.stderr
     j_deep = json.loads(r_deep.stdout)
+    assert_human_report_matches_json(r_deep_tbl.stdout, j_deep)
 
     r_pipe = invoke_ppa(
         nsx_bin,
@@ -458,6 +587,201 @@ def verify_nsl_compat_and_yosys_synth_failure(
     assert ep_mem["line"] == line_number_of(adv_text, "mem lut_ram[16][8];")
 
 
+def verify_deep_hierarchy_dual_mem_and_specializations(
+    nsx_bin: Path, work: Path, env: dict[str, str]
+) -> None:
+    """18 段超の非再帰階層、2 読出しポートメモリの第 2 ポート非ゼロビット、パラメータ特殊化子モジュール、および simulation 混在時の動作を検証する。"""
+    # 1. 18 段の非再帰階層チェイン (Top -> M1 -> ... -> M18) で深さ 16 を超えるインスタンス経路が欠落しないことを確認する。
+    chain_lines = [
+        "declare ChainM18 { input step; output q[8]; }",
+        "module ChainM18 {",
+        "    reg leaf_r[8] = 8'd1;",
+        "    if (step) leaf_r := (leaf_r * 8'd13) + 8'd7;",
+        "    q = leaf_r;",
+        "}",
+    ]
+    for lvl in range(17, 0, -1):
+        nxt = lvl + 1
+        chain_lines.extend([
+            f"declare ChainM{lvl} {{ input step; output q[8]; }}",
+            f"module ChainM{lvl} {{",
+            f"    ChainM{nxt} u{nxt};",
+            f"    u{nxt}.step = step;",
+            f"    q = u{nxt}.q;",
+            "}",
+        ])
+    chain_lines.extend([
+        "declare DeepChainTop { input step; output q[8]; }",
+        "module DeepChainTop {",
+        "    ChainM1 u1;",
+        "    u1.step = step;",
+        "    q = u1.q;",
+        "}",
+    ])
+    chain_file = work / "deep_chain_18.nsx"
+    chain_file.write_text("\n".join(chain_lines) + "\n", encoding="utf-8")
+
+    r_chain_js = invoke_ppa(nsx_bin, ["--json", str(chain_file)], cwd=work, env=env)
+    assert r_chain_js.returncode == 0, r_chain_js.stderr
+    j_chain = json.loads(r_chain_js.stdout)
+    r_chain_tbl = invoke_ppa(nsx_bin, [str(chain_file)], cwd=work, env=env)
+    assert r_chain_tbl.returncode == 0, r_chain_tbl.stderr
+    assert_human_report_matches_json(r_chain_tbl.stdout, j_chain)
+
+    expected_18_prefix = ".".join(f"u{i}" for i in range(1, 19)) + ".leaf_r["
+    assert j_chain["summary"]["ff_bits"] == 8
+    assert j_chain["critical_path"]["startpoint"]["nsx_name"].startswith(expected_18_prefix)
+    assert j_chain["critical_path"]["endpoint"]["nsx_name"].startswith(expected_18_prefix)
+
+    # 2. 2 読出しポートを持つ 8-bit メモリの第 2 読出しポート非ゼロビット (bit 5) が bank[0] に潰れず bank[5] に逆対応付けされることを確認する。
+    dual_mem_src = (
+        "declare DualReadMemA {\n"
+        "    input raddr0[4], raddr1[4], waddr[4], wdata[8], we;\n"
+        "    output out0[8], out1[8], deep_y;\n"
+        "}\n"
+        "module DualReadMemA {\n"
+        "    mem bank[16][8];\n"
+        "    wire p0[8], p1[8];\n"
+        "    if (we) bank[waddr] := wdata;\n"
+        "    p0 = bank[raddr0];\n"
+        "    p1 = bank[raddr1];\n"
+        "    out0 = ~p0;\n"
+        "    out1 = ~p1;\n"
+        "    deep_y = (((((((~p0[5]) & p0[1]) ^ p0[2]) & p0[3]) | p0[4]) ^ p0[6]) & p0[7]) ^ p0[0];\n"
+        "}\n"
+        "declare DualReadMemB {\n"
+        "    input raddr0[4], raddr1[4], waddr[4], wdata[8], we;\n"
+        "    output out0[8], out1[8], deep_y;\n"
+        "}\n"
+        "module DualReadMemB {\n"
+        "    mem bank[16][8];\n"
+        "    wire p0[8], p1[8];\n"
+        "    if (we) bank[waddr] := wdata;\n"
+        "    p0 = bank[raddr0];\n"
+        "    p1 = bank[raddr1];\n"
+        "    out0 = ~p0;\n"
+        "    out1 = ~p1;\n"
+        "    deep_y = (((((((~p1[5]) & p1[1]) ^ p1[2]) & p1[3]) | p1[4]) ^ p1[6]) & p1[7]) ^ p1[0];\n"
+        "}\n"
+    )
+    dual_mem_file = work / "dual_read_mem.nsx"
+    dual_mem_file.write_text(dual_mem_src, encoding="utf-8")
+    for dual_top in ("DualReadMemA", "DualReadMemB"):
+        r_dm = invoke_ppa(nsx_bin, ["--top", dual_top, "--json", str(dual_mem_file)], cwd=work, env=env)
+        assert r_dm.returncode == 0, r_dm.stderr
+        j_dm = json.loads(r_dm.stdout)
+        assert j_dm["summary"]["memory_bits"] == 128
+        sp_dm = j_dm["critical_path"]["startpoint"]
+        assert sp_dm["kind"] == "mem", f"{dual_top}: {sp_dm}"
+        assert sp_dm["nsx_name"] == "bank[5]" and sp_dm["bit"] == 5, f"{dual_top}: {sp_dm}"
+
+    # 3. パラメータ上書きのみ (幅 32、既定 8 未使用) の子モジュール・既定値なし必須パラメータ子モジュール・複数特殊化を個別に採寸できることを確認する。
+    param_spec_src = (
+        "declare ParamPipe {\n"
+        "    param_int W = 8;\n"
+        "    input d[W], en;\n"
+        "    output q[W];\n"
+        "}\n"
+        "module ParamPipe {\n"
+        "    reg stage_r[W] = 0;\n"
+        "    mem lut_m[8][W];\n"
+        "    if (en) {\n"
+        "        stage_r := stage_r + d;\n"
+        "        lut_m[d[2:0]] := stage_r;\n"
+        "    }\n"
+        "    q = stage_r ^ lut_m[d[2:0]];\n"
+        "}\n"
+        "declare ReqPipe {\n"
+        "    param_int RW;\n"
+        "    input a[RW], en;\n"
+        "    output b[RW];\n"
+        "}\n"
+        "module ReqPipe {\n"
+        "    reg req_r[RW] = 0;\n"
+        "    if (en) req_r := (req_r + a) ^ 1;\n"
+        "    b = req_r;\n"
+        "}\n"
+        "declare SpecOnlyTop {\n"
+        "    input x[32], y[16], en;\n"
+        "    output z[32];\n"
+        "}\n"
+        "module SpecOnlyTop {\n"
+        "    ParamPipe u_only32(W = 32);\n"
+        "    ReqPipe u_req16(RW = 16);\n"
+        "    u_only32.d = x;\n"
+        "    u_only32.en = en;\n"
+        "    u_req16.a = y;\n"
+        "    u_req16.en = en;\n"
+        "    z = u_only32.q ^ {16'd0, u_req16.b};\n"
+        "}\n"
+        "declare MultiSpecTop {\n"
+        "    input a16[16], a32[32], en;\n"
+        "    output z32[32];\n"
+        "}\n"
+        "module MultiSpecTop {\n"
+        "    ParamPipe u16(W = 16);\n"
+        "    ParamPipe u32(W = 32);\n"
+        "    u16.d = a16;\n"
+        "    u16.en = en;\n"
+        "    u32.d = a32;\n"
+        "    u32.en = en;\n"
+        "    z32 = u32.q + {16'd0, u16.q};\n"
+        "}\n"
+    )
+    param_spec_file = work / "param_specializations.nsx"
+    param_spec_file.write_text(param_spec_src, encoding="utf-8")
+
+    r_spec_js = invoke_ppa(nsx_bin, ["--top", "SpecOnlyTop", "--json", str(param_spec_file)], cwd=work, env=env)
+    assert r_spec_js.returncode == 0, r_spec_js.stderr
+    j_spec = json.loads(r_spec_js.stdout)
+    r_spec_tbl = invoke_ppa(nsx_bin, ["--top", "SpecOnlyTop", str(param_spec_file)], cwd=work, env=env)
+    assert r_spec_tbl.returncode == 0, r_spec_tbl.stderr
+    assert_human_report_matches_json(r_spec_tbl.stdout, j_spec)
+
+    spec_mods = {m["module"]: m for m in j_spec["modules"]}
+    assert list(spec_mods.keys()) == ["ParamPipe_W32", "ReqPipe_RW16", "SpecOnlyTop"]
+    assert spec_mods["ParamPipe_W32"]["ff_bits"] == 32
+    assert spec_mods["ParamPipe_W32"]["memory_bits"] == 8 * 32
+    assert spec_mods["ParamPipe_W32"]["comb_cells"] > 30
+    assert spec_mods["ReqPipe_RW16"]["ff_bits"] == 16
+    assert spec_mods["ReqPipe_RW16"]["memory_bits"] == 0
+    assert j_spec["summary"]["ff_bits"] == 48
+    assert j_spec["summary"]["memory_bits"] == 256
+
+    r_multi = invoke_ppa(nsx_bin, ["--top", "MultiSpecTop", "--json", str(param_spec_file)], cwd=work, env=env)
+    assert r_multi.returncode == 0, r_multi.stderr
+    j_multi = json.loads(r_multi.stdout)
+    multi_mods = {m["module"]: m for m in j_multi["modules"]}
+    assert list(multi_mods.keys()) == ["ParamPipe_W16", "ParamPipe_W32", "MultiSpecTop"]
+    assert multi_mods["ParamPipe_W16"]["ff_bits"] == 16 and multi_mods["ParamPipe_W16"]["memory_bits"] == 128
+    assert multi_mods["ParamPipe_W32"]["ff_bits"] == 32 and multi_mods["ParamPipe_W32"]["memory_bits"] == 256
+    assert multi_mods["ParamPipe_W32"]["comb_cells"] > multi_mods["ParamPipe_W16"]["comb_cells"]
+
+    # 4. ライブ Yosys 環境でも simulation モジュール指定は 1、存在しない --firtool は 2、末尾 simulation 併記で --top 省略時は RTL 側が自動選択され 0 となることを確認する。
+    rtl_and_tb = work / "rtl_and_tb.nsx"
+    rtl_and_tb.write_text(
+        "declare RtlUnit { input a[8]; output y[8]; }\n"
+        "module RtlUnit { reg r[8] = 0; r := r + a; y = r; }\n"
+        "declare TrailingTb simulation {}\n"
+        "module TrailingTb { RtlUnit dut; dut.a = 8'd1; }\n",
+        encoding="utf-8",
+    )
+    r_auto_rtl = invoke_ppa(nsx_bin, ["--json", str(rtl_and_tb)], cwd=work, env=env)
+    assert r_auto_rtl.returncode == 0, r_auto_rtl.stderr
+    assert json.loads(r_auto_rtl.stdout)["top_module"] == "RtlUnit"
+
+    r_sim_live = invoke_ppa(nsx_bin, ["--top", "TrailingTb", str(rtl_and_tb)], cwd=work, env=env)
+    assert r_sim_live.returncode == 1 and "E5001" in r_sim_live.stderr
+
+    r_bad_ft = invoke_ppa(
+        nsx_bin,
+        ["--firtool", str(work / "missing_firtool_bin"), str(rtl_and_tb)],
+        cwd=work,
+        env=env,
+    )
+    assert r_bad_ft.returncode == 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsx", type=Path, required=True)
@@ -488,6 +812,7 @@ def main() -> int:
         verify_combinational_and_sequential_paths(nsx_bin, work, env)
         verify_hierarchical_deep_vs_pipelined_and_manifest(nsx_bin, work, env)
         verify_nsl_compat_and_yosys_synth_failure(nsx_bin, work, env)
+        verify_deep_hierarchy_dual_mem_and_specializations(nsx_bin, work, env)
 
     print("[nsx_ppa_e2e] ALL live Yosys PPA & critical-path back-annotation checks PASSED.")
     return 0

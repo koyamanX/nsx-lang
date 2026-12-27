@@ -213,7 +213,8 @@ struct CliOptions {
            (!isEquivMode() && (proveMode || !wavePath.empty()));
   }
   bool needsStructuredIR() const {
-    return !emitStructuredIRPath.empty() || !emitDebugSVDeclPath.empty();
+    return config.elaborateSpecializations || !emitStructuredIRPath.empty() ||
+           !emitDebugSVDeclPath.empty();
   }
 };
 
@@ -1143,6 +1144,10 @@ CliParseStatus parseCliArgs(int argc, char **argv, CliOptions &opts) {
       return CliParseStatus::ExitSuccess;
     if (act == ArgAction::ExitError)
       return CliParseStatus::ExitFailure;
+  }
+  if (const char *specEnv = std::getenv("NSX_ELABORATE_SPECIALIZATIONS")) {
+    if (specEnv[0] == '1' && specEnv[1] == '\0')
+      opts.config.elaborateSpecializations = true;
   }
   return validateAndFinalizeOptions(opts) ? CliParseStatus::Continue
                                           : CliParseStatus::ExitFailure;

@@ -2145,7 +2145,7 @@ def test_nsx_ppa_estimation_and_errors(nsx: Path, nsxc: Path) -> None:
         assert "yosys" in no_y_res.stderr.lower()
         assert "--yosys" in no_y_res.stderr and "YOSYS" in no_y_res.stderr
 
-        # CLI-1.8-004 / CLI-3.0-001: NSX コンパイルエラーは Yosys の有無にかかわらず標準エラー診断と終了コード 1 を返す。
+        # CLI-1.8-004 / CLI-3.0-001: NSX コンパイルエラー（simulation モジュール --top 指定を含む）は Yosys の有無にかかわらず終了コード 1 を返す。
         no_path_env = dict(base_env)
         no_path_env.pop("YOSYS", None)
         no_path_env["PATH"] = str(area)
@@ -2158,11 +2158,22 @@ def test_nsx_ppa_estimation_and_errors(nsx: Path, nsxc: Path) -> None:
         err_res = _run([str(nsx_abs), "ppa", str(broken_src)], cwd=area, env=no_path_env)
         assert err_res.returncode == 1 and "E4021" in err_res.stderr
 
-        # 環境に実 Yosys が存在する場合はライブ合成・JSON 1.0 スキーマ・NSX 信号逆対応付けまで一気通貫で検証する。
+        sim_src = area / "sim_top_ppa.nsx"
+        sim_src.write_text(
+            "declare SampleRtl { input x[4]; output y[4]; }\n"
+            "module SampleRtl { y = x + 4'd1; }\n"
+            "declare SimBench simulation {}\n"
+            "module SimBench { SampleRtl dut; dut.x = 4'd2; }\n",
+            encoding="utf-8",
+        )
+        sim_err = _run([str(nsx_abs), "ppa", "--top", "SimBench", str(sim_src)], cwd=area, env=no_path_env)
+        assert sim_err.returncode == 1 and "E5001" in sim_err.stderr
+
+        # 環境に実 Yosys が存在しない場合は未検証のまま PASS とせず SKIP として報告する。
         env_y = base_env.get("YOSYS", "").strip()
         yosys_bin = env_y if (env_y and Path(env_y).is_file()) else shutil.which("yosys", path=base_env.get("PATH"))
         if not yosys_bin:
-            return
+            raise _SkipCliCase("yosys not installed")
 
         pkg_root = area / "ppa_pkg"
         sub_cwd = pkg_root / "src" / "inner"
@@ -2208,14 +2219,13 @@ def test_nsx_ppa_estimation_and_errors(nsx: Path, nsxc: Path) -> None:
             encoding="utf-8",
         )
 
-        tbl_res = _run([str(nsx_abs), "ppa", f"-I{hdr_dir}", "-DDW=8"], cwd=sub_cwd, env=base_env)
+        common_ppa_flags = [f"-I{hdr_dir}", "-DDW=8", f"--yosys={yosys_bin}"]
+        tbl_res = _run([str(nsx_abs), "ppa", *common_ppa_flags], cwd=sub_cwd, env=base_env)
         assert tbl_res.returncode == 0, tbl_res.stderr
         assert "W1010" in tbl_res.stderr
-        for token in ("PpaRoot", "LeafTap", "Total", "Gate Cells", "FF Bits", "Memory Bits", "Critical Path:"):
-            assert token in tbl_res.stdout
 
         js_res = _run(
-            [str(nsx_abs), "ppa", "--json", "-I", str(hdr_dir), f"--yosys={yosys_bin}"],
+            [str(nsx_abs), "ppa", "--json", *common_ppa_flags],
             cwd=sub_cwd,
             env=base_env,
         )
@@ -2233,6 +2243,49 @@ def test_nsx_ppa_estimation_and_errors(nsx: Path, nsxc: Path) -> None:
         ep = rep["critical_path"]["endpoint"]
         assert "__" not in sp["nsx_name"] and "__" not in ep["nsx_name"]
         assert sp["line"] > 0 and ep["line"] > 0
+
+        # CLI-1.8-003: テキスト整形表の数値セル（FF ビット数・論理段数等）と NSX 信号名が同一条件の JSON レポートと一致することを検証する。
+        tbl_rows: dict[str, tuple[int, int, int, int, int]] = {}
+        tbl_depth_line: int | None = None
+        tbl_start_str = ""
+        tbl_end_str = ""
+        for raw_ln in tbl_res.stdout.splitlines():
+            stripped = raw_ln.strip()
+            if stripped.startswith("Max Logic Depth:"):
+                tbl_depth_line = int(stripped.removeprefix("Max Logic Depth:").removesuffix("levels").strip())
+            elif stripped.startswith("Startpoint:"):
+                tbl_start_str = stripped.removeprefix("Startpoint:").strip()
+            elif stripped.startswith("Endpoint:"):
+                tbl_end_str = stripped.removeprefix("Endpoint:").strip()
+            else:
+                cols = stripped.split()
+                if len(cols) == 6 and all(c.isdigit() for c in cols[1:]):
+                    tbl_rows[cols[0]] = (
+                        int(cols[1]),
+                        int(cols[2]),
+                        int(cols[3]),
+                        int(cols[4]),
+                        int(cols[5]),
+                    )
+
+        for mod_entry in rep["modules"]:
+            assert tbl_rows.get(mod_entry["module"]) == (
+                mod_entry["gate_cells"],
+                mod_entry["comb_cells"],
+                mod_entry["ff_bits"],
+                mod_entry["memory_bits"],
+                mod_entry["max_logic_depth"],
+            ), f"table row mismatch for {mod_entry['module']}: {tbl_rows}"
+        assert tbl_rows.get("Total") == (
+            sm["gate_cells"],
+            sm["comb_cells"],
+            sm["ff_bits"],
+            sm["memory_bits"],
+            sm["max_logic_depth"],
+        )
+        assert tbl_depth_line == rep["critical_path"]["logic_depth"]
+        assert tbl_start_str == f"{sp['nsx_name']} ({sp['kind']}, {sp['file']}:{sp['line']})"
+        assert tbl_end_str == f"{ep['nsx_name']} ({ep['kind']}, {ep['file']}:{ep['line']})"
 
 
 CLI_CASES = [
