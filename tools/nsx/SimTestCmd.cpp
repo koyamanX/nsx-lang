@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "SimTestCmd.h"
+#include "FastSimCmd.h"
 #include "LecCmd.h"
 
 #include "nsx/Driver/Manifest.h"
@@ -217,17 +218,77 @@ struct SimCmdConfig {
   std::string wavePath;
   nsx::sim::SimWaveFormat waveFmt = nsx::sim::SimWaveFormat::Vcd;
   bool jsonStdout = false;
+  bool fastMode = false;
+  std::string verilatorOverride;
+  bool hasCompat = false;
+  CompatMode compatMode = CompatMode::Strict;
+  std::vector<std::string> optDebugFlags;
+  std::vector<std::pair<std::string, std::string>> circuitFlags;
+  std::vector<std::string> includeDirs;
+  std::vector<std::string> defineSpecs;
+  std::vector<std::string> undefSpecs;
   std::vector<std::string> directFiles;
 };
 
 bool applySimTopValue(const std::string &raw, std::string &topOut) {
-  if (raw.empty() || !isValidNsxIdentifier(raw)) {
+  if (raw.empty() || !isValidNsxIdentifier(raw, CompatMode::Nsl)) {
     // @req CLI-1.5-003
     // @req CLI-3.0-002
     std::cerr << "nsx sim: invalid --top module identifier '" << raw << "'\n";
     return false;
   }
   topOut = raw;
+  return true;
+}
+
+bool applySimVerilatorValue(const char *cmdPrefix, const std::string &raw,
+                            std::string &verilatorOut) {
+  if (raw.empty()) {
+    // @req CLI-1.5-009
+    // @req CLI-3.0-002
+    std::cerr << cmdPrefix << ": empty --verilator executable path\n";
+    return false;
+  }
+  verilatorOut = raw;
+  return true;
+}
+
+bool applySimCompatValue(const std::string &raw, SimCmdConfig &cfg) {
+  if (raw == "strict") {
+    cfg.hasCompat = true;
+    cfg.compatMode = CompatMode::Strict;
+    return true;
+  }
+  if (raw == "nsl") {
+    cfg.hasCompat = true;
+    cfg.compatMode = CompatMode::Nsl;
+    return true;
+  }
+  // @req CLI-1.5-003
+  // @req CLI-1.5-009
+  // @req CLI-3.0-002
+  std::cerr << "nsx sim: invalid --compat '" << raw
+            << "' (expected 'strict' or 'nsl')\n";
+  return false;
+}
+
+bool isSimCircuitSettingKey(std::string_view key) {
+  return key == "clock-edge" || key == "reset-polarity" ||
+         key == "reset-mode" || key == "clock-name" || key == "reset-name";
+}
+
+bool applySimCircuitSetting(const std::string &key, const std::string &val,
+                            SimCmdConfig &cfg) {
+  FrontendCompileOptions probe;
+  std::string err;
+  if (!applyFrontendSetting(key, val, probe, err)) {
+    // @req CLI-1.5-003
+    // @req CLI-1.5-009
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: " << err << "\n";
+    return false;
+  }
+  cfg.circuitFlags.emplace_back(key, val);
   return true;
 }
 
@@ -255,6 +316,41 @@ bool applySimStimValue(const std::string &raw, std::string &stimOut) {
   return true;
 }
 
+bool tryParseAttachedSimCircuitOrPpFlag(const std::string &a, SimCmdConfig &cfg,
+                                        bool &handled) {
+  handled = true;
+  if (a.rfind("--verilator=", 0) == 0) {
+    return applySimVerilatorValue("nsx sim", a.substr(12),
+                                  cfg.verilatorOverride);
+  }
+  if (a.rfind("--compat=", 0) == 0)
+    return applySimCompatValue(a.substr(9), cfg);
+  if (a.rfind("--", 0) == 0) {
+    size_t eq = a.find('=');
+    if (eq != std::string::npos) {
+      std::string key = a.substr(2U, eq - 2U);
+      if (isSimCircuitSettingKey(key))
+        return applySimCircuitSetting(key, a.substr(eq + 1U), cfg);
+    }
+  }
+  if (a.size() > 2U && a[0] == '-') {
+    if (a[1] == 'I') {
+      cfg.includeDirs.push_back(a.substr(2));
+      return true;
+    }
+    if (a[1] == 'D') {
+      cfg.defineSpecs.push_back(a.substr(2));
+      return true;
+    }
+    if (a[1] == 'U') {
+      cfg.undefSpecs.push_back(a.substr(2));
+      return true;
+    }
+  }
+  handled = false;
+  return true;
+}
+
 bool tryParseAttachedSimFlag(const std::string &a, SimCmdConfig &cfg,
                              bool &handled) {
   handled = true;
@@ -273,6 +369,38 @@ bool tryParseAttachedSimFlag(const std::string &a, SimCmdConfig &cfg,
     return applySimStimValue(a.substr(11), cfg.stimPath);
   if (a.rfind("--wave=", 0) == 0)
     return applySimWaveValue(a.substr(7), cfg);
+  return tryParseAttachedSimCircuitOrPpFlag(a, cfg, handled);
+}
+
+bool tryParseSpacedSimCircuitOrPpFlag(const std::vector<std::string> &args,
+                                      size_t &idx, SimCmdConfig &cfg,
+                                      bool &handled) {
+  const std::string &a = args[idx];
+  handled = true;
+  std::string val;
+  if (a == "--verilator") {
+    return consumeNextCliValue(args, idx, "nsx sim", "--verilator", val) &&
+           applySimVerilatorValue("nsx sim", val, cfg.verilatorOverride);
+  }
+  if (a == "--compat") {
+    return consumeNextCliValue(args, idx, "nsx sim", "--compat", val) &&
+           applySimCompatValue(val, cfg);
+  }
+  if (a.rfind("--", 0) == 0 && isSimCircuitSettingKey(a.substr(2))) {
+    return consumeNextCliValue(args, idx, "nsx sim", a.c_str(), val) &&
+           applySimCircuitSetting(a.substr(2), val, cfg);
+  }
+  if (a == "-I" || a == "-D" || a == "-U") {
+    if (!consumeNextCliValue(args, idx, "nsx sim", a.c_str(), val))
+      return false;
+    if (a == "-I")
+      cfg.includeDirs.push_back(std::move(val));
+    else if (a == "-D")
+      cfg.defineSpecs.push_back(std::move(val));
+    else
+      cfg.undefSpecs.push_back(std::move(val));
+    return true;
+  }
   handled = false;
   return true;
 }
@@ -304,39 +432,15 @@ bool tryParseSpacedSimFlag(const std::vector<std::string> &args, size_t &idx,
     return consumeNextCliValue(args, idx, "nsx sim", "--wave", val) &&
            applySimWaveValue(val, cfg);
   }
-  handled = false;
-  return true;
+  return tryParseSpacedSimCircuitOrPpFlag(args, idx, cfg, handled);
 }
 
-// @req CLI-1.5-002
-// @req CLI-1.5-003
-bool parseSimArgs(const std::vector<std::string> &args, SimCmdConfig &cfg) {
-  cfg = SimCmdConfig{};
-  for (size_t i = 0; i < args.size(); ++i) {
-    const std::string &a = args[i];
-    if (a == "--json") {
-      cfg.jsonStdout = true;
-      continue;
-    }
-    bool handled = false;
-    if (!tryParseAttachedSimFlag(a, cfg, handled))
-      return false;
-    if (handled)
-      continue;
-    if (!tryParseSpacedSimFlag(args, i, cfg, handled))
-      return false;
-    if (handled)
-      continue;
-    if (!a.empty() && a[0] == '-') {
-      // @req CLI-3.0-002
-      std::cerr << "nsx sim: unknown option '" << a << "'\n";
-      return false;
-    }
-    if (a.empty()) {
-      std::cerr << "nsx sim: empty file path argument\n";
-      return false;
-    }
-    cfg.directFiles.push_back(a);
+bool validateParsedSimConfig(const SimCmdConfig &cfg) {
+  if (!cfg.verilatorOverride.empty() && !cfg.fastMode) {
+    // @req CLI-1.5-009
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: --verilator requires --fast\n";
+    return false;
   }
   if (cfg.hasExplicitResetCycles && !cfg.stimPath.empty()) {
     // @req CLI-1.5-002
@@ -348,6 +452,63 @@ bool parseSimArgs(const std::vector<std::string> &args, SimCmdConfig &cfg) {
     return false;
   }
   return true;
+}
+
+bool parseSingleSimArg(const std::vector<std::string> &args, size_t &idx,
+                       SimCmdConfig &cfg) {
+  const std::string &a = args[idx];
+  if (a == "--json") {
+    cfg.jsonStdout = true;
+    return true;
+  }
+  if (a == "--fast") {
+    // @req CLI-1.5-009
+    cfg.fastMode = true;
+    return true;
+  }
+  CompileConfig dummyCfg;
+  if (applyOptOrDebugFlag(a, dummyCfg)) {
+    cfg.optDebugFlags.push_back(a);
+    return true;
+  }
+  if (isInvalidOptimizationFlag(a)) {
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: invalid optimization level '" << a
+              << "' (expected -O0, -O1, or -O2)\n";
+    return false;
+  }
+  bool handled = false;
+  if (!tryParseAttachedSimFlag(a, cfg, handled))
+    return false;
+  if (handled)
+    return true;
+  if (!tryParseSpacedSimFlag(args, idx, cfg, handled))
+    return false;
+  if (handled)
+    return true;
+  if (!a.empty() && a[0] == '-') {
+    // @req CLI-3.0-002
+    std::cerr << "nsx sim: unknown option '" << a << "'\n";
+    return false;
+  }
+  if (a.empty()) {
+    std::cerr << "nsx sim: empty file path argument\n";
+    return false;
+  }
+  cfg.directFiles.push_back(a);
+  return true;
+}
+
+// @req CLI-1.5-002
+// @req CLI-1.5-003
+// @req CLI-1.5-009
+bool parseSimArgs(const std::vector<std::string> &args, SimCmdConfig &cfg) {
+  cfg = SimCmdConfig{};
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (!parseSingleSimArg(args, i, cfg))
+      return false;
+  }
+  return validateParsedSimConfig(cfg);
 }
 
 struct OutputAliasTarget {
@@ -405,22 +566,68 @@ bool checkWaveNotAliasingList(const fs::path &waveAbsPath,
 
 struct SimCompileSetup {
   fs::path compileBaseDir;
+  bool hasManifest = false;
   std::string manifestFallbackTop;
   std::vector<std::string> compileSources;
   FrontendCompileOptions feOpts;
 };
 
+void applySimCliOverrides(const fs::path &callerCwd, const SimCmdConfig &cfg,
+                          FrontendCompileOptions &feOpts) {
+  for (const auto &[k, v] : cfg.circuitFlags) {
+    std::string dummyErr;
+    (void)applyFrontendSetting(k, v, feOpts, dummyErr);
+  }
+  for (const auto &opt : cfg.optDebugFlags) {
+    (void)applyOptOrDebugFlag(opt, feOpts.config);
+    feOpts.usedOptOrDebugFlag = true;
+  }
+  if (cfg.hasCompat) {
+    feOpts.config.compatMode = cfg.compatMode;
+    feOpts.ppOpts.compatMode = cfg.compatMode;
+  }
+  for (const auto &inc : cfg.includeDirs) {
+    feOpts.ppOpts.includeDirs.push_back(
+        resolveAgainstCallerCwd(callerCwd, inc).string());
+  }
+  for (const auto &defSpec : cfg.defineSpecs)
+    addPreprocessorDefineSpec(feOpts.ppOpts, defSpec);
+  for (const auto &undefName : cfg.undefSpecs)
+    feOpts.ppOpts.undefs.push_back(undefName);
+}
+
 // @req CLI-1.0-007
+bool finalizeSimCompileTargetOptions(const SimCmdConfig &cfg,
+                                     const fs::path &callerCwd,
+                                     SimCompileSetup &setup) {
+  applySimCliOverrides(callerCwd, cfg, setup.feOpts);
+  setup.feOpts.config.target = CompileTarget::Sim;
+  setup.feOpts.topName = cfg.topOverride;
+  if (!cfg.topOverride.empty() &&
+      !isValidNsxIdentifier(cfg.topOverride, setup.feOpts.config.compatMode)) {
+    std::cerr << "nsx sim: invalid --top module identifier '"
+              << cfg.topOverride << "'\n";
+    return false;
+  }
+  return true;
+}
+
 // @req CLI-1.5-001
+// @req CLI-1.5-009
 int prepareSimCompileSetup(const SimCmdConfig &cfg, const fs::path &callerCwd,
                            const fs::path &waveAbsPath,
                            SimCompileSetup &setup) {
   setup = SimCompileSetup{};
   if (!cfg.directFiles.empty()) {
     setup.compileBaseDir = callerCwd;
+    setup.hasManifest = false;
     setup.compileSources = cfg.directFiles;
-    setup.feOpts.config.target = CompileTarget::Sim;
-    setup.feOpts.topName = cfg.topOverride;
+    CompatMode autoCompat =
+        allFilesHaveNslExt(cfg.directFiles) ? CompatMode::Nsl : CompatMode::Strict;
+    setup.feOpts.config.compatMode = autoCompat;
+    setup.feOpts.ppOpts.compatMode = autoCompat;
+    if (!finalizeSimCompileTargetOptions(cfg, callerCwd, setup))
+      return 2;
     return checkWaveNotAliasingList(waveAbsPath, cfg.wavePath, callerCwd,
                                     setup.compileSources, "input file")
                ? 0
@@ -444,10 +651,11 @@ int prepareSimCompileSetup(const SimCmdConfig &cfg, const fs::path &callerCwd,
     return 2;
   }
   setup.compileBaseDir = m.rootDir;
+  setup.hasManifest = true;
   setup.manifestFallbackTop = m.top;
-  setup.feOpts.config.target = CompileTarget::Sim;
-  setup.feOpts.topName = cfg.topOverride;
   setup.feOpts.ppOpts.includeDirs = plan.includeDirs;
+  if (!finalizeSimCompileTargetOptions(cfg, callerCwd, setup))
+    return 2;
   setup.compileSources = collectSimAndTestCompileSources(m, plan);
   if (!checkWaveNotAliasingList(waveAbsPath, cfg.wavePath, m.rootDir,
                                 setup.compileSources, "input file")) {
@@ -508,21 +716,48 @@ void emitSimRuntimePrecheckJson(const std::string &modName,
             << "\"events\":[]}\n";
 }
 
+void emitSimExecutionResult(const SimCmdConfig &cfg,
+                            const CoreModule &selectedMod,
+                            const nsx::sim::SimRunResult &res) {
+  for (const auto &w : res.warnings)
+    std::cerr << w << "\n";
+  for (const auto &e : res.errors)
+    std::cerr << e << "\n";
+  if (res.stopReason == nsx::sim::SimStopReason::Stop) {
+    // @req CLI-3.0-001
+    std::cerr << "nsx sim: module '" << selectedMod.name
+              << "' stopped via _stop at cycle " << res.cyclesExecuted << "\n";
+  }
+
+  // @req CLI-1.5-002
+  if (cfg.jsonStdout) {
+    std::cout << nsx::sim::renderSimReportJson(res);
+  } else if (!res.stdoutText.empty()) {
+    std::cout << res.stdoutText;
+  }
+}
+
+bool checkNoUnmodeledExternInstance(const SimCmdConfig &cfg,
+                                    const CoreModule &selectedMod) {
+  if (selectedMod.externalInstances.empty())
+    return true;
+  std::string errMsg =
+      "cannot simulate module '" + selectedMod.name +
+      "' containing external interface instance '" +
+      selectedMod.externalInstances.front().instName +
+      "' without simulation model";
+  std::cerr << "nsx sim: " << errMsg << "\n";
+  if (cfg.jsonStdout)
+    emitSimRuntimePrecheckJson(selectedMod.name, errMsg);
+  return false;
+}
+
 int executeCompiledSimModule(const SimCmdConfig &cfg,
                              const CoreModule &selectedMod,
                              std::string stimText,
                              const fs::path &waveAbsPath) {
-  if (!selectedMod.externalInstances.empty()) {
-    std::string errMsg =
-        "cannot simulate module '" + selectedMod.name +
-        "' containing external interface instance '" +
-        selectedMod.externalInstances.front().instName +
-        "' without simulation model";
-    std::cerr << "nsx sim: " << errMsg << "\n";
-    if (cfg.jsonStdout)
-      emitSimRuntimePrecheckJson(selectedMod.name, errMsg);
+  if (!checkNoUnmodeledExternInstance(cfg, selectedMod))
     return 1;
-  }
 
   nsx::sim::SimCliInvocation inv;
   inv.maxCycles = cfg.maxCycles;
@@ -548,26 +783,90 @@ int executeCompiledSimModule(const SimCmdConfig &cfg,
     }
   }
 
-  for (const auto &w : out.result.warnings)
-    std::cerr << w << "\n";
-  for (const auto &e : out.result.errors)
-    std::cerr << e << "\n";
-  if (out.result.stopReason == nsx::sim::SimStopReason::Stop) {
-    // @req CLI-3.0-001
-    std::cerr << "nsx sim: module '" << selectedMod.name
-              << "' stopped via _stop at cycle " << out.result.cyclesExecuted
-              << "\n";
-  }
-
-  // @req CLI-1.5-002
-  if (cfg.jsonStdout) {
-    std::cout << nsx::sim::renderSimReportJson(out.result);
-  } else if (!out.result.stdoutText.empty()) {
-    std::cout << out.result.stdoutText;
-  }
+  emitSimExecutionResult(cfg, selectedMod, out.result);
   // @req CLI-1.5-003
   // @req CLI-3.0-003
   return out.result.passed() ? 0 : 1;
+}
+
+struct FastSimModuleSession {
+  const SimCmdConfig &cfg;
+  const SimCompileSetup &setup;
+  const FrontendCompileResult &feRes;
+  const FastSimToolchain &fastTc;
+  const CoreModule &selectedMod;
+};
+
+// @req CLI-1.5-009
+int executeFastCompiledSimModule(const FastSimModuleSession &sess,
+                                 std::string_view stimText,
+                                 const fs::path &waveAbsPath) {
+  std::string normStim;
+  if (!sess.cfg.stimPath.empty()) {
+    std::string stimErr;
+    if (!validateAndNormalizeFastStimulus(sess.selectedMod, stimText, normStim,
+                                          stimErr)) {
+      // @req CLI-1.5-003
+      // @req CLI-1.5-009
+      std::cerr << "nsx sim: " << stimErr << "\n";
+      return 2;
+    }
+  }
+  if (!checkNoUnmodeledExternInstance(sess.cfg, sess.selectedMod))
+    return 1;
+
+  FastSimBuildContext bctx;
+  bctx.toolchain = &sess.fastTc;
+  bctx.compileBaseDir = sess.setup.compileBaseDir;
+  bctx.cacheRootDir = resolveFastSimCacheRoot(sess.setup.compileBaseDir,
+                                              sess.setup.hasManifest);
+  bctx.compileSources = &sess.setup.compileSources;
+  bctx.feOpts = &sess.setup.feOpts;
+  bctx.feRes = &sess.feRes;
+  bctx.buildJobs = 2U;
+
+  std::string err;
+  std::string cacheKey =
+      computeFastSimModuleCacheKey(bctx, sess.selectedMod, err);
+  if (cacheKey.empty()) {
+    std::cerr << "nsx sim: " << err << "\n";
+    return 2;
+  }
+
+  fs::path binPath;
+  if (!isFastSimCacheEntryReady(bctx.cacheRootDir, cacheKey, binPath)) {
+    ScopedWorkDir cwdGuard;
+    if (sess.setup.hasManifest &&
+        !cwdGuard.enter(sess.setup.compileBaseDir, err)) {
+      std::cerr << "nsx sim: " << err << "\n";
+      return 2;
+    }
+    if (!ensureFastSimModuleBinary(bctx, sess.selectedMod, cacheKey, binPath,
+                                   err)) {
+      std::cerr << "nsx sim: " << err << "\n";
+      return 2;
+    }
+  }
+
+  FastSimRunRequest runReq;
+  runReq.maxCycles = sess.cfg.maxCycles;
+  runReq.resetCycles = sess.cfg.resetCycles;
+  runReq.hasStimulus = !sess.cfg.stimPath.empty();
+  runReq.normalizedStim = std::move(normStim);
+  runReq.waveAbsPath = waveAbsPath;
+  runReq.emitWave = !sess.cfg.wavePath.empty();
+  runReq.waveFmt = sess.cfg.waveFmt;
+  runReq.needStructuredEvents = sess.cfg.jsonStdout;
+
+  FastSimExecutionOutput fastOut;
+  if (!runFastSimBinarySession(binPath, sess.selectedMod, runReq, fastOut,
+                               err)) {
+    std::cerr << "nsx sim: " << err << "\n";
+    return 2;
+  }
+
+  emitSimExecutionResult(sess.cfg, sess.selectedMod, fastOut.result);
+  return fastOut.result.passed() ? 0 : 1;
 }
 
 // ============================================================================
@@ -581,6 +880,8 @@ struct TestCmdConfig {
   uint64_t resetCycles = 1;
   unsigned explicitJobs = 0;
   bool jsonStdout = false;
+  bool fastMode = false;
+  std::string verilatorOverride;
   bool showCoverageTerminal = false;
   std::string coverageJsonPath;
 
@@ -647,6 +948,10 @@ bool tryParseAttachedTestFlag(const std::string &a, TestCmdConfig &cfg,
     return applyTestJobsValue(a.substr(2), cfg.explicitJobs);
   if (a.rfind("--coverage-json=", 0) == 0)
     return applyTestCoverageJsonValue(a.substr(16), cfg);
+  if (a.rfind("--verilator=", 0) == 0) {
+    return applySimVerilatorValue("nsx test", a.substr(12),
+                                  cfg.verilatorOverride);
+  }
   handled = false;
   return true;
 }
@@ -677,6 +982,10 @@ bool tryParseSpacedTestFlag(const std::vector<std::string> &args, size_t &idx,
     return consumeNextCliValue(args, idx, "nsx test", "--coverage-json", val) &&
            applyTestCoverageJsonValue(val, cfg);
   }
+  if (a == "--verilator") {
+    return consumeNextCliValue(args, idx, "nsx test", "--verilator", val) &&
+           applySimVerilatorValue("nsx test", val, cfg.verilatorOverride);
+  }
   handled = false;
   return true;
 }
@@ -685,12 +994,17 @@ bool tryParseSpacedTestFlag(const std::vector<std::string> &args, size_t &idx,
 // @req CLI-1.5-006
 // @req CLI-1.5-007
 // @req CLI-1.5-008
+// @req CLI-1.5-009
 bool parseTestArgs(const std::vector<std::string> &args, TestCmdConfig &cfg) {
   cfg = TestCmdConfig{};
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &a = args[i];
     if (a == "--json") {
       cfg.jsonStdout = true;
+      continue;
+    }
+    if (a == "--fast") {
+      cfg.fastMode = true;
       continue;
     }
     if (a == "--coverage") {
@@ -708,6 +1022,19 @@ bool parseTestArgs(const std::vector<std::string> &args, TestCmdConfig &cfg) {
       continue;
     // @req CLI-3.0-002
     std::cerr << "nsx test: unknown option or argument '" << a << "'\n";
+    return false;
+  }
+  if (!cfg.verilatorOverride.empty() && !cfg.fastMode) {
+    // @req CLI-1.5-009
+    // @req CLI-3.0-002
+    std::cerr << "nsx test: --verilator requires --fast\n";
+    return false;
+  }
+  if (cfg.fastMode && cfg.collectCoverage()) {
+    // @req CLI-1.5-009
+    // @req CLI-3.0-002
+    std::cerr << "nsx test: --fast cannot be combined with --coverage or "
+                 "--coverage-json\n";
     return false;
   }
   return true;
@@ -739,6 +1066,43 @@ std::string classifyTestFailureLabel(nsx::sim::SimStopReason reason) {
   }
 }
 
+bool rejectUnsupportedExternalTestModule(const CoreModule &mod,
+                                         TestModuleOutcome &out) {
+  if (mod.externalInstances.empty())
+    return false;
+  out.passed = false;
+  out.stopReason = "runtime_error";
+  out.failureLabel = "RUNTIME_ERROR";
+  out.errors.push_back("cannot simulate module '" + mod.name +
+                       "' containing external interface instance '" +
+                       mod.externalInstances.front().instName +
+                       "' without simulation model");
+  return true;
+}
+
+void assignTestOutcomeFromSimResult(nsx::sim::SimRunResult &&res,
+                                    TestModuleOutcome &out) {
+  out.passed =
+      res.errors.empty() && (res.stopReason == nsx::sim::SimStopReason::Finish);
+  out.stopReason = nsx::sim::simStopReasonToString(res.stopReason);
+  out.failureLabel =
+      out.passed ? "PASS" : classifyTestFailureLabel(res.stopReason);
+  out.cyclesExecuted = res.cyclesExecuted;
+  out.stdoutText = std::move(res.stdoutText);
+  out.warnings = std::move(res.warnings);
+  out.errors = std::move(res.errors);
+  out.coverage = std::move(res.coverage);
+}
+
+void stampTestOutcomeDuration(std::chrono::steady_clock::time_point t0,
+                              TestModuleOutcome &out) {
+  const auto elapsed = std::chrono::steady_clock::now() - t0;
+  out.durationMs = static_cast<uint64_t>(
+      std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(
+                               elapsed)
+                               .count()));
+}
+
 // @req CLI-1.5-005
 // @req CLI-1.5-008
 TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
@@ -749,15 +1113,7 @@ TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
   TestModuleOutcome out;
   out.moduleName = mod.name;
 
-  if (!mod.externalInstances.empty()) {
-    out.passed = false;
-    out.stopReason = "runtime_error";
-    out.failureLabel = "RUNTIME_ERROR";
-    out.errors.push_back("cannot simulate module '" + mod.name +
-                         "' containing external interface instance '" +
-                         mod.externalInstances.front().instName +
-                         "' without simulation model");
-  } else {
+  if (!rejectUnsupportedExternalTestModule(mod, out)) {
     nsx::sim::SimConfig simCfg;
     simCfg.maxCycles = maxCycles;
     simCfg.resetCycles = resetCycles;
@@ -767,24 +1123,10 @@ TestModuleOutcome runOneSimulationTest(const CoreModule &mod,
     simCfg.collectCoverage = collectCoverage;
 
     nsx::sim::SimEngine engine(mod, simCfg);
-    nsx::sim::SimRunResult res = engine.runAuto();
-    out.passed =
-        res.errors.empty() && (res.stopReason == nsx::sim::SimStopReason::Finish);
-    out.stopReason = nsx::sim::simStopReasonToString(res.stopReason);
-    out.failureLabel =
-        out.passed ? "PASS" : classifyTestFailureLabel(res.stopReason);
-    out.cyclesExecuted = res.cyclesExecuted;
-    out.stdoutText = std::move(res.stdoutText);
-    out.warnings = std::move(res.warnings);
-    out.errors = std::move(res.errors);
-    out.coverage = std::move(res.coverage);
+    assignTestOutcomeFromSimResult(engine.runAuto(), out);
   }
 
-  const auto elapsed = std::chrono::steady_clock::now() - t0;
-  out.durationMs = static_cast<uint64_t>(
-      std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(
-                               elapsed)
-                               .count()));
+  stampTestOutcomeDuration(t0, out);
   return out;
 }
 
@@ -827,26 +1169,8 @@ struct ScopedWorkerThreads {
   ~ScopedWorkerThreads() { joinAll(); }
 };
 
-// @req CLI-1.5-006
-std::vector<TestModuleOutcome>
-executeTestsInThreadPool(const std::vector<const CoreModule *> &modules,
-                         const TestCmdConfig &cfg, unsigned workerCount) {
-  std::vector<TestModuleOutcome> outcomes(modules.size());
-  if (modules.empty())
-    return outcomes;
-
-  const bool collectCov = cfg.collectCoverage();
-  std::atomic<size_t> nextIndex{0};
-  auto workerFn = [&]() {
-    for (;;) {
-      size_t idx = nextIndex.fetch_add(1U, std::memory_order_relaxed);
-      if (idx >= modules.size())
-        break;
-      outcomes[idx] = runOneSimulationTest(*modules[idx], cfg.maxCycles,
-                                           cfg.resetCycles, collectCov);
-    }
-  };
-
+template <typename WorkerFn>
+void dispatchTestWorkerPool(unsigned workerCount, const WorkerFn &workerFn) {
   ScopedWorkerThreads workers;
   if (workerCount > 1U) {
     workers.threads.reserve(workerCount - 1U);
@@ -864,7 +1188,152 @@ executeTestsInThreadPool(const std::vector<const CoreModule *> &modules,
   }
   workerFn();
   workers.joinAll();
+}
+
+// @req CLI-1.5-006
+std::vector<TestModuleOutcome>
+executeTestsInThreadPool(const std::vector<const CoreModule *> &modules,
+                         const TestCmdConfig &cfg, unsigned workerCount) {
+  std::vector<TestModuleOutcome> outcomes(modules.size());
+  if (modules.empty())
+    return outcomes;
+
+  const bool collectCov = cfg.collectCoverage();
+  std::atomic<size_t> nextIndex{0};
+  dispatchTestWorkerPool(workerCount, [&]() {
+    for (;;) {
+      size_t idx = nextIndex.fetch_add(1U, std::memory_order_relaxed);
+      if (idx >= modules.size())
+        break;
+      outcomes[idx] = runOneSimulationTest(*modules[idx], cfg.maxCycles,
+                                           cfg.resetCycles, collectCov);
+    }
+  });
   return outcomes;
+}
+
+struct FastTestSuiteCtx {
+  const Manifest &manifest;
+  const ResolvedBuildPlan &plan;
+  const FrontendCompileResult &feRes;
+  const TestCmdConfig &cfg;
+  const FastSimToolchain &fastTc;
+};
+
+TestModuleOutcome runOneFastSimulationTest(const FastSimBuildContext &bctx,
+                                           const CoreModule &mod,
+                                           const std::string &cacheKey,
+                                           const TestCmdConfig &cfg,
+                                           std::string &infraErrOut) {
+  const auto t0 = std::chrono::steady_clock::now();
+  TestModuleOutcome out;
+  out.moduleName = mod.name;
+
+  if (!rejectUnsupportedExternalTestModule(mod, out)) {
+    fs::path binPath;
+    if (!ensureFastSimModuleBinary(bctx, mod, cacheKey, binPath, infraErrOut))
+      return out;
+
+    FastSimRunRequest runReq;
+    runReq.maxCycles = cfg.maxCycles;
+    runReq.resetCycles = cfg.resetCycles;
+
+    FastSimExecutionOutput fastOut;
+    if (!runFastSimBinarySession(binPath, mod, runReq, fastOut, infraErrOut))
+      return out;
+    assignTestOutcomeFromSimResult(std::move(fastOut.result), out);
+  }
+
+  stampTestOutcomeDuration(t0, out);
+  return out;
+}
+
+bool prepareFastTestCacheKeysAndUnitSv(
+    const FastSimBuildContext &bctx,
+    const std::vector<const CoreModule *> &modules, FastSimScopedDir &sharedSvTmp,
+    std::vector<std::string> &cacheKeysOut, fs::path &precompiledSvOut,
+    std::string &errOut) {
+  cacheKeysOut.assign(modules.size(), "");
+  bool anyCacheMiss = false;
+  for (size_t i = 0; i < modules.size(); ++i) {
+    if (!modules[i]->externalInstances.empty())
+      continue;
+    cacheKeysOut[i] = computeFastSimModuleCacheKey(bctx, *modules[i], errOut);
+    if (cacheKeysOut[i].empty())
+      return false;
+    fs::path readyBin;
+    if (!isFastSimCacheEntryReady(bctx.cacheRootDir, cacheKeysOut[i], readyBin))
+      anyCacheMiss = true;
+  }
+  if (!anyCacheMiss)
+    return true;
+  if (!sharedSvTmp.createTemp("nsx_test_fast_sv", errOut))
+    return false;
+  precompiledSvOut = sharedSvTmp.dir / "unit.sv";
+  ScopedWorkDir cwdGuard;
+  return cwdGuard.enter(bctx.compileBaseDir, errOut) &&
+         compileSharedFastSimUnitSv(bctx, precompiledSvOut, errOut);
+}
+
+// @req CLI-1.5-006
+// @req CLI-1.5-009
+bool executeFastTestsInThreadPool(const FastTestSuiteCtx &sctx,
+                                  const std::vector<const CoreModule *> &modules,
+                                  unsigned workerCount,
+                                  std::vector<TestModuleOutcome> &outcomesOut,
+                                  std::string &errOut) {
+  outcomesOut.assign(modules.size(), TestModuleOutcome{});
+  if (modules.empty())
+    return true;
+
+  FrontendCompileOptions feOpts;
+  feOpts.ppOpts.includeDirs = sctx.plan.includeDirs;
+  if (!applyManifestCircuitOptions(sctx.manifest.options, feOpts, errOut))
+    return false;
+  feOpts.config.target = CompileTarget::Sim;
+  std::vector<std::string> compileSources =
+      collectSimAndTestCompileSources(sctx.manifest, sctx.plan);
+
+  FastSimBuildContext bctx;
+  bctx.toolchain = &sctx.fastTc;
+  bctx.compileBaseDir = sctx.manifest.rootDir;
+  bctx.cacheRootDir = resolveFastSimCacheRoot(sctx.manifest.rootDir, true);
+  bctx.compileSources = &compileSources;
+  bctx.feOpts = &feOpts;
+  bctx.feRes = &sctx.feRes;
+  bctx.buildJobs = (workerCount > 1U) ? 1U : 2U;
+
+  std::vector<std::string> cacheKeys;
+  FastSimScopedDir sharedSvTmp;
+  if (!prepareFastTestCacheKeysAndUnitSv(bctx, modules, sharedSvTmp, cacheKeys,
+                                         bctx.precompiledSvPath, errOut)) {
+    return false;
+  }
+
+  std::vector<std::string> workerErrs(modules.size());
+  std::atomic<size_t> nextIndex{0};
+  std::atomic<bool> hadInfraError{false};
+  dispatchTestWorkerPool(workerCount, [&]() {
+    for (;;) {
+      if (hadInfraError.load(std::memory_order_relaxed))
+        break;
+      size_t idx = nextIndex.fetch_add(1U, std::memory_order_relaxed);
+      if (idx >= modules.size())
+        break;
+      outcomesOut[idx] = runOneFastSimulationTest(
+          bctx, *modules[idx], cacheKeys[idx], sctx.cfg, workerErrs[idx]);
+      if (!workerErrs[idx].empty())
+        hadInfraError.store(true, std::memory_order_relaxed);
+    }
+  });
+
+  for (const auto &we : workerErrs) {
+    if (!we.empty()) {
+      errOut = we;
+      return false;
+    }
+  }
+  return true;
 }
 
 void printIndentedCapturedStdout(std::string_view text) {
@@ -1928,6 +2397,92 @@ void emitRichCliDiagnostics(const fs::path &baseDir,
   }
 }
 
+namespace {
+
+bool resolveSimStimAndWavePaths(const SimCmdConfig &cfg,
+                                const fs::path &callerCwd,
+                                fs::path &waveAbsOut, std::string &stimTextOut) {
+  waveAbsOut =
+      cfg.wavePath.empty() ? fs::path{} : resolveRelativeTo(callerCwd, cfg.wavePath);
+  fs::path stimAbsPath =
+      cfg.stimPath.empty() ? fs::path{} : resolveRelativeTo(callerCwd, cfg.stimPath);
+  if (!checkWaveNotAliasingPath(waveAbsOut, cfg.wavePath, stimAbsPath,
+                                "--sim-stim file")) {
+    return false;
+  }
+  if (!cfg.stimPath.empty()) {
+    std::string stimIoErr;
+    if (!readTextFile(stimAbsPath, stimTextOut, stimIoErr)) {
+      std::cerr << "nsx sim: " << stimIoErr << "\n";
+      return false;
+    }
+  }
+  return true;
+}
+
+void emitTestCompileErrorJson(const TestCmdConfig &cfg,
+                              const std::vector<Diagnostic> &emittedDiags) {
+  std::cout << "{\"schema_version\":\"1.0\",\"passed\":false,"
+            << "\"status\":\"COMPILE_ERROR\",\"total\":0,"
+            << "\"passed_count\":0,\"failed_count\":0,"
+            << "\"max_cycles\":" << cfg.maxCycles << ","
+            << "\"reset_cycles\":" << cfg.resetCycles << ","
+            << "\"tests\":[],"
+            << "\"diagnostics\":" << diagnosticsToJson(emittedDiags) << "}\n";
+}
+
+struct CompletedTestSuiteCtx {
+  const TestCmdConfig &cfg;
+  const fs::path &covAbsPath;
+  const Manifest &manifest;
+  const ResolvedBuildPlan &plan;
+  const FrontendCompileResult &feRes;
+  const std::vector<TestModuleOutcome> &outcomes;
+  unsigned workerCount = 1;
+  std::chrono::steady_clock::time_point suiteStart;
+};
+
+int emitCompletedTestSuiteResults(const CompletedTestSuiteCtx &ctx) {
+  std::optional<nsx::sim::SimCoverageReport> covRep;
+  if (ctx.cfg.collectCoverage()) {
+    covRep = aggregatePackageTestCoverage(ctx.manifest, ctx.plan, ctx.feRes,
+                                          ctx.outcomes);
+  }
+
+  if (!ctx.covAbsPath.empty() && covRep.has_value()) {
+    std::string writeErr;
+    const std::string covJson = nsx::sim::renderSimCoverageJson(*covRep);
+    const SafeCoverageWriteRequest writeReq{
+        ctx.cfg.coverageJsonPath, ctx.covAbsPath, covJson, ctx.manifest,
+        ctx.plan,                 ctx.feRes};
+    if (!writeCoverageJsonSafely(writeReq, writeErr)) {
+      // @req CLI-1.5-007
+      std::cerr << "nsx test: " << writeErr << "\n";
+      return 2;
+    }
+  }
+
+  TestSuiteSummary sum;
+  sum.workerCount = ctx.workerCount;
+  for (const auto &t : ctx.outcomes) {
+    if (t.passed)
+      ++sum.passedCount;
+    else
+      ++sum.failedCount;
+  }
+  sum.suiteDurationMs = static_cast<uint64_t>(std::max<int64_t>(
+      0, std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now() - ctx.suiteStart)
+             .count()));
+
+  emitTestSuiteOutputs(ctx.cfg, sum, ctx.outcomes, covRep);
+  // @req CLI-1.5-007
+  // @req CLI-3.0-003
+  return (sum.failedCount == 0U) ? 0 : 1;
+}
+
+} // namespace
+
 // ============================================================================
 // Public Subcommand Entry Points
 // ============================================================================
@@ -1935,7 +2490,8 @@ void emitRichCliDiagnostics(const fs::path &baseDir,
 // @req CLI-1.5-001
 // @req CLI-1.5-002
 // @req CLI-1.5-003
-int cmdSim(const std::vector<std::string> &args) {
+// @req CLI-1.5-009
+int cmdSim(const char *argv0, const std::vector<std::string> &args) {
   SimCmdConfig cfg;
   if (!parseSimArgs(args, cfg))
     return 2;
@@ -1947,23 +2503,20 @@ int cmdSim(const std::vector<std::string> &args) {
     return 2;
   }
 
-  fs::path waveAbsPath =
-      cfg.wavePath.empty() ? fs::path{} : resolveRelativeTo(callerCwd, cfg.wavePath);
-  fs::path stimAbsPath =
-      cfg.stimPath.empty() ? fs::path{} : resolveRelativeTo(callerCwd, cfg.stimPath);
-  if (!checkWaveNotAliasingPath(waveAbsPath, cfg.wavePath, stimAbsPath,
-                                "--sim-stim file")) {
-    return 2;
-  }
-
-  std::string stimText;
-  if (!cfg.stimPath.empty()) {
-    std::string stimIoErr;
-    if (!readTextFile(stimAbsPath, stimText, stimIoErr)) {
-      std::cerr << "nsx sim: " << stimIoErr << "\n";
+  FastSimToolchain fastTc;
+  if (cfg.fastMode) {
+    std::string tcErr;
+    if (!resolveFastSimToolchain(argv0, callerCwd, cfg.verilatorOverride,
+                                 fastTc, tcErr)) {
+      std::cerr << "nsx sim: " << tcErr << "\n";
       return 2;
     }
   }
+
+  fs::path waveAbsPath;
+  std::string stimText;
+  if (!resolveSimStimAndWavePaths(cfg, callerCwd, waveAbsPath, stimText))
+    return 2;
 
   SimCompileSetup setup;
   int prepRc = prepareSimCompileSetup(cfg, callerCwd, waveAbsPath, setup);
@@ -1985,6 +2538,10 @@ int cmdSim(const std::vector<std::string> &args) {
     return 1;
   }
 
+  if (cfg.fastMode) {
+    FastSimModuleSession fastSess{cfg, setup, feRes, fastTc, *selectedMod};
+    return executeFastCompiledSimModule(fastSess, stimText, waveAbsPath);
+  }
   return executeCompiledSimModule(cfg, *selectedMod, std::move(stimText),
                                   waveAbsPath);
 }
@@ -1995,7 +2552,8 @@ int cmdSim(const std::vector<std::string> &args) {
 // @req CLI-1.5-006
 // @req CLI-1.5-007
 // @req CLI-1.5-008
-int cmdTest(const std::vector<std::string> &args) {
+// @req CLI-1.5-009
+int cmdTest(const char *argv0, const std::vector<std::string> &args) {
   const auto suiteStart = std::chrono::steady_clock::now();
   TestCmdConfig cfg;
   if (!parseTestArgs(args, cfg))
@@ -2007,6 +2565,17 @@ int cmdTest(const std::vector<std::string> &args) {
     std::cerr << "nsx test: " << ec.message() << "\n";
     return 2;
   }
+
+  FastSimToolchain fastTc;
+  if (cfg.fastMode) {
+    std::string tcErr;
+    if (!resolveFastSimToolchain(argv0, callerCwd, cfg.verilatorOverride,
+                                 fastTc, tcErr)) {
+      std::cerr << "nsx test: " << tcErr << "\n";
+      return 2;
+    }
+  }
+
   fs::path covAbsPath =
       cfg.coverageJsonPath.empty()
           ? fs::path{}
@@ -2014,12 +2583,8 @@ int cmdTest(const std::vector<std::string> &args) {
 
   Manifest m;
   std::string err;
-  if (!findAndLoadManifest(m, err)) {
-    std::cerr << "nsx test: " << err << "\n";
-    return 2;
-  }
   ResolvedBuildPlan plan;
-  if (!resolveBuildPlan(m, plan, err)) {
+  if (!findAndLoadManifest(m, err) || !resolveBuildPlan(m, plan, err)) {
     std::cerr << "nsx test: " << err << "\n";
     return 2;
   }
@@ -2035,18 +2600,9 @@ int cmdTest(const std::vector<std::string> &args) {
 
   std::vector<Diagnostic> emittedDiags =
       filterAndEmitTestCompileDiags(m, plan, feRes.diag.diags);
-
   if (feRes.diag.hasError) {
-    if (cfg.jsonStdout) {
-      std::cout << "{\"schema_version\":\"1.0\",\"passed\":false,"
-                << "\"status\":\"COMPILE_ERROR\",\"total\":0,"
-                << "\"passed_count\":0,\"failed_count\":0,"
-                << "\"max_cycles\":" << cfg.maxCycles << ","
-                << "\"reset_cycles\":" << cfg.resetCycles << ","
-                << "\"tests\":[],"
-                << "\"diagnostics\":" << diagnosticsToJson(emittedDiags)
-                << "}\n";
-    }
+    if (cfg.jsonStdout)
+      emitTestCompileErrorJson(cfg, emittedDiags);
     return 1;
   }
 
@@ -2055,43 +2611,19 @@ int cmdTest(const std::vector<std::string> &args) {
   const unsigned workerCount =
       computeTestWorkerCount(selected.size(), cfg.explicitJobs);
 
-  std::vector<TestModuleOutcome> outcomes =
-      executeTestsInThreadPool(selected, cfg, workerCount);
-
-  std::optional<nsx::sim::SimCoverageReport> covRep;
-  if (cfg.collectCoverage())
-    covRep = aggregatePackageTestCoverage(m, plan, feRes, outcomes);
-
-  if (!covAbsPath.empty() && covRep.has_value()) {
-    std::string writeErr;
-    const std::string covJson = nsx::sim::renderSimCoverageJson(*covRep);
-    const SafeCoverageWriteRequest writeReq{cfg.coverageJsonPath, covAbsPath,
-                                            covJson,              m,
-                                            plan,                 feRes};
-    if (!writeCoverageJsonSafely(writeReq, writeErr)) {
-      // @req CLI-1.5-007
-      std::cerr << "nsx test: " << writeErr << "\n";
+  std::vector<TestModuleOutcome> outcomes;
+  if (cfg.fastMode) {
+    FastTestSuiteCtx fastCtx{m, plan, feRes, cfg, fastTc};
+    if (!executeFastTestsInThreadPool(fastCtx, selected, workerCount, outcomes,
+                                      err)) {
+      std::cerr << "nsx test: " << err << "\n";
       return 2;
     }
+  } else {
+    outcomes = executeTestsInThreadPool(selected, cfg, workerCount);
   }
-
-  TestSuiteSummary sum;
-  sum.workerCount = workerCount;
-  for (const auto &t : outcomes) {
-    if (t.passed)
-      ++sum.passedCount;
-    else
-      ++sum.failedCount;
-  }
-  sum.suiteDurationMs = static_cast<uint64_t>(std::max<int64_t>(
-      0, std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::steady_clock::now() - suiteStart)
-             .count()));
-
-  emitTestSuiteOutputs(cfg, sum, outcomes, covRep);
-  // @req CLI-1.5-007
-  // @req CLI-3.0-003
-  return (sum.failedCount == 0U) ? 0 : 1;
+  return emitCompletedTestSuiteResults(CompletedTestSuiteCtx{
+      cfg, covAbsPath, m, plan, feRes, outcomes, workerCount, suiteStart});
 }
 
 } // namespace nsx::cli

@@ -752,6 +752,48 @@ private:
            f.find("%c") != std::string::npos;
   }
 
+  static bool isUnpaddedNumericFmtSpec(char ch) {
+    switch (ch) {
+    case 'b':
+    case 'B':
+    case 'o':
+    case 'O':
+    case 'd':
+    case 'D':
+    case 'x':
+    case 'X':
+    case 'h':
+    case 'H':
+      return true;
+    default:
+      return false;
+    }
+  }
+
+  static std::string normalizeNsxFormatToSvFormat(const std::string &fmt) {
+    std::string out;
+    out.reserve(fmt.size() + 4U);
+    for (size_t i = 0; i < fmt.size();) {
+      if (fmt[i] != '%' || i + 1U >= fmt.size()) {
+        out.push_back(fmt[i++]);
+        continue;
+      }
+      if (fmt[i + 1U] == '%') {
+        out += "%%";
+        i += 2U;
+        continue;
+      }
+      if (isUnpaddedNumericFmtSpec(fmt[i + 1U])) {
+        out += "%0";
+        out.push_back(fmt[i + 1U]);
+        i += 2U;
+        continue;
+      }
+      out.push_back(fmt[i++]);
+    }
+    return out;
+  }
+
   std::string buildDisplayCall(const EmittedSimTask &et,
                                llvm::StringRef svName) {
     const auto &st = *et.task;
@@ -763,7 +805,9 @@ private:
     llvm::raw_string_ostream os(fmt);
     os << '$' << svName << '(';
     if (st.hasFormat) {
-      os << '"' << escapeVerbatimSVString(st.formatStr) << '"';
+      os << '"'
+         << escapeVerbatimSVString(normalizeNsxFormatToSvFormat(st.formatStr))
+         << '"';
       for (size_t ai = 0; ai < et.args.size(); ++ai)
         os << ", {{" << ai << "}}";
     }

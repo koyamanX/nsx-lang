@@ -3,6 +3,7 @@ find_package(Threads REQUIRED)
 
 add_llvm_executable(nsx
   DiagramCmd.cpp
+  FastSimCmd.cpp
   LecCmd.cpp
   main.cpp
   SimTestCmd.cpp

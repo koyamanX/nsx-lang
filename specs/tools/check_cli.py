@@ -1715,6 +1715,125 @@ def test_nsx_test_coverage_and_json_report(nsx: Path, nsxc: Path) -> None:
         assert _run([str(nsx), "test", "--coverage-json", str(proj)], cwd=proj).returncode == 2
 
 
+def _locate_cli_verilator_and_firtool(nsxc: Path) -> tuple[str | None, str | None]:
+    v_bin = os.environ.get("NSX_VERILATOR", "").strip() or shutil.which("verilator")
+    if v_bin and not Path(v_bin).is_file():
+        v_bin = None
+    ft_name = "firtool.exe" if os.name == "nt" else "firtool"
+    ft_bin = os.environ.get("NSX_FIRTOOL", "").strip() or shutil.which("firtool")
+    if not ft_bin and (nsxc.parent / ft_name).is_file():
+        ft_bin = str(nsxc.parent / ft_name)
+    sdk_ft = REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0" / "bin" / ft_name
+    if not ft_bin and sdk_ft.is_file():
+        ft_bin = str(sdk_ft)
+    return v_bin, ft_bin
+
+
+def test_nsx_sim_and_test_fast_verilator(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.5-009: nsx sim --fast / nsx test --fast Verilator キャッシュ実行と不正指定拒否。"""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_fast_") as tmp:
+        root = Path(tmp)
+        env = os.environ.copy()
+        env["NSXC"] = str(nsxc.resolve())
+
+        pkg = root / "fast_pkg"
+        (pkg / "src").mkdir(parents=True)
+        (pkg / "tests").mkdir(parents=True)
+        (pkg / "lut.mem").write_text("10\n20\n", encoding="utf-8", newline="\n")
+        (pkg / "src" / "cfg.nsxh").write_text(
+            "#ifndef GAIN\n#define GAIN 8'd5\n#endif\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (pkg / "src" / "unit.nsx").write_text(
+            '#include "cfg.nsxh"\n'
+            "declare FastLut { input idx; output y[8]; }\n"
+            "module FastLut {\n"
+            "    mem tbl[2][8];\n"
+            '    _readmemh("lut.mem", tbl);\n'
+            "    y = tbl[idx] + GAIN;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (pkg / "tests" / "tb.nsx").write_text(
+            "declare TbFastOk simulation { output ok; }\n"
+            "module TbFastOk {\n"
+            "    FastLut u;\n"
+            "    reg t[3] = 3'd0;\n"
+            "    u.idx = 1'b1;\n"
+            "    t := t + 3'd1;\n"
+            "    ok = (u.y == 8'h25);\n"
+            "    if (t == 3'd2) {\n"
+            '        _display("fast_y=%x", u.y);\n'
+            "        if (u.y == 8'h25) _finish(); else _stop();\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (pkg / "nsx.toml").write_text(
+            '[package]\nname = "fast_pkg"\n'
+            '[build]\nsources = ["src/unit.nsx"]\ntop = "FastLut"\n'
+            '[test]\nsources = ["tests/tb.nsx"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        # Verilator の有無にかかわらず、併用不可オプション・--fast 欠落・未存在ツール指定は終了コード 2 で拒否されることを確認する。
+        missing_v = str(root / "no_such_verilator_bin")
+        for bad_argv in (
+            ["sim", "--verilator", missing_v],
+            ["test", "--verilator", missing_v],
+            ["sim", "--fast", "--verilator", missing_v],
+            ["test", "--fast", f"--verilator={missing_v}"],
+            ["test", "--fast", "--coverage"],
+            ["test", "--fast", "--coverage-json", str(root / "c.json")],
+        ):
+            r_bad = _run([str(nsx), *bad_argv], cwd=pkg, env=env)
+            assert r_bad.returncode == 2 and r_bad.stderr.strip(), bad_argv
+
+        v_bin, ft_bin = _locate_cli_verilator_and_firtool(nsxc.resolve())
+        if not v_bin or not ft_bin:
+            return
+        env["NSX_FIRTOOL"] = ft_bin
+
+        # サブディレクトリ実行時もルート nsx.toml 基準の target/.cache/fast-sim/<sha256>/ にキャッシュし、再実行時は再ビルドしないことを確認する。
+        vcd_1 = root / "w1.vcd"
+        r1 = _run(
+            [str(nsx), "sim", "--fast", "--verilator", v_bin, "--wave", str(vcd_1), "--json"],
+            cwd=pkg / "tests",
+            env=env,
+        )
+        assert r1.returncode == 0, r1.stderr
+        j1 = json.loads(r1.stdout)
+        assert j1["passed"] is True and j1["stop_reason"] == "finish" and "fast_y=25" in j1["stdout"]
+        assert vcd_1.is_file() and "$enddefinitions" in vcd_1.read_text(encoding="utf-8")
+
+        cache_dir = pkg / "target" / ".cache" / "fast-sim"
+        entries = [p for p in cache_dir.iterdir() if p.is_dir() and not p.name.startswith(".")]
+        assert len(entries) == 1 and len(entries[0].name) == 64
+        bin_name = "nsx_fast_sim.exe" if os.name == "nt" else "nsx_fast_sim"
+        cached_bin = entries[0] / bin_name
+        mtime_before = cached_bin.stat().st_mtime_ns
+
+        vcd_2 = root / "w2.vcd"
+        r2 = _run(
+            [str(nsx), "sim", "--fast", f"--verilator={v_bin}", "--max-cycles", "50", "--wave", str(vcd_2)],
+            cwd=pkg,
+            env=env,
+        )
+        assert r2.returncode == 0 and "fast_y=25" in r2.stdout and vcd_2.is_file()
+        assert cached_bin.stat().st_mtime_ns == mtime_before
+
+        # nsx test --fast でもキャッシュを利用して simulation モジュールを実行し JSON レポートが一致することを確認する。
+        rt = _run([str(nsx), "test", "-j", "2", "--fast", "--verilator", v_bin, "--json"], cwd=pkg, env=env)
+        assert rt.returncode == 0, rt.stderr
+        jt = json.loads(rt.stdout)
+        assert jt["passed"] is True and jt["total"] == 1 and jt["tests"][0]["module"] == "TbFastOk"
+        assert cached_bin.stat().st_mtime_ns == mtime_before
+
+
 def test_nsx_lec_circuits_and_codegen(nsx: Path, nsxc: Path) -> None:
     """CLI-1.6-001..007: nsx lec 回路間等価検証および --codegen SystemVerilog 翻訳等価検証。"""
     with tempfile.TemporaryDirectory(prefix="nsx_cli_lec_") as tmp:
@@ -2193,6 +2312,14 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
         ],
         test_nsx_test_coverage_and_json_report,
+    ),
+    (
+        "nsx_sim_and_test_fast_verilator",
+        [
+            "CLI-1.0-008", "CLI-1.5-009",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_nsx_sim_and_test_fast_verilator,
     ),
     (
         "nsx_lec_circuits_and_codegen",
