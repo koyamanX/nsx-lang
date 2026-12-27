@@ -26,6 +26,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <unordered_map> // IWYU pragma: keep
 #include <utility>
 #include <vector>
 
