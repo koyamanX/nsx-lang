@@ -10,6 +10,7 @@ set_target_properties(nsx-wasm PROPERTIES
 
 target_link_libraries(nsx-wasm
   PRIVATE
+  NSXDiagram
   NSXDriver
   NSXFormat
   NSXLint

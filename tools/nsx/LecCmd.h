@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <string>
+#include <unordered_map> // IWYU pragma: export
 #include <vector>
 
 namespace nsx::cli {

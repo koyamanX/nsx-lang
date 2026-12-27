@@ -99,6 +99,12 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             --standalone $<TARGET_FILE:nsx-frontend-standalone>
   )
   add_test(
+    NAME nsx_diagram_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_diagram.py"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+  )
+  add_test(
     NAME nsxd_lsp_e2e
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/e2e/check_nsxd_lsp.py"
@@ -252,6 +258,13 @@ add_test(
           --nsx $<TARGET_FILE:nsx>
           --nsxc $<TARGET_FILE:nsxc>
           ${_nsx_opt_dbg_firtool_args}
+)
+
+add_test(
+  NAME nsx_diagram_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_diagram.py"
+          --nsx $<TARGET_FILE:nsx>
+          --standalone "$<TARGET_FILE_DIR:nsx>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
 )
 
 add_test(

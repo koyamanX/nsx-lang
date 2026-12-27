@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "DiagramCmd.h"
 #include "LecCmd.h"
 #include "SimTestCmd.h"
 #include "nsx/Driver/Manifest.h"
@@ -56,6 +57,9 @@ void printHelp() {
             << "                   -j/--jobs N, --json)\n"
             << "  lec [options]   Run circuit equivalence (<lhs> <rhs>) or SV translation\n"
             << "                  validation (--codegen [--backend smt|lean] [FILE...])\n"
+            << "  diagram [opts]  Generate block, FSM, or procedural flow diagram\n"
+            << "                  (--kind block|fsm|flow, --format json|svg|mermaid,\n"
+            << "                   --top NAME, --output FILE [FILE...])\n"
             << "  build [options] Compile project sources to target/<package.name>.sv\n"
             << "                  (-O0, -O1, -O2, --debug, --emit-debug-map FILE)\n\n"
             << "Options:\n"
@@ -1114,6 +1118,8 @@ int main(int argc, char **argv) {
     return nsx::cli::cmdTest(subArgs);
   if (cmd == "lec")
     return cmdLec(argv[0], subArgs);
+  if (cmd == "diagram")
+    return cmdDiagram(subArgs);
   if (cmd == "build")
     return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/false);
 
