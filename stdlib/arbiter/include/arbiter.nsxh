@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef NSX_STD_ARBITER_NSXH
+#define NSX_STD_ARBITER_NSXH
+
+declare FixedArbiter {
+    param_int N = 4;
+    input req[N];
+    output gnt[N];
+    output valid;
+}
+
+declare RoundRobinArbiter {
+    param_int N = 4;
+    input req[N];
+    input ack;
+    output gnt[N];
+    output valid;
+}
+
+#endif

@@ -1188,6 +1188,192 @@ def verify_round2_regressions(
     assert (cont_stgs[1]["id"], cont_stgs[2]["id"]) in edges_set
 
 
+def verify_round3_regressions(
+    work: Path, nsx_bin: Path | None, standalone_bin: Path | None
+) -> None:
+    flow_r3_src = work / "flow_round3.nsx"
+    flow_r3_src.write_text(
+        "declare FlowRound3 {\n"
+        "    input c1, c2;\n"
+        "    output out_v[4];\n"
+        "}\n"
+        "module FlowRound3 {\n"
+        "    reg r[4] = 4'd0;\n"
+        "    reg idx[4] = 4'd0;\n"
+        "    wire upd_ret[4];\n"
+        "    func_self launch_handoff();\n"
+        "    func_self shared_seq_helper();\n"
+        "    func_self upd_callee() : upd_ret;\n"
+        "    proc_name p_callee(), p_helper_caller(), p_seq_caller_a(), p_seq_caller_b();\n"
+        "    proc_name p_for_handoff(), p_for_upd_guard();\n"
+        "    proc_name p_if_both_fin(), p_if_one_fin(), p_alt_both_handoff(), p_any_both_fin();\n"
+        "    proc_name p_if_invoke_else_other_fin();\n"
+        "    out_v = r ^ idx;\n"
+        "    func launch_handoff { p_callee(); }\n"
+        "    func upd_callee { p_callee.invoke(); return idx + 4'd1; }\n"
+        "    func shared_seq_helper {\n"
+        "        seq {\n"
+        "            p_callee.invoke();\n"
+        "            r := 4'd7;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_callee { finish; }\n"
+        "    proc p_helper_caller {\n"
+        "        seq {\n"
+        "            launch_handoff();\n"
+        "            r := 4'd1;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_seq_caller_a {\n"
+        "        if (c1) shared_seq_helper();\n"
+        "        if (c2) shared_seq_helper();\n"
+        "    }\n"
+        "    proc p_seq_caller_b {\n"
+        "        shared_seq_helper();\n"
+        "    }\n"
+        "    proc p_for_handoff {\n"
+        "        seq {\n"
+        "            for (p_callee(); idx < 4'd2; idx := idx + 4'd1) {\n"
+        "                r := idx;\n"
+        "            }\n"
+        "            r := 4'd2;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_for_upd_guard {\n"
+        "        seq {\n"
+        "            for (p_callee.invoke(); idx < 4'd0; idx := upd_callee()) {\n"
+        "                r := 4'd3;\n"
+        "            }\n"
+        "            finish;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_if_both_fin {\n"
+        "        seq {\n"
+        "            if (c1) { finish; } else { p_callee(); }\n"
+        "            r := 4'd4;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_if_one_fin {\n"
+        "        seq {\n"
+        "            if (c1) { finish; }\n"
+        "            r := 4'd5;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_alt_both_handoff {\n"
+        "        seq {\n"
+        "            alt {\n"
+        "                c1: { p_callee(); }\n"
+        "                c2: { finish; }\n"
+        "                else: { p_callee(); }\n"
+        "            }\n"
+        "            r := 4'd6;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_any_both_fin {\n"
+        "        seq {\n"
+        "            any {\n"
+        "                c1: { finish; }\n"
+        "                else: { finish; }\n"
+        "            }\n"
+        "            r := 4'd8;\n"
+        "        }\n"
+        "    }\n"
+        "    proc p_if_invoke_else_other_fin {\n"
+        "        seq {\n"
+        "            if (c1) { p_callee.invoke(); } else { finish p_callee; }\n"
+        "            r := 4'd9;\n"
+        "        }\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    flow_r3 = json.loads(emit_diagram_text(nsx_bin, standalone_bin, flow_r3_src, "flow", "json"))
+    node_ids = [n["id"] for n in flow_r3["nodes"]]
+    assert len(node_ids) == len(set(node_ids)), f"duplicate flow node IDs: {node_ids}"
+
+    flow_r3_svg = verify_svg_xml(
+        emit_diagram_text(nsx_bin, standalone_bin, flow_r3_src, "flow", "svg"),
+        "flow",
+        "FlowRound3",
+    )
+    svg_ids = [el.attrib["id"] for el in flow_r3_svg.iter() if "id" in el.attrib]
+    assert len(svg_ids) == len(set(svg_ids)), f"duplicate flow SVG IDs: {svg_ids}"
+
+    edges = flow_r3["edges"]
+    edges_set = {(e["source_node"], e["target_node"]) for e in edges}
+
+    def stages_of_proc(proc_node_id: str) -> list[dict]:
+        entry_stage_id = next(
+            e["target_node"]
+            for e in edges
+            if e["source_node"] == proc_node_id and e["target_node"].startswith("seq_stage_")
+        )
+        seq_id = next(
+            n["properties"]["seq_id"] for n in flow_r3["nodes"] if n["id"] == entry_stage_id
+        )
+        stgs = [
+            n
+            for n in flow_r3["nodes"]
+            if n["kind"] == "seq_stage" and n["properties"].get("seq_id") == seq_id
+        ]
+        stgs.sort(key=lambda item: int(item["properties"]["stage_index"]))
+        return stgs
+
+    # 1. ProcCall inside func_self helper does NOT finish caller proc, so stage 0 falls through!
+    helper_stgs = stages_of_proc("proc_p_helper_caller")
+    assert len(helper_stgs) == 2
+    assert (helper_stgs[0]["id"], "proc_p_callee") in edges_set
+    assert (helper_stgs[0]["id"], helper_stgs[1]["id"]) in edges_set
+
+    # 2. Shared func_self seq helper reuses single unique seq graph and connects both callers!
+    a_targets = [
+        (e["target_node"], e["label"])
+        for e in edges
+        if e["source_node"] == "proc_p_seq_caller_a"
+    ]
+    b_targets = [
+        (e["target_node"], e["label"])
+        for e in edges
+        if e["source_node"] == "proc_p_seq_caller_b"
+    ]
+    assert len(a_targets) == 2 and len(b_targets) == 1
+    shared_entry = b_targets[0][0]
+    assert shared_entry.startswith("seq_stage_0_")
+    assert {lbl for _, lbl in a_targets} == {"c1", "c2"}
+    assert all(tgt == shared_entry for tgt, _ in a_targets)
+
+    # 3. Direct ProcCall in `for` initializer terminates enclosing proc and omits fallthrough!
+    for_handoff_stgs = stages_of_proc("proc_p_for_handoff")
+    top_for_handoff = [
+        s for s in for_handoff_stgs if int(s["properties"]["stage_index"]) in (0, 2)
+    ]
+    assert len(top_for_handoff) == 2
+    assert (top_for_handoff[0]["id"], "proc_p_callee") in edges_set
+    assert (top_for_handoff[0]["id"], top_for_handoff[1]["id"]) not in edges_set
+
+    # 4. `for` update activations carry the loop condition guard (preserving distinct edge from init)!
+    upd_stgs = stages_of_proc("proc_p_for_upd_guard")
+    upd_for_id = upd_stgs[0]["id"]
+    upd_callee_labels = {
+        e["label"]
+        for e in edges
+        if e["source_node"] == upd_for_id and e["target_node"] == "proc_p_callee"
+    }
+    assert "" in upd_callee_labels
+    assert any("<" in lbl for lbl in upd_callee_labels), upd_callee_labels
+
+    # 5. Exhaustive conditional finish/handoff stops fallthrough; partial/invoke/other-finish keeps it!
+    for term_proc in ("proc_p_if_both_fin", "proc_p_alt_both_handoff", "proc_p_any_both_fin"):
+        stgs = stages_of_proc(term_proc)
+        assert len(stgs) == 2, (term_proc, stgs)
+        assert (stgs[0]["id"], stgs[1]["id"]) not in edges_set, term_proc
+
+    for cont_proc in ("proc_p_if_one_fin", "proc_p_if_invoke_else_other_fin"):
+        stgs = stages_of_proc(cont_proc)
+        assert len(stgs) == 2, (cont_proc, stgs)
+        assert (stgs[0]["id"], stgs[1]["id"]) in edges_set, cont_proc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsx", type=Path, default=None)
@@ -1212,6 +1398,7 @@ def main() -> int:
         verify_cli_modes_and_errors(work, nsx_bin, standalone_bin)
         verify_review_regressions(work, nsx_bin, standalone_bin)
         verify_round2_regressions(work, nsx_bin, standalone_bin)
+        verify_round3_regressions(work, nsx_bin, standalone_bin)
 
     print("[nsx_diagram_e2e] ALL checks passed.")
     return 0

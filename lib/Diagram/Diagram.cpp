@@ -1733,6 +1733,7 @@ struct SeqPendingJump {
 struct SeqBuildEnv {
   std::string seqId;
   std::string currentProcName;
+  std::string lexicalProcName;
   std::unordered_map<std::string, unsigned> labelToStageIdx;
   std::unordered_map<unsigned, std::string> stageIdxToNodeId;
   std::vector<SeqPendingJump> pendingLabelJumps;
@@ -1743,10 +1744,11 @@ struct FlowCallerContext {
   std::string ownerName;
   std::string fixedNodeId; // Non-empty when inside a `proc` or `seq_stage`
   std::string currentProcName;
+  std::string lexicalProcName;
   SourceLoc ownerLoc;
   SeqBuildEnv *seqEnv = nullptr;
   unsigned seqStageIdx = 0;
-  bool *stopsStageFallthrough = nullptr;
+  bool inHelperExpansion = false;
 };
 
 class FlowDiagramBuilder {
@@ -1776,6 +1778,8 @@ private:
   std::unordered_map<std::string, std::string> procNodeByName_;
   std::unordered_map<std::string, std::string> triggerNodeByKey_;
   std::unordered_map<std::string, std::string> finishNodeByProc_;
+  std::unordered_map<std::string, std::string> builtSeqEntryStageById_;
+  std::map<HelperExpansionTracker::MemoKey, bool> helperStopCache_;
   std::set<std::tuple<std::string, std::string, std::string, std::string>>
       seenFlowEdges_;
   HelperExpansionTracker helperTracker_;
@@ -1899,81 +1903,124 @@ private:
     graph_.edges.push_back(std::move(edge));
   }
 
-  void recordProcActivation(const std::string &calleeProc, bool isHandoff,
+  bool recordProcActivation(const std::string &calleeProc, bool isHandoff,
                             const FlowCallerContext &ctx,
                             const std::vector<std::string> &guards,
                             const SourceLoc &callLoc) {
     auto pit = procNodeByName_.find(calleeProc);
     if (pit == procNodeByName_.end())
-      return;
+      return false;
     std::string srcId = ensureCallerNode(ctx);
     addFlowEdge(srcId, pit->second, "solid", joinGuards(guards), callLoc);
-    if (isHandoff && guards.empty() && ctx.stopsStageFallthrough != nullptr &&
-        !ctx.currentProcName.empty()) {
-      *ctx.stopsStageFallthrough = true;
-    }
+    return isHandoff && !ctx.lexicalProcName.empty();
   }
 
-  void expandFuncSelfFlow(const std::string &calleeName,
+  bool expandFuncSelfFlow(const std::string &calleeName,
                           const FlowCallerContext &ctx,
                           std::vector<std::string> &guards) {
     auto fit = funcSelfDefs_.find(calleeName);
     if (fit == funcSelfDefs_.end())
-      return;
+      return false;
     HelperExpansionTracker::MemoKey key{callerMemoId(ctx), calleeName,
                                         joinGuards(guards)};
     size_t savedCycles = 0;
-    if (!helperTracker_.begin(key, calleeName, savedCycles))
-      return;
-    walkFlowStmtList(fit->second->body, ctx, guards);
+    if (!helperTracker_.begin(key, calleeName, savedCycles)) {
+      auto cit = helperStopCache_.find(key);
+      return cit != helperStopCache_.end() ? cit->second : false;
+    }
+    FlowCallerContext helperCtx = ctx;
+    helperCtx.lexicalProcName.clear();
+    helperCtx.seqEnv = nullptr;
+    helperCtx.seqStageIdx = 0;
+    helperCtx.inHelperExpansion = true;
+    bool stops = walkFlowStmtList(fit->second->body, helperCtx, guards);
+    if (helperTracker_.cycleCount == savedCycles)
+      helperStopCache_[key] = stops;
     helperTracker_.end(std::move(key), calleeName, savedCycles);
+    return stops;
   }
 
-  void dispatchFlowFuncSelfOrProcFallback(const std::string &instName,
+  bool dispatchFlowFuncSelfOrProcFallback(const std::string &instName,
                                           const std::string &calleeName,
                                           const FlowCallerContext &ctx,
                                           std::vector<std::string> &guards,
                                           const SourceLoc &callLoc) {
     if (!instName.empty())
-      return;
+      return false;
     if (funcSelfDefs_.count(calleeName) > 0U)
-      expandFuncSelfFlow(calleeName, ctx, guards);
-    else if (procNodeByName_.count(calleeName) > 0U)
-      recordProcActivation(calleeName, /*isHandoff=*/false, ctx, guards,
-                           callLoc);
+      return expandFuncSelfFlow(calleeName, ctx, guards);
+    if (procNodeByName_.count(calleeName) > 0U) {
+      return recordProcActivation(calleeName, /*isHandoff=*/false, ctx, guards,
+                                  callLoc);
+    }
+    return false;
   }
 
-  void scanExprForProcCalls(const StructuredExpr *e,
+  bool scanShortCircuitBinaryForProcCalls(const StructuredExpr &e,
+                                          const FlowCallerContext &ctx,
+                                          std::vector<std::string> &guards) {
+    bool lhsStops = scanExprForProcCalls(e.args[0].get(), ctx, guards);
+    std::string cText = detail::formatDiagramExpr(e.args[0].get());
+    std::string rhsGuard =
+        (e.binaryOp == BinaryOpKind::LogAnd) ? cText : negateGuard(cText);
+    guards.push_back(std::move(rhsGuard));
+    (void)scanExprForProcCalls(e.args[1].get(), ctx, guards);
+    guards.pop_back();
+    return lhsStops;
+  }
+
+  bool scanCallExprForProcCalls(const StructuredExpr &e,
+                                const FlowCallerContext &ctx,
+                                std::vector<std::string> &guards) {
+    bool stops = false;
+    for (const auto &ch : e.args)
+      stops = scanExprForProcCalls(ch.get(), ctx, guards) || stops;
+    for (const auto &ca : e.callArgs)
+      stops = scanExprForProcCalls(ca.expr.get(), ctx, guards) || stops;
+    if (e.callKind == StructuredExpr::CallKind::ProcCall ||
+        e.callKind == StructuredExpr::CallKind::ProcInvoke) {
+      bool callStops = recordProcActivation(
+          e.name, e.callKind == StructuredExpr::CallKind::ProcCall, ctx,
+          guards, e.loc);
+      return stops || callStops;
+    }
+    if (e.callKind == StructuredExpr::CallKind::FuncSelf) {
+      bool callStops = dispatchFlowFuncSelfOrProcFallback(
+          e.instanceName, e.name, ctx, guards, e.loc);
+      return stops || callStops;
+    }
+    return stops;
+  }
+
+  bool scanExprForProcCalls(const StructuredExpr *e,
                             const FlowCallerContext &ctx,
                             std::vector<std::string> &guards) {
     if (e == nullptr)
-      return;
+      return false;
     if (e->kind == StructuredExpr::Kind::Ternary && e->args.size() >= 3U) {
-      scanExprForProcCalls(e->args[0].get(), ctx, guards);
+      bool condStops = scanExprForProcCalls(e->args[0].get(), ctx, guards);
       std::string cText = detail::formatDiagramExpr(e->args[0].get());
       guards.push_back(cText);
-      scanExprForProcCalls(e->args[1].get(), ctx, guards);
+      bool thenStops = scanExprForProcCalls(e->args[1].get(), ctx, guards);
       guards.pop_back();
       guards.push_back(negateGuard(cText));
-      scanExprForProcCalls(e->args[2].get(), ctx, guards);
+      bool elseStops = scanExprForProcCalls(e->args[2].get(), ctx, guards);
       guards.pop_back();
-      return;
+      return condStops || (thenStops && elseStops);
     }
-    if (e->kind == StructuredExpr::Kind::Call) {
-      if (e->callKind == StructuredExpr::CallKind::ProcCall ||
-          e->callKind == StructuredExpr::CallKind::ProcInvoke) {
-        recordProcActivation(
-            e->name, e->callKind == StructuredExpr::CallKind::ProcCall, ctx,
-            guards, e->loc);
-      } else if (e->callKind == StructuredExpr::CallKind::FuncSelf) {
-        dispatchFlowFuncSelfOrProcFallback(e->instanceName, e->name, ctx,
-                                           guards, e->loc);
-      }
+    if (e->kind == StructuredExpr::Kind::Binary && e->args.size() >= 2U &&
+        (e->binaryOp == BinaryOpKind::LogAnd ||
+         e->binaryOp == BinaryOpKind::LogOr)) {
+      return scanShortCircuitBinaryForProcCalls(*e, ctx, guards);
     }
+    if (e->kind == StructuredExpr::Kind::Call)
+      return scanCallExprForProcCalls(*e, ctx, guards);
+    bool stops = false;
     for (const auto &ch : e->args)
-      scanExprForProcCalls(ch.get(), ctx, guards);
+      stops = scanExprForProcCalls(ch.get(), ctx, guards) || stops;
     for (const auto &ca : e->callArgs)
-      scanExprForProcCalls(ca.expr.get(), ctx, guards);
+      stops = scanExprForProcCalls(ca.expr.get(), ctx, guards) || stops;
+    return stops;
   }
 
   struct BuiltSeqSpan {
@@ -2050,47 +2097,52 @@ private:
   bool scanSeqStageBody(
       const std::vector<std::shared_ptr<StructuredStmt>> &stmts,
       const std::string &stageNodeId, unsigned stageIdx, SeqBuildEnv &env) {
-    bool stopsFallthrough = false;
     FlowCallerContext stgCtx{"seq_stage",          stageNodeId,
                              stageNodeId,          env.currentProcName,
-                             modLoc_,              &env,
-                             stageIdx,             &stopsFallthrough};
+                             env.lexicalProcName,  modLoc_,
+                             &env,                 stageIdx};
     std::vector<std::string> localGuards;
-    walkFlowStmtList(stmts, stgCtx, localGuards);
-    return stopsFallthrough;
+    return walkFlowStmtList(stmts, stgCtx, localGuards);
   }
 
-  void scanSeqLoopHeader(const StructuredSeqStage &stg,
+  bool scanSeqLoopHeader(const StructuredSeqStage &stg,
                          const std::string &nodeId, SeqBuildEnv &env) {
     FlowCallerContext hdrCtx{"seq_stage",
                              nodeId,
                              nodeId,
                              env.currentProcName,
+                             env.lexicalProcName,
                              ensureLoc(stg.loc, modLoc_),
                              &env,
-                             stg.stageIndex,
-                             nullptr};
+                             stg.stageIndex};
     std::vector<std::string> localGuards;
-    walkFlowStmtList(stg.initStmts, hdrCtx, localGuards);
-    scanExprForProcCalls(stg.cond.get(), hdrCtx, localGuards);
-    walkFlowStmtList(stg.updateStmts, hdrCtx, localGuards);
+    bool initStops = walkFlowStmtList(stg.initStmts, hdrCtx, localGuards);
+    bool condStops = scanExprForProcCalls(stg.cond.get(), hdrCtx, localGuards);
+    std::string condText = detail::formatDiagramExpr(stg.cond.get());
+    if (!condText.empty())
+      localGuards.push_back(condText);
+    (void)walkFlowStmtList(stg.updateStmts, hdrCtx, localGuards);
+    if (!condText.empty())
+      localGuards.pop_back();
+    return initStops || condStops;
   }
 
-  void connectSeqLoopStage(const StructuredSeqStage &stg,
+  bool connectSeqLoopStage(const StructuredSeqStage &stg,
                            const std::string &nodeId, SeqBuildEnv &env) {
-    scanSeqLoopHeader(stg, nodeId, env);
+    bool hdrStops = scanSeqLoopHeader(stg, nodeId, env);
     std::string condLbl = detail::formatDiagramExpr(stg.cond.get());
     std::string edgeLbl = condLbl.empty() ? "loop" : condLbl;
     if (stg.subStages.empty()) {
       addFlowEdge(nodeId, nodeId, "dashed",
                   condLbl.empty() ? "loop_back" : condLbl, stg.loc);
-      return;
+      return hdrStops;
     }
     BuiltSeqSpan bodySpan = buildSeqStageSequence(stg.subStages, env);
     if (!bodySpan.entryNodeId.empty())
       addFlowEdge(nodeId, bodySpan.entryNodeId, "solid", edgeLbl, stg.loc);
     for (const auto &be : bodySpan.openExits)
       addFlowEdge(be, nodeId, "dashed", "loop_back", stg.loc);
+    return hdrStops;
   }
 
   void attachSeqWaitEdge(const StructuredSeqStage &stg,
@@ -2120,8 +2172,8 @@ private:
       attachSeqWaitEdge(stg, nodeId);
       if (stg.kind == StructuredSeqStage::Kind::While ||
           stg.kind == StructuredSeqStage::Kind::For) {
-        connectSeqLoopStage(stg, nodeId, env);
-        prevExits.push_back(nodeId);
+        if (!connectSeqLoopStage(stg, nodeId, env))
+          prevExits.push_back(nodeId);
         continue;
       }
 
@@ -2132,38 +2184,58 @@ private:
     return span;
   }
 
+  std::string resolveSeqEntryCallerId(const StructuredStmt &st,
+                                      const FlowCallerContext &ctx,
+                                      const std::string &seqId) {
+    if (!ctx.fixedNodeId.empty())
+      return ctx.fixedNodeId;
+    if (ctx.inHelperExpansion)
+      return ensureCallerNode(ctx);
+    DiagramNode entryNode;
+    entryNode.id = "seq_entry_" + detail::sanitizeDiagramId(seqId);
+    entryNode.label = ctx.ownerKind + " " + ctx.ownerName + " (" + seqId + ")";
+    entryNode.kind = "seq_entry";
+    entryNode.loc = ensureLoc(st.loc, modLoc_);
+    entryNode.properties.push_back({"seq_id", seqId});
+    entryNode.properties.push_back({"owner_kind", ctx.ownerKind});
+    entryNode.properties.push_back({"owner_name", ctx.ownerName});
+    std::string id = entryNode.id;
+    graph_.nodes.push_back(std::move(entryNode));
+    return id;
+  }
+
   void handleSeqBlockStmt(const StructuredStmt &st,
                           const FlowCallerContext &ctx,
                           const std::vector<std::string> &guards) {
     if (st.seqStages.empty())
       return;
+    std::string seqId = st.seqMeta.seqId.empty()
+                            ? ("__seq_anon_" + std::to_string(nextAnonSeqIdx_++))
+                            : st.seqMeta.seqId;
+    auto existingIt = builtSeqEntryStageById_.find(seqId);
+    if (existingIt != builtSeqEntryStageById_.end()) {
+      std::string callerId = resolveSeqEntryCallerId(st, ctx, seqId);
+      addFlowEdge(callerId, existingIt->second, "solid", joinGuards(guards),
+                  st.loc);
+      return;
+    }
+
     SeqBuildEnv env;
-    env.seqId = st.seqMeta.seqId.empty()
-                    ? ("__seq_anon_" + std::to_string(nextAnonSeqIdx_++))
-                    : st.seqMeta.seqId;
-    env.currentProcName = ctx.currentProcName;
-    if (env.currentProcName.empty() && st.seqMeta.ownerKind == "proc")
+    env.seqId = std::move(seqId);
+    if (st.seqMeta.ownerKind == "proc") {
       env.currentProcName = st.seqMeta.ownerName;
+      env.lexicalProcName = st.seqMeta.ownerName;
+    } else {
+      env.currentProcName = ctx.lexicalProcName;
+      env.lexicalProcName = ctx.lexicalProcName;
+    }
     for (const auto &[lbl, sIdx] : st.seqMeta.labelStages)
       env.labelToStageIdx[lbl] = sIdx;
 
-    std::string entryCallerId = ctx.fixedNodeId;
-    if (entryCallerId.empty()) {
-      DiagramNode entryNode;
-      entryNode.id = "seq_entry_" + detail::sanitizeDiagramId(env.seqId);
-      entryNode.label =
-          ctx.ownerKind + " " + ctx.ownerName + " (" + env.seqId + ")";
-      entryNode.kind = "seq_entry";
-      entryNode.loc = ensureLoc(st.loc, modLoc_);
-      entryNode.properties.push_back({"seq_id", env.seqId});
-      entryNode.properties.push_back({"owner_kind", ctx.ownerKind});
-      entryNode.properties.push_back({"owner_name", ctx.ownerName});
-      entryCallerId = entryNode.id;
-      graph_.nodes.push_back(std::move(entryNode));
-    }
-
+    std::string entryCallerId = resolveSeqEntryCallerId(st, ctx, env.seqId);
     BuiltSeqSpan span = buildSeqStageSequence(st.seqStages, env);
     if (!span.entryNodeId.empty()) {
+      builtSeqEntryStageById_[env.seqId] = span.entryNodeId;
       addFlowEdge(entryCallerId, span.entryNodeId, "solid", joinGuards(guards),
                   st.loc);
     }
@@ -2180,16 +2252,18 @@ private:
     }
   }
 
-  void walkFlowStmtList(
+  bool walkFlowStmtList(
       const std::vector<std::shared_ptr<StructuredStmt>> &stmts,
       const FlowCallerContext &ctx, std::vector<std::string> &guards) {
+    bool stops = false;
     for (const auto &sp : stmts) {
       if (sp)
-        walkSingleFlowStmt(*sp, ctx, guards);
+        stops = walkSingleFlowStmt(*sp, ctx, guards) || stops;
     }
+    return stops;
   }
 
-  void handleFlowFinishStmt(const StructuredStmt &st,
+  bool handleFlowFinishStmt(const StructuredStmt &st,
                             const FlowCallerContext &ctx,
                             const std::vector<std::string> &guards) {
     std::string targetProc =
@@ -2197,30 +2271,72 @@ private:
     std::string srcId = ensureCallerNode(ctx);
     std::string finId = ensureFinishNode(targetProc, st.loc);
     addFlowEdge(srcId, finId, "solid", joinGuards(guards), st.loc);
-    if (guards.empty() && ctx.stopsStageFallthrough != nullptr &&
-        !ctx.currentProcName.empty() &&
-        (!st.hasExplicitTarget || st.targetName == ctx.currentProcName)) {
-      *ctx.stopsStageFallthrough = true;
-    }
+    return !ctx.currentProcName.empty() &&
+           (!st.hasExplicitTarget || st.targetName == ctx.currentProcName);
   }
 
-  void handleFlowInvokeStmt(const StructuredStmt &st,
+  bool handleFlowInvokeStmt(const StructuredStmt &st,
                             const FlowCallerContext &ctx,
                             std::vector<std::string> &guards) {
+    bool stops = false;
     for (const auto &ca : st.callArgs)
-      scanExprForProcCalls(ca.expr.get(), ctx, guards);
+      stops = scanExprForProcCalls(ca.expr.get(), ctx, guards) || stops;
     if (st.invokeKind == StructuredStmt::InvokeKind::ProcCall ||
         st.invokeKind == StructuredStmt::InvokeKind::ProcInvoke) {
-      recordProcActivation(
+      bool callStops = recordProcActivation(
           st.calleeName, st.invokeKind == StructuredStmt::InvokeKind::ProcCall,
           ctx, guards, st.loc);
-    } else if (st.invokeKind == StructuredStmt::InvokeKind::FuncSelf) {
-      dispatchFlowFuncSelfOrProcFallback(st.instanceName, st.calleeName, ctx,
-                                         guards, st.loc);
+      return stops || callStops;
     }
+    if (st.invokeKind == StructuredStmt::InvokeKind::FuncSelf) {
+      bool callStops = dispatchFlowFuncSelfOrProcFallback(
+          st.instanceName, st.calleeName, ctx, guards, st.loc);
+      return stops || callStops;
+    }
+    return stops;
   }
 
-  void walkSingleFlowStmt(const StructuredStmt &st,
+  bool handleFlowIfStmt(const StructuredStmt &st, const FlowCallerContext &ctx,
+                        std::vector<std::string> &guards) {
+    bool condStops = scanExprForProcCalls(st.cond.get(), ctx, guards);
+    std::string cText = detail::formatDiagramExpr(st.cond.get());
+    guards.push_back(cText);
+    bool thenStops = walkFlowStmtList(st.thenBody, ctx, guards);
+    guards.pop_back();
+    bool elseStops = false;
+    if (st.hasElse && !st.elseBody.empty()) {
+      guards.push_back(negateGuard(cText));
+      elseStops = walkFlowStmtList(st.elseBody, ctx, guards);
+      guards.pop_back();
+    }
+    return condStops || (st.hasElse && thenStops && elseStops);
+  }
+
+  bool handleFlowSelectStmt(const StructuredStmt &st,
+                            const FlowCallerContext &ctx,
+                            std::vector<std::string> &guards) {
+    bool uncondCondStops = false;
+    bool allBranchesStop = !st.branches.empty();
+    for (size_t i = 0; i < st.branches.size(); ++i) {
+      const auto &br = st.branches[i];
+      bool cStops = scanExprForProcCalls(br.cond.get(), ctx, guards);
+      if (st.kind == StructuredStmt::Kind::AnyStmt || i == 0U)
+        uncondCondStops = uncondCondStops || cStops;
+      guards.push_back(detail::formatDiagramExpr(br.cond.get()));
+      bool bodyStops = walkFlowStmtList(br.body, ctx, guards);
+      guards.pop_back();
+      allBranchesStop = allBranchesStop && bodyStops;
+    }
+    bool elseStops = false;
+    if (st.hasElse && !st.elseBody.empty()) {
+      guards.emplace_back("else");
+      elseStops = walkFlowStmtList(st.elseBody, ctx, guards);
+      guards.pop_back();
+    }
+    return uncondCondStops || (st.hasElse && allBranchesStop && elseStops);
+  }
+
+  bool walkSingleFlowStmt(const StructuredStmt &st,
                           const FlowCallerContext &ctx,
                           std::vector<std::string> &guards) {
     switch (st.kind) {
@@ -2229,70 +2345,50 @@ private:
         ctx.seqEnv->pendingLabelJumps.push_back(
             {ctx.fixedNodeId, ctx.seqStageIdx, st.targetName,
              joinGuards(guards), st.loc});
-        if (guards.empty() && ctx.stopsStageFallthrough != nullptr)
-          *ctx.stopsStageFallthrough = true;
+        return true;
       }
-      return;
+      return false;
     case StructuredStmt::Kind::InvokeStmt:
-      handleFlowInvokeStmt(st, ctx, guards);
-      return;
+      return handleFlowInvokeStmt(st, ctx, guards);
     case StructuredStmt::Kind::FinishStmt:
-      handleFlowFinishStmt(st, ctx, guards);
-      return;
+      return handleFlowFinishStmt(st, ctx, guards);
     case StructuredStmt::Kind::SeqBlock:
       handleSeqBlockStmt(st, ctx, guards);
-      return;
+      return false;
     case StructuredStmt::Kind::ContinuousAssign:
     case StructuredStmt::Kind::RegAssign:
     case StructuredStmt::Kind::VarAssign:
     case StructuredStmt::Kind::ReturnStmt:
-      scanExprForProcCalls(st.rhs.get(), ctx, guards);
-      return;
-    case StructuredStmt::Kind::IfStmt: {
-      scanExprForProcCalls(st.cond.get(), ctx, guards);
-      std::string cText = detail::formatDiagramExpr(st.cond.get());
-      guards.push_back(cText);
-      walkFlowStmtList(st.thenBody, ctx, guards);
-      guards.pop_back();
-      if (!st.elseBody.empty()) {
-        guards.push_back(negateGuard(cText));
-        walkFlowStmtList(st.elseBody, ctx, guards);
-        guards.pop_back();
-      }
-      return;
-    }
+      return scanExprForProcCalls(st.rhs.get(), ctx, guards);
+    case StructuredStmt::Kind::IfStmt:
+      return handleFlowIfStmt(st, ctx, guards);
     case StructuredStmt::Kind::AltStmt:
     case StructuredStmt::Kind::AnyStmt:
-      for (const auto &br : st.branches) {
-        scanExprForProcCalls(br.cond.get(), ctx, guards);
-        guards.push_back(detail::formatDiagramExpr(br.cond.get()));
-        walkFlowStmtList(br.body, ctx, guards);
-        guards.pop_back();
-      }
-      if (!st.elseBody.empty()) {
-        guards.emplace_back("else");
-        walkFlowStmtList(st.elseBody, ctx, guards);
-        guards.pop_back();
-      }
-      return;
+      return handleFlowSelectStmt(st, ctx, guards);
     case StructuredStmt::Kind::BlockStmt:
-      walkFlowStmtList(st.stmts, ctx, guards);
-      return;
+      return walkFlowStmtList(st.stmts, ctx, guards);
     case StructuredStmt::Kind::StateBlockStmt: {
-      FlowCallerContext sbCtx{"state", st.stateName, "", ctx.currentProcName,
-                              ensureLoc(st.loc, ctx.ownerLoc)};
-      walkFlowStmtList(st.stmts, sbCtx, guards);
-      return;
+      FlowCallerContext sbCtx{"state",
+                              st.stateName,
+                              "",
+                              ctx.currentProcName,
+                              ctx.lexicalProcName,
+                              ensureLoc(st.loc, ctx.ownerLoc),
+                              nullptr,
+                              0,
+                              ctx.inHelperExpansion};
+      (void)walkFlowStmtList(st.stmts, sbCtx, guards);
+      return false;
     }
     default:
-      return;
+      return false;
     }
   }
 
   void scanRegionsForFlow() {
     std::vector<std::string> guards;
-    FlowCallerContext topCtx{"module", graph_.moduleName, "", "", modLoc_};
-    walkFlowStmtList(mod_.topStmts, topCtx, guards);
+    FlowCallerContext topCtx{"module", graph_.moduleName, "", "", "", modLoc_};
+    (void)walkFlowStmtList(mod_.topStmts, topCtx, guards);
 
     for (const auto &fd : mod_.funcDefs) {
       if (fd.kind == StructuredFuncDef::Kind::FuncSelf)
@@ -2300,22 +2396,22 @@ private:
       guards.clear();
       std::string fnName =
           fd.instanceName.empty() ? fd.name : (fd.instanceName + "." + fd.name);
-      FlowCallerContext fnCtx{"func", fnName, "", "",
+      FlowCallerContext fnCtx{"func", fnName, "", "", "",
                               ensureLoc(fd.loc, modLoc_)};
-      walkFlowStmtList(fd.body, fnCtx, guards);
+      (void)walkFlowStmtList(fd.body, fnCtx, guards);
     }
     for (const auto &sb : mod_.stateBlocks) {
       guards.clear();
-      FlowCallerContext sbCtx{"state", sb.stateName, "", "",
+      FlowCallerContext sbCtx{"state", sb.stateName, "", "", "",
                               ensureLoc(sb.loc, modLoc_)};
-      walkFlowStmtList(sb.body, sbCtx, guards);
+      (void)walkFlowStmtList(sb.body, sbCtx, guards);
     }
     for (const auto &pd : mod_.procDefs) {
       guards.clear();
       std::string procId = procNodeByName_.at(pd.name);
-      FlowCallerContext pdCtx{"proc", pd.name, procId, pd.name,
+      FlowCallerContext pdCtx{"proc", pd.name, procId, pd.name, pd.name,
                               ensureLoc(pd.loc, modLoc_)};
-      walkFlowStmtList(pd.body, pdCtx, guards);
+      (void)walkFlowStmtList(pd.body, pdCtx, guards);
     }
   }
 };

@@ -112,6 +112,13 @@ struct SemanticExprInfo {
 
 class SemanticIndex {
 public:
+  SemanticIndex();
+  ~SemanticIndex();
+  SemanticIndex(const SemanticIndex &);
+  SemanticIndex &operator=(const SemanticIndex &);
+  SemanticIndex(SemanticIndex &&) noexcept;
+  SemanticIndex &operator=(SemanticIndex &&) noexcept;
+
   void clear();
   bool empty() const { return symbols_.empty() && references_.empty(); }
 

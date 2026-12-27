@@ -1727,4 +1727,14 @@ PreprocessResult preprocessSource(const std::string &filename,
   return engine.run(filename, source);
 }
 
+PreprocessorOptions::PreprocessorOptions() = default;
+PreprocessorOptions::~PreprocessorOptions() = default;
+PreprocessorOptions::PreprocessorOptions(const PreprocessorOptions &) = default;
+PreprocessorOptions &
+PreprocessorOptions::operator=(const PreprocessorOptions &) = default;
+PreprocessorOptions::PreprocessorOptions(PreprocessorOptions &&) noexcept =
+    default;
+PreprocessorOptions &
+PreprocessorOptions::operator=(PreprocessorOptions &&) noexcept = default;
+
 } // namespace nsx::fe
