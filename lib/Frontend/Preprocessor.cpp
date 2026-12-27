@@ -313,6 +313,19 @@ std::string canonicalFileKey(const std::string &path) {
   return std::filesystem::path(path).lexically_normal().string();
 }
 
+std::string virtualLookupKey(const std::string &path) {
+  std::string key = canonicalFileKey(path);
+#ifdef _WIN32
+  for (char &ch : key) {
+    if (ch == '\\')
+      ch = '/';
+    else
+      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+#endif
+  return key;
+}
+
 unsigned hexDigitVal(char c) {
   auto uc = static_cast<unsigned char>(c);
   if (std::isdigit(uc))
@@ -581,6 +594,8 @@ public:
     }
     for (const auto &u : opts_.undefs)
       macros_.erase(u);
+    for (const auto &vf : opts_.virtualFiles)
+      virtualByKey_[virtualLookupKey(vf.first)] = &vf.second;
   }
 
   PreprocessResult run(const std::string &filename, const std::string &source) {
@@ -656,7 +671,15 @@ private:
   DiagnosticEngine &diag_;
   std::vector<std::string> &reqIds_;
   std::unordered_map<std::string, MacroDef> macros_;
+  std::unordered_map<std::string, const std::string *> virtualByKey_;
   std::set<std::string> pragmaOnceSet_;
+
+  const std::string *findVirtualFile(const std::string &path) const {
+    if (virtualByKey_.empty())
+      return nullptr;
+    auto it = virtualByKey_.find(virtualLookupKey(path));
+    return (it != virtualByKey_.end()) ? it->second : nullptr;
+  }
 
   void addReq(const char *id) { reqIds_.emplace_back(id); }
 
@@ -1223,15 +1246,18 @@ private:
     auto tryDir = [&](const std::filesystem::path &dir) -> std::string {
       std::error_code ec;
       std::filesystem::path cand = dir / incName;
-      if (std::filesystem::is_regular_file(cand, ec))
-        return cand.string();
+      std::string candStr = cand.string();
+      if (findVirtualFile(candStr) != nullptr ||
+          std::filesystem::is_regular_file(cand, ec))
+        return candStr;
       return "";
     };
 
     std::error_code ec;
     std::filesystem::path incPath(incName);
     if (incPath.is_absolute()) {
-      if (std::filesystem::is_regular_file(incPath, ec))
+      if (findVirtualFile(incName) != nullptr ||
+          std::filesystem::is_regular_file(incPath, ec))
         return incName;
       return "";
     }
@@ -1472,6 +1498,11 @@ private:
     std::string key = canonicalFileKey(resolved);
     if (pragmaOnceSet_.count(key))
       return;
+    if (const std::string *virtText = findVirtualFile(resolved)) {
+      processBuffer(resolved, *virtText, state.depth + 1, /*stripBom=*/true,
+                    curLoc, state.out);
+      return;
+    }
     std::ifstream ifs(resolved, std::ios::binary);
     if (!ifs) {
       std::string msg = "cannot open included file '" + resolved + "'";

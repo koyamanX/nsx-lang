@@ -37,6 +37,7 @@
   { "include": [ "@[<\"]bitwuzla/(enums|option)\\.h[>\"]", "private", "<bitwuzla/cpp/bitwuzla.h>", "public" ] },
   { "include": [ "@\"bitwuzla/cpp/bitwuzla\\.h\"", "private", "<bitwuzla/cpp/bitwuzla.h>", "public" ] },
 
-  # Fix LLVM forward-declaration attribution quirks.
-  { "symbol": [ "llvm::SmallVectorImpl", "private", "\"llvm/ADT/SmallVector.h\"", "public" ] }
+  # Fix LLVM forward-declaration and libstdc++ std::nullptr_t attribution quirks.
+  { "symbol": [ "llvm::SmallVectorImpl", "private", "\"llvm/ADT/SmallVector.h\"", "public" ] },
+  { "symbol": [ "std::nullptr_t", "private", "<cstddef>", "public" ] }
 ]

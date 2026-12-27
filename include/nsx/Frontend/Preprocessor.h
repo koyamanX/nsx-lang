@@ -5,6 +5,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -14,6 +15,7 @@ struct PreprocessorOptions {
   std::vector<std::string> includeDirs;
   std::vector<std::pair<std::string, std::string>> defines;
   std::vector<std::string> undefs;
+  std::unordered_map<std::string, std::string> virtualFiles;
   CompatMode compatMode = CompatMode::Strict;
 };
 
