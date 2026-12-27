@@ -98,6 +98,17 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             "${CMAKE_SOURCE_DIR}/test/e2e/check_structured_ir.py"
             --standalone $<TARGET_FILE:nsx-frontend-standalone>
   )
+  set(_nsx_standalone_dbg_sv_args)
+  if(NSX_CIRCT_VERILOG_EXE)
+    list(APPEND _nsx_standalone_dbg_sv_args --circt-verilog "${NSX_CIRCT_VERILOG_EXE}")
+  endif()
+  add_test(
+    NAME nsx_debug_sv_decl_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_debug_sv_decl.py"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+            ${_nsx_standalone_dbg_sv_args}
+  )
   add_test(
     NAME nsxd_lsp_e2e
     COMMAND "${Python3_EXECUTABLE}"
@@ -244,6 +255,22 @@ add_test(
           --nsxc $<TARGET_FILE:nsxc>
           --allow-missing-standalone
           ${_nsx_structured_ir_firtool_args}
+)
+
+set(_nsx_debug_sv_decl_tool_args)
+if(NSX_FIRTOOL_EXE)
+  list(APPEND _nsx_debug_sv_decl_tool_args --firtool "${NSX_FIRTOOL_EXE}")
+endif()
+if(NSX_CIRCT_VERILOG_EXE)
+  list(APPEND _nsx_debug_sv_decl_tool_args --circt-verilog "${NSX_CIRCT_VERILOG_EXE}")
+endif()
+add_test(
+  NAME nsx_debug_sv_decl_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_debug_sv_decl.py"
+          --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+          --nsxc $<TARGET_FILE:nsxc>
+          --allow-missing-standalone
+          ${_nsx_debug_sv_decl_tool_args}
 )
 
 add_test(

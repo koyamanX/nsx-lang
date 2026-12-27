@@ -2,6 +2,7 @@
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
 #include "nsx/Frontend/CoreIR.h"
+#include "nsx/Frontend/DebugSVGen.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/StructuredIR.h"
@@ -43,6 +44,7 @@ struct StandaloneAppConfig {
   std::string coreIrOutPath;
   std::string programIrOutPath;
   std::string structuredIrOutPath;
+  std::string debugSvDeclOutPath;
   std::string smt2OutPath;
   std::string verifyJsonOutPath;
   std::string waveOutPath;
@@ -94,6 +96,7 @@ void showStandaloneUsage() {
       << "  --debug                      Enable debug mode (implies -O0)\n"
       << "  --emit-debug-map FILE        Write selected module debug map JSON ('-' stdout)\n"
       << "  --emit-structured-ir FILE    Write unflattened StructuredIR JSON ('-' stdout)\n"
+      << "  --emit-debug-sv-decl FILE    Write -O0 1:1 debug SystemVerilog declarations ('-' stdout)\n"
       << "  --emit-core-ir FILE          Write selected module CoreIR JSON ('-' stdout)\n"
       << "  --emit-program-core-ir FILE  Write whole-program CoreIR JSON ('-' stdout)\n"
       << "  --emit-smt2 FILE             Write selected module QF_ABV SMT-LIB2 ('-' stdout)\n"
@@ -297,6 +300,50 @@ ValuedFlagResult handleVerifyValuedFlag(const std::string &arg,
   return ValuedFlagResult::Unhandled;
 }
 
+ValuedFlagResult handleEmitValuedFlag(const std::string &arg,
+                                      const std::string &val,
+                                      StandaloneAppConfig &app) {
+  if (arg == "--emit-debug-map") {
+    if (val.empty()) {
+      std::cerr << "nsx-frontend-standalone: empty --emit-debug-map path\n";
+      return ValuedFlagResult::Error;
+    }
+    app.fe.usedEmitFlag = true;
+    app.fe.usedOptOrDebugFlag = true;
+    app.fe.config.emitDebugMapPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--emit-structured-ir" || arg == "--emit-debug-sv-decl") {
+    if (val.empty()) {
+      std::cerr << "nsx-frontend-standalone: empty " << arg << " path\n";
+      return ValuedFlagResult::Error;
+    }
+    app.fe.usedEmitFlag = true;
+    app.fe.buildStructuredIR = true;
+    if (arg == "--emit-structured-ir")
+      app.structuredIrOutPath = val;
+    else
+      app.debugSvDeclOutPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--emit-core-ir") {
+    app.fe.usedEmitFlag = true;
+    app.coreIrOutPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--emit-program-core-ir") {
+    app.fe.usedEmitFlag = true;
+    app.programIrOutPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  if (arg == "--diagnostics-json") {
+    app.fe.usedEmitFlag = true;
+    app.diagJsonOutPath = val;
+    return ValuedFlagResult::Handled;
+  }
+  return ValuedFlagResult::Unhandled;
+}
+
 bool handleValuedFlag(const std::string &arg, const std::string &val,
                       StandaloneAppConfig &app) {
   if (handleEquivValuedFlag(arg, val, app))
@@ -319,41 +366,9 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     app.outputPath = val;
     return true;
   }
-  if (arg == "--emit-debug-map") {
-    if (val.empty()) {
-      std::cerr << "nsx-frontend-standalone: empty --emit-debug-map path\n";
-      return false;
-    }
-    app.fe.usedEmitFlag = true;
-    app.fe.usedOptOrDebugFlag = true;
-    app.fe.config.emitDebugMapPath = val;
-    return true;
-  }
-  if (arg == "--emit-core-ir") {
-    app.fe.usedEmitFlag = true;
-    app.coreIrOutPath = val;
-    return true;
-  }
-  if (arg == "--emit-structured-ir") {
-    if (val.empty()) {
-      std::cerr << "nsx-frontend-standalone: empty --emit-structured-ir path\n";
-      return false;
-    }
-    app.fe.usedEmitFlag = true;
-    app.fe.buildStructuredIR = true;
-    app.structuredIrOutPath = val;
-    return true;
-  }
-  if (arg == "--emit-program-core-ir") {
-    app.fe.usedEmitFlag = true;
-    app.programIrOutPath = val;
-    return true;
-  }
-  if (arg == "--diagnostics-json") {
-    app.fe.usedEmitFlag = true;
-    app.diagJsonOutPath = val;
-    return true;
-  }
+  ValuedFlagResult eRes = handleEmitValuedFlag(arg, val, app);
+  if (eRes != ValuedFlagResult::Unhandled)
+    return eRes == ValuedFlagResult::Handled;
   ValuedFlagResult vRes = handleVerifyValuedFlag(arg, val, app);
   if (vRes != ValuedFlagResult::Unhandled)
     return vRes == ValuedFlagResult::Handled;
@@ -374,7 +389,7 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
       arg == "--emit-debug-map" || arg == "--emit-structured-ir" ||
-      arg == "--emit-core-ir" ||
+      arg == "--emit-debug-sv-decl" || arg == "--emit-core-ir" ||
       arg == "--emit-program-core-ir" || arg == "--emit-smt2" ||
       arg == "--verify-json" || arg == "--wave" || arg == "--bound" ||
       arg == "--max-cycles" || arg == "--reset-cycles" ||
@@ -451,6 +466,8 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
     return handleValuedFlag("--emit-debug-map", arg.substr(17), app);
   if (arg.rfind("--emit-structured-ir=", 0) == 0)
     return handleValuedFlag("--emit-structured-ir", arg.substr(21), app);
+  if (arg.rfind("--emit-debug-sv-decl=", 0) == 0)
+    return handleValuedFlag("--emit-debug-sv-decl", arg.substr(21), app);
   if (isInvalidOptimizationFlag(arg)) {
     std::cerr << "nsx-frontend-standalone: invalid optimization level '" << arg
               << "' (expected -O0, -O1, or -O2)\n";
@@ -474,7 +491,8 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
 
 bool standaloneHasOtherStdoutOutput(const StandaloneAppConfig &app) {
   return app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
-         app.structuredIrOutPath == "-" || app.smt2OutPath == "-" ||
+         app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-" ||
+         app.smt2OutPath == "-" ||
          (app.isEquivMode() &&
           (app.equivJsonOutPath == "-" || app.waveOutPath == "-")) ||
          (app.isSafetyVerifyMode() &&
@@ -537,6 +555,8 @@ bool checkStandaloneDebugMapCollisions(
                           app.programIrOutPath);
   addStandaloneFileOutput(cands, "--emit-structured-ir output",
                           app.structuredIrOutPath);
+  addStandaloneFileOutput(cands, "--emit-debug-sv-decl output",
+                          app.debugSvDeclOutPath);
   addStandaloneFileOutput(cands, "--emit-smt2 output", app.smt2OutPath);
   if (app.isEquivMode()) {
     addStandaloneFileOutput(cands, "--equiv-json output", app.equivJsonOutPath);
@@ -562,21 +582,29 @@ bool checkStandaloneDebugMapCollisions(
   return true;
 }
 
-bool checkStandaloneStructuredIrCollisions(
-    const StandaloneAppConfig &app,
-    const StandaloneDebugMapInputs &extra = {}) {
-  const std::string &sirPath = app.structuredIrOutPath;
-  if (sirPath.empty() || sirPath == "-")
+bool checkStandaloneArtifactPath(const char *label, const std::string &path,
+                                 const std::vector<ArtifactPathEntry> &cands) {
+  if (path.empty() || path == "-")
     return true;
-  std::vector<ArtifactPathEntry> cands;
-  appendStandaloneInputCandidates(app, extra, cands);
   std::string err;
-  if (!checkArtifactNoPathCollisions("--emit-structured-ir path", sirPath,
-                                     cands, err)) {
+  if (!checkArtifactNoPathCollisions(label, path, cands, err)) {
     std::cerr << "nsx-frontend-standalone: " << err << "\n";
     return false;
   }
   return true;
+}
+
+bool checkStandaloneStructuredIrCollisions(
+    const StandaloneAppConfig &app,
+    const StandaloneDebugMapInputs &extra = {}) {
+  if (app.structuredIrOutPath.empty() && app.debugSvDeclOutPath.empty())
+    return true;
+  std::vector<ArtifactPathEntry> cands;
+  appendStandaloneInputCandidates(app, extra, cands);
+  return checkStandaloneArtifactPath("--emit-structured-ir path",
+                                     app.structuredIrOutPath, cands) &&
+         checkStandaloneArtifactPath("--emit-debug-sv-decl path",
+                                     app.debugSvDeclOutPath, cands);
 }
 
 nsx::verify::OutputDestinationEntry
@@ -607,13 +635,15 @@ collectActiveStandaloneOutputs(const StandaloneAppConfig &app) {
   }
   const bool forbidStdout =
       app.simMode || app.isSafetyVerifyMode() || app.isEquivMode() ||
-      app.structuredIrOutPath == "-";
+      app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-";
   return {
       makeStandaloneDest("--emit-core-ir", app.coreIrOutPath, forbidStdout),
       makeStandaloneDest("--emit-program-core-ir", app.programIrOutPath,
                          forbidStdout),
       makeStdoutCapableDestination("--emit-structured-ir",
                                    app.structuredIrOutPath),
+      makeStdoutCapableDestination("--emit-debug-sv-decl",
+                                   app.debugSvDeclOutPath),
       makeStandaloneDest("--emit-smt2", app.smt2OutPath, forbidStdout),
       makeStandaloneDest("--verify-json", app.verifyJsonOutPath, forbidStdout),
       makeStandaloneDest("--equiv-json", app.equivJsonOutPath, forbidStdout),
@@ -678,9 +708,10 @@ bool validateStandaloneDistinctOutputs(const StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
     return false;
   }
-  if (!app.structuredIrOutPath.empty()) {
+  if (!app.structuredIrOutPath.empty() || !app.debugSvDeclOutPath.empty()) {
     std::vector<OutputDestinationSpec> specs = {
         {"--emit-structured-ir", app.structuredIrOutPath, true},
+        {"--emit-debug-sv-decl", app.debugSvDeclOutPath, true},
         {"--emit-debug-map", app.fe.config.emitDebugMapPath, true},
         {"--emit-core-ir", app.coreIrOutPath, true},
         {"--emit-program-core-ir", app.programIrOutPath, true},
@@ -716,9 +747,12 @@ bool validateStandaloneCli(const StandaloneAppConfig &app) {
     return false;
   }
   if ((app.preprocessMode || app.formatMode) &&
-      !app.structuredIrOutPath.empty()) {
-    std::cerr << "nsx-frontend-standalone: --emit-structured-ir cannot be "
-                 "combined with "
+      (!app.structuredIrOutPath.empty() || !app.debugSvDeclOutPath.empty())) {
+    const char *badFlag = !app.structuredIrOutPath.empty()
+                              ? "--emit-structured-ir"
+                              : "--emit-debug-sv-decl";
+    std::cerr << "nsx-frontend-standalone: " << badFlag
+              << " cannot be combined with "
               << (app.preprocessMode ? "-E" : "--format") << "\n";
     return false;
   }
@@ -960,7 +994,7 @@ bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
 
 bool hasStandaloneStdoutPayload(const StandaloneAppConfig &app) {
   return app.fe.config.emitDebugMapPath == "-" ||
-         app.structuredIrOutPath == "-" ||
+         app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-" ||
          app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
          app.smt2OutPath == "-" || app.verifyJsonOutPath == "-" ||
          app.equivJsonOutPath == "-" || app.waveOutPath == "-" ||
@@ -1089,6 +1123,11 @@ int executeCompileMode(StandaloneAppConfig &app) {
   if (!app.structuredIrOutPath.empty() &&
       !emitDestination(app.structuredIrOutPath,
                        structuredProgramToJson(res.structuredProgram))) {
+    return 1;
+  }
+  if (!app.debugSvDeclOutPath.empty() &&
+      !emitDestination(app.debugSvDeclOutPath,
+                       emitDebugSVDeclarations(res.structuredProgram))) {
     return 1;
   }
   if (res.selectedModule != nullptr &&
