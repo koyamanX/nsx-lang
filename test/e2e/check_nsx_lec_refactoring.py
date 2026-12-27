@@ -960,6 +960,51 @@ def discover_real_nsx_tv(nsx_bin: Path) -> Path | None:
     return Path(on_path) if on_path else None
 
 
+def verify_lean_codegen_modes(ctx: LecCtx, cg_dir: Path) -> None:
+    tv_exe = discover_real_nsx_tv(ctx.nsx_bin)
+    if tv_exe is None:
+        return
+    lean_file = cg_dir / "lean_mode_target.nsx"
+    lean_file.write_text(
+        "declare LeanModeTarget {\n"
+        "    input en, sel, x[8], y[8];\n"
+        "    output out_v[8];\n"
+        "}\n"
+        "module LeanModeTarget {\n"
+        "    reg acc[8] = 8'h00;\n"
+        "    wire step[8];\n"
+        "    alt {\n"
+        "        sel: step = x + y;\n"
+        "        else: step = x ^ 8'h5A;\n"
+        "    }\n"
+        "    if (en) acc := acc + step; else acc := acc;\n"
+        "    out_v = acc ^ 8'hA5;\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    for mode_flag in ("-O0", "-O1", "-O2", "--debug"):
+        p_lean = run_lec(
+            ctx.nsx_bin,
+            [
+                "--codegen",
+                "--backend",
+                "lean",
+                "--nsx-tv",
+                str(tv_exe),
+                mode_flag,
+                "--json",
+                str(lean_file),
+            ],
+            cwd=cg_dir,
+            env=ctx.env,
+        )
+        assert p_lean.returncode == 0, (
+            f"lean codegen {mode_flag} failed:\n{p_lean.stderr}\n{p_lean.stdout}"
+        )
+        assert json.loads(p_lean.stdout)["status"] == "PROVED"
+
+
 def check_category_c_codegen_modes(ctx: LecCtx) -> None:
     if not ctx.has_firtool:
         return
@@ -1012,16 +1057,7 @@ def check_category_c_codegen_modes(ctx: LecCtx) -> None:
         assert p_pair.returncode == 0, f"pair {label} failed:\n{p_pair.stderr}\n{p_pair.stdout}"
         assert json.loads(p_pair.stdout)["status"] == "PROVED"
 
-    tv_exe = discover_real_nsx_tv(ctx.nsx_bin)
-    if tv_exe is not None:
-        for mode_flag in ("-O0", "-O1", "-O2", "--debug"):
-            p_lean = run_lec(
-                ctx.nsx_bin,
-                ["--codegen", "--backend", "lean", "--nsx-tv", str(tv_exe), mode_flag, "--json", str(src_file)],
-                cwd=cg_dir,
-                env=ctx.env,
-            )
-            assert p_lean.returncode == 0 and json.loads(p_lean.stdout)["status"] == "PROVED"
+    verify_lean_codegen_modes(ctx, cg_dir)
 
 
 def build_cli_context(argv: list[str], temp_root: Path) -> LecCtx:
