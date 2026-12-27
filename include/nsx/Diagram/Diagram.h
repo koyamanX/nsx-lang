@@ -96,7 +96,8 @@ bool resolveDiagramOutputFormat(bool hasExplicitFormat,
                                 DiagramFormat explicitFormat,
                                 std::string_view outputPath,
                                 DiagramFormat &resolvedOut,
-                                std::string &errOut);
+                                std::string &errOut,
+                                std::string_view formatFlagName = "--format");
 
 const nsx::fe::StructuredModule *
 selectDiagramModule(const nsx::fe::StructuredProgram &program,

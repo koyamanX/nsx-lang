@@ -811,7 +811,7 @@ bool validateStandaloneDiagramCli(const StandaloneAppConfig &app) {
   std::string fmtErr;
   if (!nsx::diagram::resolveDiagramOutputFormat(
           app.hasExplicitDiagramFormat, app.diagramFormat, app.diagramOutPath,
-          resolvedFmt, fmtErr)) {
+          resolvedFmt, fmtErr, "--diagram-format")) {
     std::cerr << "nsx-frontend-standalone: " << fmtErr << "\n";
     return false;
   }
@@ -1204,7 +1204,7 @@ bool emitStandaloneDiagram(const StandaloneAppConfig &app,
   std::string err;
   if (!nsx::diagram::resolveDiagramOutputFormat(
           app.hasExplicitDiagramFormat, app.diagramFormat, app.diagramOutPath,
-          fmt, err)) {
+          fmt, err, "--diagram-format")) {
     std::cerr << "nsx-frontend-standalone: " << err << "\n";
     return false;
   }

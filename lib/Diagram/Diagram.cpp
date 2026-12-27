@@ -2744,7 +2744,8 @@ bool resolveDiagramOutputFormat(bool hasExplicitFormat,
                                 DiagramFormat explicitFormat,
                                 std::string_view outputPath,
                                 DiagramFormat &resolvedOut,
-                                std::string &errOut) {
+                                std::string &errOut,
+                                std::string_view formatFlagName) {
   if (hasExplicitFormat) {
     resolvedOut = explicitFormat;
     return true;
@@ -2768,7 +2769,8 @@ bool resolveDiagramOutputFormat(bool hasExplicitFormat,
   }
   errOut = "cannot infer diagram format from output path '" +
            std::string(outputPath) +
-           "' (expected .json, .svg, .mmd, or .mermaid, or pass --format)";
+           "' (expected .json, .svg, .mmd, or .mermaid, or pass " +
+           std::string(formatFlagName) + ")";
   return false;
 }
 

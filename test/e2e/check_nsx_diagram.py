@@ -624,6 +624,7 @@ def verify_cli_modes_and_errors(
             [str(standalone_bin), "--emit-diagram", str(work / "bad.xyz"), str(s_src)]
         )
         assert bad_ext.returncode != 0
+        assert "pass --diagram-format" in bad_ext.stderr and "pass --format" not in bad_ext.stderr
         orphan = invoke_cmd([str(standalone_bin), "--diagram-kind", "fsm", str(s_src)])
         assert orphan.returncode != 0
 
@@ -723,6 +724,8 @@ def verify_cli_modes_and_errors(
     ):
         rc2 = invoke_cmd([str(nsx_bin), "diagram", *bad_args], cwd=work)
         assert rc2.returncode == 2, f"expected rc=2 for {bad_args}, got {rc2.returncode}"
+        if bad_args[0] == "--output" and bad_args[1].endswith("unknown.ext"):
+            assert "pass --format" in rc2.stderr, rc2.stderr
 
 
 def emit_diagram_text(
