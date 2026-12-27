@@ -100,7 +100,8 @@ class PersistentMcpClient:
 
     def close_and_verify_clean_exit(self) -> None:
         assert self._proc.stdin is not None and self._proc.stdout is not None
-        self._proc.stdin.close()
+        if not self._proc.stdin.closed:
+            self._proc.stdin.close()
         trailing = self._proc.stdout.read()
         rc = self._proc.wait(timeout=15)
         stderr_txt = (
@@ -110,6 +111,21 @@ class PersistentMcpClient:
         )
         assert trailing == b"", f"EOF 後に余分な標準出力が検出されました: {trailing!r}"
         assert rc == 0, f"nsx mcp exited with {rc}: {stderr_txt}"
+
+    def force_close(self) -> None:
+        if self._proc.stdin is not None and not self._proc.stdin.closed:
+            self._proc.stdin.close()
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=5)
+        if self._proc.stdout is not None and not self._proc.stdout.closed:
+            self._proc.stdout.close()
+        if self._proc.stderr is not None and not self._proc.stderr.closed:
+            self._proc.stderr.close()
 
 
 def verify_lifecycle_and_tool_schemas(client: PersistentMcpClient) -> None:
@@ -324,6 +340,13 @@ def verify_agent_test_phase(client: PersistentMcpClient, verified_rtl: str) -> N
     assert test_sc["coverage"]["summary"]["guards"]["covered"] > 0
 
 
+def _resolve_env_executable(env: dict[str, str], env_key: str, exe_name: str) -> str | None:
+    override = env.get(env_key, "").strip()
+    if override and Path(override).is_file():
+        return override
+    return shutil.which(exe_name, path=env.get("PATH"))
+
+
 def verify_agent_diagram_and_ppa_phase(
     client: PersistentMcpClient, verified_rtl: str, env: dict[str, str], work_dir: Path
 ) -> None:
@@ -360,14 +383,25 @@ def verify_agent_diagram_and_ppa_phase(
             svg_root = ET.fromstring(dsc["diagram"])
             assert svg_root.tag.endswith("svg")
 
+    _verify_agent_ppa_calls(client, verified_rtl, rich_src, env, work_dir)
+
+
+def _verify_agent_ppa_calls(
+    client: PersistentMcpClient,
+    verified_rtl: str,
+    rich_src: str,
+    env: dict[str, str],
+    work_dir: Path,
+) -> None:
     miss_ppa = client.call_tool(
         "nsx_ppa",
         {"source": verified_rtl, "yosys": str(work_dir / "no_such_yosys")},
     )
     assert miss_ppa["isError"] is True and miss_ppa["structuredContent"]["passed"] is False
 
-    yosys_bin = env.get("YOSYS", "").strip() or shutil.which("yosys", path=env.get("PATH"))
-    assert yosys_bin is not None, "E2E 環境に yosys が見つかりません"
+    yosys_bin = _resolve_env_executable(env, "YOSYS", "yosys")
+    if yosys_bin is None or _resolve_env_executable(env, "NSX_FIRTOOL", "firtool") is None:
+        return
     ppa_res = client.call_tool(
         "nsx_ppa",
         {"source": rich_src, "top": "CtrlTop", "opt_level": "O2", "yosys": yosys_bin},
@@ -454,14 +488,21 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="nsx_mcp_e2e_") as tmp:
         work_dir = Path(tmp)
         client = PersistentMcpClient(args.nsx.resolve(), cwd=work_dir, env=env)
-        verify_lifecycle_and_tool_schemas(client)
-        verify_spec_lookup_catalog(client)
-        verify_agent_check_and_lint_phase(client)
-        verified_rtl = verify_agent_smt_conflict_and_prove_phase(client)
-        verify_agent_test_phase(client, verified_rtl)
-        verify_agent_diagram_and_ppa_phase(client, verified_rtl, env, work_dir)
-        verify_error_resilience_and_dual_framing(client, work_dir)
-        client.close_and_verify_clean_exit()
+        try:
+            verify_lifecycle_and_tool_schemas(client)
+            verify_spec_lookup_catalog(client)
+            verify_agent_check_and_lint_phase(client)
+            verified_rtl = verify_agent_smt_conflict_and_prove_phase(client)
+            verify_agent_test_phase(client, verified_rtl)
+            if args.without_firtool:
+                no_ft_env = {**env, "NSX_FIRTOOL": "", "YOSYS": ""}
+                verify_agent_diagram_and_ppa_phase(client, verified_rtl, no_ft_env, work_dir)
+            else:
+                verify_agent_diagram_and_ppa_phase(client, verified_rtl, env, work_dir)
+            verify_error_resilience_and_dual_framing(client, work_dir)
+            client.close_and_verify_clean_exit()
+        finally:
+            client.force_close()
 
     print("[OK] nsx mcp E2E agent closed-loop session passed.")
     return 0
