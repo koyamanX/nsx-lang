@@ -10,11 +10,20 @@ import type {
   NormalizedDiagramNode,
   NormalizedDiagramPort,
 } from '../types.js';
-import { escapeXml, fmtSvgNum, renderSourceDataAttrs, truncateSvgText } from '../utils/xml.js';
+import {
+  escapeXml,
+  fmtSvgNum,
+  formatSvgViewportTransform,
+  getOwnRecordValue,
+  renderSourceDataAttrs,
+  truncateSvgText,
+} from '../utils/xml.js';
 import { normalizeDiagramGraph } from './layout.js';
 
 export interface RenderDiagramSvgOptions {
   viewport?: DiagramViewportTransform;
+  viewportWidth?: number;
+  viewportHeight?: number;
   highlightedNodeIds?: Iterable<string>;
   highlightedPortIds?: Iterable<string>;
   highlightedEdgeIds?: Iterable<string>;
@@ -173,15 +182,17 @@ function renderValueBadge(
   health: LiveValueHealth,
   extraAttrs = '',
 ): string {
-  const display = truncateSvgText(text, 16);
+  const safeHealth: LiveValueHealth =
+    health === 'x' || health === 'z' || health === 'active' ? health : 'normal';
+  const display = truncateSvgText(String(text ?? ''), 16);
   const pillW = Math.max(24, display.length * 6.2 + 10);
   const pillH = 15;
   const rx = cx - pillW * 0.5;
   const ry = cy - pillH * 0.5;
   return [
-    `      <g class="nsx-live-value-badge nsx-live-value-${health}" data-value-state="${health}"${extraAttrs}>`,
-    `        <rect class="nsx-live-pill-${health}" x="${fmtSvgNum(rx)}" y="${fmtSvgNum(ry)}" width="${fmtSvgNum(pillW)}" height="${pillH}" rx="4" ry="4"/>`,
-    `        <text x="${fmtSvgNum(cx)}" y="${fmtSvgNum(cy + 3.4)}" text-anchor="middle" class="nsx-live-text-${health}">${escapeXml(display)}</text>`,
+    `      <g class="nsx-live-value-badge nsx-live-value-${safeHealth}" data-value-state="${safeHealth}"${extraAttrs}>`,
+    `        <rect class="nsx-live-pill-${safeHealth}" x="${fmtSvgNum(rx)}" y="${fmtSvgNum(ry)}" width="${fmtSvgNum(pillW)}" height="${pillH}" rx="4" ry="4"/>`,
+    `        <text x="${fmtSvgNum(cx)}" y="${fmtSvgNum(cy + 3.4)}" text-anchor="middle" class="nsx-live-text-${safeHealth}">${escapeXml(display)}</text>`,
     '      </g>',
   ].join('\n');
 }
@@ -207,7 +218,7 @@ function renderSingleEdge(
 ): string {
   const { src, dst } = resolveEdgeEndpoints(edge, anchors);
   const { cssClass, markerUrl } = edgeCssAndMarker(edge);
-  const liveEdge = overlay?.edgeValues[edge.id];
+  const liveEdge = getOwnRecordValue(overlay?.edgeValues, edge.id);
   const groupClasses = [
     'nsx-edge-group',
     isHighlighted ? 'nsx-highlighted' : '',
@@ -307,10 +318,10 @@ function renderSinglePort(
 ): string {
   const px = node.x + port.x;
   const py = node.y + port.y;
-  const livePort = overlay?.portValues[port.id];
+  const livePort = getOwnRecordValue(overlay?.portValues, port.id);
   const portClass = ['nsx-port', isHighlighted ? 'nsx-highlighted' : ''].filter(Boolean).join(' ');
   const ctrlAttr = port.controlKind ? ` data-control-kind="${escapeXml(port.controlKind)}"` : '';
-  const widthAttr = ` data-bit-width="${port.bitWidth}"`;
+  const widthAttr = ` data-bit-width="${escapeXml(String(Math.trunc(port.bitWidth)))}"`;
 
   const lines: string[] = [
     `        <g id="${escapeXml(port.id)}" class="${portClass}" data-port-id="${escapeXml(port.id)}" data-node-id="${escapeXml(node.id)}" data-port-name="${escapeXml(port.name)}" data-port-kind="${escapeXml(port.portKind)}"${ctrlAttr}${widthAttr}${renderSourceDataAttrs(port.loc)}>`,
@@ -356,7 +367,7 @@ function renderSingleNode(
   highlightedPortSet: Set<string>,
   overlay?: DiagramCycleOverlay | null,
 ): string {
-  const liveNode = overlay?.activeNodes[node.id];
+  const liveNode = getOwnRecordValue(overlay?.activeNodes, node.id);
   const instName = node.properties['instance_name'] ?? '';
   const isArrayInstance = /\[\d+\]/.test(instName) || /\[\d+\]\s*:/.test(node.label);
   const classes = [
@@ -453,11 +464,23 @@ export function renderDiagramSvg(
   const highlightedEdges = new Set(options.highlightedEdgeIds ?? []);
   const vp = options.viewport;
   const vpTransform = vp
-    ? `translate(${fmtSvgNum(vp.panX)} ${fmtSvgNum(vp.panY)}) scale(${fmtSvgNum(vp.zoom)})`
+    ? formatSvgViewportTransform(vp.panX, vp.panY, vp.zoom)
     : 'translate(0 0) scale(1)';
 
-  const wStr = fmtSvgNum(graph.width);
-  const hStr = fmtSvgNum(graph.height);
+  const svgWidth =
+    typeof options.viewportWidth === 'number' &&
+    Number.isFinite(options.viewportWidth) &&
+    options.viewportWidth > 0
+      ? options.viewportWidth
+      : graph.width;
+  const svgHeight =
+    typeof options.viewportHeight === 'number' &&
+    Number.isFinite(options.viewportHeight) &&
+    options.viewportHeight > 0
+      ? options.viewportHeight
+      : graph.height;
+  const wStr = fmtSvgNum(svgWidth);
+  const hStr = fmtSvgNum(svgHeight);
 
   const out: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${wStr} ${hStr}" width="${wStr}" height="${hStr}" data-diagram-kind="${escapeXml(graph.kind)}" data-module="${escapeXml(graph.moduleName)}"${renderSourceDataAttrs(graph.loc)}>`,

@@ -4,7 +4,9 @@
   "description": "Shared NSX interactive diagram renderer, 4-state waveform viewer, and 3-way cross-probing frontend components for VS Code and Web Studio",
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -32,11 +34,14 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE.md",
+    "NOTICE.md"
   ],
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "build": "node ./scripts/build.mjs",
+    "prepack": "npm run build",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
   },
   "engines": {

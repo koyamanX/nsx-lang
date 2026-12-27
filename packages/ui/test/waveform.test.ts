@@ -285,3 +285,165 @@ bx %
   assert.ok(fsmRow);
   assert.deepEqual(fsmRow.cycleStateNames, ['IDLE', 'EXEC']);
 });
+
+test('Waveform edge cases: 1-cycle scroll bound, falling-edge VCD clock collapsing, uncollapsed VCD clock geometry, shadow order deduplication, scoped localName isolation, and ParsedWaveform JSON validation', () => {
+  // 1. One-cycle scroll bound clamps to 0
+  const oneCycleCtrl = new WaveformViewportController();
+  assert.equal(oneCycleCtrl.setScrollCycleOffset(4, 1), 0);
+  assert.equal(oneCycleCtrl.getScrollCycleOffset(), 0);
+
+  // 2. Falling-edge VCD clock: active value is 0 (timestamps 0, 10, 20), idle value is 1 (timestamps 5, 15)
+  const fallingClockVcd = `
+$timescale 1ns $end
+$scope module NegClkTop $end
+$var wire 1 ! m_clock $end
+$var wire 4 " count [3:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+0!
+b0001 "
+$end
+#5
+1!
+#10
+0!
+b0010 "
+#15
+1!
+#20
+0!
+#25
+1!
+`;
+  const collapsedFalling = parseVcdWaveform(fallingClockVcd);
+  assert.equal(collapsedFalling.clockRisingEdge, false);
+  assert.equal(collapsedFalling.numCycles, 3, 'Active falling-edge steps at #0, #10, and data-unchanged #20 must all be preserved while idle #5/#15/#25 collapse');
+  assert.deepEqual(collapsedFalling.timestamps, [0, 10, 20]);
+  const fallingModel = buildPresentedWaveform(collapsedFalling);
+  assert.deepEqual(fallingModel.rowsById['sig:count']!.cycleBinValues, ['0001', '0010', '0010']);
+
+  // 3. Uncollapsed VCD clock renders recorded one-bit transitions instead of 1 full period per sample
+  const uncollapsed = parseVcdWaveform(
+    `
+$timescale 1ns $end
+$scope module RawVcd $end
+$var wire 1 ! clk $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+1!
+$end
+#5
+0!
+#10
+1!
+#15
+0!
+`,
+    { collapseHalfCycleClock: false },
+  );
+  assert.equal(uncollapsed.samplingMode, 'edge');
+  assert.equal(uncollapsed.numCycles, 4);
+  const uncollapsedModel = buildPresentedWaveform(uncollapsed);
+  const uncollapsedSvgAtC1 = renderWaveformSvg(
+    uncollapsedModel,
+    new WaveformViewportController({ initialCycle: 1 }),
+  );
+  const uncollapsedRoot = parseStrictSvg(uncollapsedSvgAtC1);
+  // Recorded 1-bit high fill rects appear only on the 2 high samples (C0 and C2), not synthesized periods
+  const highFillRects = findAllXmlNodes(
+    uncollapsedRoot,
+    (n) => n.tag === 'rect' && n.attrs['class'] === 'nsx-wave-step-high-fill',
+  );
+  assert.equal(highFillRects.length, 2);
+  const cursorReadout = findAllXmlNodes(
+    uncollapsedRoot,
+    (n) => n.attrs['data-cursor-value'] !== undefined,
+  )[0]!;
+  assert.equal(cursorReadout.attrs['data-cursor-value'], '0');
+
+  // 4. Shadow `__out_tri_bus` declared BEFORE canonical `tri_bus`, plus scoped `u0.q` vs top-level `q` in debugMap
+  const shadowFirstVcd = `
+$timescale 1ns $end
+$scope module ScopeMod $end
+$var wire 8 ! __out_tri_bus [7:0] $end
+$var wire 8 " tri_bus [7:0] $end
+$var wire 4 # q [3:0] $end
+$scope module u0 $end
+$var wire 4 $ q [3:0] $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+b10100101 !
+b10100101 "
+b0011 #
+b1100 $
+$end
+`;
+  const shadowModel = buildPresentedWaveform(parseVcdWaveform(shadowFirstVcd), {
+    debugMap: {
+      module: 'ScopeMod',
+      ports: [
+        { name: 'tri_bus', sv_name: 'tri_bus', dir: 'inout', width: 8 },
+        {
+          name: 'q',
+          sv_name: 'q',
+          dir: 'output',
+          width: 4,
+          loc: { file: '/rtl/scope_mod.nsx', line: 9, column: 3 },
+        },
+      ],
+    },
+  });
+  assert.equal(
+    shadowModel.rows.filter((r) => r.logicalName === 'tri_bus').length,
+    1,
+    '__out_tri_bus declared before tri_bus must still deduplicate to a single row',
+  );
+  assert.equal(shadowModel.rowsById['sig:tri_bus']!.kind, 'inout');
+  assert.ok(shadowModel.rowsById['sig:q']);
+  assert.ok(shadowModel.rowsById['sig:u0.q']);
+  assert.equal(shadowModel.rowsById['sig:q']!.loc?.line, 9);
+  assert.equal(shadowModel.rowsById['sig:u0.q']!.loc, undefined);
+  parseStrictSvg(renderWaveformSvg(shadowModel));
+
+  // 5. Crafted ParsedWaveform JSON with non-numeric numCycles or timestamps must be rejected
+  assert.throws(
+    () =>
+      parseWaveform(
+        JSON.stringify({
+          format: 'vcd',
+          moduleName: 'Evil',
+          numCycles: '1" onload="alert(1)',
+          timestamps: [0],
+          timescale: '1ns',
+          tracks: [],
+        }),
+      ),
+    /numCycles/,
+  );
+  assert.throws(
+    () =>
+      parseWaveform(
+        JSON.stringify({
+          format: 'vcd',
+          moduleName: 'Evil',
+          numCycles: 1,
+          timestamps: ['0</text><script>alert(1)</script>'],
+          timescale: '1ns',
+          tracks: [],
+        }),
+      ),
+    /timestamps/,
+  );
+
+  // Valid serialized ParsedWaveform round-trips cleanly
+  const roundTripped = parseWaveform(JSON.stringify(collapsedFalling));
+  assert.equal(roundTripped.numCycles, 3);
+  assert.deepEqual(roundTripped.timestamps, [0, 10, 20]);
+});

@@ -4,7 +4,7 @@ import type {
   DiagramViewportTransform,
   NormalizedDiagramNode,
 } from '../types.js';
-import { fmtSvgNum } from '../utils/xml.js';
+import { formatSvgViewportTransform } from '../utils/xml.js';
 
 export interface DiagramViewportOptions {
   minZoom?: number;
@@ -43,6 +43,13 @@ export class DiagramViewportController {
       zoom: this.zoom,
       panX: this.panX,
       panY: this.panY,
+    };
+  }
+
+  public getViewportSize(): { width: number; height: number } {
+    return {
+      width: this.viewportWidth,
+      height: this.viewportHeight,
     };
   }
 
@@ -142,7 +149,7 @@ export class DiagramViewportController {
   }
 
   public toSvgTransformAttr(): string {
-    return `translate(${fmtSvgNum(this.panX)} ${fmtSvgNum(this.panY)}) scale(${fmtSvgNum(this.zoom)})`;
+    return formatSvgViewportTransform(this.panX, this.panY, this.zoom);
   }
 
   private clampZoom(val: number): number {

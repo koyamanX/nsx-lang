@@ -46,6 +46,31 @@ export function fmtSvgNum(val: number): string {
   return rounded.toFixed(1);
 }
 
+export function fmtSvgScale(val: number): string {
+  if (!Number.isFinite(val)) {
+    return '1';
+  }
+  const rounded = Math.round(val * 1e6) / 1e6;
+  if (Math.abs(rounded) < 1e-9) {
+    return '0';
+  }
+  return rounded.toFixed(6).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+}
+
+export function formatSvgViewportTransform(panX: number, panY: number, zoom: number): string {
+  return `translate(${fmtSvgNum(panX)} ${fmtSvgNum(panY)}) scale(${fmtSvgScale(zoom)})`;
+}
+
+export function getOwnRecordValue<T>(
+  record: Record<string, T> | null | undefined,
+  key: string,
+): T | undefined {
+  if (!record || !Object.prototype.hasOwnProperty.call(record, key)) {
+    return undefined;
+  }
+  return record[key];
+}
+
 export function renderSourceDataAttrs(loc?: SourceLocation | null): string {
   if (!loc || !loc.file || loc.line <= 0) {
     return '';

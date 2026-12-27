@@ -362,3 +362,137 @@ test('mountNsxWorkspace mounts interactive DOM panes, delegates click/wheel/drag
   mounted.destroy();
   assert.equal(rawContainer.children.length, 0);
 });
+
+test('CrossProbeStore normalizes primary/secondary cursors on load, excludes inherited rowsById keys, and reapplies activeSource highlights across setWaveform and setDebugMap', () => {
+  // 1. Out-of-bounds initialCycle & secondaryCycle normalize on construction and when replacing with a shorter waveform
+  const store = createCrossProbeStore({
+    waveform: DEMO_WAVE, // 3 cycles (0..2)
+    initialCycle: 99,
+    secondaryCycle: 88,
+  });
+  assert.equal(store.getSnapshot().selectedCycle, 2);
+  assert.equal(store.getSnapshot().secondaryCycle, 2);
+
+  const twoCycleWave: SimWaveformJson = {
+    module: 'ShortMod',
+    num_samples: 2,
+    signals: [
+      { name: 'm_clock', kind: 'clock', width: 1, values_bin: ['1', '1'] },
+      { name: 'constructor', display_name: 'constructor', kind: 'wire', width: 4, values_bin: ['0001', '0010'] },
+    ],
+  };
+  const afterShortLoad = store.setWaveform(twoCycleWave);
+  assert.equal(afterShortLoad.selectedCycle, 1);
+  assert.equal(afterShortLoad.secondaryCycle, 1);
+  parseStrictSvg(store.renderWaveformSvg());
+
+  // 2. Selecting a signal literally named `constructor` or `toString` ignores Object.prototype
+  const noMatchSnap = store.selectWaveformSignal('toString');
+  assert.deepEqual(noMatchSnap.highlightedSignalIds, []);
+  const ctorSnap = store.selectWaveformSignal('constructor');
+  assert.deepEqual(ctorSnap.highlightedSignalIds, ['sig:constructor']);
+
+  // 3. Selecting source line BEFORE setWaveform / setDebugMap highlights matching rows as soon as they arrive
+  const delayedStore = createCrossProbeStore();
+  delayedStore.selectSourceLocation('/workspace/rtl/pipeline.nsx', 11);
+  assert.deepEqual(delayedStore.getSnapshot().highlightedSignalIds, []);
+
+  // Load waveform without debugMap first (no loc yet on `mid_bus`), then load debugMap supplying line 11
+  delayedStore.setWaveform(DEMO_WAVE);
+  assert.deepEqual(delayedStore.getSnapshot().highlightedSignalIds, []);
+  const afterDebugMap = delayedStore.setDebugMap(DEMO_DEBUG_MAP);
+  assert.ok(afterDebugMap.highlightedSignalIds.includes('sig:mid_bus'));
+
+  // Also test selecting line 3 before setWaveform when debugMap is already loaded
+  const waveLateStore = createCrossProbeStore({ debugMap: DEMO_DEBUG_MAP });
+  waveLateStore.selectSourceLocation('/workspace/rtl/pipeline.nsx', 3);
+  assert.deepEqual(waveLateStore.getSnapshot().highlightedSignalIds, []);
+  const afterWaveLoad = waveLateStore.setWaveform(DEMO_WAVE);
+  assert.ok(afterWaveLoad.highlightedSignalIds.includes('sig:seed_in'));
+});
+
+test('mountNsxWorkspace preserves toolbar focus, synchronizes Fit viewport dimensions with SVG viewBox, and terminates drag on outside mouseup with full destroy cleanup', () => {
+  const { doc, container, rawContainer } = createTestDomContainer();
+  const mounted = mountNsxWorkspace(container, {
+    diagrams: { block: DEMO_BLOCK, fsm: DEMO_FSM },
+    activeDiagramKind: 'block',
+    waveform: DEMO_WAVE,
+    debugMap: DEMO_DEBUG_MAP,
+    secondaryCycle: 2,
+  });
+
+  // 1. Focus preservation on next-cycle button and fallback to workspace root when clear-c2 removes itself
+  const wsRoot = rawContainer.querySelector('.nsx-ui-workspace')!;
+  const nextCycleBtn = rawContainer.querySelector('[data-toolbar-action="next-cycle"]')!;
+  nextCycleBtn.focus();
+  assert.equal(doc.activeElement, nextCycleBtn);
+  nextCycleBtn.dispatchEvent(new TestDomEvent('click'));
+  assert.equal(mounted.store.getSnapshot().selectedCycle, 1);
+  assert.equal(doc.activeElement, nextCycleBtn, 'next-cycle button must retain focus after renderAll()');
+  // Keyboard event dispatched on doc.activeElement bubbles to workspace root
+  doc.activeElement.dispatchEvent(new TestDomEvent('keydown', { key: 'ArrowRight' }));
+  assert.equal(mounted.store.getSnapshot().selectedCycle, 2);
+
+  const clearC2Btn = rawContainer.querySelector('[data-toolbar-action="clear-c2"]')!;
+  clearC2Btn.focus();
+  clearC2Btn.dispatchEvent(new TestDomEvent('click'));
+  assert.equal(mounted.store.getSnapshot().secondaryCycle, null);
+  assert.equal(doc.activeElement, wsRoot, 'Focus must fall back to workspace root when Clear C2 removes itself');
+
+  // 2. Fit synchronizes controller dimensions and SVG viewBox (both unmeasured and measured pane resize)
+  const rawDiagPane = rawContainer.querySelector('[data-nsx-pane="diagram"]')!;
+  const fitBtn = rawContainer.querySelector('[data-toolbar-action="zoom-fit"]')!;
+  fitBtn.dispatchEvent(new TestDomEvent('click'));
+
+  const checkAllNodesInsideViewBox = (): void => {
+    const svgEl = rawDiagPane.querySelector('svg')!;
+    const vbParts = (svgEl.getAttribute('viewBox') ?? '').split(/\s+/).map(Number);
+    const [, , vbW, vbH] = vbParts;
+    const vpSize = mounted.store.diagramViewport.getViewportSize();
+    assert.equal(vpSize.width, vbW);
+    assert.equal(vpSize.height, vbH);
+    const tf = mounted.store.diagramViewport.getTransform();
+    const graph = mounted.store.getActiveDiagram()!;
+    for (const node of graph.nodes) {
+      const left = tf.panX + node.x * tf.zoom;
+      const top = tf.panY + node.y * tf.zoom;
+      const right = tf.panX + (node.x + node.width) * tf.zoom;
+      const bottom = tf.panY + (node.y + node.height) * tf.zoom;
+      assert.ok(left >= 0 && right <= vbW!, `Node ${node.id} x=[${left}, ${right}] outside viewBox width ${vbW}`);
+      assert.ok(top >= 0 && bottom <= vbH!, `Node ${node.id} y=[${top}, ${bottom}] outside viewBox height ${vbH}`);
+    }
+  };
+  checkAllNodesInsideViewBox();
+
+  // Simulate browser layout resize to 800x500 and trigger window resize + Fit
+  rawDiagPane.clientWidth = 800;
+  rawDiagPane.clientHeight = 500;
+  doc.defaultView.dispatchEvent(new TestDomEvent('resize', { bubbles: false }));
+  fitBtn.dispatchEvent(new TestDomEvent('click'));
+  assert.deepEqual(mounted.store.diagramViewport.getViewportSize(), { width: 800, height: 500 });
+  checkAllNodesInsideViewBox();
+
+  // 3. Dragging inside diagramPane and releasing mouse inside waveformPane ends drag and does not swallow next click
+  const rawWavePane = rawContainer.querySelector('[data-nsx-pane="waveform"]')!;
+  rawDiagPane.dispatchEvent(new TestDomEvent('mousedown', { button: 0, clientX: 100, clientY: 100 }));
+  rawDiagPane.dispatchEvent(new TestDomEvent('mousemove', { clientX: 130, clientY: 120 }));
+  const panAfterDrag = mounted.store.diagramViewport.getTransform();
+  // Release outside diagramPane (in waveformPane)
+  rawWavePane.dispatchEvent(new TestDomEvent('mouseup', { clientX: 130, clientY: 120 }));
+  // Returning to diagramPane without pressing mouse button must NOT pan
+  rawDiagPane.dispatchEvent(new TestDomEvent('mousemove', { clientX: 200, clientY: 200 }));
+  assert.deepEqual(mounted.store.diagramViewport.getTransform(), panAfterDrag);
+
+  // Subsequent click inside diagramPane must NOT be swallowed by stale dragMoved
+  const instEl = rawDiagPane.querySelector('[data-node-id="inst_u0"]')!;
+  instEl.dispatchEvent(new TestDomEvent('click'));
+  assert.ok(mounted.store.getSnapshot().highlightedNodeIds.includes('inst_u0'));
+
+  // 4. destroy() removes all document and window listeners
+  mounted.destroy();
+  assert.equal(doc.listenerCount('mouseup'), 0);
+  assert.equal(doc.listenerCount('pointerup'), 0);
+  assert.equal(doc.listenerCount('pointercancel'), 0);
+  assert.equal(doc.defaultView.listenerCount('blur'), 0);
+  assert.equal(doc.defaultView.listenerCount('resize'), 0);
+});

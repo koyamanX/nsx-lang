@@ -24,6 +24,7 @@ import type {
   VerifyWaveformJson,
 } from '../types.js';
 import { isValidSourceLocation, sourceLocationMatchesLine } from '../utils/source.js';
+import { fmtSvgNum, getOwnRecordValue } from '../utils/xml.js';
 import { WaveformViewportController, type WaveformControllerOptions } from '../waveform/controller.js';
 import { parseWaveform } from '../waveform/parse.js';
 import { buildPresentedWaveform } from '../waveform/presentation.js';
@@ -173,6 +174,7 @@ export class CrossProbeController {
 
     if (options.waveform) {
       this.rawWaveform = parseWaveform(options.waveform);
+      this.normalizeWaveformCursors();
     }
 
     this.rebuildPresentationAndOverlay();
@@ -236,9 +238,6 @@ export class CrossProbeController {
       this.activeDiagramKind = norm.kind;
     }
     this.rebuildPresentationAndOverlay();
-    if (this.activeSource) {
-      this.applySourceHighlights(this.activeSource.file, this.activeSource.line);
-    }
     return this.notifySelection();
   }
 
@@ -246,12 +245,7 @@ export class CrossProbeController {
     input: string | SimWaveformJson | VerifyWaveformJson | ParsedWaveform | null,
   ): CrossProbeSnapshot {
     this.rawWaveform = input ? parseWaveform(input) : null;
-    if (this.rawWaveform && this.rawWaveform.numCycles > 0) {
-      this.waveformController.setPrimaryCursor(
-        this.waveformController.getPrimaryCursor(),
-        this.rawWaveform.numCycles,
-      );
-    }
+    this.normalizeWaveformCursors();
     this.rebuildPresentationAndOverlay();
     return this.notifySelection();
   }
@@ -358,13 +352,11 @@ export class CrossProbeController {
     }
 
     const row =
-      model.rowsById[signalIdOrName] ??
+      getOwnRecordValue(model.rowsById, signalIdOrName) ??
       model.rows.find(
-        (r) =>
-          r.logicalName === signalIdOrName ||
-          r.rawName === signalIdOrName ||
-          r.aliases.includes(signalIdOrName),
-      );
+        (r) => r.logicalName === signalIdOrName || r.rawName === signalIdOrName,
+      ) ??
+      model.rows.find((r) => r.aliases.includes(signalIdOrName));
     if (!row) {
       return this.getSnapshot();
     }
@@ -376,8 +368,11 @@ export class CrossProbeController {
       ...row.aliases,
     ]);
     // For struct rows/members, also correlate the parent struct base name
-    if (row.parentRowId && model.rowsById[row.parentRowId]) {
-      symbols.add(model.rowsById[row.parentRowId]!.logicalName);
+    const parentRow = row.parentRowId
+      ? getOwnRecordValue(model.rowsById, row.parentRowId)
+      : undefined;
+    if (parentRow) {
+      symbols.add(parentRow.logicalName);
     }
 
     const nodeHighlights = new Set<string>();
@@ -481,13 +476,29 @@ export class CrossProbeController {
     return this.notifySelection();
   }
 
-  public renderDiagramSvg(): string {
+  public renderDiagramSvg(
+    options: { viewportWidth?: number; viewportHeight?: number } = {},
+  ): string {
     const graph = this.getActiveDiagram();
     if (!graph) {
-      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" width="360" height="120"></svg>\n';
+      const emptyW =
+        typeof options.viewportWidth === 'number' &&
+        Number.isFinite(options.viewportWidth) &&
+        options.viewportWidth > 0
+          ? fmtSvgNum(options.viewportWidth)
+          : '360';
+      const emptyH =
+        typeof options.viewportHeight === 'number' &&
+        Number.isFinite(options.viewportHeight) &&
+        options.viewportHeight > 0
+          ? fmtSvgNum(options.viewportHeight)
+          : '120';
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${emptyW} ${emptyH}" width="${emptyW}" height="${emptyH}"></svg>\n`;
     }
     return renderDiagramSvg(graph, {
       viewport: this.diagramViewport.getTransform(),
+      viewportWidth: options.viewportWidth,
+      viewportHeight: options.viewportHeight,
       highlightedNodeIds: this.highlightedNodeIds,
       highlightedPortIds: this.highlightedPortIds,
       highlightedEdgeIds: this.highlightedEdgeIds,
@@ -555,19 +566,44 @@ export class CrossProbeController {
     this.highlightedSignalIds = [...signals];
   }
 
+  private normalizeWaveformCursors(): void {
+    if (!this.rawWaveform || this.rawWaveform.numCycles <= 0) {
+      this.waveformController.setPrimaryCursor(0);
+      this.waveformController.setSecondaryCursor(null);
+      this.waveformController.setScrollCycleOffset(0);
+      return;
+    }
+    const maxCycles = this.rawWaveform.numCycles;
+    this.waveformController.setPrimaryCursor(
+      this.waveformController.getPrimaryCursor(),
+      maxCycles,
+    );
+    const secondary = this.waveformController.getSecondaryCursor();
+    if (secondary !== null) {
+      this.waveformController.setSecondaryCursor(secondary, maxCycles);
+    }
+    this.waveformController.setScrollCycleOffset(
+      this.waveformController.getScrollCycleOffset(),
+      maxCycles,
+    );
+  }
+
   private rebuildPresentationAndOverlay(): void {
     if (!this.rawWaveform) {
       this.presentedWaveform = null;
       this.diagramOverlay = null;
-      return;
+    } else {
+      this.presentedWaveform = buildPresentedWaveform(this.rawWaveform, {
+        debugMap: this.debugMap,
+        diagrams: this.diagrams,
+        structs: this.structs,
+        showInternalSignals: this.showInternalSignals,
+      });
+      this.recomputeOverlayOnly();
     }
-    this.presentedWaveform = buildPresentedWaveform(this.rawWaveform, {
-      debugMap: this.debugMap,
-      diagrams: this.diagrams,
-      structs: this.structs,
-      showInternalSignals: this.showInternalSignals,
-    });
-    this.recomputeOverlayOnly();
+    if (this.activeSource) {
+      this.applySourceHighlights(this.activeSource.file, this.activeSource.line);
+    }
   }
 
   private recomputeOverlayOnly(): void {

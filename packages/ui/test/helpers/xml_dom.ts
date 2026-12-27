@@ -253,9 +253,10 @@ export class TestDomEvent {
   public readonly type: string;
   public readonly bubbles: boolean;
   public target: TestDomElement | null = null;
-  public currentTarget: TestDomElement | null = null;
+  public currentTarget: unknown = null;
   public defaultPrevented = false;
   public button = 0;
+  public buttons?: number;
   public clientX = 0;
   public clientY = 0;
   public offsetX = 0;
@@ -276,17 +277,50 @@ export class TestDomEvent {
   }
 }
 
-export class TestDomElement {
+export class TestDomEventTarget {
+  protected readonly listeners = new Map<string, Set<(ev: unknown) => void>>();
+
+  public addEventListener(type: string, listener: (ev: unknown) => void): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  public removeEventListener(type: string, listener: (ev: unknown) => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  public listenerCount(type: string): number {
+    return this.listeners.get(type)?.size ?? 0;
+  }
+
+  protected invokeListeners(event: TestDomEvent): void {
+    event.currentTarget = this;
+    const handlers = this.listeners.get(event.type);
+    if (handlers) {
+      for (const fn of [...handlers]) {
+        fn(event);
+      }
+    }
+  }
+}
+
+export class TestDomElement extends TestDomEventTarget {
   public readonly tagName: string;
   public readonly ownerDocument: TestDomDocument;
   public parentElement: TestDomElement | null = null;
   public children: TestDomElement[] = [];
   public scrollIntoViewCount = 0;
+  public clientWidth = 0;
+  public clientHeight = 0;
   private readonly attributes = new Map<string, string>();
   private textValue = '';
-  private readonly listeners = new Map<string, Set<(ev: unknown) => void>>();
 
   public constructor(tagName: string, ownerDocument: TestDomDocument) {
+    super();
     this.tagName = tagName;
     this.ownerDocument = ownerDocument;
   }
@@ -312,8 +346,12 @@ export class TestDomElement {
   }
 
   public set innerHTML(html: string) {
+    for (const old of this.children) {
+      old.parentElement = null;
+    }
     this.children = [];
     this.textValue = '';
+    this.ownerDocument.reconcileActiveElement();
     if (!html.trim()) {
       return;
     }
@@ -368,6 +406,17 @@ export class TestDomElement {
     for (const n of nodes) {
       this.appendChild(n);
     }
+    this.ownerDocument.reconcileActiveElement();
+  }
+
+  public focus(): void {
+    this.ownerDocument.activeElement = this;
+  }
+
+  public blur(): void {
+    if (this.ownerDocument.activeElement === this) {
+      this.ownerDocument.activeElement = this.ownerDocument.body;
+    }
   }
 
   public querySelector(selector: string): TestDomElement | null {
@@ -388,34 +437,23 @@ export class TestDomElement {
     return results;
   }
 
-  public addEventListener(type: string, listener: (ev: unknown) => void): void {
-    let set = this.listeners.get(type);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(type, set);
-    }
-    set.add(listener);
-  }
-
-  public removeEventListener(type: string, listener: (ev: unknown) => void): void {
-    this.listeners.get(type)?.delete(listener);
-  }
-
   public dispatchEvent(event: TestDomEvent): boolean {
     event.target = this;
     let cur: TestDomElement | null = this;
+    let topVisited: TestDomElement | null = null;
     while (cur) {
-      event.currentTarget = cur;
-      const handlers = cur.listeners.get(event.type);
-      if (handlers) {
-        for (const fn of [...handlers]) {
-          fn(event);
-        }
-      }
+      topVisited = cur;
+      cur.invokeListeners(event);
       if (!event.bubbles) {
-        break;
+        return !event.defaultPrevented;
       }
       cur = cur.parentElement;
+    }
+    if (
+      event.bubbles &&
+      (topVisited === this.ownerDocument.body || topVisited === this.ownerDocument.head)
+    ) {
+      this.ownerDocument.notifyBubbledEvent(event);
     }
     return !event.defaultPrevented;
   }
@@ -425,17 +463,52 @@ export class TestDomElement {
   }
 }
 
-export class TestDomDocument {
+export class TestDomWindow extends TestDomEventTarget {
+  public dispatchEvent(event: TestDomEvent): boolean {
+    this.invokeListeners(event);
+    return !event.defaultPrevented;
+  }
+}
+
+export class TestDomDocument extends TestDomEventTarget {
   public readonly head: TestDomElement;
   public readonly body: TestDomElement;
+  public readonly defaultView: TestDomWindow;
+  public activeElement: TestDomElement;
 
   public constructor() {
+    super();
     this.head = new TestDomElement('head', this);
     this.body = new TestDomElement('body', this);
+    this.defaultView = new TestDomWindow();
+    this.activeElement = this.body;
   }
 
   public createElement(tagName: string): TestDomElement {
     return new TestDomElement(tagName, this);
+  }
+
+  public dispatchEvent(event: TestDomEvent): boolean {
+    this.notifyBubbledEvent(event);
+    return !event.defaultPrevented;
+  }
+
+  public notifyBubbledEvent(event: TestDomEvent): void {
+    this.invokeListeners(event);
+    if (event.bubbles) {
+      this.defaultView.dispatchEvent(event);
+    }
+  }
+
+  public reconcileActiveElement(): void {
+    let cur: TestDomElement | null = this.activeElement;
+    while (cur) {
+      if (cur === this.body || cur === this.head) {
+        return;
+      }
+      cur = cur.parentElement;
+    }
+    this.activeElement = this.body;
   }
 }
 

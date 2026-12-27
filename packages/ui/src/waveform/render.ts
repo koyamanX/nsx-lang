@@ -76,13 +76,15 @@ function renderOneBitTrack(
   rowHeight: number,
   pxPerCycle: number,
   clockRisingEdge: boolean,
+  synthesizeClockPeriods: boolean,
+  activeCycleSet: ReadonlySet<number>,
 ): string {
   const highY = rowTop + 7;
   const midY = rowTop + rowHeight * 0.5;
   const lowY = rowTop + rowHeight - 7;
   const parts: string[] = [];
 
-  if (row.kind === 'clock') {
+  if (row.kind === 'clock' && synthesizeClockPeriods) {
     let d = '';
     for (let c = startCycle; c < endCycle; c += 1) {
       const x0 = timelineX + (c - startCycle) * pxPerCycle;
@@ -103,11 +105,11 @@ function renderOneBitTrack(
     let c = startCycle;
     while (c < endCycle) {
       const raw = normalizeFourStateBits(row.cycleBinValues[c] ?? '0', 1);
-      const isActive = row.activeCycles.includes(c) || raw === '1';
+      const isActive = activeCycleSet.has(c) || raw === '1';
       let runEnd = c + 1;
       while (runEnd < endCycle) {
         const nextRaw = normalizeFourStateBits(row.cycleBinValues[runEnd] ?? '0', 1);
-        const nextActive = row.activeCycles.includes(runEnd) || nextRaw === '1';
+        const nextActive = activeCycleSet.has(runEnd) || nextRaw === '1';
         if (nextActive !== isActive) break;
         runEnd += 1;
       }
@@ -325,7 +327,12 @@ export function renderWaveformSvg(
   const rowH = options.rowHeight ?? 30;
   const pxPerCycle = controller.getPixelsPerCycle();
 
-  const totalCycles = Math.max(1, wf.numCycles);
+  const safeNumCycles =
+    typeof wf.numCycles === 'number' && Number.isFinite(wf.numCycles)
+      ? Math.max(0, Math.trunc(wf.numCycles))
+      : 0;
+  const synthesizeClockPeriods = wf.samplingMode !== 'edge';
+  const totalCycles = Math.max(1, safeNumCycles);
   const startCycle = Math.min(totalCycles - 1, Math.max(0, Math.floor(controller.getScrollCycleOffset())));
   const endCycle = totalCycles;
   const renderedCycles = Math.max(1, endCycle - startCycle);
@@ -337,7 +344,7 @@ export function renderWaveformSvg(
   const delta = controller.getCursorDelta();
 
   const lines: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fmtSvgNum(canvasW)} ${fmtSvgNum(canvasH)}" width="${fmtSvgNum(canvasW)}" height="${fmtSvgNum(canvasH)}" data-waveform-format="${escapeXml(wf.format)}" data-module="${escapeXml(wf.moduleName)}" data-num-cycles="${wf.numCycles}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fmtSvgNum(canvasW)} ${fmtSvgNum(canvasH)}" width="${fmtSvgNum(canvasW)}" height="${fmtSvgNum(canvasH)}" data-waveform-format="${escapeXml(String(wf.format))}" data-module="${escapeXml(String(wf.moduleName))}" data-num-cycles="${escapeXml(String(safeNumCycles))}">`,
     renderWaveformDefs(),
     `  <rect class="nsx-wave-bg" x="0" y="0" width="${fmtSvgNum(canvasW)}" height="${fmtSvgNum(canvasH)}"/>`,
     `  <rect class="nsx-wave-header-bg" x="0" y="0" width="${fmtSvgNum(canvasW)}" height="${HEADER_HEIGHT}"/>`,
@@ -348,8 +355,8 @@ export function renderWaveformSvg(
     ? `C1:${delta.cycleA} | C2:${delta.cycleB} | Δ:${delta.delta}c`
     : `Cursor: C${primaryCursor}`;
   lines.push(
-    `  <g class="nsx-wave-header" data-primary-cursor="${primaryCursor}"${delta ? ` data-cursor-delta="${delta.delta}"` : ''}>`,
-    `    <text x="10" y="18" class="nsx-wave-title">${escapeXml(wf.moduleName)} (${wf.numCycles} cycles)</text>`,
+    `  <g class="nsx-wave-header" data-primary-cursor="${escapeXml(String(primaryCursor))}"${delta ? ` data-cursor-delta="${escapeXml(String(delta.delta))}"` : ''}>`,
+    `    <text x="10" y="18" class="nsx-wave-title">${escapeXml(String(wf.moduleName))} (${escapeXml(String(safeNumCycles))} cycles)</text>`,
     `    <text x="10" y="34" class="nsx-wave-ruler-text">${escapeXml(deltaText)}</text>`,
     '  </g>',
   );
@@ -358,12 +365,13 @@ export function renderWaveformSvg(
   lines.push('  <g class="nsx-wave-ruler">');
   for (let c = startCycle; c < endCycle; c += 1) {
     const x = labelW + (c - startCycle) * pxPerCycle;
-    const ts = wf.timestamps[c] ?? c * 10;
+    const rawTs = Array.isArray(wf.timestamps) ? wf.timestamps[c] : undefined;
+    const ts = typeof rawTs === 'number' && Number.isFinite(rawTs) ? rawTs : c * 10;
     lines.push(
       `    <line class="nsx-wave-grid-line" x1="${fmtSvgNum(x)}" y1="${HEADER_HEIGHT}" x2="${fmtSvgNum(x)}" y2="${fmtSvgNum(canvasH)}"/>`,
       `    <line class="nsx-wave-ruler-tick" x1="${fmtSvgNum(x)}" y1="${HEADER_HEIGHT - 10}" x2="${fmtSvgNum(x)}" y2="${HEADER_HEIGHT}"/>`,
       `    <text x="${fmtSvgNum(x + 4)}" y="17" class="nsx-wave-ruler-text">C${c}</text>`,
-      `    <text x="${fmtSvgNum(x + 4)}" y="33" class="nsx-wave-sig-scope">${ts}${escapeXml(wf.timescale)}</text>`,
+      `    <text x="${fmtSvgNum(x + 4)}" y="33" class="nsx-wave-sig-scope">${escapeXml(String(ts))}${escapeXml(String(wf.timescale ?? ''))}</text>`,
     );
   }
   lines.push('  </g>');
@@ -373,16 +381,18 @@ export function renderWaveformSvg(
     delta &&
     secondaryCursor !== null &&
     primaryCursor >= startCycle &&
-    secondaryCursor >= startCycle
+    secondaryCursor >= startCycle &&
+    primaryCursor < endCycle &&
+    secondaryCursor < endCycle
   ) {
     const xA = labelW + (primaryCursor - startCycle + 0.5) * pxPerCycle;
     const xB = labelW + (secondaryCursor - startCycle + 0.5) * pxPerCycle;
     const spanX = Math.min(xA, xB);
     const spanW = Math.abs(xB - xA);
     lines.push(
-      `  <g class="nsx-wave-cursor-measurement" data-cycle-a="${delta.cycleA}" data-cycle-b="${delta.cycleB}" data-delta-cycles="${delta.delta}">`,
+      `  <g class="nsx-wave-cursor-measurement" data-cycle-a="${escapeXml(String(delta.cycleA))}" data-cycle-b="${escapeXml(String(delta.cycleB))}" data-delta-cycles="${escapeXml(String(delta.delta))}">`,
       `    <rect class="nsx-wave-cursor-span" x="${fmtSvgNum(spanX)}" y="${HEADER_HEIGHT}" width="${fmtSvgNum(spanW)}" height="${fmtSvgNum(canvasH - HEADER_HEIGHT)}"/>`,
-      `    <text x="${fmtSvgNum(spanX + spanW * 0.5)}" y="${HEADER_HEIGHT + 11}" text-anchor="middle" class="nsx-wave-title">Δ = ${delta.delta}</text>`,
+      `    <text x="${fmtSvgNum(spanX + spanW * 0.5)}" y="${HEADER_HEIGHT + 11}" text-anchor="middle" class="nsx-wave-title">Δ = ${escapeXml(String(delta.delta))}</text>`,
       '  </g>',
     );
   }
@@ -395,12 +405,13 @@ export function renderWaveformSvg(
     const isRowHighlighted = highlighted.has(row.id);
     const rowClasses = ['nsx-wave-row', isRowHighlighted ? 'nsx-highlighted' : ''].filter(Boolean).join(' ');
     const bgClass = idx % 2 === 0 ? 'nsx-wave-row-bg nsx-wave-row-even' : 'nsx-wave-row-bg nsx-wave-row-odd';
+    const activeCycleSet = new Set(row.activeCycles);
 
     const curRaw = row.cycleBinValues[primaryCursor] ?? '0';
     const curState = classifyFourState(curRaw);
     const curValStr =
       row.kind === 'proc'
-        ? row.activeCycles.includes(primaryCursor) || curRaw === '1'
+        ? activeCycleSet.has(primaryCursor) || curRaw === '1'
           ? 'ACTIVE'
           : 'idle'
         : formatWaveformValue(curRaw, row.width, radix, {
@@ -423,7 +434,7 @@ export function renderWaveformSvg(
     const fullLabel = `${subScopePrefix}${row.shortLabel}${widthSuffix}`;
 
     lines.push(
-      `    <g id="${escapeXml(row.id)}" class="${rowClasses}" data-signal-id="${escapeXml(row.id)}" data-signal-name="${escapeXml(row.logicalName)}" data-signal-kind="${escapeXml(row.kind)}" data-radix="${radix}"${renderSourceDataAttrs(row.loc)}>`,
+      `    <g id="${escapeXml(row.id)}" class="${rowClasses}" data-signal-id="${escapeXml(row.id)}" data-signal-name="${escapeXml(row.logicalName)}" data-signal-kind="${escapeXml(row.kind)}" data-radix="${escapeXml(String(radix))}"${renderSourceDataAttrs(row.loc)}>`,
       `      <rect class="${bgClass}" x="0" y="${fmtSvgNum(rowTop)}" width="${fmtSvgNum(canvasW)}" height="${rowH}"/>`,
     );
 
@@ -458,7 +469,7 @@ export function renderWaveformSvg(
     );
 
     // Track waveform geometry
-    if (wf.numCycles > 0) {
+    if (safeNumCycles > 0) {
       const isOneBitWave =
         row.kind === 'clock' ||
         row.kind === 'proc' ||
@@ -473,6 +484,8 @@ export function renderWaveformSvg(
             rowH,
             pxPerCycle,
             wf.clockRisingEdge,
+            synthesizeClockPeriods,
+            activeCycleSet,
           )
         : renderBusTrack(row, radix, startCycle, endCycle, labelW, rowTop, rowH, pxPerCycle);
       lines.push(trackSvg);
@@ -483,10 +496,16 @@ export function renderWaveformSvg(
   lines.push('  </g>');
 
   // Formal verification violation marker
-  if (wf.violationCycle !== undefined && wf.violationCycle >= startCycle && wf.violationCycle < endCycle) {
-    const vx = labelW + (wf.violationCycle - startCycle + 0.5) * pxPerCycle;
+  if (
+    typeof wf.violationCycle === 'number' &&
+    Number.isFinite(wf.violationCycle) &&
+    wf.violationCycle >= startCycle &&
+    wf.violationCycle < endCycle
+  ) {
+    const safeViolationCycle = Math.trunc(wf.violationCycle);
+    const vx = labelW + (safeViolationCycle - startCycle + 0.5) * pxPerCycle;
     lines.push(
-      `  <g class="nsx-wave-violation-marker" data-violation-cycle="${wf.violationCycle}">`,
+      `  <g class="nsx-wave-violation-marker" data-violation-cycle="${escapeXml(String(safeViolationCycle))}">`,
       `    <line class="nsx-wave-violation-line" x1="${fmtSvgNum(vx)}" y1="${HEADER_HEIGHT}" x2="${fmtSvgNum(vx)}" y2="${fmtSvgNum(canvasH)}"/>`,
       '  </g>',
     );

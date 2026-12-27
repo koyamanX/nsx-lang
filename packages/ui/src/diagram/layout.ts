@@ -222,17 +222,29 @@ function isRightBoundary(kind: string): boolean {
   return kind === 'boundary_output' || kind === 'boundary_control_out';
 }
 
-function needsAutoLayout(nodes: NormalizedDiagramNode[]): boolean {
+function hasExplicitNodeCoords(raw: DiagramNodeJson): boolean {
+  return (
+    typeof raw.x === 'number' &&
+    Number.isFinite(raw.x) &&
+    typeof raw.y === 'number' &&
+    Number.isFinite(raw.y)
+  );
+}
+
+function needsAutoLayout(
+  nodes: NormalizedDiagramNode[],
+  rawNodes: DiagramNodeJson[],
+): boolean {
   if (nodes.length === 0) {
     return false;
   }
   if (nodes.some((n) => n.width <= 0 || n.height <= 0)) {
     return true;
   }
-  if (nodes.length === 1) {
-    return nodes[0]!.x <= 0 && nodes[0]!.y <= 0;
+  if (rawNodes.every((raw) => !hasExplicitNodeCoords(raw))) {
+    return true;
   }
-  return nodes.every((n) => n.x === 0 && n.y === 0);
+  return nodes.length > 1 && nodes.every((n) => n.x === 0 && n.y === 0);
 }
 
 function computeNodeLayers(graph: NormalizedDiagramGraph): Map<string, number> {
@@ -406,6 +418,9 @@ export function layoutDiagramGraph(graph: NormalizedDiagramGraph): NormalizedDia
   for (const n of graph.nodes) {
     sizeSingleNode(n);
   }
+  for (const e of graph.edges) {
+    delete e.sections;
+  }
 
   const selfLoopIds = new Set<string>();
   for (const e of graph.edges) {
@@ -485,7 +500,19 @@ export function normalizeDiagramGraph(
         ports: n.ports.map((p) => ({ ...p, properties: { ...p.properties } })),
         properties: { ...n.properties },
       })),
-      edges: input.edges.map((e) => ({ ...e })),
+      edges: input.edges.map((e) => ({
+        ...e,
+        ...(e.sections
+          ? {
+              sections: e.sections.map((sec) => ({
+                ...sec,
+                startPoint: { ...sec.startPoint },
+                endPoint: { ...sec.endPoint },
+                ...(sec.bendPoints ? { bendPoints: sec.bendPoints.map((bp) => ({ ...bp })) } : {}),
+              })),
+            }
+          : {}),
+      })),
     };
     return options.forceAutoLayout ? layoutDiagramGraph(cloned) : cloned;
   }
@@ -511,7 +538,7 @@ export function normalizeDiagramGraph(
     edges,
   };
 
-  if (options.forceAutoLayout || needsAutoLayout(graph.nodes)) {
+  if (options.forceAutoLayout || needsAutoLayout(graph.nodes, rawNodes)) {
     return layoutDiagramGraph(graph);
   }
 

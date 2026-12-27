@@ -98,8 +98,10 @@ export class WaveformViewportController {
   }
 
   public setScrollCycleOffset(offsetCycles: number, maxCycles?: number): number {
-    const upper = maxCycles && maxCycles > 1 ? maxCycles - 1 : Number.MAX_SAFE_INTEGER;
-    this.scrollCycleOffset = Math.max(0, Math.min(upper, offsetCycles));
+    const safeOffset = Number.isFinite(offsetCycles) ? offsetCycles : 0;
+    const upper =
+      maxCycles !== undefined && maxCycles > 0 ? maxCycles - 1 : Number.MAX_SAFE_INTEGER;
+    this.scrollCycleOffset = Math.max(0, Math.min(upper, safeOffset));
     this.onChange?.();
     return this.scrollCycleOffset;
   }

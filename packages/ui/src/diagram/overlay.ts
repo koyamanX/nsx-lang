@@ -13,6 +13,7 @@ import type {
   PresentedWaveformModel,
 } from '../types.js';
 import { sourceLocationMatchesLine } from '../utils/source.js';
+import { getOwnRecordValue } from '../utils/xml.js';
 import { classifyFourState, formatWaveformValue } from '../waveform/format.js';
 
 function classifyHealth(rawBin: string): LiveValueHealth {
@@ -26,13 +27,33 @@ function stripWidthSuffix(label: string): string {
   return label.replace(/\[\d+(?::\d+)?\]$/, '').trim();
 }
 
-function buildRowLookup(model: PresentedWaveformModel): Map<string, PresentedSignalRow> {
+function buildRowLookup(rows: readonly PresentedSignalRow[]): Map<string, PresentedSignalRow> {
   const lookup = new Map<string, PresentedSignalRow>();
-  for (const row of model.rows) {
-    for (const key of [row.logicalName, row.rawName, row.shortLabel, ...row.aliases]) {
-      if (key && !lookup.has(key)) {
-        lookup.set(key, row);
+  for (const row of rows) {
+    for (const exactKey of [row.logicalName, row.rawName]) {
+      if (exactKey && !lookup.has(exactKey)) {
+        lookup.set(exactKey, row);
       }
+    }
+  }
+
+  const aliasOwner = new Map<string, PresentedSignalRow | null>();
+  for (const row of rows) {
+    for (const aliasKey of [row.shortLabel, ...row.aliases]) {
+      if (!aliasKey || lookup.has(aliasKey)) {
+        continue;
+      }
+      if (!aliasOwner.has(aliasKey)) {
+        aliasOwner.set(aliasKey, row);
+      } else if (aliasOwner.get(aliasKey) !== row) {
+        aliasOwner.set(aliasKey, null);
+      }
+    }
+  }
+
+  for (const [aliasKey, owner] of aliasOwner.entries()) {
+    if (owner !== null && !lookup.has(aliasKey)) {
+      lookup.set(aliasKey, owner);
     }
   }
   return lookup;
@@ -52,29 +73,202 @@ function formatRowAtCycle(row: PresentedSignalRow, cycle: number): { formatted: 
   };
 }
 
-function isControlFiredAtCycle(
-  candidates: string[],
-  firedSet: Set<string>,
-  lookup: Map<string, PresentedSignalRow>,
+interface ScopedControlSpec {
+  instName: string;
+  ctrlName: string;
+}
+
+interface ParsedFiredControl {
+  scope: string;
+  leaf: string;
+}
+
+interface BlockControlMatchContext {
+  firedEntries: ParsedFiredControl[];
+  controlLookup: Map<string, PresentedSignalRow>;
+  controlEndpointCounts: Map<string, number>;
+}
+
+function sanitizeInstanceToken(instName: string): string {
+  return instName.replace(/\[(\d+)\]/g, '_$1');
+}
+
+function parseFiredControlEntries(
+  rawFired: readonly string[],
+  moduleName: string,
+  knownInstances: readonly string[],
+): ParsedFiredControl[] {
+  const sortedInsts = [...knownInstances].sort((a, b) => b.length - a.length);
+  const modPrefix = moduleName ? `${moduleName}.` : '';
+  return rawFired
+    .filter(Boolean)
+    .map((raw) => {
+      const rel = modPrefix && raw.startsWith(modPrefix) ? raw.slice(modPrefix.length) : raw;
+      const lastDot = rel.lastIndexOf('.');
+      if (lastDot >= 0) {
+        return {
+          scope: rel.slice(0, lastDot),
+          leaf: rel.slice(lastDot + 1),
+        };
+      }
+      if (!rel.startsWith('__')) {
+        for (const inst of sortedInsts) {
+          const prefix = `${inst}__`;
+          if (rel.startsWith(prefix) && rel.length > prefix.length) {
+            return {
+              scope: inst,
+              leaf: rel.slice(prefix.length),
+            };
+          }
+        }
+      }
+      return { scope: '', leaf: rel };
+    });
+}
+
+function buildBlockControlMatchContext(
+  graph: NormalizedDiagramGraph,
+  model: PresentedWaveformModel,
+  cycle: number,
+): BlockControlMatchContext {
+  const instSet = new Set<string>();
+  const controlEndpointCounts = new Map<string, number>();
+
+  for (const node of graph.nodes) {
+    const inst = node.properties['instance_name'] ?? '';
+    if (inst) {
+      instSet.add(inst);
+      instSet.add(sanitizeInstanceToken(inst));
+    }
+    for (const port of node.ports) {
+      if (port.portKind !== 'control') continue;
+      const names = new Set<string>([port.name]);
+      if (!inst && node.properties['port_name']) {
+        names.add(node.properties['port_name']);
+      }
+      for (const nm of names) {
+        if (nm) {
+          controlEndpointCounts.set(nm, (controlEndpointCounts.get(nm) ?? 0) + 1);
+        }
+      }
+    }
+  }
+
+  const allControlCapableRows = [...model.rows, ...(model.hiddenControlRows ?? [])];
+  for (const row of allControlCapableRows) {
+    if (row.scopePath.length > 1) {
+      const subScope = row.scopePath.slice(1).join('.');
+      instSet.add(subScope);
+      instSet.add(sanitizeInstanceToken(subScope));
+    }
+  }
+
+  return {
+    firedEntries: parseFiredControlEntries(
+      model.waveform.firedControlsByCycle[cycle] ?? [],
+      model.waveform.moduleName,
+      [...instSet],
+    ),
+    controlLookup: buildRowLookup(allControlCapableRows),
+    controlEndpointCounts,
+  };
+}
+
+function leafMatchesControlName(leaf: string, ctrlName: string): boolean {
+  if (!leaf || !ctrlName) return false;
+  if (leaf === ctrlName || leaf === `__act_${ctrlName}` || leaf === `__func_${ctrlName}`) {
+    return true;
+  }
+  return (
+    leaf.startsWith('__') &&
+    (leaf.endsWith(`__act_${ctrlName}`) || leaf.endsWith(`__func_${ctrlName}`))
+  );
+}
+
+function scopeMatchesInstance(scope: string, instName: string): boolean {
+  const san = sanitizeInstanceToken(instName);
+  return (
+    scope === instName ||
+    scope === san ||
+    scope.endsWith(`.${instName}`) ||
+    scope.endsWith(`.${san}`)
+  );
+}
+
+function isRowActiveAtCycle(row: PresentedSignalRow | undefined, cycle: number): boolean {
+  if (!row) return false;
+  if (row.activeCycles.includes(cycle)) {
+    return true;
+  }
+  const bits = row.cycleBinValues[cycle];
+  return Boolean(bits && bits.includes('1') && !bits.toLowerCase().includes('x'));
+}
+
+function isTopLevelControlActive(
+  ctrlName: string,
+  ctx: BlockControlMatchContext,
   cycle: number,
 ): boolean {
-  for (const cand of candidates) {
-    if (!cand) continue;
-    if (firedSet.has(cand)) {
+  if (
+    ctx.firedEntries.some(
+      (entry) => entry.scope === '' && leafMatchesControlName(entry.leaf, ctrlName),
+    )
+  ) {
+    return true;
+  }
+  for (const key of [ctrlName, `__act_${ctrlName}`, `__func_${ctrlName}`]) {
+    const row = ctx.controlLookup.get(key);
+    if (row && row.scopePath.length <= 1 && isRowActiveAtCycle(row, cycle)) {
       return true;
     }
-    for (const fired of firedSet) {
-      if (fired === cand || fired.endsWith(`.${cand}`) || fired.includes(`__act_${cand}`) || fired.includes(`__func_${cand}`)) {
+  }
+  return false;
+}
+
+function isScopedControlFiredAtCycle(
+  specs: readonly ScopedControlSpec[],
+  ctx: BlockControlMatchContext,
+  cycle: number,
+): boolean {
+  for (const { instName, ctrlName } of specs) {
+    if (!ctrlName) continue;
+    if (!instName) {
+      if (isTopLevelControlActive(ctrlName, ctx, cycle)) {
         return true;
+      }
+      continue;
+    }
+
+    if (
+      ctx.firedEntries.some(
+        (entry) =>
+          entry.scope !== '' &&
+          scopeMatchesInstance(entry.scope, instName) &&
+          leafMatchesControlName(entry.leaf, ctrlName),
+      )
+    ) {
+      return true;
+    }
+
+    const san = sanitizeInstanceToken(instName);
+    const prefixes = instName === san ? [instName] : [instName, san];
+    for (const pfx of prefixes) {
+      for (const cand of [
+        `${pfx}.${ctrlName}`,
+        `${pfx}__${ctrlName}`,
+        `${pfx}.__act_${ctrlName}`,
+        `${pfx}____act_${ctrlName}`,
+        `${pfx}.__func_${ctrlName}`,
+        `${pfx}____func_${ctrlName}`,
+      ]) {
+        if (isRowActiveAtCycle(ctx.controlLookup.get(cand), cycle)) {
+          return true;
+        }
       }
     }
-    const row = lookup.get(cand);
-    if (row) {
-      if (row.activeCycles.includes(cycle)) {
-        return true;
-      }
-      const bits = row.cycleBinValues[cycle];
-      if (bits && bits.includes('1') && !bits.toLowerCase().includes('x')) {
+
+    if ((ctx.controlEndpointCounts.get(ctrlName) ?? 0) <= 1) {
+      if (isTopLevelControlActive(ctrlName, ctx, cycle)) {
         return true;
       }
     }
@@ -86,36 +280,41 @@ function resolveBlockPortOverlay(
   node: NormalizedDiagramNode,
   port: NormalizedDiagramPort,
   lookup: Map<string, PresentedSignalRow>,
-  firedSet: Set<string>,
+  ctrlCtx: BlockControlMatchContext,
   cycle: number,
 ): DiagramPortLiveValue | null {
   const instName = node.properties['instance_name'] ?? '';
   const portBaseName = node.properties['port_name'] ?? port.name;
 
   if (port.portKind === 'control') {
-    const ctrlCandidates = instName
-      ? [`${instName}.${port.name}`, `${instName}__${port.name}`, port.name]
-      : [portBaseName, port.name];
-    if (!isControlFiredAtCycle(ctrlCandidates, firedSet, lookup, cycle)) {
+    const specs: ScopedControlSpec[] = instName
+      ? [{ instName, ctrlName: port.name }]
+      : [
+          { instName: '', ctrlName: portBaseName },
+          ...(port.name !== portBaseName ? [{ instName: '', ctrlName: port.name }] : []),
+        ];
+    if (!isScopedControlFiredAtCycle(specs, ctrlCtx, cycle)) {
       return null;
     }
     return {
       portId: port.id,
       nodeId: node.id,
-      signalName: ctrlCandidates[0]!,
+      signalName: instName ? `${instName}.${port.name}` : portBaseName,
       formattedValue: 'ACTIVE',
       rawBin: '1',
       health: 'active',
     };
   }
 
+  const san = instName ? sanitizeInstanceToken(instName) : '';
+  const instPrefixes = instName ? (instName === san ? [instName] : [instName, san]) : [];
   const candidates = instName
-    ? [
-        `${instName}.${port.name}`,
-        `${instName}__${port.name}`,
-        `${instName}.__out_${port.name}`,
-        `${instName}____out_${port.name}`,
-      ]
+    ? instPrefixes.flatMap((pfx) => [
+        `${pfx}.${port.name}`,
+        `${pfx}__${port.name}`,
+        `${pfx}.__out_${port.name}`,
+        `${pfx}____out_${port.name}`,
+      ])
     : [portBaseName, port.name, `__out_${portBaseName}`];
 
   for (const cand of candidates) {
@@ -135,37 +334,87 @@ function resolveBlockPortOverlay(
   return null;
 }
 
+function buildControlEdgeSpecs(
+  edge: NormalizedDiagramEdge,
+  srcNode: NormalizedDiagramNode | undefined,
+  dstNode: NormalizedDiagramNode | undefined,
+): ScopedControlSpec[] {
+  const specs: ScopedControlSpec[] = [];
+  const srcInst = srcNode?.properties['instance_name'] ?? '';
+  const dstInst = dstNode?.properties['instance_name'] ?? '';
+  const srcPortObj = srcNode?.ports.find((p) => p.id === edge.sourcePort);
+  const dstPortObj = dstNode?.ports.find((p) => p.id === edge.targetPort);
+
+  if (srcPortObj) {
+    specs.push({ instName: srcInst, ctrlName: srcPortObj.name });
+  } else if (srcNode?.properties['port_name']) {
+    specs.push({ instName: srcInst, ctrlName: srcNode.properties['port_name'] });
+  }
+
+  if (dstPortObj) {
+    specs.push({ instName: dstInst, ctrlName: dstPortObj.name });
+  } else if (dstNode?.properties['port_name']) {
+    specs.push({ instName: dstInst, ctrlName: dstNode.properties['port_name'] });
+  }
+
+  for (const rawPart of edge.label.split(/\s*->\s*|\s*,\s*/)) {
+    const tok = stripWidthSuffix(rawPart).replace(/\(\)$/, '').trim();
+    if (!tok) continue;
+    const dotIdx = tok.lastIndexOf('.');
+    if (dotIdx >= 0) {
+      specs.push({
+        instName: tok.slice(0, dotIdx),
+        ctrlName: tok.slice(dotIdx + 1),
+      });
+    } else if (srcNode && !srcInst && srcNode.properties['port_name'] === tok) {
+      specs.push({ instName: '', ctrlName: tok });
+    } else if (dstNode && !dstInst && dstNode.properties['port_name'] === tok) {
+      specs.push({ instName: '', ctrlName: tok });
+    } else if (dstInst && (!srcInst || dstPortObj?.name === tok)) {
+      specs.push({ instName: dstInst, ctrlName: tok });
+    } else if (srcInst) {
+      specs.push({ instName: srcInst, ctrlName: tok });
+    } else {
+      specs.push({ instName: '', ctrlName: tok });
+    }
+  }
+
+  return specs;
+}
+
 function resolveBlockEdgeOverlay(
   edge: NormalizedDiagramEdge,
   portValues: Record<string, DiagramPortLiveValue>,
   nodeById: Map<string, NormalizedDiagramNode>,
   lookup: Map<string, PresentedSignalRow>,
-  firedSet: Set<string>,
+  ctrlCtx: BlockControlMatchContext,
   cycle: number,
 ): DiagramEdgeLiveValue | null {
   if (edge.edgeKind === 'control') {
-    const srcPortVal = portValues[edge.sourcePort];
-    const dstPortVal = portValues[edge.targetPort];
+    const srcPortVal = getOwnRecordValue(portValues, edge.sourcePort);
+    const dstPortVal = getOwnRecordValue(portValues, edge.targetPort);
     const srcNode = nodeById.get(edge.sourceNode);
     const dstNode = nodeById.get(edge.targetNode);
     const labelBase = stripWidthSuffix(edge.label).replace(/\(\)$/, '');
-    const candidates = [
-      labelBase,
-      srcNode?.properties['port_name'] ?? '',
-      dstNode?.properties['port_name'] ?? '',
-    ].filter(Boolean);
+    const specs = buildControlEdgeSpecs(edge, srcNode, dstNode);
 
     const active =
       srcPortVal?.health === 'active' ||
       dstPortVal?.health === 'active' ||
-      isControlFiredAtCycle(candidates, firedSet, lookup, cycle);
+      isScopedControlFiredAtCycle(specs, ctrlCtx, cycle);
 
     if (!active) {
       return null;
     }
+    const firstSpec = specs[0];
+    const fallbackName = firstSpec
+      ? firstSpec.instName
+        ? `${firstSpec.instName}.${firstSpec.ctrlName}`
+        : firstSpec.ctrlName
+      : labelBase || edge.id;
     return {
       edgeId: edge.id,
-      signalName: srcPortVal?.signalName ?? dstPortVal?.signalName ?? (labelBase || edge.id),
+      signalName: srcPortVal?.signalName ?? dstPortVal?.signalName ?? fallbackName,
       formattedValue: 'ACTIVE',
       rawBin: '1',
       health: 'active',
@@ -193,7 +442,9 @@ function resolveBlockEdgeOverlay(
     }
   }
 
-  const fallbackPort = portValues[edge.sourcePort] ?? portValues[edge.targetPort];
+  const fallbackPort =
+    getOwnRecordValue(portValues, edge.sourcePort) ??
+    getOwnRecordValue(portValues, edge.targetPort);
   if (fallbackPort) {
     return {
       edgeId: edge.id,
@@ -213,13 +464,13 @@ function populateBlockOverlay(
   cycle: number,
   overlay: DiagramCycleOverlay,
 ): void {
-  const lookup = buildRowLookup(model);
-  const firedSet = new Set(model.waveform.firedControlsByCycle[cycle] ?? []);
+  const lookup = buildRowLookup(model.rows);
+  const ctrlCtx = buildBlockControlMatchContext(graph, model, cycle);
   const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
 
   for (const node of graph.nodes) {
     for (const port of node.ports) {
-      const pv = resolveBlockPortOverlay(node, port, lookup, firedSet, cycle);
+      const pv = resolveBlockPortOverlay(node, port, lookup, ctrlCtx, cycle);
       if (pv) {
         overlay.portValues[port.id] = pv;
         if (pv.health === 'active' && (node.kind.startsWith('boundary_control_') || node.kind === 'control_logic')) {
@@ -234,10 +485,10 @@ function populateBlockOverlay(
   }
 
   for (const edge of graph.edges) {
-    const ev = resolveBlockEdgeOverlay(edge, overlay.portValues, nodeById, lookup, firedSet, cycle);
+    const ev = resolveBlockEdgeOverlay(edge, overlay.portValues, nodeById, lookup, ctrlCtx, cycle);
     if (ev) {
       overlay.edgeValues[edge.id] = ev;
-      if (!overlay.portValues[edge.targetPort] && edge.targetPort && edge.edgeKind === 'data') {
+      if (!getOwnRecordValue(overlay.portValues, edge.targetPort) && edge.targetPort && edge.edgeKind === 'data') {
         const dstNode = nodeById.get(edge.targetNode);
         if (dstNode) {
           overlay.portValues[edge.targetPort] = {
@@ -390,9 +641,9 @@ export function computeDiagramCycleOverlay(
     cycle: clampedCycle,
     activeFsmStates: [...new Set(activeFsmPairs.map((p) => p.stateName))],
     activeProcs: [...activeProcs],
-    portValues: {},
-    edgeValues: {},
-    activeNodes: {},
+    portValues: Object.create(null) as Record<string, DiagramPortLiveValue>,
+    edgeValues: Object.create(null) as Record<string, DiagramEdgeLiveValue>,
+    activeNodes: Object.create(null) as Record<string, DiagramNodeLiveHighlight>,
   };
 
   if (graph.kind === 'block') {

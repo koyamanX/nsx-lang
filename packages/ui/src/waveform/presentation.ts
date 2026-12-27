@@ -273,10 +273,18 @@ function demangleTrackIdentity(
     /__proc_[A-Za-z0-9_]+_(?:start|finish)$/.test(disp) ||
     /__proc_[A-Za-z0-9_]+_(?:start|finish)$/.test(raw);
 
-  // Strip `__out_` shadow wire prefix
+  // Strip `__out_` shadow wire prefix (top-level or sub-scope `u0.__out_sig`)
+  const subScopeDotPrefix =
+    track.scopePath.length > 1 ? `${track.scopePath.slice(1).join('.')}.` : '';
   let cleanFull = disp;
   if (cleanFull.startsWith('__out_') && cleanFull.length > 6) {
     cleanFull = cleanFull.slice(6);
+  } else if (
+    subScopeDotPrefix &&
+    cleanFull.startsWith(`${subScopeDotPrefix}__out_`) &&
+    cleanFull.length > subScopeDotPrefix.length + 6
+  ) {
+    cleanFull = `${subScopeDotPrefix}${cleanFull.slice(subScopeDotPrefix.length + 6)}`;
   } else if (raw.startsWith('__out_') && raw.length > 6 && cleanFull === raw) {
     cleanFull = raw.slice(6);
   }
@@ -358,6 +366,70 @@ function findMatchingStructDescriptor(
   );
 }
 
+function resolveTrackDebugMeta(
+  track: RawWaveformTrack,
+  bySymbol: Map<string, DebugSymbolMeta>,
+): DebugSymbolMeta | undefined {
+  if (track.scopePath.length <= 1) {
+    return (
+      bySymbol.get(track.rawName) ??
+      bySymbol.get(track.displayName) ??
+      bySymbol.get(track.localName)
+    );
+  }
+
+  const subScopes = track.scopePath.slice(1);
+  const dotPrefix = `${subScopes.join('.')}.`;
+  const svPrefix = `${subScopes.join('__')}__`;
+  const isScopeQualified = (key: string): boolean =>
+    key.startsWith(dotPrefix) || key.startsWith(svPrefix);
+
+  const candidates: string[] = [];
+  for (const key of [track.rawName, track.displayName]) {
+    if (!key) continue;
+    if (isScopeQualified(key)) {
+      candidates.push(key);
+    } else {
+      candidates.push(`${dotPrefix}${key}`, `${svPrefix}${key}`);
+    }
+  }
+  if (track.localName) {
+    candidates.push(`${dotPrefix}${track.localName}`, `${svPrefix}${track.localName}`);
+  }
+
+  for (const cand of candidates) {
+    const hit = bySymbol.get(cand);
+    if (hit) {
+      return hit;
+    }
+  }
+  return undefined;
+}
+
+function isShadowOutTrack(track: RawWaveformTrack): boolean {
+  return (
+    track.rawName.startsWith('__out_') ||
+    track.localName.startsWith('__out_') ||
+    track.displayName.startsWith('__out_') ||
+    track.rawName.includes('____out_') ||
+    track.displayName.includes('.__out_')
+  );
+}
+
+function computeActiveCycles(
+  cycleBinValues: readonly string[],
+  firedCycles: readonly number[],
+): number[] {
+  const firedSet = new Set(firedCycles);
+  const active: number[] = [];
+  cycleBinValues.forEach((val, cyc) => {
+    if (firedSet.has(cyc) || val === '1') {
+      active.push(cyc);
+    }
+  });
+  return active;
+}
+
 export function buildPresentedWaveform(
   waveform: ParsedWaveform,
   options: WaveformPresentationOptions = {},
@@ -374,7 +446,10 @@ export function buildPresentedWaveform(
 
   const rows: PresentedSignalRow[] = [];
   const hiddenControlRows: PresentedSignalRow[] = [];
-  const rowsById: Record<string, PresentedSignalRow> = {};
+  const rowsById: Record<string, PresentedSignalRow> = Object.create(null) as Record<
+    string,
+    PresentedSignalRow
+  >;
   const topLevelRowIds: string[] = [];
   const seenLogicalNames = new Set<string>();
   const loweredStructParents = new Map<string, PresentedSignalRow>();
@@ -387,13 +462,21 @@ export function buildPresentedWaveform(
     }
   };
 
-  for (const track of waveform.tracks) {
-    const meta =
-      bySymbol.get(track.rawName) ??
-      bySymbol.get(track.displayName) ??
-      bySymbol.get(track.localName);
+  const preparedTracks = waveform.tracks.map((track) => {
+    const meta = resolveTrackDebugMeta(track, bySymbol);
     const info = demangleTrackIdentity(track, waveform.moduleName, meta, instanceNames);
+    const isShadow = isShadowOutTrack(track);
+    return { track, meta, info, isShadow };
+  });
 
+  const canonicalLogicalNames = new Set<string>();
+  for (const item of preparedTracks) {
+    if (!(item.info.isInternalHidden && !options.showInternalSignals) && !item.isShadow) {
+      canonicalLogicalNames.add(item.info.logicalName);
+    }
+  }
+
+  for (const { track, meta, info, isShadow } of preparedTracks) {
     if (info.isInternalHidden && !options.showInternalSignals) {
       hiddenControlRows.push({
         id: `internal:${track.rawName}`,
@@ -409,9 +492,7 @@ export function buildPresentedWaveform(
         enumLabels: [],
         cycleBinValues: [...track.cycleBinValues],
         cycleStateNames: [],
-        activeCycles: track.cycleBinValues
-          .map((v, idx) => (v === '1' || track.firedCycles.includes(idx) ? idx : -1))
-          .filter((idx) => idx >= 0),
+        activeCycles: computeActiveCycles(track.cycleBinValues, track.firedCycles),
         childRowIds: [],
         depth: 0,
         isCollapsible: false,
@@ -421,8 +502,11 @@ export function buildPresentedWaveform(
       continue;
     }
 
-    // Deduplicate `__out_<port>` shadow wires when `<port>` was already emitted
-    if (track.rawName.startsWith('__out_') && seenLogicalNames.has(info.logicalName)) {
+    // Deduplicate `__out_<port>` shadow wires regardless of whether `<port>` precedes or follows
+    if (isShadow && canonicalLogicalNames.has(info.logicalName)) {
+      continue;
+    }
+    if (seenLogicalNames.has(info.logicalName)) {
       continue;
     }
     seenLogicalNames.add(info.logicalName);
@@ -436,15 +520,10 @@ export function buildPresentedWaveform(
             ? [...fsmStatesFallback]
             : [];
 
-    const activeCycles: number[] = [];
-    if (info.kind === 'proc' || info.kind === 'control') {
-      const firedSet = new Set(track.firedCycles);
-      track.cycleBinValues.forEach((val, cyc) => {
-        if (firedSet.has(cyc) || val === '1') {
-          activeCycles.push(cyc);
-        }
-      });
-    }
+    const activeCycles =
+      info.kind === 'proc' || info.kind === 'control'
+        ? computeActiveCycles(track.cycleBinValues, track.firedCycles)
+        : [];
 
     if (info.structParentPath && info.structMemberName) {
       let parentRow = loweredStructParents.get(info.structParentPath);

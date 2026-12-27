@@ -58,8 +58,12 @@ export function parseSimWaveformJson(data: SimWaveformJson): ParsedWaveform {
     };
   });
 
+  const explicitSamples =
+    typeof data.num_samples === 'number' && Number.isFinite(data.num_samples)
+      ? Math.max(0, Math.trunc(data.num_samples))
+      : 0;
   const numCycles = Math.max(
-    data.num_samples ?? 0,
+    explicitSamples,
     inferNumCyclesFromTracks(rawTracks),
   );
   for (const t of rawTracks) {
@@ -68,7 +72,9 @@ export function parseSimWaveformJson(data: SimWaveformJson): ParsedWaveform {
 
   const firedControlsByCycle: Record<number, string[]> = {};
   for (const ca of data.control_activity ?? []) {
-    firedControlsByCycle[ca.cycle] = [...(ca.fired_controls ?? [])];
+    if (typeof ca.cycle === 'number' && Number.isInteger(ca.cycle) && ca.cycle >= 0) {
+      firedControlsByCycle[ca.cycle] = [...(ca.fired_controls ?? [])];
+    }
   }
 
   return {
@@ -207,8 +213,13 @@ export function parseVerifyWaveformJson(
     chosenViolation?.memory_writes ?? data.memory_writes ?? data.violations?.[0]?.memory_writes ?? [];
   const clockMeta = chosenViolation?.clock ?? data.clock ?? data.violations?.[0]?.clock;
   const resetMeta = chosenViolation?.reset ?? data.reset ?? data.violations?.[0]?.reset;
+  const rawDeclaredCycles = chosenViolation?.num_cycles ?? data.num_cycles ?? 0;
+  const declaredCycles =
+    typeof rawDeclaredCycles === 'number' && Number.isFinite(rawDeclaredCycles)
+      ? Math.max(0, Math.trunc(rawDeclaredCycles))
+      : 0;
   const baseCycles = Math.max(
-    chosenViolation?.num_cycles ?? data.num_cycles ?? 0,
+    declaredCycles,
     rawSignals.reduce((m, s) => Math.max(m, s.values_bin?.length ?? 0), 0),
   );
   const hasPostEdge = rawSignals.some((s) => Boolean(s.post_edge_bin || s.post_edge_state));
@@ -262,6 +273,14 @@ export function parseVerifyWaveformJson(
 
   tracks.push(...buildVerifyMemWriteTracks(moduleName, memWrites, baseCycles, hasPostEdge, prop));
 
+  const validViolationCycle =
+    prop &&
+    typeof prop.violation_cycle === 'number' &&
+    Number.isInteger(prop.violation_cycle) &&
+    prop.violation_cycle >= 0
+      ? prop.violation_cycle
+      : undefined;
+
   return {
     format: 'nsx-verify-json',
     moduleName,
@@ -272,7 +291,12 @@ export function parseVerifyWaveformJson(
     clockRisingEdge: clockRising,
     resetName: resetMeta?.name ?? 'p_reset',
     resetActiveHigh: (resetMeta?.polarity ?? 'active-high') !== 'active-low',
-    ...(prop ? { violationCycle: prop.violation_cycle, violatedProperty: prop } : {}),
+    ...(prop
+      ? {
+          ...(validViolationCycle !== undefined ? { violationCycle: validViolationCycle } : {}),
+          violatedProperty: prop,
+        }
+      : {}),
     tracks,
     firedControlsByCycle: {},
     events: [],
@@ -443,6 +467,53 @@ function parseVcdBodySteps(bodyText: string): VcdStepRecord[] {
   return steps;
 }
 
+function inferVcdClockPolarities(
+  vars: readonly VcdVarDef[],
+  clockCodes: Set<string>,
+  rawSteps: readonly VcdStepRecord[],
+): {
+  activeValByClockCode: Map<string, '0' | '1'>;
+  idleValByClockCode: Map<string, '0' | '1'>;
+} {
+  const activeValByClockCode = new Map<string, '0' | '1'>();
+  const idleValByClockCode = new Map<string, '0' | '1'>();
+
+  for (const v of vars) {
+    if (!v.isClock) continue;
+    let activeOneHits = 0;
+    let activeZeroHits = 0;
+    for (let idx = 1; idx < rawSteps.length; idx += 1) {
+      const step = rawSteps[idx]!;
+      const clkVal = step.changes.get(v.idCode);
+      if (clkVal !== '0' && clkVal !== '1') continue;
+      const hasNonClockChange =
+        step.stringChanges.size > 0 ||
+        [...step.changes.keys()].some((code) => !clockCodes.has(code));
+      if (hasNonClockChange) {
+        if (clkVal === '1') {
+          activeOneHits += 1;
+        } else {
+          activeZeroHits += 1;
+        }
+      }
+    }
+
+    let activeVal: '0' | '1';
+    if (activeZeroHits > activeOneHits) {
+      activeVal = '0';
+    } else if (activeOneHits > activeZeroHits) {
+      activeVal = '1';
+    } else {
+      const initVal = rawSteps[0]?.changes.get(v.idCode);
+      activeVal = initVal === '0' ? '0' : '1';
+    }
+    activeValByClockCode.set(v.idCode, activeVal);
+    idleValByClockCode.set(v.idCode, activeVal === '0' ? '1' : '0');
+  }
+
+  return { activeValByClockCode, idleValByClockCode };
+}
+
 export function parseVcdWaveform(
   vcdText: string,
   options: ParseWaveformOptions = {},
@@ -463,13 +534,18 @@ export function parseVcdWaveform(
   const collapseHalfCycle = options.collapseHalfCycleClock !== false;
 
   const clockCodes = new Set(vars.filter((v) => v.isClock).map((v) => v.idCode));
+  const { activeValByClockCode, idleValByClockCode } = inferVcdClockPolarities(
+    vars,
+    clockCodes,
+    rawSteps,
+  );
   const filteredSteps = collapseHalfCycle && clockCodes.size > 0
     ? rawSteps.filter((step, idx) => {
         if (idx === 0) return true;
         if (step.stringChanges.size > 0) return true;
         if (step.changes.size === 0) return false;
         const onlyClockIdle = [...step.changes.entries()].every(
-          ([code, val]) => clockCodes.has(code) && val === '0',
+          ([code, val]) => clockCodes.has(code) && val === idleValByClockCode.get(code),
         );
         return !onlyClockIdle;
       })
@@ -538,17 +614,22 @@ export function parseVcdWaveform(
     };
   });
 
+  const primaryClockVar = primaryVars.find((v) => v.isClock);
   const clkTrack = tracks.find((t) => t.kind === 'clock');
   const rstTrack = tracks.find((t) => t.kind === 'reset');
+  const clockRisingEdge = primaryClockVar
+    ? activeValByClockCode.get(primaryClockVar.idCode) !== '0'
+    : true;
 
   return {
     format: 'vcd',
+    samplingMode: collapseHalfCycle ? 'cycle' : 'edge',
     moduleName,
     numCycles: steps.length,
     timestamps,
     timescale,
     clockName: clkTrack?.localName ?? 'm_clock',
-    clockRisingEdge: true,
+    clockRisingEdge,
     resetName: rstTrack?.localName ?? 'p_reset',
     resetActiveHigh: true,
     tracks,
@@ -557,12 +638,69 @@ export function parseVcdWaveform(
   };
 }
 
+function validateParsedWaveform(candidate: Record<string, unknown>): ParsedWaveform {
+  const fmt = candidate['format'];
+  if (fmt !== 'nsx-sim-json' && fmt !== 'nsx-verify-json' && fmt !== 'vcd') {
+    throw new TypeError('Invalid ParsedWaveform: unsupported format');
+  }
+  const numCycles = candidate['numCycles'];
+  if (typeof numCycles !== 'number' || !Number.isInteger(numCycles) || numCycles < 0) {
+    throw new TypeError('Invalid ParsedWaveform: numCycles must be a finite non-negative integer');
+  }
+  const rawTimestamps = candidate['timestamps'];
+  if (
+    rawTimestamps !== undefined &&
+    (!Array.isArray(rawTimestamps) ||
+      !rawTimestamps.every((ts) => typeof ts === 'number' && Number.isFinite(ts)))
+  ) {
+    throw new TypeError('Invalid ParsedWaveform: timestamps must be an array of finite numbers');
+  }
+  const violationCycle = candidate['violationCycle'];
+  if (
+    violationCycle !== undefined &&
+    (typeof violationCycle !== 'number' ||
+      !Number.isInteger(violationCycle) ||
+      violationCycle < 0)
+  ) {
+    throw new TypeError(
+      'Invalid ParsedWaveform: violationCycle must be a finite non-negative integer',
+    );
+  }
+  const samplingMode = candidate['samplingMode'];
+  if (samplingMode !== undefined && samplingMode !== 'cycle' && samplingMode !== 'edge') {
+    throw new TypeError('Invalid ParsedWaveform: invalid samplingMode');
+  }
+  const tracks = candidate['tracks'];
+  if (
+    !Array.isArray(tracks) ||
+    !tracks.every(
+      (t) =>
+        typeof t === 'object' &&
+        t !== null &&
+        typeof (t as RawWaveformTrack).rawName === 'string' &&
+        typeof (t as RawWaveformTrack).width === 'number' &&
+        Number.isFinite((t as RawWaveformTrack).width) &&
+        Array.isArray((t as RawWaveformTrack).cycleBinValues),
+    )
+  ) {
+    throw new TypeError('Invalid ParsedWaveform: tracks must be an array of valid track objects');
+  }
+  const wf = candidate as unknown as ParsedWaveform;
+  if (rawTimestamps === undefined) {
+    return {
+      ...wf,
+      timestamps: Array.from({ length: numCycles }, (_, idx) => idx * 10),
+    };
+  }
+  return wf;
+}
+
 export function parseWaveform(
   input: string | SimWaveformJson | VerifyWaveformJson | ParsedWaveform,
   options: ParseWaveformOptions = {},
 ): ParsedWaveform {
   if (typeof input === 'object' && input !== null && 'tracks' in input && 'format' in input) {
-    return input;
+    return validateParsedWaveform(input as unknown as Record<string, unknown>);
   }
 
   if (typeof input === 'string') {

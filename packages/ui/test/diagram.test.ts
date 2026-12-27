@@ -4,8 +4,13 @@ import test from 'node:test';
 
 import {
   DiagramViewportController,
+  buildPresentedWaveform,
+  computeDiagramCycleOverlay,
   normalizeDiagramGraph,
+  parseVcdWaveform,
+  parseWaveform,
   renderDiagramSvg,
+  type DiagramCycleOverlay,
   type DiagramGraphJson,
 } from '../src/index.js';
 import { findAllXmlNodes, findXmlById, parseStrictSvg } from './helpers/xml_dom.js';
@@ -372,4 +377,214 @@ test('DiagramViewportController handles zoom, focal zoom, pan, fitToView, and zo
   const vpGroup = findAllXmlNodes(root, (n) => n.attrs['class'] === 'nsx-viewport')[0];
   assert.ok(vpGroup);
   assert.equal(vpGroup.attrs['transform'], vp.toSvgTransformAttr());
+});
+
+test('normalizeDiagramGraph preserves explicit (0, 0) coordinates on a single node while auto-laying out unpositioned nodes and clearing stale edge sections on forceAutoLayout', () => {
+  const explicitOriginNode: DiagramGraphJson = {
+    kind: 'block',
+    module: 'OriginSingle',
+    width: 360,
+    height: 180,
+    nodes: [{ id: 'n_origin', label: 'OriginBox', kind: 'instance', x: 0, y: 0, width: 160, height: 52 }],
+    edges: [],
+  };
+  const preserved = normalizeDiagramGraph(explicitOriginNode);
+  assert.equal(preserved.nodes[0]!.x, 0);
+  assert.equal(preserved.nodes[0]!.y, 0);
+
+  const missingCoordsNode: DiagramGraphJson = {
+    kind: 'block',
+    module: 'UnpositionedSingle',
+    nodes: [{ id: 'n_auto', label: 'AutoBox', kind: 'instance', width: 160, height: 52 }],
+    edges: [],
+  };
+  const laidOut = normalizeDiagramGraph(missingCoordsNode);
+  assert.ok(laidOut.nodes[0]!.x > 0 && laidOut.nodes[0]!.y > 0);
+
+  const withElkSections: DiagramGraphJson = {
+    kind: 'block',
+    module: 'SectionedTop',
+    width: 500,
+    height: 220,
+    nodes: [
+      {
+        id: 'src',
+        label: 'a',
+        kind: 'boundary_input',
+        x: 10,
+        y: 20,
+        width: 120,
+        height: 38,
+        ports: [{ id: 'src.out', side: 'EAST', x: 120, y: 19 }],
+      },
+      {
+        id: 'dst',
+        label: 'b',
+        kind: 'boundary_output',
+        x: 300,
+        y: 20,
+        width: 120,
+        height: 38,
+        ports: [{ id: 'dst.in', side: 'WEST', x: 0, y: 19 }],
+      },
+    ],
+    edges: [
+      {
+        id: 'e_sec',
+        source_node: 'src',
+        source_port: 'src.out',
+        target_node: 'dst',
+        target_port: 'dst.in',
+        sections: [
+          {
+            startPoint: { x: 130, y: 39 },
+            bendPoints: [{ x: 200, y: 39 }],
+            endPoint: { x: 300, y: 39 },
+          },
+        ],
+      },
+    ],
+  };
+
+  const keptSections = normalizeDiagramGraph(withElkSections);
+  assert.equal(keptSections.edges[0]!.sections?.length, 1);
+
+  const relaid = normalizeDiagramGraph(keptSections, { forceAutoLayout: true });
+  assert.equal(relaid.edges[0]!.sections, undefined);
+  const relaidSvg = renderDiagramSvg(relaid);
+  const relaidRoot = parseStrictSvg(relaidSvg);
+  const edgePath = findXmlById(relaidRoot, 'e_sec')!.children.find((c) => c.tag === 'path')!;
+  const newSrc = relaid.nodes.find((n) => n.id === 'src')!;
+  const expectedStartX = newSrc.x + newSrc.ports[0]!.x;
+  assert.ok(edgePath.attrs['d']!.startsWith(`M ${expectedStartX} `));
+});
+
+test('SVG transform serializer preserves zoom precision for small (0.02) and fractional (1.25) scales', () => {
+  const tinyVp = new DiagramViewportController({ minZoom: 0.01, initialZoom: 0.02 });
+  assert.equal(tinyVp.toSvgTransformAttr(), 'translate(0 0) scale(0.02)');
+  const tinySvg = renderDiagramSvg(BLOCK_GRAPH_JSON, { viewport: tinyVp.getTransform() });
+  const tinyRoot = parseStrictSvg(tinySvg);
+  const tinyGroup = findAllXmlNodes(tinyRoot, (n) => n.attrs['class'] === 'nsx-viewport')[0]!;
+  assert.equal(tinyGroup.attrs['transform'], 'translate(0 0) scale(0.02)');
+
+  const stepVp = new DiagramViewportController({ viewportWidth: 800, viewportHeight: 400 });
+  stepVp.zoomIn(1.25);
+  assert.ok(stepVp.toSvgTransformAttr().endsWith('scale(1.25)'));
+  const stepSvg = renderDiagramSvg(BLOCK_GRAPH_JSON, { viewport: stepVp.getTransform() });
+  assert.ok(stepSvg.includes('scale(1.25)'));
+});
+
+test('Diagram overlay prioritizes exact signal names over scoped aliases, scopes fired controls per instance, and ignores Object.prototype keys', () => {
+  const graphJson: DiagramGraphJson = {
+    kind: 'block',
+    module: 'Top',
+    nodes: [
+      {
+        id: 'constructor',
+        label: 'data[8]',
+        kind: 'boundary_input',
+        ports: [{ id: 'toString', name: 'data', port_kind: 'data', direction: 'output', side: 'EAST', bit_width: 8 }],
+        properties: { port_name: 'data' },
+      },
+      {
+        id: 'inst_u0',
+        label: 'u0 : Child',
+        kind: 'instance',
+        ports: [
+          { id: 'u0.data', name: 'data', port_kind: 'data', direction: 'input', side: 'WEST', bit_width: 8 },
+          { id: 'u0.go', name: 'go', port_kind: 'control', control_kind: 'func_in', direction: 'input', side: 'WEST', bit_width: 1 },
+        ],
+        properties: { instance_name: 'u0' },
+      },
+      {
+        id: 'inst_u1',
+        label: 'u1 : Child',
+        kind: 'instance',
+        ports: [
+          { id: 'u1.go', name: 'go', port_kind: 'control', control_kind: 'func_in', direction: 'input', side: 'WEST', bit_width: 1 },
+        ],
+        properties: { instance_name: 'u1' },
+      },
+      {
+        id: 'ctrl_src',
+        label: 'ctrl',
+        kind: 'control_logic',
+        ports: [],
+      },
+    ],
+    edges: [
+      {
+        id: 'valueOf',
+        source_node: 'ctrl_src',
+        target_node: 'inst_u1',
+        target_port: 'u1.go',
+        edge_kind: 'control',
+        style: 'dashed',
+        label: 'go',
+      },
+      {
+        id: 'e_u0_go',
+        source_node: 'ctrl_src',
+        target_node: 'inst_u0',
+        target_port: 'u0.go',
+        edge_kind: 'control',
+        style: 'dashed',
+        label: 'go',
+      },
+    ],
+  };
+
+  // VCD declares scoped `u0.data` BEFORE top-level `data`
+  const vcd = `
+$timescale 1ns $end
+$scope module Top $end
+$var wire 1 ! m_clock $end
+$scope module u0 $end
+$var wire 8 " data [7:0] $end
+$upscope $end
+$var wire 8 # data [7:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+1!
+b00010010 "
+b10101011 #
+$end
+`;
+  const parsedVcd = parseVcdWaveform(vcd);
+  const vcdModel = buildPresentedWaveform(parsedVcd);
+  const normGraph = normalizeDiagramGraph(graphJson);
+  const vcdOverlay = computeDiagramCycleOverlay(normGraph, vcdModel, 0)!;
+
+  // Boundary port `toString` (named `data`) must get top-level `0xAB`, not `u0.data`'s `0x12`
+  assert.equal(vcdOverlay.portValues['toString']?.formattedValue, '0xAB');
+  assert.equal(vcdOverlay.portValues['u0.data']?.formattedValue, '0x12');
+
+  // Render with plain-object empty overlay containers to verify prototype keys (`constructor`, `toString`, `valueOf`) do not throw
+  const plainEmptyOverlay: DiagramCycleOverlay = {
+    cycle: 0,
+    activeFsmStates: [],
+    activeProcs: [],
+    portValues: {},
+    edgeValues: {},
+    activeNodes: {},
+  };
+  const safeSvg = renderDiagramSvg(normGraph, { overlay: plainEmptyOverlay });
+  parseStrictSvg(safeSvg);
+
+  // Scoped fired control `u0.go` must activate `u0.go` and `e_u0_go`, while leaving `u1.go` and `valueOf` (`ctrl_src -> u1.go`) idle
+  const simModel = buildPresentedWaveform(
+    parseWaveform({
+      module: 'Top',
+      num_samples: 1,
+      signals: [{ name: 'm_clock', kind: 'clock', width: 1, values_bin: ['1'] }],
+      control_activity: [{ cycle: 0, active_guards: 1, total_guards: 2, fired_controls: ['u0.go'] }],
+    }),
+  );
+  const ctrlOverlay = computeDiagramCycleOverlay(normGraph, simModel, 0)!;
+  assert.equal(ctrlOverlay.portValues['u0.go']?.health, 'active');
+  assert.equal(ctrlOverlay.edgeValues['e_u0_go']?.isActiveControl, true);
+  assert.equal(ctrlOverlay.portValues['u1.go'], undefined);
+  assert.equal(ctrlOverlay.edgeValues['valueOf'], undefined);
 });

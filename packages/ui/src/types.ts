@@ -433,6 +433,7 @@ export interface RawWaveformTrack {
 
 export interface ParsedWaveform {
   format: WaveformSourceFormat;
+  samplingMode?: 'cycle' | 'edge';
   moduleName: string;
   numCycles: number;
   timestamps: number[];

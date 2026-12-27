@@ -17,4 +17,4 @@ Shared visualization and 3-way cross-probing frontend library for NSX (`editors/
 
 ## License
 
-Apache-2.0 (see repository root [LICENSE.md](../../LICENSE.md) and [NOTICE.md](../../NOTICE.md)).
+Apache-2.0 (see [LICENSE.md](./LICENSE.md) and [NOTICE.md](./NOTICE.md)).
