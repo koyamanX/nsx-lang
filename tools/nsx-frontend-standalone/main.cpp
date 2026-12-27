@@ -47,6 +47,7 @@ struct StandaloneAppConfig {
   std::string programIrOutPath;
   std::string structuredIrOutPath;
   std::string debugSvDeclOutPath;
+  std::string debugSvOutPath;
   std::string diagramOutPath;
   nsx::diagram::DiagramKind diagramKind = nsx::diagram::DiagramKind::Block;
   nsx::diagram::DiagramFormat diagramFormat = nsx::diagram::DiagramFormat::Json;
@@ -104,6 +105,7 @@ void showStandaloneUsage() {
       << "  --emit-debug-map FILE        Write selected module debug map JSON ('-' stdout)\n"
       << "  --emit-structured-ir FILE    Write unflattened StructuredIR JSON ('-' stdout)\n"
       << "  --emit-debug-sv-decl FILE    Write -O0 1:1 debug SystemVerilog declarations ('-' stdout)\n"
+      << "  --emit-debug-sv FILE         Write -O0 1:1 debug behavioral SystemVerilog ('-' stdout)\n"
       << "  --diagram-kind KIND          Diagram view: block (default), fsm, or flow\n"
       << "  --diagram-format FMT         Diagram format: json, svg, or mermaid\n"
       << "  --emit-diagram FILE          Write target module diagram ('-' stdout)\n"
@@ -359,7 +361,8 @@ ValuedFlagResult handleEmitValuedFlag(const std::string &arg,
     app.fe.config.emitDebugMapPath = val;
     return ValuedFlagResult::Handled;
   }
-  if (arg == "--emit-structured-ir" || arg == "--emit-debug-sv-decl") {
+  if (arg == "--emit-structured-ir" || arg == "--emit-debug-sv-decl" ||
+      arg == "--emit-debug-sv") {
     if (val.empty()) {
       std::cerr << "nsx-frontend-standalone: empty " << arg << " path\n";
       return ValuedFlagResult::Error;
@@ -368,8 +371,10 @@ ValuedFlagResult handleEmitValuedFlag(const std::string &arg,
     app.fe.buildStructuredIR = true;
     if (arg == "--emit-structured-ir")
       app.structuredIrOutPath = val;
-    else
+    else if (arg == "--emit-debug-sv-decl")
       app.debugSvDeclOutPath = val;
+    else
+      app.debugSvOutPath = val;
     return ValuedFlagResult::Handled;
   }
   if (arg == "--emit-core-ir") {
@@ -438,7 +443,8 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
       arg == "--emit-debug-map" || arg == "--emit-structured-ir" ||
-      arg == "--emit-debug-sv-decl" || arg == "--diagram-kind" ||
+      arg == "--emit-debug-sv-decl" || arg == "--emit-debug-sv" ||
+      arg == "--diagram-kind" ||
       arg == "--diagram-format" || arg == "--emit-diagram" ||
       arg == "--emit-core-ir" ||
       arg == "--emit-program-core-ir" || arg == "--emit-smt2" ||
@@ -519,6 +525,8 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
     return handleValuedFlag("--emit-structured-ir", arg.substr(21), app);
   if (arg.rfind("--emit-debug-sv-decl=", 0) == 0)
     return handleValuedFlag("--emit-debug-sv-decl", arg.substr(21), app);
+  if (arg.rfind("--emit-debug-sv=", 0) == 0)
+    return handleValuedFlag("--emit-debug-sv", arg.substr(16), app);
   if (arg.rfind("--diagram-kind=", 0) == 0)
     return handleValuedFlag("--diagram-kind", arg.substr(15), app);
   if (arg.rfind("--diagram-format=", 0) == 0)
@@ -549,6 +557,7 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
 bool standaloneHasOtherStdoutOutput(const StandaloneAppConfig &app) {
   return app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
          app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-" ||
+         app.debugSvOutPath == "-" ||
          app.diagramOutPath == "-" ||
          app.smt2OutPath == "-" ||
          (app.isEquivMode() &&
@@ -615,6 +624,7 @@ bool checkStandaloneDebugMapCollisions(
                           app.structuredIrOutPath);
   addStandaloneFileOutput(cands, "--emit-debug-sv-decl output",
                           app.debugSvDeclOutPath);
+  addStandaloneFileOutput(cands, "--emit-debug-sv output", app.debugSvOutPath);
   addStandaloneFileOutput(cands, "--emit-diagram output", app.diagramOutPath);
   addStandaloneFileOutput(cands, "--emit-smt2 output", app.smt2OutPath);
   if (app.isEquivMode()) {
@@ -657,7 +667,7 @@ bool checkStandaloneStructuredIrCollisions(
     const StandaloneAppConfig &app,
     const StandaloneDebugMapInputs &extra = {}) {
   if (app.structuredIrOutPath.empty() && app.debugSvDeclOutPath.empty() &&
-      app.diagramOutPath.empty()) {
+      app.debugSvOutPath.empty() && app.diagramOutPath.empty()) {
     return true;
   }
   std::vector<ArtifactPathEntry> cands;
@@ -666,6 +676,8 @@ bool checkStandaloneStructuredIrCollisions(
                                      app.structuredIrOutPath, cands) &&
          checkStandaloneArtifactPath("--emit-debug-sv-decl path",
                                      app.debugSvDeclOutPath, cands) &&
+         checkStandaloneArtifactPath("--emit-debug-sv path",
+                                     app.debugSvOutPath, cands) &&
          checkStandaloneArtifactPath("--emit-diagram path", app.diagramOutPath,
                                      cands);
 }
@@ -699,7 +711,7 @@ collectActiveStandaloneOutputs(const StandaloneAppConfig &app) {
   const bool forbidStdout =
       app.simMode || app.isSafetyVerifyMode() || app.isEquivMode() ||
       app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-" ||
-      app.diagramOutPath == "-";
+      app.debugSvOutPath == "-" || app.diagramOutPath == "-";
   return {
       makeStandaloneDest("--emit-core-ir", app.coreIrOutPath, forbidStdout),
       makeStandaloneDest("--emit-program-core-ir", app.programIrOutPath,
@@ -708,6 +720,7 @@ collectActiveStandaloneOutputs(const StandaloneAppConfig &app) {
                                    app.structuredIrOutPath),
       makeStdoutCapableDestination("--emit-debug-sv-decl",
                                    app.debugSvDeclOutPath),
+      makeStdoutCapableDestination("--emit-debug-sv", app.debugSvOutPath),
       makeStdoutCapableDestination("--emit-diagram", app.diagramOutPath),
       makeStandaloneDest("--emit-smt2", app.smt2OutPath, forbidStdout),
       makeStandaloneDest("--verify-json", app.verifyJsonOutPath, forbidStdout),
@@ -774,10 +787,11 @@ bool validateStandaloneDistinctOutputs(const StandaloneAppConfig &app) {
     return false;
   }
   if (!app.structuredIrOutPath.empty() || !app.debugSvDeclOutPath.empty() ||
-      !app.diagramOutPath.empty()) {
+      !app.debugSvOutPath.empty() || !app.diagramOutPath.empty()) {
     std::vector<OutputDestinationSpec> specs = {
         {"--emit-structured-ir", app.structuredIrOutPath, true},
         {"--emit-debug-sv-decl", app.debugSvDeclOutPath, true},
+        {"--emit-debug-sv", app.debugSvOutPath, true},
         {"--emit-diagram", app.diagramOutPath, true},
         {"--emit-debug-map", app.fe.config.emitDebugMapPath, true},
         {"--emit-core-ir", app.coreIrOutPath, true},
@@ -849,10 +863,13 @@ bool validateStandaloneCli(const StandaloneAppConfig &app) {
     return false;
   }
   if ((app.preprocessMode || app.formatMode) &&
-      (!app.structuredIrOutPath.empty() || !app.debugSvDeclOutPath.empty())) {
-    const char *badFlag = !app.structuredIrOutPath.empty()
-                              ? "--emit-structured-ir"
-                              : "--emit-debug-sv-decl";
+      (!app.structuredIrOutPath.empty() || !app.debugSvDeclOutPath.empty() ||
+       !app.debugSvOutPath.empty())) {
+    const char *badFlag = "--emit-debug-sv";
+    if (!app.structuredIrOutPath.empty())
+      badFlag = "--emit-structured-ir";
+    else if (!app.debugSvDeclOutPath.empty())
+      badFlag = "--emit-debug-sv-decl";
     std::cerr << "nsx-frontend-standalone: " << badFlag
               << " cannot be combined with "
               << (app.preprocessMode ? "-E" : "--format") << "\n";
@@ -1097,6 +1114,7 @@ bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
 bool hasStandaloneStdoutPayload(const StandaloneAppConfig &app) {
   return app.fe.config.emitDebugMapPath == "-" ||
          app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-" ||
+         app.debugSvOutPath == "-" ||
          app.diagramOutPath == "-" ||
          app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
          app.smt2OutPath == "-" || app.verifyJsonOutPath == "-" ||
@@ -1251,8 +1269,16 @@ int executeCompileMode(StandaloneAppConfig &app) {
     return 1;
   }
   if (!app.debugSvDeclOutPath.empty() &&
-      !emitDestination(app.debugSvDeclOutPath,
-                       emitDebugSVDeclarations(res.structuredProgram))) {
+      !emitDestination(
+          app.debugSvDeclOutPath,
+          emitDebugSVDeclarations(res.structuredProgram,
+                                  makeDebugSVOptions(app.fe.config)))) {
+    return 1;
+  }
+  if (!app.debugSvOutPath.empty() &&
+      !emitDestination(app.debugSvOutPath,
+                       emitDebugSV(res.structuredProgram,
+                                   makeDebugSVOptions(app.fe.config)))) {
     return 1;
   }
   if (!emitStandaloneDiagram(app, res))
