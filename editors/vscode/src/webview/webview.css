@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+@import '@nsx/ui/styles.css';
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--vscode-editor-background, #0f172a);
+  color: var(--vscode-editor-foreground, #e2e8f0);
+  font-family: var(--vscode-font-family, system-ui, -apple-system, sans-serif);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.nsx-vscode-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--vscode-panel-border, #334155);
+  background: var(--vscode-sideBar-background, #1e293b);
+  font-size: 12px;
+}
+
+.nsx-vscode-badge {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--vscode-badge-foreground, #f8fafc);
+  background: var(--vscode-badge-background, #2563eb);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.nsx-vscode-violation {
+  font-weight: 600;
+  color: #fecaca;
+  background: #7f1d1d;
+  border: 1px solid #ef4444;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.nsx-vscode-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.nsx-vscode-host > .nsx-ui-workspace {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+}
+
+body[data-nsx-role='diagram'] .nsx-ui-waveform-pane {
+  display: none !important;
+}
+
+body[data-nsx-role='diagram'] .nsx-ui-diagram-pane {
+  flex: 1 1 100% !important;
+  height: 100% !important;
+}
+
+body[data-nsx-role='waveform'] .nsx-ui-diagram-pane,
+body[data-nsx-role='waveform'] [data-toolbar-group='views'],
+body[data-nsx-role='waveform'] [data-toolbar-group='viewport'] {
+  display: none !important;
+}
+
+body[data-nsx-role='waveform'] .nsx-ui-waveform-pane {
+  flex: 1 1 100% !important;
+  height: 100% !important;
+}

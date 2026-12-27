@@ -1,0 +1,281 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "NSX",
+  "scopeName": "source.nsx",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#attributes" },
+    { "include": "#preprocessor" },
+    { "include": "#strings" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#builtins" },
+    { "include": "#numbers" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.nsx",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.nsx",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "captures": {
+            "0": { "name": "punctuation.definition.comment.nsx" }
+          }
+        }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "name": "meta.attribute.nsx",
+          "begin": "#\\[",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.attribute.begin.nsx" }
+          },
+          "end": "\\]",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.attribute.end.nsx" }
+          },
+          "patterns": [
+            { "include": "#comments" },
+            { "include": "#strings" },
+            { "include": "#numbers" },
+            {
+              "name": "entity.other.attribute-name.nsx",
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+            }
+          ]
+        }
+      ]
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "name": "meta.preprocessor.include.nsx",
+          "match": "^\\s*(#\\s*include)\\s+(\"[^\"]*\"|<[^>]*>)",
+          "captures": {
+            "1": { "name": "keyword.control.directive.include.nsx" },
+            "2": { "name": "string.quoted.other.include.nsx" }
+          }
+        },
+        {
+          "name": "meta.preprocessor.macro.nsx",
+          "match": "^\\s*(#\\s*(?:define|undef))\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.control.directive.define.nsx" },
+            "2": { "name": "entity.name.function.preprocessor.nsx" }
+          }
+        },
+        {
+          "name": "keyword.control.directive.conditional.nsx",
+          "match": "^\\s*#\\s*(?:ifdef|ifndef|if|elif|else|endif|pragma)\\b"
+        },
+        {
+          "name": "constant.language.predefined-macro.nsx",
+          "match": "\\b(?:__FILE__|__LINE__|__VA_ARGS__)\\b"
+        },
+        {
+          "name": "variable.other.macro.splice.nsx",
+          "match": "%[A-Za-z_][A-Za-z0-9_]*%"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.nsx",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.string.begin.nsx" }
+          },
+          "end": "\"|(?=$)",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.nsx" }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.nsx",
+              "match": "\\\\[ntr\"'\\\\]"
+            },
+            {
+              "name": "constant.other.placeholder.nsx",
+              "match": "%[bodxc%]"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.legacy.nsx",
+          "match": "(?<![0-9A-Za-z_])'[^'\\n\\\\]{2,}'"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "name": "meta.declaration.module.nsx",
+          "match": "\\b(declare|module)\\s+([A-Za-z][A-Za-z0-9_]*)(?:\\s+(interface|simulation))?\\b",
+          "captures": {
+            "1": { "name": "keyword.declaration.module.nsx" },
+            "2": { "name": "entity.name.type.module.nsx" },
+            "3": { "name": "storage.modifier.module.nsx" }
+          }
+        },
+        {
+          "name": "meta.declaration.struct.nsx",
+          "match": "\\b(struct)\\s+([A-Za-z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "keyword.declaration.struct.nsx" },
+            "2": { "name": "entity.name.type.struct.nsx" }
+          }
+        },
+        {
+          "name": "meta.declaration.behavior.nsx",
+          "match": "\\b(func|proc|state)\\s+([A-Za-z][A-Za-z0-9_.]*)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.behavior.nsx" },
+            "2": { "name": "entity.name.function.behavior.nsx" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.declaration.nsx",
+          "match": "\\b(?:declare|func|function|interface|module|param_int|param_str|parameter|simulation|struct)\\b"
+        },
+        {
+          "name": "storage.type.nsx",
+          "match": "\\b(?:first_state|func_in|func_out|func_self|inout|input|integer|label|label_name|mem|output|proc_name|reg|state_name|variable|wire|bool)\\b"
+        },
+        {
+          "name": "keyword.control.nsx",
+          "match": "\\b(?:alt|any|else|finish|for|generate|goto|if|invoke|proc|return|seq|state|while)\\b"
+        },
+        {
+          "name": "keyword.other.reserved.nsx",
+          "match": "\\b(?:accept_on|alias|always|always_comb|always_ff|always_latch|and|assert|assign|assume|automatic|before|begin|bind|bins|binsof|bit|break|buf|bufif0|bufif1|byte|case|casex|casez|cell|chandle|checker|class|clocking|cmos|config|const|constraint|context|continue|cover|covergroup|coverpoint|cross|deassign|default|defparam|design|disable|dist|do|edge|end|endcase|endchecker|endclass|endclocking|endconfig|endfunction|endgenerate|endgroup|endinterface|endmodule|endpackage|endprimitive|endprogram|endproperty|endsequence|endspecify|endtable|endtask|enum|event|eventually|expect|export|extends|extern|final|first_match|force|foreach|forever|fork|forkjoin|genvar|global|highz0|highz1|iff|ifnone|ignore_bins|illegal_bins|implements|implies|import|incdir|include|initial|inside|instance|int|interconnect|intersect|join|join_any|join_none|large|let|liblist|library|local|localparam|logic|longint|macromodule|matches|medium|modport|nand|negedge|nettype|new|nexttime|nmos|nor|noshowcancelled|not|notif0|notif1|null|or|package|packed|pmos|posedge|primitive|priority|program|property|protected|pull0|pull1|pulldown|pullup|pulsestyle_ondetect|pulsestyle_onevent|pure|rand|randc|randcase|randsequence|rcmos|real|realtime|ref|reject_on|release|repeat|restrict|rnmos|rpmos|rtran|rtranif0|rtranif1|s_always|s_eventually|s_nexttime|s_until|s_until_with|scalared|sequence|shortint|shortreal|showcancelled|signed|small|soft|solve|specify|specparam|static|string|strong|strong0|strong1|super|supply0|supply1|sync_accept_on|sync_reject_on|table|tagged|task|this|throughout|time|timeprecision|timeunit|tran|tranif0|tranif1|tri|tri0|tri1|triand|trior|trireg|type|typedef|union|unique|unique0|unsigned|until|until_with|untyped|use|uwire|var|vectored|virtual|void|wait|wait_order|wand|weak|weak0|weak1|wildcard|with|within|wor|xnor|xor)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.nsx",
+          "match": "\\b(?:_delay|_display|_finish|_init|_int|_log10|_monitor|_pow|_random|_readmemb|_readmemh|_real|_sqrt|_stop|_time|_write)\\b"
+        },
+        {
+          "name": "support.function.system-task.nsx",
+          "match": "\\$[A-Za-z_][A-Za-z0-9_]*\\b"
+        },
+        {
+          "name": "variable.language.clock-reset.nsx",
+          "match": "\\b(?:m_clock|p_reset)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.based.sized.nsx",
+          "match": "\\b(?:[0-9]+|[A-Za-z][A-Za-z0-9_]*)'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+\\b"
+        },
+        {
+          "name": "constant.numeric.based.unsized.nsx",
+          "match": "(?<![0-9A-Za-z_])'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+\\b"
+        },
+        {
+          "name": "constant.numeric.bit.unsized.nsx",
+          "match": "(?<![0-9A-Za-z_])'[01xXzZ]\\b"
+        },
+        {
+          "name": "constant.numeric.binary.nsx",
+          "match": "\\b0[bB][01xXzZ_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.nsx",
+          "match": "\\b0[oO][0-7xXzZ_]+\\b"
+        },
+        {
+          "name": "constant.numeric.hex.nsx",
+          "match": "\\b0[xX][0-9a-fA-FxXzZ_]+\\b"
+        },
+        {
+          "name": "keyword.operator.cast.width.nsx",
+          "match": "\\b[0-9]+['#]"
+        },
+        {
+          "name": "constant.numeric.float.nsx",
+          "match": "\\b[0-9]+\\.[0-9]+(?:[eE][+-]?[0-9]+)?\\b|\\b[0-9]+[eE][+-]?[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.nsx",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.sync.nsx",
+          "match": ":="
+        },
+        {
+          "name": "keyword.operator.arrow.nsx",
+          "match": "<->|->"
+        },
+        {
+          "name": "keyword.operator.reduction.nsx",
+          "match": "~&|~\\||~\\^"
+        },
+        {
+          "name": "keyword.operator.comparison.nsx",
+          "match": "==|!=|<=|>="
+        },
+        {
+          "name": "keyword.operator.logical.nsx",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.shift.nsx",
+          "match": "<<|>>"
+        },
+        {
+          "name": "keyword.operator.increment-decrement.nsx",
+          "match": "\\+\\+|--"
+        },
+        {
+          "name": "keyword.operator.assignment.comb.nsx",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.arithmetic.nsx",
+          "match": "[+\\-*/%~&|^<>?:]"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.terminator.statement.nsx",
+          "match": ";"
+        },
+        {
+          "name": "punctuation.separator.comma.nsx",
+          "match": ","
+        },
+        {
+          "name": "punctuation.accessor.dot.nsx",
+          "match": "\\."
+        }
+      ]
+    }
+  }
+}

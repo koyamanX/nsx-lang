@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Cross-editor E2E verification for VS Code, Vim/Neovim, and Emacs integrations (#60, #174)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+EXPECTED_BUILTINS_16 = {
+    "_delay",
+    "_display",
+    "_finish",
+    "_init",
+    "_int",
+    "_log10",
+    "_monitor",
+    "_pow",
+    "_random",
+    "_readmemb",
+    "_readmemh",
+    "_real",
+    "_sqrt",
+    "_stop",
+    "_time",
+    "_write",
+}
+
+
+def load_spec_reserved_words(repo_root: Path) -> set[str]:
+    csv_path = repo_root / "specs" / "reserved-words.csv"
+    lines = [
+        ln.strip()
+        for ln in csv_path.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    words = {ln.split(",", 1)[0].strip() for ln in lines[1:]}
+    assert len(words) == 271, f"Expected 271 reserved words in CSV, got {len(words)}"
+    return words
+
+
+def extract_vscode_keywords_and_builtins(repo_root: Path) -> tuple[set[str], set[str]]:
+    tm_path = repo_root / "editors" / "vscode" / "syntaxes" / "nsx.tmLanguage.json"
+    grammar = json.loads(tm_path.read_text(encoding="utf-8"))
+    assert grammar.get("scopeName") == "source.nsx"
+
+    kw_patterns = grammar["repository"]["keywords"]["patterns"]
+    keywords: set[str] = set()
+    for entry in kw_patterns:
+        raw_match = entry["match"]
+        re.compile(raw_match)
+        inner = raw_match.removeprefix(r"\b(?:").removesuffix(r")\b")
+        keywords.update(tok for tok in inner.split("|") if tok)
+
+    builtin_match = grammar["repository"]["builtins"]["patterns"][0]["match"]
+    re.compile(builtin_match)
+    b_inner = builtin_match.removeprefix(r"\b(?:").removesuffix(r")\b")
+    builtins = {tok for tok in b_inner.split("|") if tok}
+    return keywords, builtins
+
+
+def extract_vim_keywords_and_builtins(repo_root: Path) -> tuple[set[str], set[str]]:
+    vim_syn = (repo_root / "editors" / "vim" / "syntax" / "nsx.vim").read_text(
+        encoding="utf-8"
+    )
+    assert "SPDX-License-Identifier: Apache-2.0" in vim_syn
+
+    joined_lines: list[str] = []
+    for raw in vim_syn.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("\\") and joined_lines:
+            joined_lines[-1] += " " + stripped.lstrip("\\").strip()
+        else:
+            joined_lines.append(stripped)
+
+    kw_groups = {
+        "nsxDeclKeyword",
+        "nsxStorageType",
+        "nsxControlKeyword",
+        "nsxReservedKeyword",
+    }
+    keywords: set[str] = set()
+    builtins: set[str] = set()
+
+    for line in joined_lines:
+        if not line.startswith("syn keyword "):
+            continue
+        parts = line.split()
+        group = parts[2]
+        words = [w for w in parts[3:] if w != "contained"]
+        if group in kw_groups:
+            keywords.update(words)
+        elif group == "nsxBuiltin":
+            builtins.update(words)
+    return keywords, builtins
+
+
+def extract_elisp_list_constants(el_text: str) -> dict[str, set[str]]:
+    pattern = re.compile(
+        r"\(defconst\s+(nsx-mode-[a-z-]+)\s+'\(([^)]*)\)",
+        re.MULTILINE | re.DOTALL,
+    )
+    out: dict[str, set[str]] = {}
+    for match in pattern.finditer(el_text):
+        const_name = match.group(1)
+        items = set(re.findall(r'"([^"]+)"', match.group(2)))
+        out[const_name] = items
+    return out
+
+
+def extract_emacs_keywords_and_builtins(repo_root: Path) -> tuple[set[str], set[str]]:
+    el_path = repo_root / "editors" / "emacs" / "nsx-mode.el"
+    el_text = el_path.read_text(encoding="utf-8")
+    assert "SPDX-License-Identifier: Apache-2.0" in el_text
+    consts = extract_elisp_list_constants(el_text)
+
+    keywords = (
+        consts.get("nsx-mode-declaration-keywords", set())
+        | consts.get("nsx-mode-type-keywords", set())
+        | consts.get("nsx-mode-control-keywords", set())
+        | consts.get("nsx-mode-reserved-keywords", set())
+    )
+    builtins = consts.get("nsx-mode-builtins", set())
+    return keywords, builtins
+
+
+def verify_keyword_synchronization(repo_root: Path) -> None:
+    spec_words = load_spec_reserved_words(repo_root)
+    allowed_type_aliases = {"bool"}
+
+    vscode_kw, vscode_builtins = extract_vscode_keywords_and_builtins(repo_root)
+    vim_kw, vim_builtins = extract_vim_keywords_and_builtins(repo_root)
+    emacs_kw, emacs_builtins = extract_emacs_keywords_and_builtins(repo_root)
+
+    for editor_name, kw_set, b_set in (
+        ("VS Code", vscode_kw, vscode_builtins),
+        ("Vim", vim_kw, vim_builtins),
+        ("Emacs", emacs_kw, emacs_builtins),
+    ):
+        missing = sorted(spec_words - kw_set)
+        unexpected = sorted(kw_set - spec_words - allowed_type_aliases)
+        assert not missing, f"{editor_name} missing reserved words: {missing}"
+        assert not unexpected, f"{editor_name} unexpected keywords: {unexpected}"
+        assert b_set == EXPECTED_BUILTINS_16, (
+            f"{editor_name} built-in mismatch: {sorted(b_set)}"
+        )
+
+
+def verify_vscode_manifest_and_configs(repo_root: Path) -> None:
+    vscode_dir = repo_root / "editors" / "vscode"
+    pkg = json.loads((vscode_dir / "package.json").read_text(encoding="utf-8"))
+    assert pkg["name"] == "vscode-nsx"
+    assert pkg["version"] == "1.0.0"
+    assert pkg["license"] == "Apache-2.0"
+
+    for rel in (
+        "language-configuration.json",
+        "nsx-toml.language-configuration.json",
+        "syntaxes/nsx.tmLanguage.json",
+        "syntaxes/nsx-toml.tmLanguage.json",
+    ):
+        target = vscode_dir / rel
+        assert target.is_file(), f"Missing VS Code file: {target}"
+        json.loads(target.read_text(encoding="utf-8"))
+
+
+def verify_elisp_parentheses_and_byte_compile(repo_root: Path) -> None:
+    el_path = repo_root / "editors" / "emacs" / "nsx-mode.el"
+    src = el_path.read_text(encoding="utf-8")
+    assert "(define-derived-mode nsx-mode prog-mode" in src
+    assert '("\\\\.nsx\\\\\'" . nsx-mode)' in src
+    assert '("\\\\.nsl\\\\\'" . nsx-mode)' in src
+    assert "eglot-server-programs" in src
+
+    depth = 0
+    idx = 0
+    n = len(src)
+    while idx < n:
+        ch = src[idx]
+        if ch == ";":
+            while idx < n and src[idx] != "\n":
+                idx += 1
+            continue
+        if ch == "?":
+            idx += 3 if (idx + 1 < n and src[idx + 1] == "\\") else 2
+            continue
+        if ch == '"':
+            idx += 1
+            while idx < n:
+                if src[idx] == "\\":
+                    idx += 2
+                elif src[idx] == '"':
+                    idx += 1
+                    break
+                else:
+                    idx += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            assert depth >= 0, f"Unmatched ')' in nsx-mode.el near offset {idx}"
+        idx += 1
+    assert depth == 0, f"Unbalanced parentheses in nsx-mode.el (remaining depth={depth})"
+
+    emacs_bin = shutil.which("emacs")
+    if emacs_bin is None:
+        return
+    with tempfile.TemporaryDirectory(prefix="nsx_emacs_check_") as td:
+        tmp_el = Path(td) / "nsx-mode.el"
+        shutil.copy2(el_path, tmp_el)
+        res = subprocess.run(
+            [
+                emacs_bin,
+                "--batch",
+                "--eval",
+                "(setq byte-compile-error-on-warn t)",
+                "-f",
+                "batch-byte-compile",
+                str(tmp_el),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, f"Emacs byte-compile failed:\n{res.stderr}\n{res.stdout}"
+
+
+def verify_headless_vim(repo_root: Path) -> None:
+    vim_dir = repo_root / "editors" / "vim"
+    for rel in (
+        "ftdetect/nsx.vim",
+        "syntax/nsx.vim",
+        "indent/nsx.vim",
+        "ftplugin/nsx.vim",
+        "README.md",
+    ):
+        assert (vim_dir / rel).is_file(), f"Missing Vim integration file: {vim_dir / rel}"
+
+    vim_bin = shutil.which("vim")
+    if vim_bin is None:
+        return
+
+    with tempfile.TemporaryDirectory(prefix="nsx_vim_check_") as td:
+        work = Path(td)
+        sample_nsx = work / "sample.nsx"
+        sample_nsl = work / "legacy.nsl"
+        sample_nsx.write_text(
+            "declare Counter {\ninput en;\noutput y[4];\n}\n",
+            encoding="utf-8",
+        )
+        sample_nsl.write_text("declare Legacy { input a; }\n", encoding="utf-8")
+        report_file = work / "vim_report.txt"
+        vim_script = work / "check.vim"
+        vim_script.write_text(
+            "filetype off\n"
+            f"set runtimepath^={vim_dir.as_posix()}\n"
+            "filetype plugin indent on\n"
+            "syntax enable\n"
+            "set shiftwidth=4 expandtab hidden\n"
+            f"execute 'edit! ' . fnameescape('{sample_nsx.as_posix()}')\n"
+            "normal! gg=G\n"
+            "let g:nsx_ft1 = &filetype\n"
+            "let g:nsx_syn1 = get(b:, 'current_syntax', '')\n"
+            "let g:nsx_cms1 = &commentstring\n"
+            "let g:nsx_ind2 = indent(2)\n"
+            "let g:nsx_ind4 = indent(4)\n"
+            f"execute 'edit! ' . fnameescape('{sample_nsl.as_posix()}')\n"
+            "let g:nsx_ft2 = &filetype\n"
+            f"call writefile([g:nsx_ft1, g:nsx_syn1, g:nsx_cms1, string(g:nsx_ind2), string(g:nsx_ind4), g:nsx_ft2], '{report_file.as_posix()}')\n"
+            "qall!\n",
+            encoding="utf-8",
+        )
+
+        res = subprocess.run(
+            [vim_bin, "--clean", "-n", "-es", "-S", str(vim_script)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert res.returncode == 0, f"Headless Vim failed: rc={res.returncode} stderr={res.stderr}"
+        lines = report_file.read_text(encoding="utf-8").splitlines()
+        assert lines == ["nsx", "nsx", "// %s", "4", "0", "nsx"], (
+            f"Unexpected Vim headless verification output: {lines}"
+        )
+
+
+def main() -> int:
+    verify_keyword_synchronization(REPO_ROOT)
+    verify_vscode_manifest_and_configs(REPO_ROOT)
+    verify_elisp_parentheses_and_byte_compile(REPO_ROOT)
+    verify_headless_vim(REPO_ROOT)
+    print("[editor-integrations-e2e] OK (VS Code + Vim/Neovim + Emacs 100% synced)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -135,6 +135,11 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             --expected-version "${NSX_PACKAGE_VERSION}"
   )
   add_test(
+    NAME nsx_editor_integrations_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_editor_integrations.py"
+  )
+  add_test(
     NAME nsx_standalone_compliance_check
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/standalone/verify_standalone_parity.py"
@@ -372,6 +377,11 @@ add_test(
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsxd_lsp.py"
           --nsxd $<TARGET_FILE:nsxd>
           --expected-version "${NSX_PACKAGE_VERSION}"
+)
+
+add_test(
+  NAME nsx_editor_integrations_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_editor_integrations.py"
 )
 
 add_test(

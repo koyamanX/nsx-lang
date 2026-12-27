@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "rootDir": ".",
+    "outDir": "dist-test"
+  },
+  "include": [
+    "src/codelens/parser.ts",
+    "src/cli/nsxRunner.ts",
+    "src/lsp/types.ts",
+    "src/lsp/jsonRpcTransport.ts",
+    "src/lsp/nsxdClient.ts",
+    "src/panels/protocol.ts",
+    "src/panels/crossProbeCoordinator.ts",
+    "test/**/*.ts"
+  ]
+}
