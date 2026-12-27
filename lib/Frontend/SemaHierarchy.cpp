@@ -262,6 +262,12 @@ void ModuleElaborator::registerTopScopeAndPorts(CoreModule &out) {
           evalDefaultParamInt(pr, topScope.paramInts);
     }
   }
+  if (topParamOverrides_ != nullptr) {
+    for (const auto &[k, v] : topParamOverrides_->ints)
+      topScope.paramInts[k] = v;
+    for (const auto &[k, v] : topParamOverrides_->strs)
+      topScope.paramStrs[k] = v;
+  }
   scopes_.push_back(topScope);
 
   // 1. Register ports from top declare
@@ -474,6 +480,8 @@ void ModuleElaborator::elaborateModuleBody(const ModuleAST &m, unsigned scopeId,
         preRegisterPoisonedNames(scopeId, m.poisonedNames);
         if (currentFsmId_ >= 0)
           finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
+        if (scopeId == 0)
+          moduleTopFsmId_ = currentFsmId_;
       }
       seenStmtInModule = true;
       collectStmt(st.get(), {scopeId, condStack, pathKey,
@@ -484,6 +492,8 @@ void ModuleElaborator::elaborateModuleBody(const ModuleAST &m, unsigned scopeId,
     preRegisterPoisonedNames(scopeId, m.poisonedNames);
     if (currentFsmId_ >= 0)
       finalizeFsmInit(fsms_[static_cast<size_t>(currentFsmId_)]);
+    if (scopeId == 0)
+      moduleTopFsmId_ = currentFsmId_;
   }
 
   currentFsmId_ = prevFsm;
@@ -649,6 +659,23 @@ void ModuleElaborator::registerChildDataPorts(
 void ModuleElaborator::emitChildBodyOrExtern(
     const ChildElabCtx &ctx, std::vector<CoreExternParam> &extParams,
     std::vector<CorePort> &extPorts) {
+  if (shallowChildHierarchy_) {
+    ChildInstanceRecord rec;
+    rec.instPrefix = ctx.instPrefix;
+    rec.baseInstName = pendingChildMeta_.baseName.empty()
+                           ? ctx.instPrefix
+                           : pendingChildMeta_.baseName;
+    rec.arrayLen = pendingChildMeta_.arrayLen;
+    rec.arrayIndex = pendingChildMeta_.arrayIndex;
+    rec.decl = &ctx.cDecl;
+    rec.mod = ctx.cMod;
+    rec.childScopeId = ctx.childScopeId;
+    rec.explicitOverrides = extParams;
+    rec.loc = ctx.instLoc;
+    childInstances_.push_back(std::move(rec));
+    pendingChildMeta_ = {};
+    return;
+  }
   if (ctx.cMod) {
     // @req NSX-1.5-004
     // @req NSX-1.5-006
@@ -1195,6 +1222,7 @@ void ModuleElaborator::registerIntegerDecl(const DeclItemAST &d,
     entry.intHasVal = false;
     entry.intVal = 0;
     syms_[fq] = std::move(entry);
+    variableOrder_.push_back(fq);
     ++elabEpoch_;
   }
 }
@@ -1237,6 +1265,7 @@ void ModuleElaborator::registerVariableDecl(const DeclItemAST &d,
     entry.varBinding = makeConst(entry.width, FeAPInt(256, 0), v.loc);
     entry.varDeclCondDepth = currentCondDepth_;
     syms_[fq] = std::move(entry);
+    variableOrder_.push_back(fq);
     ++elabEpoch_;
   }
 }
@@ -1487,7 +1516,19 @@ void ModuleElaborator::registerSingleStructVarItem(
       scopeId, {SemanticSymbolKind::StructVar, item.name, item.loc,
                 layout.totalWidth, !arrPoisoned && !layout.hasParseError,
                 sv.structName});
+  if (sv.isReg) {
+    se.clockSignal = scopes_[scopeId].clockSignal;
+    se.resetSignal = scopes_[scopeId].resetSignal;
+    se.hasReset = scopes_[scopeId].hasReset;
+    se.regHasInit = item.hasInit && !arrPoisoned;
+    if (se.regHasInit) {
+      se.initHex = apIntToHex(init.val);
+      se.initZMaskHex = apIntToHex(init.zMask);
+      se.initHasZ = init.hasZ && !init.zMask.isZero();
+    }
+  }
   syms_[fq] = se;
+  structVarOrder_.push_back(fq);
 
   if (!arrPoisoned)
     registerStructVarMembers(varCtx, init);
@@ -1546,7 +1587,7 @@ void ModuleElaborator::registerSingleSubmoduleInst(
         scopeId, {SemanticSymbolKind::Submodule, inst.name, inst.loc, 0, false,
                   cDecl->name});
     syms_[fq] = se;
-
+    pendingChildMeta_ = {inst.name, 0U, -1};
     flattenChildInstance(cDecl, cMod, fq, scopeId, inst.params, inst.loc);
     return;
   }
@@ -1590,6 +1631,7 @@ void ModuleElaborator::registerSingleSubmoduleInst(
   syms_[fq] = se;
 
   for (unsigned k = 0; k < n; ++k) {
+    pendingChildMeta_ = {inst.name, n, static_cast<int>(k)};
     flattenChildInstance(cDecl, cMod, fq + "__" + std::to_string(k), scopeId,
                          inst.params, inst.loc);
   }

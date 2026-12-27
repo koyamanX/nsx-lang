@@ -8,6 +8,7 @@
 #include "nsx/Frontend/Parser.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
+#include "nsx/Frontend/StructuredIR.h"
 #include "nsx/Frontend/Token.h"
 
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <string_view>
 #include <system_error>
 #include <unordered_map> // IWYU pragma: keep
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -980,20 +982,44 @@ bool pathsAliasSameFile(const std::filesystem::path &a,
   return ra == rb;
 }
 
-bool checkDebugMapNoPathCollisions(
-    const std::string &debugMapPath,
+static std::string formatArtifactCollisionMsg(std::string_view prefix,
+                                       std::string_view artifactLabel,
+                                       std::string_view outputPath,
+                                       std::string_view mid,
+                                       std::string_view candLabel,
+                                       std::string_view candPath) {
+  std::string msg;
+  msg.reserve(prefix.size() + artifactLabel.size() + outputPath.size() +
+              mid.size() + candLabel.size() + candPath.size() + 8U);
+  msg.append(prefix);
+  msg.append(artifactLabel);
+  msg.append(" '");
+  msg.append(outputPath);
+  msg.append(mid);
+  if (!candLabel.empty()) {
+    msg.append(candLabel);
+    msg.append(" '");
+    msg.append(candPath);
+    msg.push_back('\'');
+  }
+  return msg;
+}
+
+bool checkArtifactNoPathCollisions(
+    std::string_view artifactLabel, const std::string &outputPath,
     const std::vector<ArtifactPathEntry> &candidates, std::string &errOut) {
-  if (debugMapPath.empty() || debugMapPath == "-")
+  if (outputPath.empty() || outputPath == "-")
     return true;
-  const std::filesystem::path mapFsPath(debugMapPath);
-  if (isNullSinkPath(mapFsPath))
+  const std::filesystem::path outFsPath(outputPath);
+  if (isNullSinkPath(outFsPath))
     return true;
-  bool mapResolved = false;
-  const std::filesystem::path resolvedMap =
-      resolvePathForAliasCheck(mapFsPath, mapResolved);
-  if (!mapResolved) {
-    errOut = "cannot resolve debug map path '" + debugMapPath +
-             "' (symlink chain too deep or unresolvable)";
+  bool outResolved = false;
+  const std::filesystem::path resolvedOut =
+      resolvePathForAliasCheck(outFsPath, outResolved);
+  if (!outResolved) {
+    errOut = formatArtifactCollisionMsg(
+        "cannot resolve ", artifactLabel, outputPath,
+        "' (symlink chain too deep or unresolvable)", "", "");
     return false;
   }
   for (const auto &cand : candidates) {
@@ -1002,26 +1028,36 @@ bool checkDebugMapNoPathCollisions(
     const std::filesystem::path candFsPath(cand.path);
     if (isNullSinkPath(candFsPath))
       continue;
-    if (sameExistingDiskObject(mapFsPath, candFsPath)) {
-      errOut = "debug map path '" + debugMapPath + "' must not alias " +
-               cand.label + " '" + cand.path + "'";
+    if (sameExistingDiskObject(outFsPath, candFsPath)) {
+      errOut = formatArtifactCollisionMsg("", artifactLabel, outputPath,
+                                          "' must not alias ", cand.label,
+                                          cand.path);
       return false;
     }
     bool candResolved = false;
     const std::filesystem::path resolvedCand =
         resolvePathForAliasCheck(candFsPath, candResolved);
     if (!candResolved) {
-      errOut = "cannot verify debug map path '" + debugMapPath +
-               "' against unresolvable " + cand.label + " '" + cand.path + "'";
+      errOut = formatArtifactCollisionMsg(
+          "cannot verify ", artifactLabel, outputPath,
+          "' against unresolvable ", cand.label, cand.path);
       return false;
     }
-    if (resolvedMap == resolvedCand) {
-      errOut = "debug map path '" + debugMapPath + "' must not alias " +
-               cand.label + " '" + cand.path + "'";
+    if (resolvedOut == resolvedCand) {
+      errOut = formatArtifactCollisionMsg("", artifactLabel, outputPath,
+                                          "' must not alias ", cand.label,
+                                          cand.path);
       return false;
     }
   }
   return true;
+}
+
+bool checkDebugMapNoPathCollisions(
+    const std::string &debugMapPath,
+    const std::vector<ArtifactPathEntry> &candidates, std::string &errOut) {
+  return checkArtifactNoPathCollisions("debug map path", debugMapPath,
+                                       candidates, errOut);
 }
 
 bool checkAutoDerivedDebugMapDestination(const std::filesystem::path &mapPath,
@@ -1610,6 +1646,76 @@ const CoreModule *selectTargetCoreModule(const CoreProgram &prog,
   return selected;
 }
 
+namespace {
+
+void markReachableStructuredModules(
+    const std::string &name,
+    const std::unordered_map<std::string, const StructuredModule *> &byName,
+    std::unordered_set<std::string> &keep) {
+  if (!keep.insert(name).second)
+    return;
+  auto it = byName.find(name);
+  if (it == byName.end())
+    return;
+  for (const auto &inst : it->second->instances)
+    markReachableStructuredModules(inst.targetModuleName, byName, keep);
+}
+
+void filterSynthStructuredModules(StructuredProgram &sp) {
+  std::unordered_map<std::string, const StructuredModule *> byName;
+  std::unordered_set<std::string> instantiatedBySynth;
+  for (const auto &m : sp.modules) {
+    if (m.isSimulation)
+      continue;
+    byName[m.specializedName] = &m;
+    for (const auto &inst : m.instances)
+      instantiatedBySynth.insert(inst.targetModuleName);
+  }
+  std::unordered_set<std::string> keep;
+  for (const auto &m : sp.modules) {
+    if (!m.isSimulation && instantiatedBySynth.count(m.specializedName) == 0)
+      markReachableStructuredModules(m.specializedName, byName, keep);
+  }
+  std::vector<StructuredModule> filtered;
+  filtered.reserve(sp.modules.size());
+  for (auto &m : sp.modules) {
+    if (!m.isSimulation && keep.count(m.specializedName) > 0)
+      filtered.push_back(std::move(m));
+  }
+  sp.modules = std::move(filtered);
+}
+
+void finalizeStructuredProgramResult(const FrontendCompileOptions &opts,
+                                     FrontendCompileResult &res) {
+  auto &sp = res.structuredProgram;
+  if (res.diag.hasError || sp.modules.empty()) {
+    if (res.diag.hasError)
+      sp = StructuredProgram{};
+    return;
+  }
+  if (!opts.checkOnly && opts.config.target == CompileTarget::Synth)
+    filterSynthStructuredModules(sp);
+
+  std::string targetTop = sp.topModule;
+  if (!opts.topName.empty())
+    targetTop = opts.topName;
+  else if (res.selectedModule != nullptr)
+    targetTop = res.selectedModule->name;
+
+  std::string chosenTop;
+  for (const auto &m : sp.modules) {
+    if (m.specializedName == targetTop || m.baseModuleName == targetTop)
+      chosenTop = m.specializedName;
+  }
+  if (chosenTop.empty() && !sp.modules.empty())
+    chosenTop = sp.modules.back().specializedName;
+  sp.topModule = std::move(chosenTop);
+  for (auto &m : sp.modules)
+    m.isTop = (m.specializedName == sp.topModule);
+}
+
+} // namespace
+
 void finalizeFrontendProgram(const FrontendCompileOptions &opts,
                              const std::string &primaryFile,
                              size_t astModuleCount,
@@ -1657,6 +1763,8 @@ void finalizeFrontendProgram(const FrontendCompileOptions &opts,
   }
   if (!res.diag.hasError)
     res.selectedModule = selectTargetCoreModule(res.program, opts.topName);
+  if (opts.buildStructuredIR)
+    finalizeStructuredProgramResult(opts, res);
 }
 
 FrontendCompileResult
@@ -1678,9 +1786,14 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   if (elabCfg.readMemCache == nullptr)
     elabCfg.readMemCache = &localReadMemCache;
   SemanticIndex *idxPtr = opts.buildSemanticIndex ? &res.index : nullptr;
+  StructuredProgram *structPtr = nullptr;
+  if (opts.buildStructuredIR) {
+    res.structuredProgram.topModule = opts.topName;
+    structPtr = &res.structuredProgram;
+  }
   if (!hasPreprocOrLexError(res.diag)) {
-    res.program =
-        elaborateAndCheck(ast, elabCfg, res.diag, res.reqIds, idxPtr);
+    res.program = elaborateAndCheck(ast, elabCfg, res.diag, res.reqIds, idxPtr,
+                                    structPtr);
   }
   res.readMemFiles = collectExistingReadMemPaths(*elabCfg.readMemCache);
   finalizeFrontendProgram(opts, filename, ast.modules.size(), res);
@@ -1713,9 +1826,14 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
   if (elabCfg.readMemCache == nullptr)
     elabCfg.readMemCache = &localReadMemCache;
   SemanticIndex *idxPtr = opts.buildSemanticIndex ? &out.index : nullptr;
+  StructuredProgram *structPtr = nullptr;
+  if (opts.buildStructuredIR) {
+    out.structuredProgram.topModule = opts.topName;
+    structPtr = &out.structuredProgram;
+  }
   if (!hasPreprocOrLexError(out.diag)) {
-    out.program =
-        elaborateAndCheck(ast, elabCfg, out.diag, out.reqIds, idxPtr);
+    out.program = elaborateAndCheck(ast, elabCfg, out.diag, out.reqIds, idxPtr,
+                                    structPtr);
   }
   out.readMemFiles = collectExistingReadMemPaths(*elabCfg.readMemCache);
   finalizeFrontendProgram(opts, inputFiles.front(), ast.modules.size(), out);

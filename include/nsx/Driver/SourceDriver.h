@@ -7,6 +7,7 @@
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/SemanticIndex.h"
+#include "nsx/Frontend/StructuredIR.h"
 #include "nsx/Frontend/Token.h"
 
 #include <cstddef>
@@ -23,6 +24,7 @@ struct FrontendCompileOptions {
   std::string topName;
   bool checkOnly = false;
   bool buildSemanticIndex = false;
+  bool buildStructuredIR = false;
   bool recordCliReqIds = false;
   bool usedClockResetFlag = false;
   bool usedResetPolarityFlag = false;
@@ -36,6 +38,7 @@ struct FrontendCompileOptions {
 struct FrontendCompileResult {
   nsx::fe::SourceUnitAST ast;
   nsx::fe::CoreProgram program;
+  nsx::fe::StructuredProgram structuredProgram;
   nsx::fe::SemanticIndex index;
   const nsx::fe::CoreModule *selectedModule = nullptr;
   nsx::fe::DiagnosticEngine diag;
@@ -81,6 +84,12 @@ std::filesystem::path resolvePathForAliasCheck(std::filesystem::path p);
 /// Returns true when `a` and `b` refer to the same non-null-sink file path.
 bool pathsAliasSameFile(const std::filesystem::path &a,
                         const std::filesystem::path &b);
+
+/// Verifies that `outputPath` (when non-empty and not stdout `"-"`) is
+/// resolvable and does not alias any input or active destination in `candidates`.
+bool checkArtifactNoPathCollisions(
+    std::string_view artifactLabel, const std::string &outputPath,
+    const std::vector<ArtifactPathEntry> &candidates, std::string &errOut);
 
 /// Verifies that `debugMapPath` (when non-empty and not stdout `"-"`) is
 /// resolvable and does not alias any input or active destination in `candidates`.
