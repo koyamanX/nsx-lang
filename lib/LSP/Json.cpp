@@ -10,6 +10,8 @@
 #include <cstddef> // IWYU pragma: keep
 #include <cstdint>
 #include <cstdlib>
+#include <iomanip>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -38,8 +40,14 @@ bool JsonValue::asBool(bool fallback) const {
 int64_t JsonValue::asInt(int64_t fallback) const {
   if (kind_ == Kind::Int)
     return intVal_;
-  if (kind_ == Kind::Double)
-    return static_cast<int64_t>(doubleVal_);
+  if (kind_ == Kind::Double) {
+    constexpr double kMinI64 = -9223372036854775808.0;
+    constexpr double kUpperExclI64 = 9223372036854775808.0;
+    if (std::isfinite(doubleVal_) && doubleVal_ >= kMinI64 &&
+        doubleVal_ < kUpperExclI64) {
+      return static_cast<int64_t>(doubleVal_);
+    }
+  }
   return fallback;
 }
 
@@ -429,10 +437,14 @@ void writeSerializedJson(std::ostringstream &os, const JsonValue &val) {
     return;
   case JsonValue::Kind::Double: {
     double dv = val.asDouble();
-    if (std::isfinite(dv))
-      os << dv;
-    else
+    if (std::isfinite(dv)) {
+      std::ostringstream numOs;
+      numOs << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << dv;
+      os << numOs.str();
+    } else {
       os << "null";
+    }
     return;
   }
   case JsonValue::Kind::String:

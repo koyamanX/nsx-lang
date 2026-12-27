@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,12 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def read_repo_version() -> str:
+def resolve_expected_version(cli_override: str | None) -> str:
+    if cli_override and cli_override.strip():
+        return cli_override.strip()
+    env_ver = os.environ.get("NSX_EXPECTED_VERSION", "").strip()
+    if env_ver:
+        return env_ver
     return (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 
@@ -178,8 +185,17 @@ class LspClient:
         return rc
 
 
-def test_cli_flags_and_unclean_exit(nsxd_bin: Path, tmp_root: Path) -> None:
-    expected_ver = read_repo_version()
+def test_cli_flags_and_unclean_exit(nsxd_bin: Path, tmp_root: Path, expected_ver: str) -> None:
+    if sys.platform.startswith("linux") and shutil.which("readelf"):
+        dyn_out = subprocess.run(
+            ["readelf", "-d", str(nsxd_bin)], capture_output=True, text=True, check=True
+        ).stdout
+        assert "libLLVM" not in dyn_out and "libCIRCT" not in dyn_out, dyn_out
+    if sys.platform.startswith("linux") and shutil.which("nm"):
+        nm_out = subprocess.run(
+            ["nm", "-C", str(nsxd_bin)], capture_output=True, text=True
+        ).stdout
+        assert "llvm::APInt::" not in nm_out, "nsxd must not link LLVMSupport llvm::APInt"
 
     ver_res = subprocess.run([str(nsxd_bin), "--version"], capture_output=True, text=True)
     assert ver_res.returncode == 0, ver_res.stderr
@@ -202,8 +218,7 @@ def test_cli_flags_and_unclean_exit(nsxd_bin: Path, tmp_root: Path) -> None:
     assert client.close_and_wait() == 1
 
 
-def test_multifile_workspace_lsp_features(nsxd_bin: Path, tmp_root: Path) -> None:
-    expected_ver = read_repo_version()
+def test_multifile_workspace_lsp_features(nsxd_bin: Path, tmp_root: Path, expected_ver: str) -> None:
     proj = tmp_root / "ws_project"
     dep_dir = proj / "deps" / "math_pkg"
     (dep_dir / "src").mkdir(parents=True)
@@ -756,18 +771,239 @@ def test_multifile_workspace_lsp_features(nsxd_bin: Path, tmp_root: Path) -> Non
     assert client.close_and_wait() == 0
 
 
+def test_review_regressions_standalone_and_dep_sync(nsxd_bin: Path, tmp_root: Path) -> None:
+    # A. Standalone macro-only #include tracking, didClose disk fallback, orphaned header diag clear,
+    #    completion after closing '}', rename conflict & macro-span safety, float ID precision, and POSIX URIs.
+    sa_dir = tmp_root / "standalone_regressions"
+    sa_dir.mkdir(parents=True)
+    mac_hdr = sa_dir / "macro_only.nsxh"
+    mac_hdr.write_text("#define ONLY_W 8\n", encoding="utf-8")
+    sa_src = sa_dir / "design.nsx"
+    sa_disk_text = (
+        '#include "macro_only.nsxh"\n'
+        "declare SaMod { input a[ONLY_W], b[8]; output y[ONLY_W]; }\n"
+        "module SaMod {\n"
+        "    wire loc_secret[ONLY_W];\n"
+        "    wire collide_w[8];\n"
+        "    loc_secret = a;\n"
+        "    collide_w = b;\n"
+        "    y = loc_secret ^ {collide_w[0], {(ONLY_W - 1){1'b0}}};\n"
+        "}\n\n\n"
+    )
+    sa_src.write_text(sa_disk_text, encoding="utf-8")
+
+    mac_uri = mac_hdr.resolve().as_uri()
+    sa_uri = sa_src.resolve().as_uri()
+
+    client = LspClient(nsxd_bin, sa_dir)
+    # Float request ID precision (1234567.5 must not round to 1.23457e+06)
+    client.send_raw(
+        {
+            "jsonrpc": "2.0",
+            "id": 1234567.5,
+            "method": "initialize",
+            "params": {"processId": None, "rootUri": None, "capabilities": {}},
+        }
+    )
+    init_msg = client.read_one_message()
+    assert init_msg["id"] == 1234567.5, init_msg
+    client.notify("initialized", {})
+
+    client.notify(
+        "textDocument/didOpen",
+        {"textDocument": {"uri": sa_uri, "languageId": "nsx", "version": 1, "text": sa_disk_text}},
+    )
+    client.sync_barrier(sa_uri)
+
+    # Huge out-of-range double position (1e100) must clamp/fallback cleanly without UB or crash
+    huge_hover = client.request(
+        "textDocument/hover",
+        {"textDocument": {"uri": sa_uri}, "position": {"line": 0, "character": 1e100}},
+    )
+    assert "result" in huge_hover, huge_hover
+
+    # Completion on trailing blank line AFTER module SaMod's closing '}' must NOT leak loc_secret
+    after_mod_comp = client.request(
+        "textDocument/completion",
+        {"textDocument": {"uri": sa_uri}, "position": {"line": 10, "character": 0}},
+    )["result"]
+    comp_labels = {item["label"] for item in after_mod_comp}
+    assert "loc_secret" not in comp_labels, comp_labels
+    assert "SaMod" in comp_labels
+
+    # Rename conflict: renaming loc_secret -> collide_w must be rejected (-32602)
+    secret_pos = find_utf16_pos(sa_disk_text, "loc_secret", occurrence=1)
+    conflict_ren = client.request(
+        "textDocument/rename",
+        {"textDocument": {"uri": sa_uri}, "position": secret_pos, "newName": "collide_w"},
+    )
+    assert conflict_ren["error"]["code"] == -32602, conflict_ren
+
+    # Rename safety on macro-shifted declaration line: `input a[ONLY_W], b[8];`
+    b_ref_pos = find_utf16_pos(sa_disk_text, "b;", occurrence=0)
+    macro_ren = client.request(
+        "textDocument/rename",
+        {"textDocument": {"uri": sa_uri}, "position": b_ref_pos, "newName": "b_safe"},
+    )
+    assert macro_ren["error"]["code"] == -32602, macro_ren
+
+    # Macro-only header tracking + didClose disk fallback:
+    # Open macro_only.nsxh with unsaved ONLY_W=16 -> hover on loc_secret in design.nsx reflects 16 bits!
+    client.notify(
+        "textDocument/didOpen",
+        {
+            "textDocument": {
+                "uri": mac_uri,
+                "languageId": "nsx",
+                "version": 1,
+                "text": "#define ONLY_W 16\n",
+            }
+        },
+    )
+    client.sync_barrier(sa_uri)
+    hov_16 = client.request(
+        "textDocument/hover",
+        {"textDocument": {"uri": sa_uri}, "position": secret_pos},
+    )["result"]["contents"]["value"]
+    assert "16" in hov_16, hov_16
+
+    # Discard unsaved header edit via didClose -> design.nsx immediately falls back to disk ONLY_W=8!
+    client.notify("textDocument/didClose", {"textDocument": {"uri": mac_uri}})
+    client.sync_barrier(sa_uri)
+    hov_8 = client.request(
+        "textDocument/hover",
+        {"textDocument": {"uri": sa_uri}, "position": secret_pos},
+    )["result"]["contents"]["value"]
+    assert "`8`" in hov_8 or "8 (" in hov_8 or "[8]" in hov_8, hov_8
+
+    # Unsaved virtual standalone document including an error-producing header: didClose clears header diagnostics
+    err_hdr = sa_dir / "broken_hdr.nsxh"
+    err_hdr.write_text("wire broken_top_hdr_decl;\n", encoding="utf-8")
+    err_hdr_uri = err_hdr.resolve().as_uri()
+    unsaved_uri = (sa_dir / "ephemeral_unsaved.nsx").resolve().as_uri()
+    client.notify(
+        "textDocument/didOpen",
+        {
+            "textDocument": {
+                "uri": unsaved_uri,
+                "languageId": "nsx",
+                "version": 1,
+                "text": '#include "broken_hdr.nsxh"\ndeclare Eph { output q; }\nmodule Eph { q = 1\'b0; }\n',
+            }
+        },
+    )
+    client.sync_barrier(sa_uri)
+    assert client.latest_diagnostics.get(err_hdr_uri), client.latest_diagnostics
+    client.notify("textDocument/didClose", {"textDocument": {"uri": unsaved_uri}})
+    client.sync_barrier(sa_uri)
+    assert client.latest_diagnostics.get(err_hdr_uri) == [], client.latest_diagnostics
+    assert client.latest_diagnostics.get(unsaved_uri) == [], client.latest_diagnostics
+
+    if os.name == "posix":
+        # Thread 11: root-level `file:///x:design.nsx` must preserve leading '/' on POSIX (not become `<cwd>/x:design.nsx`)
+        root_colon_uri = "file:///x:virtual_posix.nsx"
+        client.notify(
+            "textDocument/didOpen",
+            {
+                "textDocument": {
+                    "uri": root_colon_uri,
+                    "languageId": "nsx",
+                    "version": 1,
+                    "text": "declare RootCol { output y; }\nmodule RootCol { y = 1'b1; }\n",
+                }
+            },
+        )
+        syms_col = client.request(
+            "textDocument/documentSymbol", {"textDocument": {"uri": root_colon_uri}}
+        )["result"]
+        assert any(s["name"] == "RootCol" for s in syms_col), syms_col
+        assert not (sa_dir / "x:virtual_posix.nsx").exists()
+        client.notify("textDocument/didClose", {"textDocument": {"uri": root_colon_uri}})
+
+        # Thread 12: unopened POSIX dependency filename containing literal '\' must percent-encode as '%5C'
+        bs_hdr = sa_dir / r"lit\bs_hdr.nsxh"
+        bs_hdr.write_text("wire bad_bs_hdr;\n", encoding="utf-8")
+        bs_user = sa_dir / "uses_bs.nsx"
+        bs_user_txt = '#include "lit\\bs_hdr.nsxh"\ndeclare BsMod { output z; }\nmodule BsMod { z = 1\'b1; }\n'
+        bs_user.write_text(bs_user_txt, encoding="utf-8")
+        bs_user_uri = bs_user.resolve().as_uri()
+        client.notify(
+            "textDocument/didOpen",
+            {"textDocument": {"uri": bs_user_uri, "languageId": "nsx", "version": 1, "text": bs_user_txt}},
+        )
+        client.sync_barrier(bs_user_uri)
+        assert any("lit%5Cbs_hdr.nsxh" in u for u in client.latest_diagnostics), client.latest_diagnostics
+
+    # B. Multi-unit path dependency rebuild: editing dependency source immediately updates open root unit!
+    dep_root = tmp_root / "multi_unit_dep"
+    (dep_root / "src").mkdir(parents=True)
+    (dep_root / "nsx.toml").write_text(
+        '[package]\nname = "mdep"\n[build]\nsources = ["src/ leaf.nsx"]\n'.replace(" leaf", "leaf"),
+        encoding="utf-8",
+    )
+    leaf_p = dep_root / "src" / "leaf.nsx"
+    leaf_p.write_text(
+        "declare LeafU { input x[8]; output y[8]; }\nmodule LeafU { y = x; }\n",
+        encoding="utf-8",
+    )
+    app_root = tmp_root / "multi_unit_app"
+    (app_root / "src").mkdir(parents=True)
+    (app_root / "nsx.toml").write_text(
+        '[package]\nname = "mapp"\n[build]\nsources = ["src/app.nsx"]\ntop = "AppU"\n'
+        '[dependencies]\nmdep = { path = "../multi_unit_dep" }\n',
+        encoding="utf-8",
+    )
+    app_p = app_root / "src" / "app.nsx"
+    app_txt = (
+        "declare AppU { input a[8]; output q[8]; }\n"
+        "module AppU { LeafU u; u.x = a; q = u.y; }\n"
+    )
+    app_p.write_text(app_txt, encoding="utf-8")
+    app_uri = app_p.resolve().as_uri()
+    leaf_uri = leaf_p.resolve().as_uri()
+
+    client.notify(
+        "textDocument/didOpen",
+        {"textDocument": {"uri": app_uri, "languageId": "nsx", "version": 1, "text": app_txt}},
+    )
+    client.sync_barrier(app_uri)
+    assert client.latest_diagnostics.get(app_uri) == []
+
+    # Open leaf.nsx and rename port `y` -> `y_changed`, breaking AppU (`u.y` unknown port)
+    client.notify(
+        "textDocument/didOpen",
+        {
+            "textDocument": {
+                "uri": leaf_uri,
+                "languageId": "nsx",
+                "version": 1,
+                "text": "declare LeafU { input x[8]; output y_changed[8]; }\nmodule LeafU { y_changed = x; }\n",
+            }
+        },
+    )
+    client.sync_barrier(app_uri)
+    assert client.latest_diagnostics.get(app_uri), "Root app.nsx diagnostics must update immediately on dependency edit"
+
+    client.request("shutdown")
+    client.notify("exit")
+    assert client.close_and_wait() == 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsxd", type=Path, required=True, help="Path to compiled nsxd binary")
+    parser.add_argument("--expected-version", default=None, help="Configured NSX_PACKAGE_VERSION")
     args = parser.parse_args()
 
     nsxd_bin = args.nsxd.resolve()
     assert nsxd_bin.is_file(), f"nsxd binary does not exist: {nsxd_bin}"
+    expected_ver = resolve_expected_version(args.expected_version)
 
     with tempfile.TemporaryDirectory(prefix="nsxd_lsp_e2e_") as td:
         tmp_root = Path(td)
-        test_cli_flags_and_unclean_exit(nsxd_bin, tmp_root)
-        test_multifile_workspace_lsp_features(nsxd_bin, tmp_root)
+        test_cli_flags_and_unclean_exit(nsxd_bin, tmp_root, expected_ver)
+        test_multifile_workspace_lsp_features(nsxd_bin, tmp_root, expected_ver)
+        test_review_regressions_standalone_and_dep_sync(nsxd_bin, tmp_root)
 
     print("[OK] nsxd LSP 3.17 end-to-end tests passed.")
     return 0

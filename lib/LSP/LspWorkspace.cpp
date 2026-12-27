@@ -174,6 +174,8 @@ void recordIndexFileAlias(
 
 void populateIndexAliases(AnalysisUnitCache &unit) {
   unit.indexAliasesByKey.clear();
+  for (const auto &inc : unit.result.includedFiles)
+    recordIndexFileAlias(inc, unit.indexAliasesByKey);
   for (const auto &sym : unit.result.index.symbols())
     recordIndexFileAlias(sym.declSpan.file, unit.indexAliasesByKey);
   for (const auto &ref : unit.result.index.references())
@@ -185,11 +187,42 @@ void populateIndexAliases(AnalysisUnitCache &unit) {
 std::vector<std::string> collectUnitExtraFiles(const AnalysisUnitCache &unit,
                                                const std::string &normTarget) {
   std::vector<std::string> extraFiles = {normTarget};
+  for (const auto &inc : unit.result.includedFiles)
+    extraFiles.push_back(inc);
   for (const auto &kv : unit.indexAliasesByKey) {
     if (!kv.second.empty())
       extraFiles.push_back(kv.second.front());
   }
   return extraFiles;
+}
+
+void mergeNotificationsByUri(std::vector<JsonValue> &accum,
+                             std::vector<JsonValue> &&batch) {
+  for (auto &notif : batch) {
+    const JsonValue *p = notif.find("params");
+    const JsonValue *u = p ? p->find("uri") : nullptr;
+    if (!u || !u->isString()) {
+      accum.push_back(std::move(notif));
+      continue;
+    }
+    std::string_view uri = u->asString();
+    auto existingIt =
+        std::find_if(accum.begin(), accum.end(), [&](const JsonValue &cur) {
+          const JsonValue *cp = cur.find("params");
+          const JsonValue *cu = cp ? cp->find("uri") : nullptr;
+          return cu && cu->asString() == uri;
+        });
+    if (existingIt == accum.end()) {
+      accum.push_back(std::move(notif));
+    } else {
+      const JsonValue *oldD = existingIt->find("params")->find("diagnostics");
+      const JsonValue *newD = p->find("diagnostics");
+      const bool oldEmpty = !oldD || oldD->asArray().empty();
+      const bool newEmpty = !newD || newD->asArray().empty();
+      if (oldEmpty || !newEmpty)
+        *existingIt = std::move(notif);
+    }
+  }
 }
 
 bool notifListMentionsUri(const std::vector<JsonValue> &notifs,
@@ -274,19 +307,42 @@ bool LspWorkspace::getDocumentText(const std::string &filePath,
     textOut = openIt->second.text;
     return true;
   }
-  auto unitKeyIt = unitKeyByFileKey_.find(key);
-  if (unitKeyIt != unitKeyByFileKey_.end()) {
-    auto unitIt = units_.find(unitKeyIt->second);
-    if (unitIt != units_.end()) {
-      auto srcIt = unitIt->second.sourceTextsByKey.find(key);
-      if (srcIt != unitIt->second.sourceTextsByKey.end()) {
-        textOut = srcIt->second;
-        return true;
-      }
-    }
-  }
   std::string ioErr;
   return nsx::driver::readTextFile(fs::path(filePath), textOut, ioErr);
+}
+
+void LspWorkspace::unregisterUnitFileMappings(const std::string &unitKey) {
+  for (auto it = unitKeysByFileKey_.begin(); it != unitKeysByFileKey_.end();) {
+    it->second.erase(unitKey);
+    if (it->second.empty())
+      it = unitKeysByFileKey_.erase(it);
+    else
+      ++it;
+  }
+}
+
+bool LspWorkspace::isUriPublishedByOtherUnit(
+    const std::string &uri, const std::string &ignoreUnitKey) const {
+  return std::any_of(units_.begin(), units_.end(), [&](const auto &kv) {
+    return kv.first != ignoreUnitKey &&
+           kv.second.publishedUris.count(uri) > 0U;
+  });
+}
+
+void LspWorkspace::eraseUnitAndCollectClears(
+    const std::string &unitKey, std::vector<JsonValue> &notifsOut) {
+  auto it = units_.find(unitKey);
+  if (it == units_.end())
+    return;
+  std::vector<std::string> orphaned(it->second.publishedUris.begin(),
+                                    it->second.publishedUris.end());
+  std::sort(orphaned.begin(), orphaned.end());
+  unregisterUnitFileMappings(unitKey);
+  units_.erase(it);
+  for (const auto &u : orphaned) {
+    if (!isUriPublishedByOtherUnit(u, "") && !notifListMentionsUri(notifsOut, u))
+      notifsOut.push_back(makeEmptyDiagnosticsNotif(u));
+  }
 }
 
 std::string
@@ -377,9 +433,26 @@ std::vector<JsonValue> LspWorkspace::didClose(std::string_view uri) {
     return notifs;
   }
 
-  units_.erase("single:" + key);
-  unitKeyByFileKey_.erase(key);
-  return {makeEmptyDiagnosticsNotif(clientUri)};
+  std::vector<std::string> affected;
+  if (auto mapIt = unitKeysByFileKey_.find(key);
+      mapIt != unitKeysByFileKey_.end()) {
+    affected.assign(mapIt->second.begin(), mapIt->second.end());
+    std::sort(affected.begin(), affected.end());
+  }
+
+  std::vector<JsonValue> notifs;
+  const std::string selfSingleKey = "single:" + key;
+  eraseUnitAndCollectClears(selfSingleKey, notifs);
+  for (const auto &uKey : affected) {
+    if (uKey == selfSingleKey)
+      continue;
+    mergeNotificationsByUri(notifs, rebuildExistingUnitByKey(uKey));
+  }
+  if (!notifListMentionsUri(notifs, clientUri) &&
+      !isUriPublishedByOtherUnit(clientUri, "")) {
+    notifs.push_back(makeEmptyDiagnosticsNotif(clientUri));
+  }
+  return notifs;
 }
 
 CachedDiagnosticEntry
@@ -428,6 +501,7 @@ std::vector<JsonValue> LspWorkspace::finalizeUnitNotifications(
     const std::vector<std::string> &extraFiles) {
   unit.diagsByKey.clear();
   unit.publishedUris.clear();
+  unregisterUnitFileMappings(unit.unitKey);
 
   std::unordered_map<std::string, std::string> pathByKey;
   auto registerPath = [&](const std::string &rawPath) {
@@ -437,7 +511,7 @@ std::vector<JsonValue> LspWorkspace::finalizeUnitNotifications(
     std::string k = canonicalPathKey(norm);
     if (!k.empty()) {
       pathByKey[k] = norm;
-      unitKeyByFileKey_[k] = unit.unitKey;
+      unitKeysByFileKey_[k].insert(unit.unitKey);
     }
   };
 
@@ -476,14 +550,16 @@ std::vector<JsonValue> LspWorkspace::finalizeUnitNotifications(
     unit.publishedUris.insert(uri);
   }
 
-  for (const auto &oldUri : prevUris)
-    diagsArrayByUri.try_emplace(oldUri, JsonValue::array());
+  for (const auto &oldUri : prevUris) {
+    if (!isUriPublishedByOtherUnit(oldUri, unit.unitKey))
+      diagsArrayByUri.try_emplace(oldUri, JsonValue::array());
+  }
   return emitSortedDiagnosticsMap(diagsArrayByUri);
 }
 
 void LspWorkspace::populateManifestUnitSources(
     const nsx::driver::Manifest &rootManifest, const std::string &normTarget,
-    AnalysisUnitCache &unit, nsx::fe::FrontendAnalysisOptions &feOpts) {
+    AnalysisUnitCache &unit, nsx::fe::FrontendAnalysisOptions &feOpts) const {
   nsx::driver::ResolvedBuildPlan plan;
   std::string planErr;
   if (!nsx::driver::resolveBuildPlan(rootManifest, plan, planErr)) {
@@ -499,9 +575,19 @@ void LspWorkspace::populateManifestUnitSources(
   for (const auto &ts : rootManifest.testSources)
     appendUniqueNormalizedPath(rootManifest.rootDir, ts, seenSrcs,
                                unit.sourcePaths);
-  if (canonicalPathKey(normTarget) != canonicalPathKey(unit.manifestPath) &&
-      isNsxSourceExtension(normTarget)) {
+  const std::string manifestKey = canonicalPathKey(unit.manifestPath);
+  if (canonicalPathKey(normTarget) != manifestKey &&
+      isNsxSourceExtension(normTarget) &&
+      canonicalPathKey(findNearestManifestPath(normTarget)) == manifestKey) {
     appendUniqueNormalizedPath({}, normTarget, seenSrcs, unit.sourcePaths);
+  }
+  for (const auto &kv : openDocs_) {
+    if (isNsxSourceExtension(kv.second.filePath) &&
+        canonicalPathKey(findNearestManifestPath(kv.second.filePath)) ==
+            manifestKey) {
+      appendUniqueNormalizedPath({}, kv.second.filePath, seenSrcs,
+                                 unit.sourcePaths);
+    }
   }
 
   applyManifestOptionsToFrontend(rootManifest.options,
@@ -524,7 +610,6 @@ void LspWorkspace::runManifestUnitBuffers(
       anyNsl = true;
     std::string srcText;
     if (getDocumentText(sp, srcText)) {
-      unit.sourceTextsByKey[canonicalPathKey(sp)] = srcText;
       buffers.emplace_back(sp, std::move(srcText));
     } else {
       unit.result.diag.error(
@@ -599,11 +684,16 @@ LspWorkspace::analyzeSingleFileUnit(const std::string &normTarget) {
   std::string targetKey = canonicalPathKey(normTarget);
   std::string primaryFile = normTarget;
   if (!isNsxSourceExtension(normTarget)) {
-    auto ownerIt = unitKeyByFileKey_.find(targetKey);
-    if (ownerIt != unitKeyByFileKey_.end()) {
-      auto unitIt = units_.find(ownerIt->second);
-      if (unitIt != units_.end() && !unitIt->second.sourcePaths.empty())
-        primaryFile = unitIt->second.sourcePaths.front();
+    auto ownersIt = unitKeysByFileKey_.find(targetKey);
+    if (ownersIt != unitKeysByFileKey_.end()) {
+      for (const auto &uKey : ownersIt->second) {
+        auto unitIt = units_.find(uKey);
+        if (unitIt != units_.end() && unitIt->second.manifestPath.empty() &&
+            !unitIt->second.sourcePaths.empty()) {
+          primaryFile = unitIt->second.sourcePaths.front();
+          break;
+        }
+      }
     }
   }
 
@@ -635,7 +725,6 @@ LspWorkspace::analyzeSingleFileUnit(const std::string &normTarget) {
 
   std::string srcText;
   if (getDocumentText(primaryFile, srcText)) {
-    unit.sourceTextsByKey[primaryKey] = srcText;
     unit.result = nsx::fe::analyzeSourceBuffer(primaryFile, srcText, feOpts);
     nsx::lint::runLintChecks(unit.result.ast, unit.result.index,
                              unit.result.core, unit.result.diag);
@@ -649,18 +738,124 @@ LspWorkspace::analyzeSingleFileUnit(const std::string &normTarget) {
 }
 
 std::vector<JsonValue>
+LspWorkspace::analyzePrimaryUnitForFile(const std::string &normTarget,
+                                        std::string &builtUnitKeyOut) {
+  builtUnitKeyOut.clear();
+  std::string manifestPath = findNearestManifestPath(normTarget);
+  if (!manifestPath.empty()) {
+    std::vector<JsonValue> notifs;
+    if (tryAnalyzeManifestUnit(manifestPath, normTarget, notifs)) {
+      builtUnitKeyOut = "manifest:" + canonicalPathKey(manifestPath);
+      return notifs;
+    }
+  }
+  if (!isNsxSourceExtension(normTarget)) {
+    std::string targetKey = canonicalPathKey(normTarget);
+    auto ownersIt = unitKeysByFileKey_.find(targetKey);
+    if (ownersIt != unitKeysByFileKey_.end() && !ownersIt->second.empty())
+      return {};
+  }
+  auto notifs = analyzeSingleFileUnit(normTarget);
+  builtUnitKeyOut = "single:" + canonicalPathKey(normTarget);
+  return notifs;
+}
+
+std::vector<JsonValue>
+LspWorkspace::rebuildExistingUnitByKey(const std::string &unitKey) {
+  auto it = units_.find(unitKey);
+  if (it == units_.end())
+    return {};
+  if (!it->second.manifestPath.empty()) {
+    const std::string mPath = it->second.manifestPath;
+    if (!hasVirtualOrDiskFile(mPath)) {
+      std::vector<JsonValue> cleared;
+      eraseUnitAndCollectClears(unitKey, cleared);
+      return cleared;
+    }
+    std::vector<JsonValue> notifs;
+    if (tryAnalyzeManifestUnit(mPath, mPath, notifs))
+      return notifs;
+    return {};
+  }
+  if (!it->second.sourcePaths.empty()) {
+    const std::string srcPath = it->second.sourcePaths.front();
+    if (!hasVirtualOrDiskFile(srcPath)) {
+      std::vector<JsonValue> cleared;
+      eraseUnitAndCollectClears(unitKey, cleared);
+      return cleared;
+    }
+    return analyzeSingleFileUnit(srcPath);
+  }
+  return {};
+}
+
+std::vector<JsonValue>
 LspWorkspace::analyzeAndBuildNotifications(const std::string &filePath) {
   std::string normTarget = normalizeFilePath(filePath);
   if (normTarget.empty())
     return {};
 
-  std::string manifestPath = findNearestManifestPath(normTarget);
-  if (!manifestPath.empty()) {
-    std::vector<JsonValue> notifs;
-    if (tryAnalyzeManifestUnit(manifestPath, normTarget, notifs))
-      return notifs;
+  std::string targetKey = canonicalPathKey(normTarget);
+  std::vector<std::string> previouslyAffected;
+  if (auto mapIt = unitKeysByFileKey_.find(targetKey);
+      mapIt != unitKeysByFileKey_.end()) {
+    previouslyAffected.assign(mapIt->second.begin(), mapIt->second.end());
+    std::sort(previouslyAffected.begin(), previouslyAffected.end());
   }
-  return analyzeSingleFileUnit(normTarget);
+
+  std::string primaryBuiltKey;
+  std::vector<JsonValue> notifs =
+      analyzePrimaryUnitForFile(normTarget, primaryBuiltKey);
+
+  for (const auto &uKey : previouslyAffected) {
+    if (uKey == primaryBuiltKey)
+      continue;
+    mergeNotificationsByUri(notifs, rebuildExistingUnitByKey(uKey));
+  }
+  return notifs;
+}
+
+const AnalysisUnitCache *
+LspWorkspace::selectBestCachedUnit(const std::string &normPath,
+                                   const std::string &fileKey) const {
+  auto mapIt = unitKeysByFileKey_.find(fileKey);
+  if (mapIt == unitKeysByFileKey_.end() || mapIt->second.empty())
+    return nullptr;
+
+  std::string nearestManifest = findNearestManifestPath(normPath);
+  std::string preferredKey =
+      !nearestManifest.empty()
+          ? ("manifest:" + canonicalPathKey(nearestManifest))
+          : ("single:" + fileKey);
+
+  const AnalysisUnitCache *best = nullptr;
+  for (const auto &uKey : mapIt->second) {
+    auto uIt = units_.find(uKey);
+    if (uIt == units_.end())
+      continue;
+    const AnalysisUnitCache &cand = uIt->second;
+    if (!best) {
+      best = &cand;
+      continue;
+    }
+    const bool candIsManifest = !cand.manifestPath.empty();
+    const bool bestIsManifest = !best->manifestPath.empty();
+    if (candIsManifest != bestIsManifest) {
+      if (candIsManifest)
+        best = &cand;
+      continue;
+    }
+    if (cand.sourcePaths.size() != best->sourcePaths.size()) {
+      if (cand.sourcePaths.size() > best->sourcePaths.size())
+        best = &cand;
+      continue;
+    }
+    if (cand.unitKey == preferredKey ||
+        (best->unitKey != preferredKey && cand.unitKey < best->unitKey)) {
+      best = &cand;
+    }
+  }
+  return best;
 }
 
 const AnalysisUnitCache *
@@ -669,18 +864,10 @@ LspWorkspace::ensureAnalyzed(const std::string &filePath) {
   if (norm.empty())
     return nullptr;
   std::string key = canonicalPathKey(norm);
-  auto mapIt = unitKeyByFileKey_.find(key);
-  if (mapIt != unitKeyByFileKey_.end()) {
-    auto unitIt = units_.find(mapIt->second);
-    if (unitIt != units_.end())
-      return &unitIt->second;
-  }
+  if (const AnalysisUnitCache *cached = selectBestCachedUnit(norm, key))
+    return cached;
   (void)analyzeAndBuildNotifications(norm);
-  mapIt = unitKeyByFileKey_.find(key);
-  if (mapIt == unitKeyByFileKey_.end())
-    return nullptr;
-  auto unitIt = units_.find(mapIt->second);
-  return (unitIt != units_.end()) ? &unitIt->second : nullptr;
+  return selectBestCachedUnit(norm, key);
 }
 
 std::vector<std::string>

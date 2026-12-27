@@ -13,8 +13,8 @@ if(COMMAND llvm_update_compile_flags)
 endif()
 target_link_libraries(NSXLSP
   PUBLIC
-  NSXDriver
+  NSXDriverStandalone
   NSXFormat
-  NSXLint
-  NSXFrontend
+  NSXLintStandalone
+  NSXFrontendStandalone
 )

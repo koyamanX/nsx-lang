@@ -573,24 +573,43 @@ CompletionPrefixInfo analyzeCompletionPrefix(std::string_view linePrefix) {
   return info;
 }
 
-std::string findEnclosingModuleName(const SemanticIndex &index,
+bool isCursorWithinBlockBounds(const nsx::fe::SourceLoc &startLoc,
+                               const nsx::fe::SourceLoc &endLoc, int nsxLine1,
+                               int nsxCol1) {
+  if (nsxLine1 < startLoc.line)
+    return false;
+  if (nsxLine1 == startLoc.line && nsxCol1 < startLoc.column)
+    return false;
+  if (endLoc.line > 0) {
+    if (nsxLine1 > endLoc.line)
+      return false;
+    if (nsxLine1 == endLoc.line && nsxCol1 > endLoc.column)
+      return false;
+  }
+  return true;
+}
+
+std::string findEnclosingModuleName(const SourceUnitAST &ast,
                                     const std::string &targetFileKey,
-                                    int nsxLine1) {
+                                    int nsxLine1, int nsxCol1) {
   std::string bestName;
   int bestLine = -1;
-  for (const auto &sym : index.symbols()) {
-    if (sym.kind != SemanticSymbolKind::Module &&
-        sym.kind != SemanticSymbolKind::Declare) {
+  for (const auto &mod : ast.modules) {
+    if (canonicalPathKey(mod.loc.file) != targetFileKey)
       continue;
+    if (isCursorWithinBlockBounds(mod.loc, mod.endLoc, nsxLine1, nsxCol1) &&
+        mod.loc.line >= bestLine) {
+      bestLine = mod.loc.line;
+      bestName = mod.name;
     }
-    if (canonicalPathKey(sym.declSpan.file) != targetFileKey)
+  }
+  for (const auto &decl : ast.declares) {
+    if (canonicalPathKey(decl.loc.file) != targetFileKey)
       continue;
-    if (sym.declSpan.line <= nsxLine1 && sym.declSpan.line >= bestLine) {
-      if (sym.declSpan.line > bestLine ||
-          sym.kind == SemanticSymbolKind::Module) {
-        bestLine = sym.declSpan.line;
-        bestName = sym.name;
-      }
+    if (isCursorWithinBlockBounds(decl.loc, decl.endLoc, nsxLine1, nsxCol1) &&
+        decl.loc.line > bestLine) {
+      bestLine = decl.loc.line;
+      bestName = decl.name;
     }
   }
   return bestName;
@@ -925,6 +944,73 @@ JsonValue handlePrepareRename(LspWorkspace &ws, const JsonValue &params) {
   });
 }
 
+static bool isSameRenamedEntity(const SemanticSymbol &a,
+                                const SemanticSymbol &b) {
+  if (a.id == b.id)
+    return true;
+  if (a.kind == SemanticSymbolKind::Module && a.declareId == b.id)
+    return true;
+  if (b.kind == SemanticSymbolKind::Module && b.declareId == a.id)
+    return true;
+  return false;
+}
+
+static bool hasRenameSymbolConflict(const SemanticIndex &index,
+                                    const SemanticSymbol &target,
+                                    const std::string &newName) {
+  if (newName == target.name)
+    return false;
+  const auto &allSyms = index.symbols();
+  if (target.kind == SemanticSymbolKind::StructMember) {
+    return std::any_of(allSyms.begin(), allSyms.end(),
+                       [&](const SemanticSymbol &sym) {
+                         return sym.kind == SemanticSymbolKind::StructMember &&
+                                sym.scopeName == target.scopeName &&
+                                sym.name == newName;
+                       });
+  }
+  if (target.moduleName.empty()) {
+    return std::any_of(
+        allSyms.begin(), allSyms.end(), [&](const SemanticSymbol &sym) {
+          return !isSameRenamedEntity(target, sym) && sym.name == newName &&
+                 (sym.moduleName.empty() ||
+                  sym.kind == SemanticSymbolKind::Declare ||
+                  sym.kind == SemanticSymbolKind::Module ||
+                  sym.kind == SemanticSymbolKind::Struct);
+        });
+  }
+  const auto modSyms = index.symbolsInModule(target.moduleName);
+  if (std::any_of(modSyms.begin(), modSyms.end(),
+                  [&](const SemanticSymbol *modSym) {
+                    return !isSameRenamedEntity(target, *modSym) &&
+                           modSym->name == newName;
+                  })) {
+    return true;
+  }
+  return std::any_of(allSyms.begin(), allSyms.end(),
+                     [&](const SemanticSymbol &sym) {
+                       return sym.moduleName.empty() && sym.name == newName;
+                     });
+}
+
+static bool validateAndResolveRenameSpan(const LspWorkspace &ws,
+                                         const SymbolSpan &sp,
+                                         std::string_view expectedIdent,
+                                         std::string &uriOut,
+                                         LspRange &rangeOut) {
+  std::string normPath = normalizeFilePath(sp.file);
+  std::string fileText;
+  if (normPath.empty() || !ws.getDocumentText(normPath, fileText))
+    return false;
+  uriOut = ws.resolveUriForPath(normPath);
+  rangeOut = nsxSpanToLspRange(fileText, sp.line, sp.column, sp.endLine,
+                               sp.endColumn);
+  size_t sOff = lspPositionToByteOffset(fileText, rangeOut.start);
+  size_t eOff = lspPositionToByteOffset(fileText, rangeOut.end);
+  return eOff >= sOff && eOff <= fileText.size() &&
+         std::string_view(fileText).substr(sOff, eOff - sOff) == expectedIdent;
+}
+
 JsonValue handleRename(LspWorkspace &ws, const JsonValue &params,
                        int &errCodeOut, std::string &errMsgOut) {
   errCodeOut = 0;
@@ -953,6 +1039,12 @@ JsonValue handleRename(LspWorkspace &ws, const JsonValue &params,
     errMsgOut = "cannot rename symbol at requested position";
     return nullptr;
   }
+  if (hasRenameSymbolConflict(ctx.unit->result.index, *hit.sym, newName)) {
+    errCodeOut = rpc_err::kInvalidParams;
+    errMsgOut = "rename target '" + newName +
+                "' conflicts with an existing symbol in scope";
+    return nullptr;
+  }
 
   std::vector<SymbolSpan> spans = collectUniqueSortedSpans(
       ctx.unit->result.index, *hit.sym, /*includeDeclarations=*/true);
@@ -961,10 +1053,17 @@ JsonValue handleRename(LspWorkspace &ws, const JsonValue &params,
 
   JsonValue changes = JsonValue::object();
   std::unordered_map<std::string, std::vector<LspRange>> rangesByUri;
+  std::vector<std::pair<std::string, LspRange>> verifiedEdits;
+  verifiedEdits.reserve(spans.size());
 
   for (const auto &sp : spans) {
-    std::string uri = ws.resolveUriForPath(sp.file);
-    LspRange r = spanToRangeInFile(ws, sp);
+    std::string uri;
+    LspRange r;
+    if (!validateAndResolveRenameSpan(ws, sp, hit.sym->name, uri, r)) {
+      errCodeOut = rpc_err::kInvalidParams;
+      errMsgOut = "cannot safely rename symbol across macro-expanded span";
+      return nullptr;
+    }
     auto &existingRanges = rangesByUri[uri];
     for (const auto &prev : existingRanges) {
       if (lspRangesOverlap(prev, r) && !(prev.end == r.start || r.end == prev.start)) {
@@ -974,13 +1073,11 @@ JsonValue handleRename(LspWorkspace &ws, const JsonValue &params,
       }
     }
     existingRanges.push_back(r);
+    verifiedEdits.emplace_back(std::move(uri), r);
   }
 
-  for (const auto &sp : spans) {
-    std::string uri = ws.resolveUriForPath(sp.file);
-    LspRange r = spanToRangeInFile(ws, sp);
+  for (const auto &[uri, r] : verifiedEdits)
     appendChangeEdit(changes, uri, lspTextEditToJson(r, newName));
-  }
   return JsonValue::object({{"changes", std::move(changes)}});
 }
 
@@ -1051,7 +1148,7 @@ JsonValue handleCompletion(LspWorkspace &ws, const JsonValue &params) {
   std::string linePrefix = extractLinePrefixToLspChar(ctx.docText, ctx.lspPos);
   CompletionPrefixInfo prefixInfo = analyzeCompletionPrefix(linePrefix);
   std::string enclosingMod = findEnclosingModuleName(
-      index, canonicalPathKey(ctx.filePath), ctx.nsxLine1);
+      ast, canonicalPathKey(ctx.filePath), ctx.nsxLine1, ctx.nsxCol1);
 
   if (prefixInfo.isDotAccess)
     return buildDotCompletions(ast, index, enclosingMod, prefixInfo);

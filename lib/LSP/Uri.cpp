@@ -52,12 +52,20 @@ std::string percentEncodePath(std::string_view slashPath) {
   static constexpr std::string_view kHex = "0123456789ABCDEF";
   std::string out;
   out.reserve(slashPath.size() + 16);
-  for (size_t i = 0; i < slashPath.size(); ++i) {
-    auto ch = static_cast<unsigned char>(slashPath[i]);
-    const bool isWinDriveColon =
-        (i == 2 && ch == ':' && slashPath[0] == '/' &&
-         std::isalpha(static_cast<unsigned char>(slashPath[1])));
-    if (ch == '/' || isWinDriveColon || isUriUnreserved(ch)) {
+#ifdef _WIN32
+  size_t idx = 0;
+#endif
+  for (char rawCh : slashPath) {
+    auto ch = static_cast<unsigned char>(rawCh);
+    bool keepRaw = (ch == '/' || isUriUnreserved(ch));
+#ifdef _WIN32
+    if (idx == 2 && ch == ':' && slashPath[0] == '/' &&
+        std::isalpha(static_cast<unsigned char>(slashPath[1])) != 0) {
+      keepRaw = true;
+    }
+    ++idx;
+#endif
+    if (keepRaw) {
       out.push_back(static_cast<char>(ch));
     } else {
       out.push_back('%');
@@ -80,10 +88,12 @@ bool equalsIgnoreCaseAscii(std::string_view a, std::string_view b) {
   return true;
 }
 
+#ifdef _WIN32
 bool isWindowsDrivePrefix(std::string_view s) {
   return s.size() >= 2 && std::isalpha(static_cast<unsigned char>(s[0])) != 0 &&
          s[1] == ':';
 }
+#endif
 
 } // namespace
 
@@ -100,10 +110,12 @@ std::string normalizeFilePath(const std::string &rawPath) {
   std::filesystem::path weakP = std::filesystem::weakly_canonical(p, ec);
   std::string out =
       (!ec && !weakP.empty()) ? weakP.string() : p.lexically_normal().string();
+#ifdef _WIN32
   if (isWindowsDrivePrefix(out)) {
     out[0] =
         static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
   }
+#endif
   return out;
 }
 
@@ -152,14 +164,19 @@ std::string uriToFilePath(std::string_view uri) {
 
   std::string combined;
   if (!authority.empty() && !equalsIgnoreCaseAscii(authority, "localhost")) {
+#ifdef _WIN32
     if (isWindowsDrivePrefix(authority) && authority.size() == 2) {
       combined = authority + decodedPath;
-    } else {
+    } else
+#endif
+    {
       combined = "//" + authority + decodedPath;
     }
+#ifdef _WIN32
   } else if (decodedPath.size() >= 3 && decodedPath[0] == '/' &&
              isWindowsDrivePrefix(std::string_view(decodedPath).substr(1))) {
     combined = decodedPath.substr(1);
+#endif
   } else {
     combined = std::move(decodedPath);
   }
@@ -170,6 +187,7 @@ std::string filePathToUri(const std::string &filePath) {
   std::string norm = normalizeFilePath(filePath);
   if (norm.empty())
     return {};
+#ifdef _WIN32
   for (char &ch : norm) {
     if (ch == '\\')
       ch = '/';
@@ -180,6 +198,7 @@ std::string filePathToUri(const std::string &filePath) {
   }
   if (norm.rfind("//", 0) == 0)
     return "file:" + percentEncodePath(norm);
+#endif
   if (norm.front() != '/')
     norm.insert(norm.begin(), '/');
   return "file://" + percentEncodePath(norm);

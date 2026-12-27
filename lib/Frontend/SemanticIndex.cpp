@@ -13,6 +13,7 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -489,6 +490,27 @@ analyzeSourceBuffer(const std::string &filename, const std::string &source,
   return analyzeSourceBuffers({{filename, source}}, options);
 }
 
+static void appendUniqueIncludedFiles(
+    const std::vector<std::string> &included,
+    std::unordered_set<std::string> &seenIncludes,
+    std::vector<std::string> &out) {
+  for (const auto &incPath : included) {
+    if (!incPath.empty() && seenIncludes.insert(incPath).second)
+      out.push_back(incPath);
+  }
+}
+
+static void remapPreprocessedUnit(const PreprocessResult &pp, size_t diagMark,
+                                  DiagnosticEngine &diag,
+                                  std::vector<Token> &unitTokens) {
+  if (!pp.used || pp.lineOrigins.empty())
+    return;
+  for (size_t k = diagMark; k < diag.diags.size(); ++k)
+    remapDiagnosticOrigins(pp.lineOrigins, diag.diags[k]);
+  for (Token &tk : unitTokens)
+    applyOriginTable(pp.lineOrigins, tk.loc);
+}
+
 FrontendAnalysisResult analyzeSourceBuffers(
     const std::vector<std::pair<std::string, std::string>> &sources,
     const FrontendAnalysisOptions &options) {
@@ -498,27 +520,23 @@ FrontendAnalysisResult analyzeSourceBuffers(
 
   PreprocessorOptions ppOpts = options.preprocessor;
   CompileConfig cfg = options.compile;
-  if (cfg.compatMode != ppOpts.compatMode) {
-    if (cfg.compatMode == CompatMode::Nsl || ppOpts.compatMode == CompatMode::Nsl) {
-      cfg.compatMode = CompatMode::Nsl;
-      ppOpts.compatMode = CompatMode::Nsl;
-    }
+  if (cfg.compatMode == CompatMode::Nsl || ppOpts.compatMode == CompatMode::Nsl) {
+    cfg.compatMode = CompatMode::Nsl;
+    ppOpts.compatMode = CompatMode::Nsl;
   }
 
   std::vector<Token> combinedTokens;
+  std::unordered_set<std::string> seenIncludes;
   for (const auto &[filePath, rawSource] : sources) {
     const PreprocessResult pp =
         preprocessSource(filePath, rawSource, ppOpts, res.diag, res.reqIds);
+    appendUniqueIncludedFiles(pp.includedFiles, seenIncludes,
+                              res.includedFiles);
     const size_t diagMark = res.diag.diags.size();
     std::vector<Token> unitTokens =
         tokenize(filePath, pp.used ? pp.text : rawSource, res.diag, res.reqIds,
                  ppOpts.compatMode);
-    if (pp.used && !pp.lineOrigins.empty()) {
-      for (size_t k = diagMark; k < res.diag.diags.size(); ++k)
-        remapDiagnosticOrigins(pp.lineOrigins, res.diag.diags[k]);
-      for (Token &tk : unitTokens)
-        applyOriginTable(pp.lineOrigins, tk.loc);
-    }
+    remapPreprocessedUnit(pp, diagMark, res.diag, unitTokens);
     if (!unitTokens.empty() && unitTokens.back().kind == TokKind::Eof)
       unitTokens.pop_back();
     combinedTokens.insert(combinedTokens.end(),

@@ -33,7 +33,6 @@ struct AnalysisUnitCache {
   std::string unitKey;
   std::string manifestPath;
   std::vector<std::string> sourcePaths;
-  std::unordered_map<std::string, std::string> sourceTextsByKey;
   std::unordered_map<std::string, std::vector<std::string>> indexAliasesByKey;
   std::unordered_map<std::string, std::vector<CachedDiagnosticEntry>>
       diagsByKey;
@@ -66,24 +65,37 @@ private:
   std::unordered_map<std::string, OpenDocument> openDocs_;
   std::unordered_map<std::string, std::string> preferredUriByKey_;
   std::unordered_map<std::string, AnalysisUnitCache> units_;
-  std::unordered_map<std::string, std::string> unitKeyByFileKey_;
+  std::unordered_map<std::string, std::unordered_set<std::string>>
+      unitKeysByFileKey_;
 
   std::string findNearestManifestPath(const std::string &filePath) const;
   bool hasVirtualOrDiskFile(const std::string &filePath) const;
   void populateVirtualFiles(nsx::fe::FrontendAnalysisOptions &feOpts) const;
+  void unregisterUnitFileMappings(const std::string &unitKey);
+  bool isUriPublishedByOtherUnit(const std::string &uri,
+                                 const std::string &ignoreUnitKey) const;
+  void eraseUnitAndCollectClears(const std::string &unitKey,
+                                 std::vector<JsonValue> &notifsOut);
+  const AnalysisUnitCache *selectBestCachedUnit(const std::string &normPath,
+                                                const std::string &fileKey) const;
   CachedDiagnosticEntry buildCachedDiagnostic(const std::string &diagPath,
                                               const nsx::fe::Diagnostic &d) const;
-  static void
+  void
   populateManifestUnitSources(const nsx::driver::Manifest &rootManifest,
                               const std::string &normTarget,
                               AnalysisUnitCache &unit,
-                              nsx::fe::FrontendAnalysisOptions &feOpts);
+                              nsx::fe::FrontendAnalysisOptions &feOpts) const;
   void runManifestUnitBuffers(AnalysisUnitCache &unit,
                               nsx::fe::FrontendAnalysisOptions &feOpts) const;
   bool tryAnalyzeManifestUnit(const std::string &manifestPath,
                               const std::string &normTarget,
                               std::vector<JsonValue> &notifsOut);
   std::vector<JsonValue> analyzeSingleFileUnit(const std::string &normTarget);
+  std::vector<JsonValue>
+  analyzePrimaryUnitForFile(const std::string &normTarget,
+                            std::string &builtUnitKeyOut);
+  std::vector<JsonValue>
+  rebuildExistingUnitByKey(const std::string &unitKey);
   std::vector<JsonValue>
   analyzeAndBuildNotifications(const std::string &filePath);
   std::vector<JsonValue>

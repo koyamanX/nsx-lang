@@ -8,9 +8,9 @@ endif()
 target_link_libraries(nsxd
   PRIVATE
   NSXLSP
-  NSXDriver
+  NSXDriverStandalone
   NSXFormat
-  NSXLint
-  NSXFrontend
+  NSXLintStandalone
+  NSXFrontendStandalone
 )
 install(TARGETS nsxd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

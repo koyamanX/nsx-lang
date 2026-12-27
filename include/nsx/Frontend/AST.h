@@ -346,6 +346,7 @@ struct StmtAST {
 struct DeclareAST {
   std::string name;
   SourceLoc loc;
+  SourceLoc endLoc;
   std::vector<PortDeclAST> ports;
   std::vector<ControlPortDeclAST> controlPorts;
   std::vector<ParamDeclAST> params;
@@ -359,6 +360,7 @@ struct DeclareAST {
 struct ModuleAST {
   std::string name;
   SourceLoc loc;
+  SourceLoc endLoc;
   std::vector<DeclItemAST> decls;
   std::vector<std::unique_ptr<StmtAST>> stmts;
   std::vector<std::string> poisonedNames;

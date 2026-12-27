@@ -97,6 +97,7 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/e2e/check_nsxd_lsp.py"
             --nsxd $<TARGET_FILE:nsxd>
+            --expected-version "${NSX_PACKAGE_VERSION}"
   )
   add_test(
     NAME nsx_standalone_compliance_check
@@ -230,6 +231,7 @@ add_test(
   NAME nsxd_lsp_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsxd_lsp.py"
           --nsxd $<TARGET_FILE:nsxd>
+          --expected-version "${NSX_PACKAGE_VERSION}"
 )
 
 add_test(

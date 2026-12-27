@@ -185,6 +185,7 @@ struct FrontendAnalysisResult {
   DiagnosticEngine diag;
   SemanticIndex index;
   std::vector<std::string> reqIds;
+  std::vector<std::string> includedFiles;
 };
 
 FrontendAnalysisResult
