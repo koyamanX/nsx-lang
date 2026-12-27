@@ -4,6 +4,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Frontend/Preprocessor.h"
+#include "nsx/Frontend/StructuredIR.h"
 #include "nsx/Lint/Lint.h"
 #include "nsx/Sim/FourState.h"
 #include "nsx/Sim/SimEngine.h"
@@ -41,6 +42,7 @@ struct StandaloneAppConfig {
   std::string outputPath;
   std::string coreIrOutPath;
   std::string programIrOutPath;
+  std::string structuredIrOutPath;
   std::string smt2OutPath;
   std::string verifyJsonOutPath;
   std::string waveOutPath;
@@ -91,6 +93,7 @@ void showStandaloneUsage() {
       << "  -O0 / -O1 / -O2              Optimization level (default: -O2)\n"
       << "  --debug                      Enable debug mode (implies -O0)\n"
       << "  --emit-debug-map FILE        Write selected module debug map JSON ('-' stdout)\n"
+      << "  --emit-structured-ir FILE    Write unflattened StructuredIR JSON ('-' stdout)\n"
       << "  --emit-core-ir FILE          Write selected module CoreIR JSON ('-' stdout)\n"
       << "  --emit-program-core-ir FILE  Write whole-program CoreIR JSON ('-' stdout)\n"
       << "  --emit-smt2 FILE             Write selected module QF_ABV SMT-LIB2 ('-' stdout)\n"
@@ -331,6 +334,16 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     app.coreIrOutPath = val;
     return true;
   }
+  if (arg == "--emit-structured-ir") {
+    if (val.empty()) {
+      std::cerr << "nsx-frontend-standalone: empty --emit-structured-ir path\n";
+      return false;
+    }
+    app.fe.usedEmitFlag = true;
+    app.fe.buildStructuredIR = true;
+    app.structuredIrOutPath = val;
+    return true;
+  }
   if (arg == "--emit-program-core-ir") {
     app.fe.usedEmitFlag = true;
     app.programIrOutPath = val;
@@ -360,7 +373,8 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
-      arg == "--emit-debug-map" || arg == "--emit-core-ir" ||
+      arg == "--emit-debug-map" || arg == "--emit-structured-ir" ||
+      arg == "--emit-core-ir" ||
       arg == "--emit-program-core-ir" || arg == "--emit-smt2" ||
       arg == "--verify-json" || arg == "--wave" || arg == "--bound" ||
       arg == "--max-cycles" || arg == "--reset-cycles" ||
@@ -435,6 +449,8 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
   }
   if (arg.rfind("--emit-debug-map=", 0) == 0)
     return handleValuedFlag("--emit-debug-map", arg.substr(17), app);
+  if (arg.rfind("--emit-structured-ir=", 0) == 0)
+    return handleValuedFlag("--emit-structured-ir", arg.substr(21), app);
   if (isInvalidOptimizationFlag(arg)) {
     std::cerr << "nsx-frontend-standalone: invalid optimization level '" << arg
               << "' (expected -O0, -O1, or -O2)\n";
@@ -458,7 +474,7 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
 
 bool standaloneHasOtherStdoutOutput(const StandaloneAppConfig &app) {
   return app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
-         app.smt2OutPath == "-" ||
+         app.structuredIrOutPath == "-" || app.smt2OutPath == "-" ||
          (app.isEquivMode() &&
           (app.equivJsonOutPath == "-" || app.waveOutPath == "-")) ||
          (app.isSafetyVerifyMode() &&
@@ -519,6 +535,8 @@ bool checkStandaloneDebugMapCollisions(
   addStandaloneFileOutput(cands, "--emit-core-ir output", app.coreIrOutPath);
   addStandaloneFileOutput(cands, "--emit-program-core-ir output",
                           app.programIrOutPath);
+  addStandaloneFileOutput(cands, "--emit-structured-ir output",
+                          app.structuredIrOutPath);
   addStandaloneFileOutput(cands, "--emit-smt2 output", app.smt2OutPath);
   if (app.isEquivMode()) {
     addStandaloneFileOutput(cands, "--equiv-json output", app.equivJsonOutPath);
@@ -538,6 +556,23 @@ bool checkStandaloneDebugMapCollisions(
                           app.diagJsonOutPath);
   std::string err;
   if (!checkDebugMapNoPathCollisions(mapPath, cands, err)) {
+    std::cerr << "nsx-frontend-standalone: " << err << "\n";
+    return false;
+  }
+  return true;
+}
+
+bool checkStandaloneStructuredIrCollisions(
+    const StandaloneAppConfig &app,
+    const StandaloneDebugMapInputs &extra = {}) {
+  const std::string &sirPath = app.structuredIrOutPath;
+  if (sirPath.empty() || sirPath == "-")
+    return true;
+  std::vector<ArtifactPathEntry> cands;
+  appendStandaloneInputCandidates(app, extra, cands);
+  std::string err;
+  if (!checkArtifactNoPathCollisions("--emit-structured-ir path", sirPath,
+                                     cands, err)) {
     std::cerr << "nsx-frontend-standalone: " << err << "\n";
     return false;
   }
@@ -571,11 +606,14 @@ collectActiveStandaloneOutputs(const StandaloneAppConfig &app) {
     };
   }
   const bool forbidStdout =
-      app.simMode || app.isSafetyVerifyMode() || app.isEquivMode();
+      app.simMode || app.isSafetyVerifyMode() || app.isEquivMode() ||
+      app.structuredIrOutPath == "-";
   return {
       makeStandaloneDest("--emit-core-ir", app.coreIrOutPath, forbidStdout),
       makeStandaloneDest("--emit-program-core-ir", app.programIrOutPath,
                          forbidStdout),
+      makeStdoutCapableDestination("--emit-structured-ir",
+                                   app.structuredIrOutPath),
       makeStandaloneDest("--emit-smt2", app.smt2OutPath, forbidStdout),
       makeStandaloneDest("--verify-json", app.verifyJsonOutPath, forbidStdout),
       makeStandaloneDest("--equiv-json", app.equivJsonOutPath, forbidStdout),
@@ -640,6 +678,20 @@ bool validateStandaloneDistinctOutputs(const StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
     return false;
   }
+  if (!app.structuredIrOutPath.empty()) {
+    std::vector<OutputDestinationSpec> specs = {
+        {"--emit-structured-ir", app.structuredIrOutPath, true},
+        {"--emit-debug-map", app.fe.config.emitDebugMapPath, true},
+        {"--emit-core-ir", app.coreIrOutPath, true},
+        {"--emit-program-core-ir", app.programIrOutPath, true},
+        {"--emit-smt2", app.smt2OutPath, true},
+        {"--diagnostics-json", app.diagJsonOutPath, true},
+    };
+    if (!validateDistinctOutputPaths(specs, outErr)) {
+      std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
+      return false;
+    }
+  }
   return true;
 }
 
@@ -663,13 +715,21 @@ bool validateStandaloneCli(const StandaloneAppConfig &app) {
                  "combined with --format\n";
     return false;
   }
+  if ((app.preprocessMode || app.formatMode) &&
+      !app.structuredIrOutPath.empty()) {
+    std::cerr << "nsx-frontend-standalone: --emit-structured-ir cannot be "
+                 "combined with "
+              << (app.preprocessMode ? "-E" : "--format") << "\n";
+    return false;
+  }
   if (app.fe.config.emitDebugMapPath == "-" &&
       standaloneHasOtherStdoutOutput(app)) {
     std::cerr << "nsx-frontend-standalone: --emit-debug-map '-' cannot share "
                  "stdout with another '-' output\n";
     return false;
   }
-  if (!checkStandaloneDebugMapCollisions(app, {}))
+  if (!checkStandaloneDebugMapCollisions(app, {}) ||
+      !checkStandaloneStructuredIrCollisions(app, {}))
     return false;
   return validateStandaloneDistinctOutputs(app);
 }
@@ -883,6 +943,11 @@ bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
           app,
           {&res.includedFiles, &equivState.preparedRhs.rhsCompile.includedFiles,
            &res.readMemFiles,
+           &equivState.preparedRhs.rhsCompile.readMemFiles}) ||
+      !checkStandaloneStructuredIrCollisions(
+          app,
+          {&res.includedFiles, &equivState.preparedRhs.rhsCompile.includedFiles,
+           &res.readMemFiles,
            &equivState.preparedRhs.rhsCompile.readMemFiles})) {
     return false;
   }
@@ -895,6 +960,7 @@ bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
 
 bool hasStandaloneStdoutPayload(const StandaloneAppConfig &app) {
   return app.fe.config.emitDebugMapPath == "-" ||
+         app.structuredIrOutPath == "-" ||
          app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
          app.smt2OutPath == "-" || app.verifyJsonOutPath == "-" ||
          app.equivJsonOutPath == "-" || app.waveOutPath == "-" ||
@@ -983,6 +1049,8 @@ bool handleStandaloneLhsError(const StandaloneAppConfig &app,
     if (!verifyStandaloneIncludedHeaders(app, rhsInc,
                                          "--equiv-rhs included file") ||
         !checkStandaloneDebugMapCollisions(
+            app, {&res.includedFiles, &rhsInc, &res.readMemFiles, nullptr}) ||
+        !checkStandaloneStructuredIrCollisions(
             app, {&res.includedFiles, &rhsInc, &res.readMemFiles, nullptr})) {
       return false;
     }
@@ -1003,6 +1071,8 @@ int executeCompileMode(StandaloneAppConfig &app) {
   if (!verifyStandaloneIncludedHeaders(app, res.includedFiles,
                                        "included file") ||
       !checkStandaloneDebugMapCollisions(
+          app, {&res.includedFiles, nullptr, &res.readMemFiles, nullptr}) ||
+      !checkStandaloneStructuredIrCollisions(
           app, {&res.includedFiles, nullptr, &res.readMemFiles, nullptr})) {
     return 1;
   }
@@ -1016,6 +1086,11 @@ int executeCompileMode(StandaloneAppConfig &app) {
   if (app.lintMode)
     nsx::lint::runLintChecks(res.ast, res.index, res.program, res.diag);
   const bool debugMapOk = emitStandaloneDebugMap(app, res);
+  if (!app.structuredIrOutPath.empty() &&
+      !emitDestination(app.structuredIrOutPath,
+                       structuredProgramToJson(res.structuredProgram))) {
+    return 1;
+  }
   if (res.selectedModule != nullptr &&
       !emitDestination(app.coreIrOutPath,
                        coreModuleToJson(*res.selectedModule))) {

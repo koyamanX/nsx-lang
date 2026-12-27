@@ -309,6 +309,35 @@ struct SemaSharedEnv {
   SharedIndexMaps *indexMaps = nullptr;
 };
 
+struct ModuleParamOverrides {
+  std::unordered_map<std::string, int32_t> ints;
+  std::unordered_map<std::string, std::string> strs;
+};
+
+struct ChildInstanceRecord {
+  std::string instPrefix;
+  std::string baseInstName;
+  unsigned arrayLen = 0;
+  int arrayIndex = -1;
+  const DeclareAST *decl = nullptr;
+  const ModuleAST *mod = nullptr;
+  unsigned childScopeId = 0;
+  std::vector<CoreExternParam> explicitOverrides;
+  SourceLoc loc;
+};
+
+struct StructuredUnitSummary {
+  const std::vector<std::pair<size_t, size_t>> &modulesToElaborate;
+  std::string requestedTop;
+};
+
+void buildStructuredProgram(const SourceUnitAST &unit,
+                            const SemaSharedEnv &sharedEnv,
+                            const StructuredUnitSummary &summary,
+                            StructuredProgram &out);
+
+class StructuredModuleExtractor;
+
 class ModuleElaborator {
 public:
   ModuleElaborator(const DeclareAST &decl, const ModuleAST &mod,
@@ -323,8 +352,10 @@ public:
         index_(sharedEnv.index), indexMaps_(sharedEnv.indexMaps) {}
 
   CoreModule run();
+  CoreModule runShallowForStructured(const ModuleParamOverrides *overrides);
 
 private:
+  friend class StructuredModuleExtractor;
   const DeclareAST &decl_;
   const ModuleAST &mod_;
   const CompileConfig &config_;
@@ -359,6 +390,8 @@ private:
   std::vector<std::string> wireOrder_;
   std::vector<std::string> regOrder_;
   std::vector<std::string> memOrder_;
+  std::vector<std::string> variableOrder_;
+  std::vector<std::string> structVarOrder_;
   std::vector<std::string> controlPortOrder_;
   std::vector<std::string> outputNames_;
   std::vector<std::string> topInoutNames_;
@@ -469,6 +502,17 @@ private:
   std::vector<ProcWaitFFInfo> procWaitFFs_;
   SeqScopeCtx *activeSeqCtx_ = nullptr;
   std::unordered_set<std::string> seenReqs_;
+  const ModuleParamOverrides *topParamOverrides_ = nullptr;
+  bool shallowChildHierarchy_ = false;
+  int moduleTopFsmId_ = -1;
+  std::unordered_map<const StmtAST *, int> regionFsmByStmt_;
+  struct PendingChildMeta {
+    std::string baseName;
+    unsigned arrayLen = 0;
+    int arrayIndex = -1;
+  };
+  PendingChildMeta pendingChildMeta_;
+  std::vector<ChildInstanceRecord> childInstances_;
 
   void addReq(const char *id) { reqIds_.emplace_back(id); }
   void addReqOnce(const char *id) {

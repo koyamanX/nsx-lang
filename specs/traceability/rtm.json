@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0",
   "summary": {
-    "total_ids": 870,
+    "total_ids": 877,
     "nsx_ids": 731,
     "ebnf_ids": 86,
-    "cli_ids": 53,
-    "with_compliance_cases": 828,
+    "cli_ids": 60,
+    "with_compliance_cases": 835,
     "with_quint": 425,
-    "with_compiler": 870,
+    "with_compiler": 877,
     "with_lean": 366,
     "with_traces": 0
   },
@@ -34,7 +34,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1547,
+          "line": 1583,
           "via": "req-tag"
         }
       ],
@@ -69,7 +69,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1415,
+          "line": 1486,
           "via": "req-tag"
         }
       ],
@@ -1487,7 +1487,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 270,
+          "line": 276,
           "via": "req-tag"
         }
       ],
@@ -1513,7 +1513,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1982,
+          "line": 1983,
           "via": "req-tag"
         }
       ],
@@ -1538,7 +1538,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2013,
+          "line": 2014,
           "via": "req-tag"
         }
       ],
@@ -1563,7 +1563,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2018,
+          "line": 2019,
           "via": "req-tag"
         }
       ],
@@ -1588,7 +1588,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2029,
+          "line": 2030,
           "via": "req-tag"
         }
       ],
@@ -1614,7 +1614,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 773,
+          "line": 800,
           "via": "req-tag"
         }
       ],
@@ -1639,7 +1639,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 677,
+          "line": 704,
           "via": "req-tag"
         }
       ],
@@ -1698,7 +1698,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1020,
+          "line": 1047,
           "via": "req-tag"
         }
       ],
@@ -1748,7 +1748,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1079,
+          "line": 1106,
           "via": "req-tag"
         }
       ],
@@ -1773,12 +1773,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1871,
+          "line": 1872,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1979,
+          "line": 2021,
           "via": "req-tag"
         }
       ],
@@ -1804,7 +1804,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 397,
+          "line": 403,
           "via": "req-tag"
         }
       ],
@@ -1904,7 +1904,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 785,
+          "line": 812,
           "via": "req-tag"
         }
       ],
@@ -2043,7 +2043,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1619,
+          "line": 1725,
           "via": "req-tag"
         },
         {
@@ -2074,7 +2074,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2091,
+          "line": 2093,
           "via": "req-tag"
         }
       ],
@@ -2099,7 +2099,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1548,
+          "line": 1584,
           "via": "req-tag"
         }
       ],
@@ -2125,17 +2125,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1885,
+          "line": 1886,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1940,
+          "line": 1941,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1986,
+          "line": 1987,
           "via": "req-tag"
         }
       ],
@@ -2162,7 +2162,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 271,
+          "line": 277,
           "via": "req-tag"
         }
       ],
@@ -2189,7 +2189,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1383,
+          "line": 1389,
           "via": "req-tag"
         }
       ],
@@ -2268,7 +2268,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 404,
+          "line": 410,
           "via": "req-tag"
         }
       ],
@@ -2294,7 +2294,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 336,
+          "line": 342,
           "via": "req-tag"
         }
       ],
@@ -2319,7 +2319,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 337,
+          "line": 343,
           "via": "req-tag"
         }
       ],
@@ -2396,7 +2396,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 303,
+          "line": 304,
           "via": "req-tag"
         }
       ],
@@ -2448,7 +2448,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2085,
+          "line": 2127,
           "via": "req-tag"
         }
       ],
@@ -2475,7 +2475,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 405,
+          "line": 411,
           "via": "req-tag"
         }
       ],
@@ -2502,7 +2502,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 338,
+          "line": 344,
           "via": "req-tag"
         }
       ],
@@ -2527,7 +2527,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 293,
+          "line": 294,
           "via": "req-tag"
         }
       ],
@@ -2554,7 +2554,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 406,
+          "line": 412,
           "via": "req-tag"
         }
       ],
@@ -2581,7 +2581,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 339,
+          "line": 345,
           "via": "req-tag"
         }
       ],
@@ -2606,7 +2606,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1310,
+          "line": 1339,
           "via": "req-tag"
         }
       ],
@@ -2633,7 +2633,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1311,
+          "line": 1340,
           "via": "req-tag"
         }
       ],
@@ -2658,7 +2658,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2123,
+          "line": 2165,
           "via": "req-tag"
         }
       ],
@@ -2683,7 +2683,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 310,
+          "line": 311,
           "via": "req-tag"
         }
       ],
@@ -2734,7 +2734,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2126,
+          "line": 2168,
           "via": "req-tag"
         }
       ],
@@ -2760,7 +2760,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 324,
+          "line": 330,
           "via": "req-tag"
         }
       ],
@@ -2786,7 +2786,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 325,
+          "line": 331,
           "via": "req-tag"
         }
       ],
@@ -2818,7 +2818,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2086,
+          "line": 2128,
           "via": "req-tag"
         }
       ],
@@ -2845,7 +2845,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2087,
+          "line": 2129,
           "via": "req-tag"
         }
       ],
@@ -2876,7 +2876,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2088,
+          "line": 2130,
           "via": "req-tag"
         }
       ],
@@ -2901,7 +2901,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 830,
+          "line": 857,
           "via": "req-tag"
         }
       ],
@@ -2926,7 +2926,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1707,
+          "line": 1713,
           "via": "req-tag"
         }
       ],
@@ -2951,7 +2951,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 388,
+          "line": 389,
           "via": "req-tag"
         }
       ],
@@ -2976,7 +2976,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 417,
+          "line": 418,
           "via": "req-tag"
         }
       ],
@@ -3001,7 +3001,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 447,
+          "line": 448,
           "via": "req-tag"
         }
       ],
@@ -3026,7 +3026,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 420,
+          "line": 421,
           "via": "req-tag"
         }
       ],
@@ -3063,7 +3063,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 932,
+          "line": 959,
           "via": "req-tag"
         }
       ],
@@ -3094,7 +3094,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 933,
+          "line": 960,
           "via": "req-tag"
         }
       ],
@@ -3168,7 +3168,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1889,
+          "line": 1895,
           "via": "req-tag"
         }
       ],
@@ -3198,7 +3198,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1021,
+          "line": 1048,
           "via": "req-tag"
         }
       ],
@@ -3227,7 +3227,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1002,
+          "line": 1029,
           "via": "req-tag"
         }
       ],
@@ -3257,7 +3257,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1080,
+          "line": 1107,
           "via": "req-tag"
         }
       ],
@@ -3287,7 +3287,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1117,
+          "line": 1144,
           "via": "req-tag"
         }
       ],
@@ -3312,7 +3312,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1168,
+          "line": 1195,
           "via": "req-tag"
         }
       ],
@@ -3337,7 +3337,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1204,
+          "line": 1232,
           "via": "req-tag"
         }
       ],
@@ -3373,7 +3373,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 853,
+          "line": 880,
           "via": "req-tag"
         }
       ],
@@ -3409,7 +3409,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 854,
+          "line": 881,
           "via": "req-tag"
         }
       ],
@@ -3445,7 +3445,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 855,
+          "line": 882,
           "via": "req-tag"
         }
       ],
@@ -3481,7 +3481,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 504,
+          "line": 505,
           "via": "req-tag"
         }
       ],
@@ -3517,7 +3517,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 497,
+          "line": 498,
           "via": "req-tag"
         }
       ],
@@ -3558,7 +3558,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 498,
+          "line": 499,
           "via": "req-tag"
         }
       ],
@@ -3587,7 +3587,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 499,
+          "line": 500,
           "via": "req-tag"
         }
       ],
@@ -3613,7 +3613,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 831,
+          "line": 858,
           "via": "req-tag"
         }
       ],
@@ -3638,7 +3638,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 729,
+          "line": 756,
           "via": "req-tag"
         }
       ],
@@ -3663,7 +3663,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 730,
+          "line": 757,
           "via": "req-tag"
         }
       ],
@@ -3690,7 +3690,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 731,
+          "line": 758,
           "via": "req-tag"
         }
       ],
@@ -3715,7 +3715,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 653,
+          "line": 680,
           "via": "req-tag"
         }
       ],
@@ -3741,7 +3741,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1792,
+          "line": 1834,
           "via": "req-tag"
         }
       ],
@@ -3768,7 +3768,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 654,
+          "line": 681,
           "via": "req-tag"
         }
       ],
@@ -3793,7 +3793,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 655,
+          "line": 682,
           "via": "req-tag"
         }
       ],
@@ -3818,7 +3818,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 678,
+          "line": 705,
           "via": "req-tag"
         }
       ],
@@ -3843,7 +3843,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 751,
+          "line": 778,
           "via": "req-tag"
         }
       ],
@@ -3874,7 +3874,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 525,
+          "line": 535,
           "via": "req-tag"
         }
       ],
@@ -3902,7 +3902,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 531,
+          "line": 541,
           "via": "req-tag"
         }
       ],
@@ -3953,7 +3953,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1934,
+          "line": 1935,
           "via": "req-tag"
         }
       ],
@@ -4081,7 +4081,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1897,
+          "line": 1898,
           "via": "req-tag"
         }
       ],
@@ -4106,7 +4106,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1898,
+          "line": 1899,
           "via": "req-tag"
         }
       ],
@@ -4131,7 +4131,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1498,
+          "line": 1539,
           "via": "req-tag"
         }
       ],
@@ -4157,7 +4157,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1499,
+          "line": 1540,
           "via": "req-tag"
         }
       ],
@@ -4182,7 +4182,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1835,
+          "line": 1841,
           "via": "req-tag"
         }
       ],
@@ -4207,7 +4207,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1440,
+          "line": 1446,
           "via": "req-tag"
         }
       ],
@@ -4232,7 +4232,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1336,
+          "line": 1365,
           "via": "req-tag"
         }
       ],
@@ -4257,7 +4257,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1337,
+          "line": 1366,
           "via": "req-tag"
         }
       ],
@@ -4433,7 +4433,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 288,
+          "line": 289,
           "via": "req-tag"
         }
       ],
@@ -5177,7 +5177,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 878,
+          "line": 905,
           "via": "req-tag"
         }
       ],
@@ -5525,7 +5525,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1756,
+          "line": 1762,
           "via": "req-tag"
         }
       ],
@@ -5561,7 +5561,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1708,
+          "line": 1714,
           "via": "req-tag"
         }
       ],
@@ -8333,7 +8333,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1390,
+          "line": 1391,
           "via": "req-tag"
         }
       ],
@@ -8400,7 +8400,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1391,
+          "line": 1392,
           "via": "req-tag"
         }
       ],
@@ -8439,7 +8439,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1409,
+          "line": 1410,
           "via": "req-tag"
         }
       ],
@@ -8488,7 +8488,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1410,
+          "line": 1411,
           "via": "req-tag"
         }
       ],
@@ -8656,7 +8656,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1411,
+          "line": 1412,
           "via": "req-tag"
         }
       ],
@@ -9460,7 +9460,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1316,
+          "line": 1322,
           "via": "req-tag"
         }
       ],
@@ -9829,7 +9829,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1558,
+          "line": 1564,
           "via": "req-tag"
         }
       ],
@@ -9854,7 +9854,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1441,
+          "line": 1447,
           "via": "req-tag"
         }
       ],
@@ -9879,12 +9879,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1465,
+          "line": 1471,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1596,
+          "line": 1602,
           "via": "req-tag"
         }
       ],
@@ -10491,7 +10491,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2125,
+          "line": 2127,
           "via": "req-tag"
         }
       ],
@@ -10528,7 +10528,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2126,
+          "line": 2128,
           "via": "req-tag"
         }
       ],
@@ -10605,12 +10605,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1384,
+          "line": 1390,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1709,
+          "line": 1715,
           "via": "req-tag"
         }
       ],
@@ -10643,7 +10643,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1710,
+          "line": 1716,
           "via": "req-tag"
         }
       ],
@@ -10680,7 +10680,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 389,
+          "line": 390,
           "via": "req-tag"
         }
       ],
@@ -10719,7 +10719,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1757,
+          "line": 1763,
           "via": "req-tag"
         }
       ],
@@ -10806,7 +10806,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 439,
+          "line": 440,
           "via": "req-tag"
         }
       ],
@@ -10894,7 +10894,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 440,
+          "line": 441,
           "via": "req-tag"
         }
       ],
@@ -10977,7 +10977,7 @@
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 441,
+          "line": 442,
           "via": "req-tag"
         }
       ],
@@ -11019,7 +11019,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1890,
+          "line": 1896,
           "via": "req-tag"
         }
       ],
@@ -11119,7 +11119,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 524,
+          "line": 525,
           "via": "req-tag"
         },
         {
@@ -11162,7 +11162,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1385,
+          "line": 1391,
           "via": "req-tag"
         },
         {
@@ -11198,7 +11198,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 369,
+          "line": 370,
           "via": "req-tag"
         }
       ],
@@ -11245,7 +11245,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 370,
+          "line": 371,
           "via": "req-tag"
         }
       ],
@@ -11290,7 +11290,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 371,
+          "line": 372,
           "via": "req-tag"
         }
       ],
@@ -11335,7 +11335,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 372,
+          "line": 373,
           "via": "req-tag"
         }
       ],
@@ -11385,7 +11385,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1560,
+          "line": 1566,
           "via": "req-tag"
         }
       ],
@@ -11416,7 +11416,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1561,
+          "line": 1567,
           "via": "req-tag"
         }
       ],
@@ -11441,7 +11441,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1442,
+          "line": 1448,
           "via": "req-tag"
         }
       ],
@@ -11466,12 +11466,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1466,
+          "line": 1472,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1597,
+          "line": 1603,
           "via": "req-tag"
         }
       ],
@@ -11529,7 +11529,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1711,
+          "line": 1717,
           "via": "req-tag"
         }
       ],
@@ -11628,7 +11628,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1891,
+          "line": 1897,
           "via": "req-tag"
         }
       ],
@@ -11669,7 +11669,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1892,
+          "line": 1898,
           "via": "req-tag"
         }
       ],
@@ -11934,7 +11934,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1271,
+          "line": 1277,
           "via": "req-tag"
         }
       ],
@@ -11971,7 +11971,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1272,
+          "line": 1278,
           "via": "req-tag"
         }
       ],
@@ -12113,7 +12113,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 864,
+          "line": 870,
           "via": "req-tag"
         }
       ],
@@ -12155,7 +12155,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 867,
+          "line": 873,
           "via": "req-tag"
         }
       ],
@@ -12197,7 +12197,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 870,
+          "line": 876,
           "via": "req-tag"
         }
       ],
@@ -12249,7 +12249,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 920,
+          "line": 926,
           "via": "req-tag"
         }
       ],
@@ -12307,7 +12307,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 956,
+          "line": 962,
           "via": "req-tag"
         }
       ],
@@ -12454,7 +12454,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 921,
+          "line": 927,
           "via": "req-tag"
         }
       ],
@@ -12573,7 +12573,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 922,
+          "line": 928,
           "via": "req-tag"
         }
       ],
@@ -12610,7 +12610,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 957,
+          "line": 963,
           "via": "req-tag"
         }
       ],
@@ -12668,7 +12668,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 923,
+          "line": 929,
           "via": "req-tag"
         }
       ],
@@ -12716,7 +12716,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 924,
+          "line": 930,
           "via": "req-tag"
         }
       ],
@@ -12799,7 +12799,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 958,
+          "line": 964,
           "via": "req-tag"
         }
       ],
@@ -12847,7 +12847,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 959,
+          "line": 965,
           "via": "req-tag"
         }
       ],
@@ -13234,7 +13234,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 448,
+          "line": 449,
           "via": "req-tag"
         }
       ],
@@ -13272,7 +13272,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 454,
+          "line": 455,
           "via": "req-tag"
         }
       ],
@@ -13619,7 +13619,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1137,
+          "line": 1164,
           "via": "req-tag"
         }
       ],
@@ -14962,7 +14962,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 304,
+          "line": 305,
           "via": "req-tag"
         }
       ],
@@ -15011,7 +15011,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 294,
+          "line": 295,
           "via": "req-tag"
         }
       ],
@@ -15546,7 +15546,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 332,
+          "line": 333,
           "via": "req-tag"
         }
       ],
@@ -15581,7 +15581,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 569,
+          "line": 570,
           "via": "req-tag"
         }
       ],
@@ -15619,7 +15619,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1022,
+          "line": 1049,
           "via": "req-tag"
         }
       ],
@@ -15661,7 +15661,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1023,
+          "line": 1050,
           "via": "req-tag"
         }
       ],
@@ -16921,7 +16921,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1081,
+          "line": 1108,
           "via": "req-tag"
         }
       ],
@@ -17003,7 +17003,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1082,
+          "line": 1109,
           "via": "req-tag"
         }
       ],
@@ -17385,7 +17385,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1118,
+          "line": 1145,
           "via": "req-tag"
         }
       ],
@@ -17753,12 +17753,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1645,
+          "line": 1651,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1768,
+          "line": 1774,
           "via": "req-tag"
         }
       ],
@@ -17786,7 +17786,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1169,
+          "line": 1196,
           "via": "req-tag"
         }
       ],
@@ -17811,7 +17811,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1170,
+          "line": 1197,
           "via": "req-tag"
         }
       ],
@@ -17837,7 +17837,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1171,
+          "line": 1198,
           "via": "req-tag"
         }
       ],
@@ -17862,12 +17862,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1646,
+          "line": 1652,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1769,
+          "line": 1775,
           "via": "req-tag"
         }
       ],
@@ -17893,12 +17893,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1656,
+          "line": 1662,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1770,
+          "line": 1776,
           "via": "req-tag"
         }
       ],
@@ -17951,12 +17951,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1647,
+          "line": 1653,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1771,
+          "line": 1777,
           "via": "req-tag"
         }
       ],
@@ -17983,12 +17983,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1648,
+          "line": 1654,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1772,
+          "line": 1778,
           "via": "req-tag"
         }
       ],
@@ -18013,7 +18013,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1205,
+          "line": 1233,
           "via": "req-tag"
         }
       ],
@@ -18038,7 +18038,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1206,
+          "line": 1234,
           "via": "req-tag"
         }
       ],
@@ -18063,7 +18063,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1207,
+          "line": 1235,
           "via": "req-tag"
         }
       ],
@@ -18088,12 +18088,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1680,
+          "line": 1686,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1773,
+          "line": 1779,
           "via": "req-tag"
         }
       ],
@@ -18118,12 +18118,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1681,
+          "line": 1687,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1774,
+          "line": 1780,
           "via": "req-tag"
         }
       ],
@@ -18149,12 +18149,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1467,
+          "line": 1473,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1598,
+          "line": 1604,
           "via": "req-tag"
         }
       ],
@@ -18179,12 +18179,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1682,
+          "line": 1688,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1775,
+          "line": 1781,
           "via": "req-tag"
         }
       ],
@@ -18207,12 +18207,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1683,
+          "line": 1689,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1776,
+          "line": 1782,
           "via": "req-tag"
         }
       ],
@@ -18570,7 +18570,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 888,
+          "line": 894,
           "via": "req-tag"
         }
       ],
@@ -18595,7 +18595,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 889,
+          "line": 895,
           "via": "req-tag"
         }
       ],
@@ -18620,7 +18620,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 893,
+          "line": 899,
           "via": "req-tag"
         }
       ],
@@ -18645,7 +18645,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 884,
+          "line": 890,
           "via": "req-tag"
         }
       ],
@@ -18696,7 +18696,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1561,
+          "line": 1602,
           "via": "req-tag"
         }
       ],
@@ -18746,7 +18746,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1562,
+          "line": 1603,
           "via": "req-tag"
         }
       ],
@@ -18823,7 +18823,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 289,
+          "line": 290,
           "via": "req-tag"
         }
       ],
@@ -18849,12 +18849,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1980,
+          "line": 2022,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1227,
+          "line": 1233,
           "via": "req-tag"
         }
       ],
@@ -18956,12 +18956,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1657,
+          "line": 1663,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1777,
+          "line": 1783,
           "via": "req-tag"
         }
       ],
@@ -19180,7 +19180,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 925,
+          "line": 931,
           "via": "req-tag"
         }
       ],
@@ -19355,7 +19355,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1140,
+          "line": 1167,
           "via": "req-tag"
         }
       ],
@@ -19383,7 +19383,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1003,
+          "line": 1030,
           "via": "req-tag"
         }
       ],
@@ -19802,7 +19802,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 471,
+          "line": 474,
           "via": "req-tag"
         }
       ],
@@ -19878,7 +19878,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 774,
+          "line": 801,
           "via": "req-tag"
         }
       ],
@@ -19916,12 +19916,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 786,
+          "line": 813,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 457,
+          "line": 460,
           "via": "req-tag"
         }
       ],
@@ -20291,7 +20291,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 450,
+          "line": 453,
           "via": "req-tag"
         }
       ],
@@ -20414,7 +20414,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 775,
+          "line": 802,
           "via": "req-tag"
         }
       ],
@@ -20970,7 +20970,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1620,
+          "line": 1726,
           "via": "req-tag"
         }
       ],
@@ -21022,12 +21022,12 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1621,
+          "line": 1727,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 631,
+          "line": 632,
           "via": "req-tag"
         }
       ],
@@ -21981,7 +21981,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1067,
+          "line": 1137,
           "via": "req-tag"
         }
       ],
@@ -22016,7 +22016,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1068,
+          "line": 1138,
           "via": "req-tag"
         }
       ],
@@ -22051,7 +22051,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1543,
+          "line": 1614,
           "via": "req-tag"
         }
       ],
@@ -22086,7 +22086,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1567,
+          "line": 1603,
           "via": "req-tag"
         }
       ],
@@ -22121,7 +22121,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1570,
+          "line": 1606,
           "via": "req-tag"
         }
       ],
@@ -22156,7 +22156,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1539,
+          "line": 1610,
           "via": "req-tag"
         }
       ],
@@ -22191,7 +22191,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1540,
+          "line": 1611,
           "via": "req-tag"
         }
       ],
@@ -22226,7 +22226,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1541,
+          "line": 1612,
           "via": "req-tag"
         }
       ],
@@ -22261,7 +22261,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1542,
+          "line": 1613,
           "via": "req-tag"
         }
       ],
@@ -22296,7 +22296,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1555,
+          "line": 1626,
           "via": "req-tag"
         }
       ],
@@ -25245,7 +25245,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 478,
+          "line": 479,
           "via": "req-tag"
         }
       ],
@@ -25292,7 +25292,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 479,
+          "line": 480,
           "via": "req-tag"
         }
       ],
@@ -25339,7 +25339,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 480,
+          "line": 481,
           "via": "req-tag"
         }
       ],
@@ -25387,7 +25387,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 481,
+          "line": 482,
           "via": "req-tag"
         }
       ],
@@ -25434,7 +25434,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 482,
+          "line": 483,
           "via": "req-tag"
         }
       ],
@@ -25471,7 +25471,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 484,
+          "line": 485,
           "via": "req-tag"
         }
       ],
@@ -25518,7 +25518,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 485,
+          "line": 486,
           "via": "req-tag"
         }
       ],
@@ -25555,7 +25555,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 486,
+          "line": 487,
           "via": "req-tag"
         }
       ],
@@ -25602,7 +25602,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 487,
+          "line": 488,
           "via": "req-tag"
         }
       ],
@@ -25649,7 +25649,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 488,
+          "line": 489,
           "via": "req-tag"
         }
       ],
@@ -25696,7 +25696,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 490,
+          "line": 491,
           "via": "req-tag"
         }
       ],
@@ -25743,7 +25743,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 491,
+          "line": 492,
           "via": "req-tag"
         }
       ],
@@ -25790,7 +25790,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 492,
+          "line": 493,
           "via": "req-tag"
         }
       ],
@@ -25837,7 +25837,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 493,
+          "line": 494,
           "via": "req-tag"
         }
       ],
@@ -25884,7 +25884,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 494,
+          "line": 495,
           "via": "req-tag"
         }
       ],
@@ -26377,7 +26377,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1547,
+          "line": 1618,
           "via": "req-tag"
         }
       ],
@@ -26412,7 +26412,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1556,
+          "line": 1627,
           "via": "req-tag"
         }
       ],
@@ -26447,7 +26447,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1557,
+          "line": 1628,
           "via": "req-tag"
         }
       ],
@@ -27879,7 +27879,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 2019,
+          "line": 2020,
           "via": "req-tag"
         }
       ],
@@ -27988,7 +27988,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1796,
+          "line": 1802,
           "via": "req-tag"
         }
       ],
@@ -28015,7 +28015,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Sema.cpp",
-          "line": 1993,
+          "line": 1994,
           "via": "req-tag"
         },
         {
@@ -28047,7 +28047,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1712,
+          "line": 1718,
           "via": "req-tag"
         }
       ],
@@ -28075,7 +28075,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1758,
+          "line": 1764,
           "via": "req-tag"
         }
       ],
@@ -28101,7 +28101,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1726,
+          "line": 1732,
           "via": "req-tag"
         }
       ],
@@ -28127,7 +28127,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1559,
+          "line": 1565,
           "via": "req-tag"
         }
       ],
@@ -28402,7 +28402,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1716,
+          "line": 1722,
           "via": "req-tag"
         }
       ],
@@ -28434,7 +28434,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1717,
+          "line": 1723,
           "via": "req-tag"
         }
       ],
@@ -30470,7 +30470,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1545,
+          "line": 1616,
           "via": "req-tag"
         }
       ],
@@ -30505,7 +30505,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1382,
+          "line": 1453,
           "via": "req-tag"
         }
       ],
@@ -30540,7 +30540,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1548,
+          "line": 1619,
           "via": "req-tag"
         }
       ],
@@ -30575,7 +30575,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1549,
+          "line": 1620,
           "via": "req-tag"
         }
       ],
@@ -30610,7 +30610,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1551,
+          "line": 1622,
           "via": "req-tag"
         }
       ],
@@ -30645,7 +30645,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1546,
+          "line": 1617,
           "via": "req-tag"
         }
       ],
@@ -30680,7 +30680,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1553,
+          "line": 1624,
           "via": "req-tag"
         }
       ],
@@ -30715,7 +30715,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1550,
+          "line": 1621,
           "via": "req-tag"
         }
       ],
@@ -30750,7 +30750,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1552,
+          "line": 1623,
           "via": "req-tag"
         }
       ],
@@ -30770,7 +30770,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 18,
+        "line": 20,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx new NAME` は、`package.name` を `NAME`、`build.sources` を `[\"src/main.nsx\"]` とした `NAME/nsx.toml` および `NAME/sr"
       },
@@ -30781,7 +30781,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 196,
+          "line": 164,
           "via": "req-tag"
         }
       ],
@@ -30795,7 +30795,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 19,
+        "line": 21,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` は、自パッケージの `build.sources` と `test.sources` に列挙された各ファイルを出現順に重複なく整形し、整形前後で差分のあるファイルだけを書き戻さなければならない。"
       },
@@ -30812,7 +30812,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 574,
+          "line": 519,
           "via": "req-tag"
         }
       ],
@@ -30826,7 +30826,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 20,
+        "line": 22,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、整形差分のある対象ファイル名を表示しなければならない。"
       },
@@ -30838,7 +30838,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 330,
+          "line": 275,
           "via": "req-tag"
         }
       ],
@@ -30852,7 +30852,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 21,
+        "line": 23,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `nsx fmt --check` は、対象ファイルを書き換えてはならない。"
       },
@@ -30864,7 +30864,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 566,
+          "line": 511,
           "via": "req-tag"
         }
       ],
@@ -30878,7 +30878,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 22,
+        "line": 24,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx check` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options`（コマンドラインで `-O0`・`-O1`・`-O2`・`--debu"
       },
@@ -30892,17 +30892,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 107,
+          "line": 75,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 889,
+          "line": 810,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 958,
+          "line": 879,
           "via": "req-tag"
         }
       ],
@@ -30916,7 +30916,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 23,
+        "line": 25,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx build` は、`nsx check` と同じソース順および回路設定（コマンドラインで `-O0`・`-O1`・`-O2`・`--debug`・`--emit-debug-map FILE` が指定された場合"
       },
@@ -30931,17 +30931,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 108,
+          "line": 76,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 890,
+          "line": 811,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 959,
+          "line": 880,
           "via": "req-tag"
         }
       ],
@@ -30955,12 +30955,13 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 24,
+        "line": 26,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx` の `fmt`・`lint`・`check`・`build`、および入力ファイル引数を省略した `nsx verify` は、カレントディレクトリから親方向に探索して最初に見つけた `nsx.toml` を使"
+        "summary": "`[SHALL]` `nsx` の `fmt`・`lint`・`check`・`build`、ならびに入力ファイル引数を省略した `nsx verify` および `nsx lec --codegen` は、カレントディレクトリから親方向に"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::upward_manifest_and_relative_paths"
@@ -30972,13 +30973,18 @@
           "via": "req-tag"
         },
         {
-          "file": "tools/nsx/main.cpp",
-          "line": 779,
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 717,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1208,
+          "line": 700,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1051,
           "via": "req-tag"
         }
       ],
@@ -30992,7 +30998,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 25,
+        "line": 27,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、各マニフェスト内の相対パスをその `nsx.toml` のあるディレクトリを基準として解決し、`target/` 出力先をルートパッケージの `nsx.toml` のあるディレクトリを基準として解決しなけ"
       },
@@ -31014,7 +31020,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 159,
+          "line": 127,
           "via": "req-tag"
         }
       ],
@@ -31028,7 +31034,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 26,
+        "line": 28,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `nsx fmt` および `nsx fmt --check` は、`dependencies` で参照された外部依存パッケージのファイルを検査または書き換えてはならない。"
       },
@@ -31044,7 +31050,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 400,
+          "line": 345,
           "via": "req-tag"
         }
       ],
@@ -31058,7 +31064,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 62,
+        "line": 64,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの必須キー `package.name`（空でない文字列）を検証し、生成する `.sv` のベース名に使用しなければならない。"
       },
@@ -31088,7 +31094,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 63,
+        "line": 65,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの必須キー `build.sources`（空でない文字列1個以上の配列）を検証し、配列の順番をパッケージ内のコンパイル順としなければならない。"
       },
@@ -31118,7 +31124,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 64,
+        "line": 66,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.options`（文字列の配列、省略時は空配列）を解釈し、第2節で許可された9項目の回路設定以外のオプション、未知のテーブル・未知のキー、重複するテーブル・キー、"
       },
@@ -31156,7 +31162,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 65,
+        "line": 67,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `package.version`（省略時は `\"0.1.0\"`）を受け付け、空文字列または文字列以外の型が指定された場合はエラーを報告しなければならない。"
       },
@@ -31186,7 +31192,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 66,
+        "line": 68,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `package.edition`（省略時は `\"1.0\"`）を検証し、`\"1.0\"` 以外の値または文字列以外の型が指定された場合はエラーを報告しなければならない。"
       },
@@ -31216,7 +31222,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 67,
+        "line": 69,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、マニフェストの省略可能キー `build.top` に有効な NSX 識別子が指定されたとき `nsx check` および `nsx build` で `--top <build.top>` を適用し、"
       },
@@ -31238,12 +31244,12 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 112,
+          "line": 80,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1220,
+          "line": 1063,
           "via": "req-tag"
         }
       ],
@@ -31257,7 +31263,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 68,
+        "line": 70,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、省略可能な `[test]` テーブルの `sources` キー（指定時は空でない文字列1個以上の配列）を検証して `nsx check` および `nsx build` の合成対象から分離し、空配列・"
       },
@@ -31293,7 +31299,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 69,
+        "line": 71,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` は、省略可能な `[dependencies]` テーブルの各項目 `<pkg>` について、`{ path = \"DIR\" }`、`{ git = \"URL\", tag = \"TAG\" }`、または `{ "
       },
@@ -31323,7 +31329,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 70,
+        "line": 72,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx check` および `nsx build` は、`[dependencies]` で宣言された依存パッケージの `nsx.toml` を再帰的に読み込んでトポロジカル順に依存先の `build.sources"
       },
@@ -31340,17 +31346,17 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 128,
+          "line": 96,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 953,
+          "line": 874,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1214,
+          "line": 1057,
           "via": "req-tag"
         }
       ],
@@ -31364,7 +31370,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 80,
+        "line": 82,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` の整形は、コメント、リテラルの表記、宣言順、および文の順序を保持しなければならない。"
       },
@@ -31381,7 +31387,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 506,
+          "line": 451,
           "via": "req-tag"
         }
       ],
@@ -31395,7 +31401,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 81,
+        "line": 83,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` の整形は冪等であり、整形済みのファイルを続けて整形したときに差分を生じない結果としなければならない。"
       },
@@ -31412,7 +31418,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 507,
+          "line": 452,
           "via": "req-tag"
         }
       ],
@@ -31426,7 +31432,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 82,
+        "line": 84,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt` は、自パッケージの `build.sources` および `test.sources` の全対象の構文を検査してから書き戻しを行わなければならない。"
       },
@@ -31438,7 +31444,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 401,
+          "line": 346,
           "via": "req-tag"
         }
       ],
@@ -31452,7 +31458,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 83,
+        "line": 85,
         "tag": "SHALL",
         "summary": "`[SHALL]` 自パッケージの `build.sources` または `test.sources` のいずれかに構文エラーまたは入出力エラーがある場合、`nsx fmt` は全対象ファイルを元の状態に保たなければならない。"
       },
@@ -31464,7 +31470,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 417,
+          "line": 362,
           "via": "req-tag"
         }
       ],
@@ -31478,7 +31484,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 84,
+        "line": 86,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、全対象が整形済みのとき終了コード `0` を返さなければならない。"
       },
@@ -31489,7 +31495,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 569,
+          "line": 514,
           "via": "req-tag"
         }
       ],
@@ -31503,7 +31509,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 85,
+        "line": 87,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、構文検査に成功し1個以上の対象に整形差分があるとき終了コード `1` を返さなければならない。"
       },
@@ -31514,7 +31520,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 570,
+          "line": 515,
           "via": "req-tag"
         }
       ],
@@ -31528,7 +31534,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 86,
+        "line": 88,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx fmt --check` は、構文エラー・マニフェスト不正・入出力エラー等で検査を完了できないとき終了コード `2` を返さなければならない。"
       },
@@ -31540,7 +31546,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 435,
+          "line": 380,
           "via": "req-tag"
         }
       ],
@@ -31554,7 +31560,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 108,
+        "line": 110,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を用いて構文・意味解析を実行した上で、自パッケージのモジュールに対する"
       },
@@ -31570,7 +31576,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 780,
+          "line": 701,
           "via": "req-tag"
         }
       ],
@@ -31584,7 +31590,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 109,
+        "line": 111,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `nsx lint` は、`dependencies` で参照された外部依存パッケージのファイルに対する静的品質警告を出力してはならない。"
       },
@@ -31600,7 +31606,7 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 781,
+          "line": 702,
           "via": "req-tag"
         }
       ],
@@ -31614,7 +31620,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 110,
+        "line": 112,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、`--diagnostics-json FILE` が指定されたとき、検出した診断を Diagnostic 1.0 スキーマの JSON 配列として `FILE` に書き出さなければならない。"
       },
@@ -31625,7 +31631,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 782,
+          "line": 703,
           "via": "req-tag"
         }
       ],
@@ -31639,7 +31645,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 111,
+        "line": 113,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、コンパイルエラーがなく、かつ `--deny-warnings` 未指定または警告が0件のとき終了コード `0` を返さなければならない。"
       },
@@ -31650,7 +31656,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 783,
+          "line": 704,
           "via": "req-tag"
         }
       ],
@@ -31664,7 +31670,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 112,
+        "line": 114,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、コンパイルエラーがあるとき、または `--deny-warnings` 指定時に1件以上の警告があるとき終了コード `1` を返さなければならない。"
       },
@@ -31675,7 +31681,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 784,
+          "line": 705,
           "via": "req-tag"
         }
       ],
@@ -31689,7 +31695,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 113,
+        "line": 115,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx lint` は、未知のオプション・引数値の欠落・マニフェスト不正・依存解決失敗・入出力エラー等で検査を完了できないとき終了コード `2` を返さなければならない。"
       },
@@ -31700,22 +31706,22 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 600,
+          "line": 545,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 611,
+          "line": 556,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 619,
+          "line": 564,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 785,
+          "line": 706,
           "via": "req-tag"
         }
       ],
@@ -31729,7 +31735,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 135,
+        "line": 137,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、入力ファイル引数が省略されたときは依存グラフから解決した `build.sources` 列、`build.top`、および `build.options` を用い、1個以上の入力ファイル引"
       },
@@ -31740,7 +31746,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1195,
+          "line": 1038,
           "via": "req-tag"
         }
       ],
@@ -31754,7 +31760,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 136,
+        "line": 138,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、`--bound K`（省略時は `20`）で指定された非負整数の展開サイクル数 `K` までリセット初期状態からの有界モデル検査を実行し、`--prove` が併せて指定されたときは深さ "
       },
@@ -31765,7 +31771,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1126,
+          "line": 1018,
           "via": "req-tag"
         }
       ],
@@ -31779,7 +31785,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 137,
+        "line": 139,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、安全性プロパティの違反が検出されたときに違反箇所（競合する2文がある場合は両方の位置）と仕様番号を含む Diagnostic 1.0 形式の診断を出力し、かつ `--wave FILE` が"
       },
@@ -31800,12 +31806,12 @@
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1147,
+          "line": 1083,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1238,
+          "line": 1148,
           "via": "req-tag"
         }
       ],
@@ -31819,7 +31825,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 138,
+        "line": 140,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、`--emit-smt2 FILE` が指定されたとき対象モジュールの `QF_ABV` SMT-LIB2 遷移系を `FILE` に書き出し、`--json` が指定されたとき検証結果の "
       },
@@ -31830,12 +31836,12 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1127,
+          "line": 1019,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1234,
+          "line": 1077,
           "via": "req-tag"
         }
       ],
@@ -31849,7 +31855,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 139,
+        "line": 141,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、コンパイルエラーがなく全対象プロパティが有界モデル検査で安全（`--prove` 未指定時）または k-帰納法で証明済み（`--prove` 指定時）となったとき終了コード `0` を返し、"
       },
@@ -31860,7 +31866,7 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1270,
+          "line": 1116,
           "via": "req-tag"
         }
       ],
@@ -31874,7 +31880,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 140,
+        "line": 142,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx verify` は、未知のオプション・引数値の欠落・負または不正な `--bound` 値・`.vcd` および `.json` 以外の `--wave` 拡張子・マニフェスト不正・依存解決失敗・または入出力エ"
       },
@@ -31885,37 +31891,350 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1007,
+          "line": 899,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1019,
+          "line": 911,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1032,
+          "line": 924,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1043,
+          "line": 935,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1128,
+          "line": 1020,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1137,
+          "line": 1029,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1293,
+          "line": 1139,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.6-001",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 157,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx lec <LHS> <RHS>` は、左辺 `<LHS>` と右辺 `<RHS>` の各入力ファイル（カンマ区切りの複数ファイル指定を含む）について、各辺の `--compat` または `--rhs-comp"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 612,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.6-002",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 158,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx lec <LHS> <RHS>` は、`--bound K`（省略時は `20`）で指定された非負整数の展開サイクル数 `K` までリセット初期状態からの有界等価性検査を実行し、`--prove` が併せて指定"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 613,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.6-003",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 159,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx lec --codegen` は、入力ファイル引数が省略されたときは依存グラフから解決した `build.sources` 列・`build.top`・および `build.options`（コマンドラインの "
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Verify/CodegenEquiv.cpp",
+          "line": 3804,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 718,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1145,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.6-004",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 160,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx lec --codegen` は、`--backend smt|lean`（省略時は `smt`）を受け付け、`smt` 指定時は内蔵 SMT ソルバによる1サイクル普遍等価検証を、`lean` 指定時は外部翻"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
+        "specs/tools/check_cli.py::nsx_lec_codegen_lean_backend"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Verify/CodegenEquiv.cpp",
+          "line": 3805,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1008,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1146,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.6-005",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 161,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx lec` は、等価性不一致が検出されたときに不一致となった外部出力または状態要素を示す診断を標準エラー出力に報告し、回路間等価検証で `--wave FILE` が指定されているときは最短不一致サイクルまでの差"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Verify/CodegenEquiv.cpp",
+          "line": 3806,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 595,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 614,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.6-006",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 162,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx lec` は、コンパイルエラーがなく比較対象が有界等価（回路間検証で `--prove` 未指定時）または等価証明済み（回路間検証の `--prove` 指定時および `--codegen` 指定時）となったと"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
+        "specs/tools/check_cli.py::nsx_lec_codegen_lean_backend"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 615,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1147,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "CLI-1.6-007",
+      "kind": "CLI",
+      "category": "C",
+      "phase": 5,
+      "spec": {
+        "document": "specs/cli.md",
+        "line": 163,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` `nsx lec` は、未知または併用不可のオプション・引数の欠落または過剰・不正な `--bound` 値や `--backend` 値・`.vcd` および `.json` 以外の `--wave` 拡張子・入力ファ"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
+        "specs/tools/check_cli.py::nsx_lec_codegen_lean_backend"
+      ],
+      "compiler": [
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 193,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 212,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 222,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 235,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 248,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 260,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 415,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 431,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 444,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 450,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 459,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 465,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 471,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 546,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 571,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 621,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 653,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1017,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1025,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1052,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1148,
           "via": "req-tag"
         }
       ],
@@ -31929,7 +32248,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 189,
+        "line": 212,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、コマンドラインで指定された1個以上の入力ファイルを指定順に1つのコンパイル単位として処理し、通常のコンパイルでは対象モジュールを1個の SystemVerilog ファイルに出力しなければならない。"
       },
@@ -31940,7 +32259,7 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1546,
+          "line": 1582,
           "via": "req-tag"
         }
       ],
@@ -31954,7 +32273,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 190,
+        "line": 213,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--output FILE` 指定時に出力先を `FILE` とし、入力が1個で `--output` 省略時は入力と同じディレクトリで拡張子を `.sv` に置き換えたパスを用い、複数入力から HD"
       },
@@ -31965,7 +32284,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 352,
+          "line": 355,
           "via": "req-tag"
         }
       ],
@@ -31979,7 +32298,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 191,
+        "line": 214,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc --check` は、構文・意味検査のみを実行して HDL ファイルを生成せず、`--output` と併用された場合はエラーを報告しなければならない。"
       },
@@ -31990,7 +32309,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 347,
+          "line": 350,
           "via": "req-tag"
         }
       ],
@@ -32004,7 +32323,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 192,
+        "line": 215,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc -E` は、前処理のみを実行し、前処理済みソースを `--output` 指定先または標準出力へ出力しなければならない。"
       },
@@ -32015,7 +32334,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 403,
+          "line": 406,
           "via": "req-tag"
         }
       ],
@@ -32029,7 +32348,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 193,
+        "line": 216,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`-I DIR`、`-D NAME[=VALUE]`（`=VALUE` 省略時は `1`）、および `-U NAME` を各入力ファイルの前処理に適用しなければならない。"
       },
@@ -32040,17 +32359,17 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 408,
+          "line": 411,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 420,
+          "line": 423,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 432,
+          "line": 435,
           "via": "req-tag"
         }
       ],
@@ -32064,7 +32383,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 194,
+        "line": 217,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--top NAME` で対象トップモジュールを指定でき、省略時は最終モジュールを対象とし、指定した名前のモジュールが存在しない場合はエラーを報告しなければならない。"
       },
@@ -32075,7 +32394,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 378,
+          "line": 381,
           "via": "req-tag"
         }
       ],
@@ -32089,7 +32408,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 195,
+        "line": 218,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--target synth|sim`（既定値 `synth`）を受け付け、`synth` では `simulation` モジュールと表示・終了タスクを除外しつつ `_readmemb`/`_rea"
       },
@@ -32100,7 +32419,7 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 361,
+          "line": 364,
           "via": "req-tag"
         }
       ],
@@ -32114,7 +32433,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 196,
+        "line": 219,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--clock-edge rising|falling`（既定値 `rising`）、`--reset-polarity active-high|active-low`（既定値 `active-hig"
       },
@@ -32125,27 +32444,27 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 449,
+          "line": 452,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 456,
+          "line": 459,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 464,
+          "line": 467,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 470,
+          "line": 473,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 479,
+          "line": 482,
           "via": "req-tag"
         }
       ],
@@ -32159,7 +32478,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 197,
+        "line": 220,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--emit-core-ir FILE`、`--emit-mlir FILE`、`--emit-hw-mlir FILE`、`--emit-trace FILE`、`--emit-debug-map "
       },
@@ -32171,47 +32490,42 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 516,
+          "line": 557,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 529,
+          "line": 568,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 543,
+          "line": 573,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 548,
+          "line": 578,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 553,
+          "line": 583,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 558,
+          "line": 592,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 567,
+          "line": 610,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 585,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
-          "line": 590,
+          "line": 615,
           "via": "req-tag"
         }
       ],
@@ -32225,7 +32539,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 198,
+        "line": 221,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--help` で使用法を、`--version` でバージョン情報を表示して終了コード `0` で終了しなければならない。"
       },
@@ -32236,12 +32550,12 @@
       "compiler": [
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 336,
+          "line": 339,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 342,
+          "line": 345,
           "via": "req-tag"
         }
       ],
@@ -32255,7 +32569,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 199,
+        "line": 222,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、`--compat strict|nsl`（`--compat=strict` および `--compat=nsl` 形式も受理、既定値 `strict`）を受け付け、`strict` では本仕様の全制"
       },
@@ -32266,17 +32580,17 @@
       "compiler": [
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1556,
+          "line": 1592,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 367,
+          "line": 370,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 373,
+          "line": 376,
           "via": "req-tag"
         }
       ],
@@ -32290,7 +32604,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 200,
+        "line": 223,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsxc` は、最適化レベル `-O0`・`-O1`・`-O2`（既定値 `-O2`）および `--debug`（デバッグ出力モードを有効化し最適化レベルを `-O0` に設定）を引数順の後勝ち規則で受け付け、`--e"
       },
@@ -32306,62 +32620,57 @@
         },
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1491,
+          "line": 1527,
           "via": "req-tag"
         },
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1519,
+          "line": 1555,
           "via": "req-tag"
         },
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1575,
+          "line": 1611,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 109,
+          "line": 77,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 891,
+          "line": 812,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 387,
+          "line": 390,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 517,
+          "line": 558,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 530,
+          "line": 1026,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 980,
+          "line": 1252,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1182,
+          "line": 1580,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1509,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
-          "line": 1519,
+          "line": 1590,
           "via": "req-tag"
         }
       ],
@@ -32375,7 +32684,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 204,
+        "line": 227,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、診断メッセージを標準エラー出力に出力しなければならない。"
       },
@@ -32384,6 +32693,7 @@
         "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs",
@@ -32391,33 +32701,33 @@
       ],
       "compiler": [
         {
-          "file": "tools/nsx/main.cpp",
-          "line": 436,
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 1322,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 774,
+          "line": 381,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 947,
+          "line": 695,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 954,
+          "line": 868,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1148,
+          "line": 875,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1074,
+          "line": 1144,
           "via": "req-tag"
         }
       ],
@@ -32431,7 +32741,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 205,
+        "line": 228,
         "tag": "SHALL",
         "summary": "`[SHALL]` `nsx` と `nsxc` は、未知のオプション、引数値の欠落、または規定外のオプション値をエラーとして拒否しなければならない。"
       },
@@ -32440,6 +32750,7 @@
         "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
         "specs/tools/check_cli.py::manifest_options_and_equivalence",
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs",
@@ -32453,117 +32764,157 @@
         },
         {
           "file": "lib/Driver/SourceDriver.cpp",
-          "line": 1513,
+          "line": 1549,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 194,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 213,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 223,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 236,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 249,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 261,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 416,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/LecCmd.cpp",
+          "line": 432,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 300,
+          "line": 245,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 311,
+          "line": 256,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 316,
+          "line": 261,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 336,
+          "line": 281,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 350,
+          "line": 295,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 358,
+          "line": 303,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 601,
+          "line": 546,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 612,
+          "line": 557,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 620,
+          "line": 565,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 897,
+          "line": 818,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 909,
+          "line": 830,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 918,
+          "line": 839,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1008,
+          "line": 900,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1020,
+          "line": 912,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1033,
+          "line": 925,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1044,
+          "line": 936,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 1118,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsx/main.cpp",
-          "line": 1138,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
-          "line": 392,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
-          "line": 758,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
-          "line": 1003,
-          "via": "req-tag"
-        },
-        {
-          "file": "tools/nsxc/main.cpp",
           "line": 1010,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsx/main.cpp",
+          "line": 1030,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 395,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 783,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 1049,
+          "via": "req-tag"
+        },
+        {
+          "file": "tools/nsxc/main.cpp",
+          "line": 1060,
           "via": "req-tag"
         }
       ],
@@ -32577,15 +32928,16 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 206,
+        "line": 229,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、および第1.4節の `nsx verify` の終了コード（"
+        "summary": "`[SHALL]` `nsx` と `nsxc` は、正常終了時に終了コード `0` を返し、第1.2節の `nsx fmt --check`、第1.3節の `nsx lint`、第1.4節の `nsx verify`、および第1.6節の "
       },
       "quint": [],
       "compliance_cases": [
         "specs/tools/check_cli.py::cli_opt_level_and_debug_map",
         "specs/tools/check_cli.py::dependencies_path_git_and_cycles",
         "specs/tools/check_cli.py::manifest_1_0_schema_and_top",
+        "specs/tools/check_cli.py::nsx_lec_circuits_and_codegen",
         "specs/tools/check_cli.py::nsx_lint_rules_and_options",
         "specs/tools/check_cli.py::nsx_verify_bmc_prove_and_waveforms",
         "specs/tools/check_cli.py::nsxc_cli_options_and_outputs"
@@ -32593,17 +32945,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 197,
+          "line": 165,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 581,
+          "line": 526,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 337,
+          "line": 340,
           "via": "req-tag"
         }
       ],
@@ -32617,7 +32969,7 @@
       "phase": 5,
       "spec": {
         "document": "specs/cli.md",
-        "line": 207,
+        "line": 230,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイルまたは整形の検査に失敗した場合、`nsx` と `nsxc` は既存の出力ファイルおよび対象ファイルを書き換えずに保持しなければならない。"
       },
@@ -32629,17 +32981,17 @@
       "compiler": [
         {
           "file": "tools/nsx/main.cpp",
-          "line": 437,
+          "line": 382,
           "via": "req-tag"
         },
         {
           "file": "tools/nsx/main.cpp",
-          "line": 960,
+          "line": 881,
           "via": "req-tag"
         },
         {
           "file": "tools/nsxc/main.cpp",
-          "line": 1745,
+          "line": 1837,
           "via": "req-tag"
         }
       ],

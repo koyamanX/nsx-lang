@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 add_library(NSXVerify STATIC
+  CodegenEquiv.cpp
   EquivCheck.cpp
   SMTEncoder.cpp
   Verifier.cpp

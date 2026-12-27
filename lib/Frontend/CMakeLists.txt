@@ -5,6 +5,7 @@ set(NSX_FRONTEND_SOURCES
   Lexer.cpp
   Parser.cpp
   CoreIR.cpp
+  StructuredIR.cpp
   SemanticIndex.cpp
   Sema.cpp
   SemaConstEval.cpp
