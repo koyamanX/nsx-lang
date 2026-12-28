@@ -326,7 +326,17 @@ export interface VerifyReportJson {
   properties: VerifyPropertyEntryJson[];
 }
 
-export interface VerifySignalJson {
+export interface WasmWaveClockSpec {
+  name: string;
+  edge: string;
+}
+
+export interface WasmWaveResetSpec {
+  name: string;
+  polarity: string;
+}
+
+export interface WasmWaveSignalBase {
   name: string;
   display_name?: string;
   kind?: string;
@@ -334,6 +344,9 @@ export interface VerifySignalJson {
   values_bin: string[];
   values_hex?: string[];
   state_names?: string[];
+}
+
+export interface VerifySignalJson extends WasmWaveSignalBase {
   post_edge_bin?: string;
   post_edge_state?: string;
 }
@@ -342,21 +355,22 @@ export interface VerifyMemWriteJson {
   cycle: number;
   write_index: number;
   memory: string;
+  memory_loc?: SourceLocation;
+  loc?: SourceLocation;
   addr_width: number;
   data_width: number;
   addr_bin: string;
   addr_hex?: string;
   data_bin: string;
   data_hex?: string;
-  loc?: SourceLocation;
 }
 
 export interface VerifyViolationEntryJson {
   property: VerifyViolatedPropertyJson;
   num_cycles: number;
-  clock?: { name: string; edge: string };
-  reset?: { name: string; polarity: string };
   signals: VerifySignalJson[];
+  clock?: WasmWaveClockSpec;
+  reset?: WasmWaveResetSpec;
   memory_writes?: VerifyMemWriteJson[];
 }
 
@@ -364,11 +378,11 @@ export interface VerifyWaveformJson {
   schema_version?: string;
   module: string;
   overall_status?: string;
+  num_cycles?: number;
   violation_cycle?: number;
   violated_property?: VerifyViolatedPropertyJson;
-  num_cycles?: number;
-  clock?: { name: string; edge: string };
-  reset?: { name: string; polarity: string };
+  clock?: WasmWaveClockSpec;
+  reset?: WasmWaveResetSpec;
   signals?: VerifySignalJson[];
   memory_writes?: VerifyMemWriteJson[];
   violations?: VerifyViolationEntryJson[];
@@ -404,50 +418,43 @@ export interface SimulateOptions extends CommonCompileOptions {
   stimulus?: string;
 }
 
-export interface SimSignalJson {
-  name: string;
-  display_name?: string;
+export interface SimSignalJson extends WasmWaveSignalBase {
   local_name?: string;
   scope?: string[];
-  kind?: string;
-  width: number;
   is_control?: boolean;
   control_kind?: string;
   fsm_enum?: string[];
-  values_bin: string[];
-  values_hex?: string[];
-  state_names?: string[];
   fired_cycles?: number[];
 }
 
 export interface SimControlActivityJson {
   cycle: number;
+  fired_controls: string[];
   active_guards: number;
   total_guards: number;
-  fired_controls: string[];
 }
 
 export interface SimEventJson {
   cycle: number;
   kind: string;
+  text: string;
   req_id?: string;
   target?: string;
-  text: string;
 }
 
 export interface SimWaveformJson {
   schema_version?: string;
   module: string;
+  signals: SimSignalJson[];
   passed?: boolean;
   stop_reason?: string;
   cycles_executed?: number;
   num_samples?: number;
-  clock?: { name: string; edge: string };
-  reset?: { name: string; polarity: string };
+  clock?: WasmWaveClockSpec;
+  reset?: WasmWaveResetSpec;
   stdout?: string;
   warnings?: string[];
   errors?: string[];
-  signals: SimSignalJson[];
   control_activity?: SimControlActivityJson[];
   events?: SimEventJson[];
 }
@@ -488,76 +495,72 @@ export interface DiagramPoint {
 }
 
 export interface DiagramEdgeSectionJson {
-  id?: string;
   startPoint: DiagramPoint;
   endPoint: DiagramPoint;
+  id?: string;
   bendPoints?: DiagramPoint[];
 }
 
-export interface DiagramPortJson {
+export interface WasmDiagramBoxBounds {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface WasmDiagramLabeledItem {
   id: string;
-  name?: string;
   label?: string;
   labels?: DiagramLabelJson[];
-  port_kind?: string;
-  control_kind?: string;
+  loc?: SourceLocation;
+}
+
+export interface DiagramPortJson
+  extends WasmDiagramLabeledItem,
+    WasmDiagramBoxBounds {
+  name?: string;
   direction?: string;
   side?: string;
+  port_kind?: string;
+  control_kind?: string;
   bit_width?: number;
   signed?: boolean;
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
   properties?: Record<string, string>;
-  loc?: SourceLocation;
 }
 
-export interface DiagramNodeJson {
-  id: string;
-  label?: string;
-  labels?: DiagramLabelJson[];
+export interface DiagramNodeJson
+  extends WasmDiagramLabeledItem,
+    WasmDiagramBoxBounds {
   kind?: string;
   is_initial?: boolean;
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
   ports?: DiagramPortJson[];
   properties?: Record<string, string>;
-  loc?: SourceLocation;
 }
 
-export interface DiagramEdgeJson {
-  id: string;
+export interface DiagramEdgeJson extends WasmDiagramLabeledItem {
   sources?: string[];
   targets?: string[];
   source_node?: string;
   source_port?: string;
   target_node?: string;
   target_port?: string;
+  bit_width?: number;
   edge_kind?: string;
   control_kind?: string;
   style?: string;
-  label?: string;
-  labels?: DiagramLabelJson[];
-  bit_width?: number;
   sections?: DiagramEdgeSectionJson[];
-  loc?: SourceLocation;
 }
 
-export interface DiagramGraphJson {
+export interface DiagramGraphJson extends WasmDiagramBoxBounds {
   schema_version?: string;
   id?: string;
   kind?: DiagramKind | string;
   module?: string;
   base_module?: string;
   loc?: SourceLocation;
-  width?: number;
-  height?: number;
   layoutOptions?: Record<string, string>;
-  children?: DiagramNodeJson[];
   nodes?: DiagramNodeJson[];
+  children?: DiagramNodeJson[];
   edges?: DiagramEdgeJson[];
 }
 

@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/verify-report.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Formal Verification Report Schema",
+  "description": "Formal verification JSON report emitted by nsx verify --json.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/verifyExecutionReport"
+    },
+    {
+      "$ref": "#/$defs/verifyCompileErrorReport"
+    }
+  ],
+  "$defs": {
+    "sourceLoc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "fixItEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "replacement",
+        "description"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "severity",
+        "code",
+        "stage",
+        "req_id",
+        "file",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "reason",
+        "fixits"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fixits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fixItEdit"
+          }
+        }
+      }
+    },
+    "propertyResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "req_id",
+        "code",
+        "target",
+        "description",
+        "status",
+        "bound_checked",
+        "induction_depth",
+        "violation_cycle",
+        "primary_loc"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "reg_write_conflict",
+            "fsm_transition_conflict",
+            "mem_write_hazard",
+            "mem_out_of_bounds",
+            "multi_driver_conflict"
+          ]
+        },
+        "req_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "UNSAT",
+            "PROVED",
+            "INCONCLUSIVE",
+            "SAT"
+          ]
+        },
+        "bound_checked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "induction_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "violation_cycle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "primary_loc": {
+          "$ref": "#/$defs/sourceLoc"
+        },
+        "secondary_loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "verifyExecutionReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "module",
+        "mode",
+        "bound",
+        "overall_status",
+        "passed",
+        "properties",
+        "diagnostics"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "bmc",
+            "k-induction"
+          ]
+        },
+        "bound": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "overall_status": {
+          "type": "string",
+          "enum": [
+            "SAFE",
+            "PROVED",
+            "INCONCLUSIVE",
+            "VIOLATED"
+          ]
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/propertyResult"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    },
+    "verifyCompileErrorReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "passed",
+        "overall_status",
+        "properties",
+        "diagnostics"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "passed": {
+          "type": "boolean",
+          "const": false
+        },
+        "overall_status": {
+          "type": "string",
+          "const": "COMPILE_ERROR"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/propertyResult"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    }
+  }
+}

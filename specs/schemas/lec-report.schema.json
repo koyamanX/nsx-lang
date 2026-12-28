@@ -1,0 +1,713 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/lec-report.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Logical Equivalence Check (LEC) Report & Differential Waveform Schema",
+  "description": "Circuit-vs-circuit equivalence report, differential counterexample waveform JSON, and codegen translation equivalence report emitted by nsx lec.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/circuitEquivCleanReport"
+    },
+    {
+      "$ref": "#/$defs/circuitEquivDivergedReport"
+    },
+    {
+      "$ref": "#/$defs/circuitCompileErrorReport"
+    },
+    {
+      "$ref": "#/$defs/codegenEquivReport"
+    }
+  ],
+  "$defs": {
+    "fixItEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "replacement",
+        "description"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "severity",
+        "code",
+        "stage",
+        "req_id",
+        "file",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "reason",
+        "fixits"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fixits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fixItEdit"
+          }
+        }
+      }
+    },
+    "clockSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "edge"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "rising",
+            "falling"
+          ]
+        }
+      }
+    },
+    "resetSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "polarity"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "polarity": {
+          "type": "string",
+          "enum": [
+            "active-high",
+            "active-low"
+          ]
+        }
+      }
+    },
+    "divergedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "width",
+        "lhs_bin",
+        "lhs_hex",
+        "rhs_bin",
+        "rhs_hex"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lhs_bin": {
+          "type": "string",
+          "pattern": "^[01xXzZ]+$"
+        },
+        "lhs_hex": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-FxXzZ]+$"
+        },
+        "rhs_bin": {
+          "type": "string",
+          "pattern": "^[01xXzZ]+$"
+        },
+        "rhs_hex": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-FxXzZ]+$"
+        }
+      }
+    },
+    "equivSignalTrace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "display_name",
+        "kind",
+        "width",
+        "values_bin",
+        "values_hex"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "clock",
+            "reset",
+            "input",
+            "output",
+            "inout",
+            "wire",
+            "reg",
+            "fsm",
+            "miter"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "values_bin": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[01xXzZ]+$"
+          }
+        },
+        "values_hex": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-FxXzZ]+$"
+          }
+        },
+        "state_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "post_edge_bin": {
+          "type": "string",
+          "pattern": "^[01xXzZ]+$"
+        },
+        "post_edge_state": {
+          "type": "string"
+        }
+      }
+    },
+    "circuitEquivCleanReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "lhs_module",
+        "rhs_module",
+        "mode",
+        "bound",
+        "bound_checked",
+        "induction_depth",
+        "status",
+        "passed",
+        "diverged_outputs",
+        "diagnostics"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "lhs_module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rhs_module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "bmc",
+            "k-induction"
+          ]
+        },
+        "bound": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bound_checked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "induction_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "EQUIVALENT",
+            "PROVED",
+            "INCONCLUSIVE",
+            "PORT_MISMATCH"
+          ]
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "diverged_outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/divergedOutput"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    },
+    "circuitEquivDivergedReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "lhs_module",
+        "rhs_module",
+        "mode",
+        "bound",
+        "bound_checked",
+        "induction_depth",
+        "status",
+        "passed",
+        "diverged_outputs",
+        "violation_cycle",
+        "num_cycles",
+        "clock",
+        "reset",
+        "miter_diff",
+        "shared_inputs",
+        "lhs_signals",
+        "rhs_signals",
+        "signals",
+        "diagnostics"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "lhs_module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rhs_module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "bmc",
+            "k-induction"
+          ]
+        },
+        "bound": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bound_checked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "induction_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "const": "NOT_EQUIVALENT"
+        },
+        "passed": {
+          "type": "boolean",
+          "const": false
+        },
+        "diverged_outputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/divergedOutput"
+          }
+        },
+        "violation_cycle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "num_cycles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "clock": {
+          "$ref": "#/$defs/clockSpec"
+        },
+        "reset": {
+          "$ref": "#/$defs/resetSpec"
+        },
+        "miter_diff": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[01]$"
+          }
+        },
+        "shared_inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/equivSignalTrace"
+          }
+        },
+        "lhs_signals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/equivSignalTrace"
+          }
+        },
+        "rhs_signals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/equivSignalTrace"
+          }
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/equivSignalTrace"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    },
+    "circuitCompileErrorReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "passed",
+        "status",
+        "diverged_outputs",
+        "diagnostics"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "passed": {
+          "type": "boolean",
+          "const": false
+        },
+        "status": {
+          "type": "string",
+          "const": "COMPILE_ERROR"
+        },
+        "diverged_outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/divergedOutput"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    },
+    "codegenStructuralMismatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "width",
+        "core_bin",
+        "core_hex",
+        "sv_bin",
+        "sv_hex",
+        "witness"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "port",
+            "register",
+            "memory"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "core_bin": {
+          "type": "string",
+          "const": ""
+        },
+        "core_hex": {
+          "type": "string",
+          "const": ""
+        },
+        "sv_bin": {
+          "type": "string",
+          "const": ""
+        },
+        "sv_hex": {
+          "type": "string",
+          "const": ""
+        },
+        "witness": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      }
+    },
+    "codegenValueMismatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "width",
+        "core_bin",
+        "core_hex",
+        "sv_bin",
+        "sv_hex",
+        "witness"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!port$).+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "core_bin": {
+          "type": "string",
+          "pattern": "^[01xXzZ]+$"
+        },
+        "core_hex": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-FxXzZ]+$"
+        },
+        "sv_bin": {
+          "type": "string",
+          "pattern": "^[01xXzZ]+$"
+        },
+        "sv_hex": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-FxXzZ]+$"
+        },
+        "witness": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "codegenMismatch": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/codegenStructuralMismatch"
+        },
+        {
+          "$ref": "#/$defs/codegenValueMismatch"
+        }
+      ]
+    },
+    "codegenEquivReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "mode",
+        "backend",
+        "module",
+        "passed",
+        "status",
+        "checked_outputs",
+        "checked_registers",
+        "checked_memories",
+        "mismatches",
+        "diagnostics"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "mode": {
+          "type": "string",
+          "const": "codegen"
+        },
+        "backend": {
+          "type": "string",
+          "enum": [
+            "smt",
+            "lean"
+          ]
+        },
+        "module": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PROVED",
+            "NOT_EQUIVALENT",
+            "INCONCLUSIVE",
+            "PARSE_ERROR",
+            "COMPILE_ERROR",
+            "CODEGEN_ERROR",
+            "TOOL_UNAVAILABLE",
+            "MANIFEST_ERROR",
+            "CLI_ERROR",
+            "IO_ERROR"
+          ]
+        },
+        "checked_outputs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checked_registers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checked_memories": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "string"
+        },
+        "mismatches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codegenMismatch"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    }
+  }
+}
