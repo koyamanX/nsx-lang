@@ -2412,6 +2412,106 @@ def test_nsx_ppa_estimation_and_errors(nsx: Path, nsxc: Path) -> None:
         assert tbl_end_str == f"{ep['nsx_name']} ({ep['kind']}, {ep['file']}:{ep['line']})"
 
 
+def test_nsx_mcp_server_and_tools(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.9-001..004: nsx mcp の stdio JSON-RPC 2.0 サーバ、仕様検索、解析ツール群、およびエラー耐性。"""
+    nsx_abs = nsx.resolve()
+    mcp_env = os.environ.copy()
+    mcp_env["NSXC"] = str(nsxc.resolve())
+
+    # CLI-1.9-001 / CLI-3.0-003: --help および -h は使用法を標準出力に表示して終了コード 0 を返す。
+    for help_flag in ("--help", "-h"):
+        hr = _run([str(nsx_abs), "mcp", help_flag], cwd=REPO_ROOT, env=mcp_env)
+        assert hr.returncode == 0 and "mcp" in hr.stdout
+
+    # CLI-1.9-004 / CLI-3.0-001 / CLI-3.0-002: 未知オプション・余分な引数は標準エラーに報告し終了コード 2 を返す。
+    for bad_arg in ("--invalid-mcp-flag", "unexpected_file.nsx"):
+        br = _run([str(nsx_abs), "mcp", bad_arg], cwd=REPO_ROOT, env=mcp_env)
+        assert br.returncode == 2 and br.stdout == "" and br.stderr.strip() != ""
+
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_mcp_") as tmp:
+        isolated = Path(tmp) / "no_manifest_cwd"
+        isolated.mkdir(parents=True)
+        pkg_dir = Path(tmp) / "mini_pkg"
+        (pkg_dir / "src").mkdir(parents=True)
+        (pkg_dir / "nsx.toml").write_text(
+            '[package]\nname = "mini_pkg"\n\n[build]\nsources = ["src/m.nsx"]\n',
+            encoding="utf-8",
+        )
+        (pkg_dir / "src" / "m.nsx").write_text(
+            "declare Mini { input a[4]; output y[4]; }\nmodule Mini { y = a + 4'd1; }\n",
+            encoding="utf-8",
+        )
+
+        # CLI-1.9-001..004: 外部仕様ファイルのない空ディレクトリから起動し、一連の要求を単一セッションで処理する。
+        requests = [
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}),
+            json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
+            json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "nsx_spec_lookup", "arguments": {"id": "CLI-1.9-001"}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "nsx_check", "arguments": {"manifest_dir": str(pkg_dir)}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "nsx_check", "arguments": {}}}),
+            "{broken-json",
+            json.dumps({"jsonrpc": "2.0", "id": 7, "method": "no/such/method"}),
+            json.dumps({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "unknown_tool", "arguments": {}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "nsx_verify", "arguments": {"source": "declare V { input c1, c2; output q[4]; } module V { reg r[4] = 0; if (c1) r := 4'd1; if (c2) r := 4'd2; q = r; }"}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 10, "method": "ping"}),
+        ]
+        cl_body = json.dumps({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "nsx_diagram", "arguments": {"manifest_dir": str(pkg_dir), "kind": "block", "format": "mermaid"}}}).encode("utf-8")
+        stdin_bytes = ("\n".join(requests) + "\n").encode("utf-8") + f"Content-Length: {len(cl_body)}\r\n\r\n".encode("ascii") + cl_body
+
+        proc = subprocess.run(
+            [str(nsx_abs), "mcp"],
+            input=stdin_bytes,
+            cwd=isolated,
+            env=mcp_env,
+            capture_output=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+
+        raw_out = proc.stdout
+        cl_idx = raw_out.find(b"Content-Length: ")
+        assert cl_idx > 0, f"expected Content-Length reply in {raw_out!r}"
+        line_Part = raw_out[:cl_idx].decode("utf-8").splitlines()
+        by_id: dict[object, dict[str, object]] = {}
+        parse_errors = 0
+        for ln in line_Part:
+            msg = json.loads(ln)
+            if msg.get("id") is None and "error" in msg:
+                assert msg["error"]["code"] == -32700
+                parse_errors += 1
+            else:
+                by_id[msg["id"]] = msg
+
+        assert parse_errors == 1
+        assert by_id[1]["result"]["serverInfo"]["name"] == "nsx-mcp"
+        assert by_id[2]["result"] == {}
+        tool_names = {t["name"] for t in by_id[3]["result"]["tools"]}
+        assert tool_names == {
+            "nsx_spec_lookup", "nsx_check", "nsx_lint", "nsx_verify",
+            "nsx_test", "nsx_diagram", "nsx_ppa",
+        }
+        spec_sc = by_id[4]["result"]["structuredContent"]
+        assert spec_sc["catalog_total"] == 898 and spec_sc["items"][0]["id"] == "CLI-1.9-001"
+        assert by_id[5]["result"]["isError"] is False and by_id[5]["result"]["structuredContent"]["passed"] is True
+        # CLI-1.0-007: nsx.toml が存在しないディレクトリで入力省略時は isError: true で報告する。
+        assert by_id[6]["result"]["isError"] is True
+        assert by_id[7]["error"]["code"] == -32601
+        assert by_id[8]["error"]["code"] == -32602
+        ver_sc = by_id[9]["result"]["structuredContent"]
+        assert ver_sc["passed"] is False and ver_sc["counterexample"]["code"] == "V6001"
+        assert by_id[10]["result"] == {}
+
+        hdr_end = raw_out.find(b"\r\n\r\n", cl_idx)
+        assert hdr_end > cl_idx
+        cl_len = int(raw_out[cl_idx + len(b"Content-Length: ") : hdr_end].decode("ascii"))
+        cl_payload = raw_out[hdr_end + 4 : hdr_end + 4 + cl_len]
+        assert len(cl_payload) == cl_len and hdr_end + 4 + cl_len == len(raw_out)
+        cl_msg = json.loads(cl_payload.decode("utf-8"))
+        assert cl_msg["id"] == 11 and "flowchart" in cl_msg["result"]["structuredContent"]["diagram"]
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -2550,6 +2650,15 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
         ],
         test_nsx_ppa_estimation_and_errors,
+    ),
+    (
+        "nsx_mcp_server_and_tools",
+        [
+            "CLI-1.0-007",
+            "CLI-1.9-001", "CLI-1.9-002", "CLI-1.9-003", "CLI-1.9-004",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
+        ],
+        test_nsx_mcp_server_and_tools,
     ),
 ]
 

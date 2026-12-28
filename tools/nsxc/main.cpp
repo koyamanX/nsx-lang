@@ -214,9 +214,12 @@ struct CliOptions {
     return explicitVerifyFlag ||
            (!isEquivMode() && (proveMode || !wavePath.empty()));
   }
+  bool hasStructuredArtifactFlag() const {
+    return !emitStructuredIRPath.empty() || !emitDebugSVDeclPath.empty() ||
+           !emitDebugSVPath.empty();
+  }
   bool needsStructuredIR() const {
-    return config.elaborateSpecializations || !emitStructuredIRPath.empty() ||
-           !emitDebugSVDeclPath.empty() || !emitDebugSVPath.empty();
+    return config.elaborateSpecializations || hasStructuredArtifactFlag();
   }
 };
 
@@ -1044,7 +1047,7 @@ bool checkSingleNsxcArtifactPath(
 
 bool checkNsxcStructuredIrNoCollisions(const CliOptions &opts,
                                        const NsxcDebugMapInputs &extra = {}) {
-  if (!opts.needsStructuredIR())
+  if (!opts.hasStructuredArtifactFlag())
     return true;
   std::vector<ArtifactPathEntry> cands;
   appendNsxcInputCandidates(opts, extra, cands);
@@ -1133,7 +1136,7 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     std::cerr << "nsxc: " << outErr << "\n";
     return false;
   }
-  if (opts.needsStructuredIR()) {
+  if (opts.hasStructuredArtifactFlag()) {
     std::vector<OutputDestinationSpec> specs = {
         {"--emit-structured-ir", opts.emitStructuredIRPath, true},
         {"--emit-debug-sv-decl", opts.emitDebugSVDeclPath, true},
@@ -1314,6 +1317,7 @@ bool emitVerifyOutput(const std::string &dest, const std::string &payload) {
 
 bool emitDebugMapIfRequested(const CliOptions &opts,
                              const CoreModule *selectedMod,
+                             const StructuredProgram &structuredProg,
                              const NsxcDebugMapInputs &extra) {
   // @req CLI-2.0-012
   if (opts.config.emitDebugMapPath.empty())
@@ -1324,7 +1328,13 @@ bool emitDebugMapIfRequested(const CliOptions &opts,
   }
   if (!checkNsxcDebugMapNoCollisions(opts, extra))
     return false;
-  std::string payload = coreModuleToDebugMapJson(*selectedMod);
+  const bool hasDebugSvOutput =
+      !opts.emitDebugSVPath.empty() || !opts.emitDebugSVDeclPath.empty();
+  std::string payload =
+      hasDebugSvOutput
+          ? emitDebugSymbolMapJson(structuredProg, selectedMod, opts.config,
+                                   !opts.emitDebugSVPath.empty())
+          : coreModuleToDebugMapJson(*selectedMod);
   if (opts.hasAutoDerivedDebugMap) {
     std::string err;
     if (!writeAutoDerivedDebugMapFile(opts.config.emitDebugMapPath, payload,
@@ -1855,7 +1865,7 @@ bool emitPostCodegenDebugArtifacts(const CliOptions &opts,
       return false;
     }
   }
-  return emitDebugMapIfRequested(opts, selectedMod, extra);
+  return emitDebugMapIfRequested(opts, selectedMod, structuredProg, extra);
 }
 
 bool checkNsxcArtifactCollisions(const CliOptions &opts,

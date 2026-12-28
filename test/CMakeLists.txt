@@ -122,6 +122,13 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             ${_nsx_standalone_dbg_sv_args}
   )
   add_test(
+    NAME nsx_debug_map_visibility_e2e
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/test/e2e/check_debug_map_visibility.py"
+            --standalone $<TARGET_FILE:nsx-frontend-standalone>
+            ${_nsx_standalone_dbg_sv_args}
+  )
+  add_test(
     NAME nsx_diagram_e2e
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_diagram.py"
@@ -330,10 +337,26 @@ add_test(
           --allow-missing-standalone
           ${_nsx_debug_sv_emit_tool_args}
 )
+add_test(
+  NAME nsx_debug_map_visibility_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_debug_map_visibility.py"
+          --standalone "$<TARGET_FILE_DIR:nsxc>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+          --nsxc $<TARGET_FILE:nsxc>
+          --allow-missing-standalone
+          ${_nsx_debug_sv_emit_tool_args}
+)
 
 add_test(
   NAME nsx_lec_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_lec.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          ${_nsx_opt_dbg_firtool_args}
+)
+
+add_test(
+  NAME nsx_lec_refactoring_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_lec_refactoring.py"
           --nsx $<TARGET_FILE:nsx>
           --nsxc $<TARGET_FILE:nsxc>
           ${_nsx_opt_dbg_firtool_args}
@@ -361,6 +384,14 @@ add_test(
 add_test(
   NAME nsx_ppa_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_ppa.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          ${_nsx_opt_dbg_firtool_args}
+)
+
+add_test(
+  NAME nsx_mcp_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_mcp.py"
           --nsx $<TARGET_FILE:nsx>
           --nsxc $<TARGET_FILE:nsxc>
           ${_nsx_opt_dbg_firtool_args}

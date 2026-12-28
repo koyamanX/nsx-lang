@@ -19,6 +19,7 @@ struct DebugSVOptions {
   bool emitHeaderComment = true;
   bool emitInitComments = true;
   bool emitSourceLocComments = true;
+  bool emitVisibilityAttrs = false;
   std::optional<ClockEdge> clockEdge;
   std::optional<ResetPolarity> resetPolarity;
   std::optional<ResetMode> resetMode;
@@ -98,6 +99,13 @@ std::string emitDebugSVModule(const StructuredModule &mod,
 /// modules in `prog`.
 std::string emitDebugSV(const StructuredProgram &prog,
                         const DebugSVOptions &opts = {});
+
+/// Emits the StructuredProgram-aware hierarchical `.debug.json` symbol map
+/// for the target top module and all descendant instances.
+std::string emitDebugSymbolMapJson(const StructuredProgram &prog,
+                                   const CoreModule *flatCore,
+                                   const CompileConfig &cfg,
+                                   bool includeBehavioralHelpers = true);
 
 } // namespace nsx::fe
 
