@@ -529,6 +529,75 @@ private inductive CombUnit where
 private instance : Inhabited CombUnit where
   default := .combBlock .noop
 
+private partial def collectSeqReadsForTargets (targets : List String) :
+    SVStmt → (Bool × List String)
+  | .noop | .memNonblock _ _ _ | .memBlock _ _ _ => (false, [])
+  | .nonblock t rhs | .regBlock t rhs =>
+    if targets.contains t then (true, collectSVExprReads rhs []) else (false, [])
+  | .nonblockSlice t _ _ rhs | .regSliceBlock t _ _ rhs =>
+    if targets.contains t then (true, collectSVExprReads rhs []) else (false, [])
+  | .regDynBitBlock t idx rhs =>
+    if targets.contains t then
+      (true, collectSVExprReads rhs (collectSVExprReads idx []))
+    else
+      (false, [])
+  | .block ss =>
+    ss.foldl (fun (hit, acc) sub =>
+      let (sh, sr) := collectSeqReadsForTargets targets sub
+      let merged := sr.foldl (fun xs x => if xs.contains x then xs else xs ++ [x]) acc
+      (hit || sh, merged)) (false, [])
+  | .ifElse c t f? =>
+    let (th, tr) := collectSeqReadsForTargets targets t
+    let (fh, fr) := match f? with
+      | some f => collectSeqReadsForTargets targets f
+      | none => (false, [])
+    if !th && !fh then
+      (false, [])
+    else
+      let cr := collectSVExprReads c []
+      let merged := (tr ++ fr).foldl (fun xs x => if xs.contains x then xs else xs ++ [x]) cr
+      (true, merged)
+  | .forLoop v ie c step body =>
+    let (bh, br) := collectSeqReadsForTargets targets body
+    let (sh, sr) := collectSeqReadsForTargets targets step
+    if !bh && !sh && !(targets.contains v) then
+      (false, [])
+    else
+      let base := collectSVExprReads c (collectSVExprReads ie [])
+      let merged := (br ++ sr).foldl (fun xs x => if xs.contains x then xs else xs ++ [x]) base
+      (true, merged)
+
+private def filterLiveCombUnits (rootSigs : List String) (units : List CombUnit) : List CombUnit :=
+  let arr := units.toArray
+  let n := arr.size
+  let metaArr : Array (List String × List String) := arr.map fun
+    | .wireInit w e => (collectSVExprReads e [], [w.name])
+    | .contAssign a => (collectSVExprReads a.expr [], [a.target])
+    | .combBlock body => collectSVStmtReadsWrites body [] []
+  Id.run do
+    let mut liveSigs : List String := []
+    for s in rootSigs do
+      if !liveSigs.contains s then
+        liveSigs := liveSigs ++ [s]
+    let mut keep : Array Bool := Array.replicate n false
+    let mut changed := true
+    while changed do
+      changed := false
+      for i in [:n] do
+        if !keep[i]! then
+          let (rs, ws) := metaArr[i]!
+          if ws.any (fun w => liveSigs.contains w) then
+            keep := keep.set! i true
+            changed := true
+            for r in rs do
+              if !liveSigs.contains r then
+                liveSigs := liveSigs ++ [r]
+    let mut out : List CombUnit := []
+    for i in [:n] do
+      if keep[i]! then
+        out := out ++ [arr[i]!]
+    return out
+
 private def topoOrderCombUnits (units : Array CombUnit) : Except String (List CombUnit) := do
   let n := units.size
   if n == 0 then return []
@@ -866,7 +935,16 @@ private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Exc
   let combBlockUnits : List CombUnit :=
     (svMod.alwaysBlocks.filter (·.sens.isEmpty)).map fun ab => CombUnit.combBlock ab.body
 
-  let orderedUnits ← topoOrderCombUnits (wireUnits ++ assignUnits ++ combBlockUnits).toArray
+  let survivingSVRegNames : List String :=
+    survivingRegs.filterMap (fun r => findSpecSVRegName svMod r.name)
+  let seqBlocksForRoots := svMod.alwaysBlocks.filter (fun ab => !ab.sens.isEmpty)
+  let seqRootReads : List String :=
+    seqBlocksForRoots.foldl (fun acc ab =>
+      let (_, rs) := collectSeqReadsForTargets survivingSVRegNames ab.body
+      rs.foldl (fun xs x => if xs.contains x then xs else xs ++ [x]) acc) []
+  let combRootSigs : List String := (coreMod.outputs.map (·.name)) ++ seqRootReads
+  let liveCombUnits := filterLiveCombUnits combRootSigs (wireUnits ++ assignUnits ++ combBlockUnits)
+  let orderedUnits ← topoOrderCombUnits liveCombUnits.toArray
   let combSt ← orderedUnits.foldlM (fun st unit => do
     match unit with
     | .wireInit w e =>

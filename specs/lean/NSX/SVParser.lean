@@ -1938,8 +1938,6 @@ private partial def parseSingleModule (toks : Array SVTok) (globalTenv : TypeEnv
                 knownMods instParamOvs { toks := toks, pos := baseInfo.startPos }
               pure (some specInfo)
           | none =>
-            if !instParamOvs.isEmpty then
-              throw s!"cannot elaborate parameterized instantiation of unknown module '{tokName}'"
             if conns.any (fun | .positional _ => true | _ => false) then
               throw s!"cannot resolve positional port connections for unknown module '{tokName}'"
             pure none
