@@ -149,7 +149,7 @@
     (beginning-of-line)
     (if (looking-at-p "^[ \t]*#")
         0
-      (let* ((closing-p (looking-at-p "^[ \t]*[})\\]]"))
+      (let* ((closing-p (looking-at-p "^[ \t]*[]})]"))
              (ppss (syntax-ppss))
              (depth (nth 0 ppss)))
         (max 0 (* nsx-indent-offset (- depth (if closing-p 1 0))))))))
@@ -164,12 +164,16 @@
       (forward-char offset))))
 
 (defun nsx-format-buffer ()
-  "Format the current NSX file on disk or buffer using `nsx fmt'."
+  "Format the current NSX file on disk and revert buffer using `nsx fmt'."
   (interactive)
   (unless buffer-file-name
     (user-error "Buffer must be visiting a file to run `nsx fmt'"))
   (save-buffer)
-  (let ((exit-code (call-process nsx-executable nil "*nsx-fmt*" nil "fmt" buffer-file-name)))
+  (let* ((default-directory (file-name-directory buffer-file-name))
+         (last-line (max 1 (count-lines (point-min) (point-max))))
+         (line-range (format "1:%d" last-line))
+         (exit-code (call-process nsx-executable nil "*nsx-fmt*" nil
+                                  "fmt" "--lines" line-range buffer-file-name)))
     (if (zerop exit-code)
         (revert-buffer t t t)
       (user-error "`nsx fmt' failed (see *nsx-fmt* buffer)"))))

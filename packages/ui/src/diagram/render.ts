@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { DIAGRAM_SVG_CSS } from '../styles/stylesheet.js';
 import type {
   DiagramCycleOverlay,
   DiagramGraphJson,
@@ -28,6 +29,7 @@ export interface RenderDiagramSvgOptions {
   highlightedPortIds?: Iterable<string>;
   highlightedEdgeIds?: Iterable<string>;
   overlay?: DiagramCycleOverlay | null;
+  includeInlineStyle?: boolean;
 }
 
 interface AnchorTable {
@@ -95,47 +97,17 @@ function resolveEdgeEndpoints(
   return { src, dst };
 }
 
-function renderSvgDefs(): string {
+function renderSvgDefs(includeInlineStyle = true): string {
+  const styleLines = includeInlineStyle
+    ? [
+        '    <style><![CDATA[',
+        ...DIAGRAM_SVG_CSS.split('\n').map((ln) => `      ${ln}`),
+        '    ]]></style>',
+      ]
+    : [];
   return [
     '  <defs>',
-    '    <style><![CDATA[',
-    '      .nsx-bg { fill: #ffffff; }',
-    '      .nsx-title { font-family: monospace, sans-serif; font-size: 14px; font-weight: bold; fill: #0f172a; }',
-    '      .nsx-legend-text { font-family: monospace, sans-serif; font-size: 11px; fill: #334155; }',
-    '      .nsx-node { cursor: pointer; }',
-    '      .nsx-node-shape { stroke-width: 1.6; }',
-    '      .nsx-node-instance .nsx-node-shape { fill: #f8fafc; stroke: #1e293b; }',
-    '      .nsx-node-boundary .nsx-node-shape { fill: #eff6ff; stroke: #2563eb; }',
-    '      .nsx-node-control .nsx-node-shape { fill: #fdf4ff; stroke: #9333ea; stroke-dasharray: 5,3; }',
-    '      .nsx-node-state .nsx-node-shape { fill: #f0fdf4; stroke: #15803d; }',
-    '      .nsx-node-flow .nsx-node-shape { fill: #fffbeb; stroke: #b45309; }',
-    '      .nsx-node.nsx-highlighted .nsx-node-shape { stroke: #f59e0b; stroke-width: 3; }',
-    '      .nsx-node.nsx-live-active-node .nsx-node-shape { stroke: #10b981; stroke-width: 3; fill: #ecfdf5; }',
-    '      .nsx-live-glow-ring { fill: none; stroke: #34d399; stroke-width: 4; stroke-opacity: 0.45; }',
-    '      .nsx-port { cursor: pointer; }',
-    '      .nsx-port-data { fill: #1e293b; stroke: #ffffff; stroke-width: 1; }',
-    '      .nsx-port-control { fill: #9333ea; stroke: #ffffff; stroke-width: 1; }',
-    '      .nsx-port.nsx-highlighted .nsx-port-data, .nsx-port.nsx-highlighted .nsx-port-control { fill: #f59e0b; stroke: #0f172a; stroke-width: 1.5; }',
-    '      .nsx-edge-group { cursor: pointer; }',
-    '      .nsx-edge-data { fill: none; stroke: #1e293b; stroke-width: 1.8; }',
-    '      .nsx-edge-control { fill: none; stroke: #9333ea; stroke-width: 1.8; stroke-dasharray: 6,4; }',
-    '      .nsx-edge-transition { fill: none; stroke: #15803d; stroke-width: 1.8; }',
-    '      .nsx-edge-flow { fill: none; stroke: #b45309; stroke-width: 1.8; }',
-    '      .nsx-edge-group.nsx-highlighted path { stroke: #f59e0b; stroke-width: 3; }',
-    '      .nsx-edge-group.nsx-live-active-edge path { stroke: #10b981; stroke-width: 2.8; }',
-    '      .nsx-label { font-family: monospace, sans-serif; font-size: 12px; fill: #0f172a; }',
-    '      .nsx-subchip { font-family: monospace, sans-serif; font-size: 9px; fill: #475569; }',
-    '      .nsx-port-label { font-family: monospace, sans-serif; font-size: 10px; fill: #334155; }',
-    '      .nsx-edge-label { font-family: monospace, sans-serif; font-size: 11px; fill: #1e293b; }',
-    '      .nsx-live-pill-normal { fill: #0f172a; stroke: #38bdf8; stroke-width: 1; }',
-    '      .nsx-live-pill-x { fill: #fef2f2; stroke: #dc2626; stroke-width: 1.4; }',
-    '      .nsx-live-pill-z { fill: #fffbeb; stroke: #d97706; stroke-width: 1.4; }',
-    '      .nsx-live-pill-active { fill: #ecfdf5; stroke: #059669; stroke-width: 1.4; }',
-    '      .nsx-live-text-normal { font-family: monospace, sans-serif; font-size: 9.5px; font-weight: bold; fill: #f8fafc; }',
-    '      .nsx-live-text-x { font-family: monospace, sans-serif; font-size: 9.5px; font-weight: bold; fill: #b91c1c; }',
-    '      .nsx-live-text-z { font-family: monospace, sans-serif; font-size: 9.5px; font-weight: bold; fill: #b45309; }',
-    '      .nsx-live-text-active { font-family: monospace, sans-serif; font-size: 9.5px; font-weight: bold; fill: #047857; }',
-    '    ]]></style>',
+    ...styleLines,
     '    <marker id="nsx-arrow-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">',
     '      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e293b"/>',
     '    </marker>',
@@ -489,7 +461,7 @@ export function renderDiagramSvg(
 
   const out: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${wStr} ${hStr}" width="${wStr}" height="${hStr}" data-diagram-kind="${escapeXml(graph.kind)}" data-module="${escapeXml(graph.moduleName)}"${renderSourceDataAttrs(graph.loc)}>`,
-    renderSvgDefs(),
+    renderSvgDefs(options.includeInlineStyle !== false),
     `  <rect class="nsx-bg" x="0" y="0" width="${wStr}" height="${hStr}"/>`,
     `  <g class="nsx-viewport" transform="${vpTransform}">`,
     renderHeaderAndLegend(graph, options.overlay),

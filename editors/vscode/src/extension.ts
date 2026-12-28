@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import {
-  fetchModuleDiagrams,
+  evaluatePackageTestVerdict,
+  fetchModuleDiagramsWithContext,
   loadAdjacentDebugMap,
   resolveToolBinary,
   runPackageTest,
@@ -28,21 +29,24 @@ function getWorkspacePaths(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
 }
 
-function getNsxRunnerContext(
-  filePathArg?: string,
-  topModuleArg?: string,
-): NsxRunnerContext | null {
-  const editor = vscode.window.activeTextEditor;
-  const filePath = filePathArg ?? editor?.document.uri.fsPath;
-  if (!filePath) {
-    void vscode.window.showWarningMessage('Open an NSX (.nsx / .nsl) file first.');
-    return null;
-  }
+function findOpenDocumentByPath(filePath: string): vscode.TextDocument | undefined {
+  const target = resolve(filePath);
+  return vscode.workspace.textDocuments.find(
+    (doc) => doc.uri.scheme === 'file' && resolve(doc.uri.fsPath) === target,
+  );
+}
 
+function buildNsxRunnerContext(
+  filePath: string,
+  sourceDoc: vscode.TextDocument | undefined,
+  topModuleArg?: string,
+): NsxRunnerContext {
+  const editor = vscode.window.activeTextEditor;
   let topModule = topModuleArg;
-  if (!topModule && editor && editor.document.uri.fsPath === filePath) {
-    const decls = parseNsxDeclarations(editor.document.getText());
-    const cursorLine = editor.selection.active.line;
+  if (!topModule && sourceDoc) {
+    const decls = parseNsxDeclarations(sourceDoc.getText());
+    const cursorLine =
+      editor && editor.document === sourceDoc ? editor.selection.active.line : 0;
     const nearest =
       [...decls].reverse().find((d) => d.line <= cursorLine) ?? decls[0];
     topModule = nearest?.name;
@@ -55,6 +59,45 @@ function getNsxRunnerContext(
     getWorkspacePaths(),
   );
   return { nsxPath, filePath, ...(topModule ? { topModule } : {}) };
+}
+
+async function getSavedNsxRunnerContext(
+  output: vscode.OutputChannel,
+  filePathArg?: string,
+  topModuleArg?: string,
+): Promise<NsxRunnerContext | null> {
+  const editor = vscode.window.activeTextEditor;
+  const targetDoc = filePathArg
+    ? findOpenDocumentByPath(filePathArg)
+    : editor?.document;
+  const initialPath = filePathArg ?? targetDoc?.uri.fsPath;
+  if (!initialPath && !targetDoc) {
+    void vscode.window.showWarningMessage('Open an NSX (.nsx / .nsl) file first.');
+    return null;
+  }
+
+  if (targetDoc && (targetDoc.isDirty || targetDoc.isUntitled)) {
+    try {
+      const saved = await targetDoc.save();
+      if (!saved) {
+        return null;
+      }
+    } catch (err) {
+      output.appendLine(`[vscode-nsx] Failed saving document: ${String(err)}`);
+      void vscode.window.showErrorMessage(
+        `Failed to save NSX document before running command: ${String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  const resolvedFilePath =
+    filePathArg ??
+    (targetDoc?.uri.scheme === 'file' ? targetDoc.uri.fsPath : undefined);
+  if (!resolvedFilePath) {
+    return null;
+  }
+  return buildNsxRunnerContext(resolvedFilePath, targetDoc, topModuleArg);
 }
 
 function createLanguageClient(
@@ -88,14 +131,14 @@ async function handleShowDiagram(
   filePath?: string,
   topModule?: string,
 ): Promise<void> {
-  const ctx = getNsxRunnerContext(filePath, topModule);
+  const ctx = await getSavedNsxRunnerContext(output, filePath, topModule);
   if (!ctx) return;
   try {
-    const diagrams = await fetchModuleDiagrams(ctx);
+    const { diagrams, sourceBaseDir } = await fetchModuleDiagramsWithContext(ctx);
     const label =
       ctx.topModule ?? diagrams.block?.module ?? basename(ctx.filePath, '.nsx');
     const debugMap = loadAdjacentDebugMap(ctx.filePath, label);
-    panels.showDiagramPanel(label, diagrams, debugMap);
+    panels.showDiagramPanel(label, diagrams, debugMap, sourceBaseDir);
   } catch (err) {
     output.appendLine(`[nsx diagram] ${String(err)}`);
     void vscode.window.showErrorMessage(`NSX Diagram failed: ${String(err)}`);
@@ -108,7 +151,7 @@ async function handleRunSim(
   filePath?: string,
   topModule?: string,
 ): Promise<void> {
-  const ctx = getNsxRunnerContext(filePath, topModule);
+  const ctx = await getSavedNsxRunnerContext(output, filePath, topModule);
   if (!ctx) return;
   const maxCycles = vscode.workspace
     .getConfiguration('nsx')
@@ -123,6 +166,7 @@ async function handleRunSim(
         modName,
         res.waveform,
         loadAdjacentDebugMap(ctx.filePath, modName),
+        res.sourceBaseDir,
       );
     }
     if (res.code === 0) {
@@ -144,7 +188,7 @@ async function handleRunTest(
   filePath?: string,
   topModule?: string,
 ): Promise<void> {
-  const ctx = getNsxRunnerContext(filePath, topModule);
+  const ctx = await getSavedNsxRunnerContext(output, filePath, topModule);
   if (!ctx) return;
   const maxCycles = vscode.workspace
     .getConfiguration('nsx')
@@ -161,11 +205,16 @@ async function handleRunTest(
         modName,
         simOutput.waveform,
         loadAdjacentDebugMap(ctx.filePath, modName),
+        simOutput.sourceBaseDir,
       );
     }
-    const passed = (testResult?.code ?? simOutput.code) === 0;
-    if (passed) {
+    const { verdict } = evaluatePackageTestVerdict(testResult, simOutput);
+    if (verdict === 'passed') {
       void vscode.window.showInformationMessage(`✓ NSX Test (${modName}): PASSED`);
+    } else if (verdict === 'no_tests') {
+      void vscode.window.showWarningMessage(
+        `NSX Test (${modName}): No package tests executed.`,
+      );
     } else {
       void vscode.window.showErrorMessage(`✗ NSX Test (${modName}): FAILED`);
     }
@@ -181,7 +230,7 @@ async function handleRunVerify(
   filePath?: string,
   topModule?: string,
 ): Promise<void> {
-  const ctx = getNsxRunnerContext(filePath, topModule);
+  const ctx = await getSavedNsxRunnerContext(output, filePath, topModule);
   if (!ctx) return;
   const bound = vscode.workspace.getConfiguration('nsx').get<number>('verify.bound', 20);
 
@@ -200,6 +249,7 @@ async function handleRunVerify(
         modName,
         res.waveform,
         loadAdjacentDebugMap(ctx.filePath, modName),
+        res.sourceBaseDir,
       );
     }
     const cyc = res.violatedProperty?.violation_cycle;
@@ -232,7 +282,7 @@ async function handleRunPpa(
   filePath?: string,
   topModule?: string,
 ): Promise<void> {
-  const ctx = getNsxRunnerContext(filePath, topModule);
+  const ctx = await getSavedNsxRunnerContext(output, filePath, topModule);
   if (!ctx) return;
   try {
     const res = await runPpaEstimate(ctx);

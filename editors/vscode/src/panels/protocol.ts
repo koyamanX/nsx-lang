@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
   DebugMapJson,
+  DiagramElementTarget,
   DiagramGraphJson,
   DiagramKind,
   SimWaveformJson,
+  SourceLocation,
   VerifyWaveformJson,
 } from '@nsx/ui';
+
+export type { DiagramElementTarget };
 
 export type NsxPanelRole = 'diagram' | 'waveform';
 
 export type RawWaveformPayload = SimWaveformJson | VerifyWaveformJson | string;
-
-export interface DiagramElementTarget {
-  nodeId?: string;
-  portId?: string;
-  edgeId?: string;
-}
 
 export type HostToWebviewMessage =
   | {
@@ -28,6 +26,9 @@ export type HostToWebviewMessage =
       debugMap: DebugMapJson | null;
       selectedCycle: number;
       secondaryCycle: number | null;
+      selectedSource?: SourceLocation | null;
+      selectedSignalName?: string | null;
+      selectedDiagramTarget?: DiagramElementTarget | null;
     }
   | {
       type: 'selectSourceLocation';

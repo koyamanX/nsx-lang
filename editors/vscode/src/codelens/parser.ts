@@ -42,6 +42,7 @@ interface CursorState {
   idx: number;
   line: number;
   col: number;
+  atLineStart: boolean;
 }
 
 function advanceCursor(src: string, st: CursorState): string {
@@ -51,11 +52,16 @@ function advanceCursor(src: string, st: CursorState): string {
     if (src[st.idx] === '\n') st.idx += 1;
     st.line += 1;
     st.col = 0;
+    st.atLineStart = true;
   } else if (ch === '\n') {
     st.line += 1;
     st.col = 0;
+    st.atLineStart = true;
   } else {
     st.col += 1;
+    if (ch !== ' ' && ch !== '\t') {
+      st.atLineStart = false;
+    }
   }
   return ch;
 }
@@ -67,12 +73,17 @@ function skipLineComment(src: string, st: CursorState): void {
 }
 
 function skipBlockComment(src: string, st: CursorState): void {
+  const preservedLineStart = st.atLineStart;
+  const startLine = st.line;
   advanceCursor(src, st);
   advanceCursor(src, st);
   while (st.idx < src.length) {
     if (src[st.idx] === '*' && src[st.idx + 1] === '/') {
       advanceCursor(src, st);
       advanceCursor(src, st);
+      if (st.line === startLine && preservedLineStart) {
+        st.atLineStart = true;
+      }
       return;
     }
     advanceCursor(src, st);
@@ -88,6 +99,66 @@ function skipDoubleQuotedString(src: string, st: CursorState): void {
     } else if (ch === '"' || ch === '\n' || ch === '\r') {
       return;
     }
+  }
+}
+
+function skipAttribute(src: string, st: CursorState): void {
+  advanceCursor(src, st); // '#'
+  advanceCursor(src, st); // '['
+  let bracketDepth = 1;
+  while (st.idx < src.length && bracketDepth > 0) {
+    if (skipCommentOrString(src, st)) continue;
+    const ch = advanceCursor(src, st);
+    if (ch === '[') bracketDepth += 1;
+    else if (ch === ']') bracketDepth -= 1;
+  }
+}
+
+function consumeEscapedLineBreak(src: string, st: CursorState): boolean {
+  let probe = st.idx;
+  while (probe < src.length && (src[probe] === ' ' || src[probe] === '\t')) {
+    probe += 1;
+  }
+  if (src[probe] !== '\r' && src[probe] !== '\n') {
+    return false;
+  }
+  while (st.idx < probe) {
+    advanceCursor(src, st);
+  }
+  advanceCursor(src, st);
+  return true;
+}
+
+function skipPreprocessorDirective(src: string, st: CursorState): void {
+  advanceCursor(src, st); // '#'
+  while (st.idx < src.length) {
+    const c0 = src[st.idx];
+    const c1 = src[st.idx + 1];
+    if (c0 === '/' && c1 === '*') {
+      skipBlockComment(src, st);
+      continue;
+    }
+    if (c0 === '/' && c1 === '/') {
+      skipLineComment(src, st);
+      if (st.idx < src.length) advanceCursor(src, st);
+      return;
+    }
+    if (c0 === '"') {
+      skipDoubleQuotedString(src, st);
+      continue;
+    }
+    if (c0 === '\\') {
+      advanceCursor(src, st);
+      if (consumeEscapedLineBreak(src, st)) {
+        continue;
+      }
+      continue;
+    }
+    if (c0 === '\r' || c0 === '\n') {
+      advanceCursor(src, st);
+      return;
+    }
+    advanceCursor(src, st);
   }
 }
 
@@ -109,43 +180,62 @@ function skipCommentOrString(src: string, st: CursorState): boolean {
   return false;
 }
 
+function skipNonTokenConstruct(src: string, st: CursorState): boolean {
+  if (skipCommentOrString(src, st)) return true;
+  const ch = src[st.idx] ?? '';
+  if (ch === '#' && src[st.idx + 1] === '[') {
+    skipAttribute(src, st);
+    return true;
+  }
+  if (st.atLineStart && ch === '#') {
+    skipPreprocessorDirective(src, st);
+    return true;
+  }
+  return false;
+}
+
+function readIdentifierToken(src: string, st: CursorState): ScanToken {
+  const startLine = st.line;
+  const startCol = st.col;
+  let word = '';
+  while (st.idx < src.length && isIdentCont(src[st.idx] ?? '')) {
+    word += advanceCursor(src, st);
+  }
+  return {
+    text: word,
+    line: startLine,
+    character: startCol,
+    endCharacter: st.col,
+  };
+}
+
 function scanTopLevelTokens(sourceText: string): ScanToken[] {
   const tokens: ScanToken[] = [];
-  const st: CursorState = { idx: 0, line: 0, col: 0 };
+  const st: CursorState = { idx: 0, line: 0, col: 0, atLineStart: true };
   let braceDepth = 0;
 
   while (st.idx < sourceText.length) {
-    if (skipCommentOrString(sourceText, st)) continue;
+    if (skipNonTokenConstruct(sourceText, st)) continue;
     const ch = sourceText[st.idx] ?? '';
     if (ch === '{') {
       if (braceDepth === 0) {
-        tokens.push({ text: '{', line: st.line, character: st.col, endCharacter: st.col + 1 });
+        tokens.push({
+          text: '{',
+          line: st.line,
+          character: st.col,
+          endCharacter: st.col + 1,
+        });
       }
       braceDepth += 1;
       advanceCursor(sourceText, st);
-      continue;
-    }
-    if (ch === '}') {
+    } else if (ch === '}') {
       braceDepth = Math.max(0, braceDepth - 1);
       advanceCursor(sourceText, st);
-      continue;
+    } else if (braceDepth === 0 && isIdentStart(ch)) {
+      tokens.push(readIdentifierToken(sourceText, st));
+    } else {
+      advanceCursor(sourceText, st);
     }
-    if (braceDepth === 0 && isIdentStart(ch)) {
-      const startLine = st.line;
-      const startCol = st.col;
-      let word = '';
-      while (st.idx < sourceText.length && isIdentCont(sourceText[st.idx] ?? '')) {
-        word += advanceCursor(sourceText, st);
-      }
-      tokens.push({
-        text: word,
-        line: startLine,
-        character: startCol,
-        endCharacter: st.col,
-      });
-      continue;
-    }
-    advanceCursor(sourceText, st);
   }
   return tokens;
 }

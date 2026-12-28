@@ -13,16 +13,10 @@ set cpo&vim
 syn case match
 syn iskeyword @,48-57,_
 
-" Comments
-syn keyword nsxTodo contained TODO FIXME XXX NOTE
-syn match   nsxLineComment "//.*$" contains=nsxTodo,@Spell
-syn region  nsxBlockComment start="/\*" end="\*/" contains=nsxTodo,@Spell
-
-" Attributes (#[...]) and Preprocessor directives (#include, #define, ...)
-syn region  nsxAttribute start="#\[" end="\]" contains=nsxString,nsxSingleString,nsxBasedNumber,nsxZeroBasedNumber,nsxDecimalNumber,nsxLineComment,nsxBlockComment
-syn match   nsxPreProc "^\s*#\s*\%(include\|define\|undef\|ifdef\|ifndef\|if\|elif\|else\|endif\|pragma\)\>"
-syn keyword nsxPredefinedMacro __FILE__ __LINE__ __VA_ARGS__
-syn match   nsxMacroSplice "%[A-Za-z_][A-Za-z0-9_]*%"
+" Operators (defined early so multi-char operators, macro splices, and comments take priority)
+syn match   nsxOperator "[=+\-*/%!~&|^<>?:]"
+syn match   nsxOperator "<->\|->\|\~&\|\~|\|\~\^\|==\|!=\|<=\|>=\|<<\|>>\|&&\|||\|++\|--"
+syn match   nsxSyncAssign ":="
 
 " NSX active & NSL-compatible declaration / structure keywords (10)
 syn keyword nsxDeclKeyword
@@ -81,32 +75,38 @@ syn match   nsxSystemTask "\$[A-Za-z_][A-Za-z0-9_]*\>"
 " Implicit clock and reset identifiers
 syn keyword nsxSpecialIdent m_clock p_reset
 
-" Strings and format escapes
-syn match   nsxEscape contained "\\[ntr\"'\\]"
-syn match   nsxFormatSpec contained "%[bodxc%]"
-syn region  nsxString start=+"+ skip=+\\\\\|\\"+ end=+"+ oneline contains=nsxEscape,nsxFormatSpec,@Spell
-syn match   nsxSingleString "\%([0-9A-Za-z_]\)\@<!'[^'\n\\]\{2,\}'" contains=nsxEscape,nsxFormatSpec
-
-" Hardware sized/unsized literals, zero-prefixed literals, width casts, floats, integers
+" Numbers: decimal fallback first, then width casts, floats, 0x/0b/0o, unsized bits, and full sized literals
+syn match   nsxDecimalNumber "\<[0-9]\+\>"
+syn match   nsxWidthCast "\<[0-9]\+['#]"
+syn match   nsxFloatNumber "\<[0-9]\+\.[0-9]\+\%([eE][+-]\?[0-9]\+\)\?\>"
+syn match   nsxFloatNumber "\<[0-9]\+[eE][+-]\?[0-9]\+\>"
+syn match   nsxZeroBasedNumber "\<0[bB][01xXzZ_]\+\>"
+syn match   nsxZeroBasedNumber "\<0[oO][0-7xXzZ_]\+\>"
+syn match   nsxZeroBasedNumber "\<0[xX][0-9a-fA-FxXzZ_]\+\>"
+syn match   nsxUnsizedBit  "\%([0-9A-Za-z_]\)\@<!'[01xXzZ]\>"
 syn match   nsxBasedNumber "\<[0-9]\+'[sS]\?[bB][01xXzZ_?]\+"
 syn match   nsxBasedNumber "\<[0-9]\+'[sS]\?[oO][0-7xXzZ_?]\+"
 syn match   nsxBasedNumber "\<[0-9]\+'[sS]\?[dD][0-9_]\+"
 syn match   nsxBasedNumber "\<[0-9]\+'[sS]\?[hH][0-9a-fA-FxXzZ_?]\+"
 syn match   nsxBasedNumber "\<[A-Za-z][A-Za-z0-9_]*'[sS]\?[bBoOdDhH][0-9a-fA-FxXzZ_?]\+"
 syn match   nsxBasedNumber "\%([0-9A-Za-z_]\)\@<!'[sS]\?[bBoOdDhH][0-9a-fA-FxXzZ_?]\+"
-syn match   nsxUnsizedBit  "\%([0-9A-Za-z_]\)\@<!'[01xXzZ]\>"
-syn match   nsxZeroBasedNumber "\<0[bB][01xXzZ_]\+\>"
-syn match   nsxZeroBasedNumber "\<0[oO][0-7xXzZ_]\+\>"
-syn match   nsxZeroBasedNumber "\<0[xX][0-9a-fA-FxXzZ_]\+\>"
-syn match   nsxWidthCast "\<[0-9]\+['#]"
-syn match   nsxFloatNumber "\<[0-9]\+\.[0-9]\+\%([eE][+-]\?[0-9]\+\)\?\>"
-syn match   nsxFloatNumber "\<[0-9]\+[eE][+-]\?[0-9]\+\>"
-syn match   nsxDecimalNumber "\<[0-9]\+\>"
 
-" Operators
-syn match   nsxSyncAssign ":="
-syn match   nsxOperator "<->\|->\|\~&\|\~|\|\~\^\|==\|!=\|<=\|>=\|<<\|>>\|&&\|||\|++\|--"
-syn match   nsxOperator "[=+\-*/%!~&|^<>?:]"
+" Strings and format escapes
+syn match   nsxEscape contained "\\[ntr\"'\\]"
+syn match   nsxFormatSpec contained "%[bodxc%]"
+syn region  nsxString start=+"+ skip=+\\\\\|\\"+ end=+"+ oneline contains=nsxEscape,nsxFormatSpec,@Spell
+
+" Attributes (#[...]) and Preprocessor directives (#include, #define, ..., macro splice, line continuation)
+syn region  nsxAttribute start="#\[" end="\]" contains=nsxString,nsxBasedNumber,nsxUnsizedBit,nsxZeroBasedNumber,nsxFloatNumber,nsxDecimalNumber,nsxLineComment,nsxBlockComment
+syn match   nsxPreProc "^\s*#\s*\%(include\|define\|undef\|ifdef\|ifndef\|if\|elif\|else\|endif\|pragma\)\>"
+syn match   nsxPreProc "\\$"
+syn keyword nsxPredefinedMacro __FILE__ __LINE__ __VA_ARGS__
+syn match   nsxMacroSplice "%[A-Za-z_][A-Za-z0-9_]*%"
+
+" Comments (defined after operators so // and /* ... */ win over /)
+syn keyword nsxTodo contained TODO FIXME XXX NOTE
+syn match   nsxLineComment "//.*$" contains=nsxTodo,@Spell
+syn region  nsxBlockComment start="/\*" end="\*/" contains=nsxTodo,@Spell
 
 hi def link nsxTodo             Todo
 hi def link nsxLineComment      Comment
@@ -125,7 +125,6 @@ hi def link nsxSpecialIdent     Identifier
 hi def link nsxEscape           SpecialChar
 hi def link nsxFormatSpec       SpecialChar
 hi def link nsxString           String
-hi def link nsxSingleString     String
 hi def link nsxBasedNumber      Number
 hi def link nsxUnsizedBit       Number
 hi def link nsxZeroBasedNumber  Number

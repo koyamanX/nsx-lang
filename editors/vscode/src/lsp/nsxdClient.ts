@@ -25,10 +25,14 @@ export interface NsxdClientOptions {
   workspaceFolders: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  shutdownTimeoutMs?: number;
   onDiagnostics?: (params: LspPublishDiagnosticsParams) => void;
   onServerMissing?: (executablePath: string, err: Error) => void;
   onLog?: (line: string) => void;
 }
+
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 1500;
+const FORCE_KILL_GRACE_MS = 200;
 
 export class NsxdStdioClient {
   private options: NsxdClientOptions;
@@ -36,13 +40,20 @@ export class NsxdStdioClient {
   private transport: JsonRpcTransport | null = null;
   private initResult: LspInitializeResult | null = null;
   private running = false;
+  private lifecycleChain: Promise<void> = Promise.resolve();
 
   public constructor(options: NsxdClientOptions) {
     this.options = { ...options };
   }
 
   public isRunning(): boolean {
-    return this.running && this.transport !== null;
+    return (
+      this.running &&
+      this.transport !== null &&
+      this.proc !== null &&
+      this.proc.exitCode === null &&
+      this.proc.signalCode === null
+    );
   }
 
   public getInitializeResult(): LspInitializeResult | null {
@@ -53,84 +64,22 @@ export class NsxdStdioClient {
     this.options = { ...this.options, executablePath };
   }
 
-  public async start(): Promise<boolean> {
-    if (this.isRunning()) return true;
-    const spawned = await this.spawnProcess();
-    if (!spawned || !this.transport) return false;
-
-    try {
-      const folders = this.options.workspaceFolders.map((dirPath, idx) => ({
-        uri: pathToFileURL(dirPath).toString(),
-        name: `ws-${idx}`,
-      }));
-      const rootUri = folders[0]?.uri ?? null;
-      this.initResult = await this.transport.sendRequest<LspInitializeResult>(
-        'initialize',
-        {
-          processId: process.pid,
-          rootUri,
-          workspaceFolders: folders,
-          capabilities: {
-            textDocument: {
-              synchronization: { didSave: true },
-              hover: { contentFormat: ['markdown', 'plaintext'] },
-              completion: { completionItem: { snippetSupport: false } },
-              codeAction: {
-                codeActionLiteralSupport: {
-                  codeActionKind: { valueSet: ['quickfix'] },
-                },
-              },
-            },
-          },
-        },
-      );
-      this.transport.sendNotification('initialized', {});
-      this.running = true;
-      return true;
-    } catch (err) {
-      this.options.onLog?.(`nsxd initialize failed: ${String(err)}`);
-      await this.stop();
-      return false;
-    }
+  public start(): Promise<boolean> {
+    return this.enqueueLifecycle(() => this.startUnlocked());
   }
 
-  public async stop(): Promise<void> {
-    const activeTransport = this.transport;
-    const activeProc = this.proc;
-    this.running = false;
-    this.initResult = null;
-    this.transport = null;
-    this.proc = null;
+  public stop(): Promise<void> {
+    return this.enqueueLifecycle(() => this.stopUnlocked());
+  }
 
-    if (activeTransport && activeProc && activeProc.exitCode === null) {
-      try {
-        await activeTransport.sendRequest('shutdown');
-        activeTransport.sendNotification('exit');
-      } catch {
-        // Ignore shutdown errors if child already exited.
+  public restart(newExecutablePath?: string): Promise<boolean> {
+    return this.enqueueLifecycle(async () => {
+      await this.stopUnlocked();
+      if (newExecutablePath) {
+        this.updateExecutablePath(newExecutablePath);
       }
-    }
-    activeTransport?.close();
-    if (activeProc && activeProc.exitCode === null) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          activeProc.kill();
-          resolve();
-        }, 1500);
-        activeProc.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
-  }
-
-  public async restart(newExecutablePath?: string): Promise<boolean> {
-    await this.stop();
-    if (newExecutablePath) {
-      this.updateExecutablePath(newExecutablePath);
-    }
-    return this.start();
+      return this.startUnlocked();
+    });
   }
 
   public didOpen(uri: string, languageId: string, version: number, text: string): void {
@@ -298,6 +247,135 @@ export class NsxdStdioClient {
     return res ?? [];
   }
 
+  private enqueueLifecycle<T>(op: () => Promise<T>): Promise<T> {
+    const next = this.lifecycleChain.then(op, op);
+    this.lifecycleChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private async startUnlocked(): Promise<boolean> {
+    if (this.isRunning()) return true;
+    const spawned = await this.spawnProcess();
+    if (!spawned || !this.transport) return false;
+
+    try {
+      const folders = this.options.workspaceFolders.map((dirPath, idx) => ({
+        uri: pathToFileURL(dirPath).toString(),
+        name: `ws-${idx}`,
+      }));
+      const rootUri = folders[0]?.uri ?? null;
+      this.initResult = await this.transport.sendRequest<LspInitializeResult>(
+        'initialize',
+        {
+          processId: process.pid,
+          rootUri,
+          workspaceFolders: folders,
+          capabilities: {
+            textDocument: {
+              synchronization: { didSave: true },
+              hover: { contentFormat: ['markdown', 'plaintext'] },
+              completion: { completionItem: { snippetSupport: false } },
+              codeAction: {
+                codeActionLiteralSupport: {
+                  codeActionKind: { valueSet: ['quickfix'] },
+                },
+              },
+            },
+          },
+        },
+      );
+      this.transport.sendNotification('initialized', {});
+      this.running = true;
+      return true;
+    } catch (err) {
+      this.options.onLog?.(`nsxd initialize failed: ${String(err)}`);
+      await this.stopUnlocked();
+      return false;
+    }
+  }
+
+  private async stopUnlocked(): Promise<void> {
+    const activeTransport = this.transport;
+    const activeProc = this.proc;
+    this.running = false;
+    this.initResult = null;
+    this.transport = null;
+    this.proc = null;
+
+    if (!activeProc || activeProc.exitCode !== null || activeProc.signalCode !== null) {
+      activeTransport?.close();
+      return;
+    }
+
+    const timeoutMs = this.options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+    const exitPromise = new Promise<void>((resolve) => {
+      activeProc.once('exit', () => resolve());
+    });
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+    const deadlinePromise = new Promise<'timeout'>((resolve) => {
+      deadlineTimer = setTimeout(() => resolve('timeout'), timeoutMs);
+    });
+
+    try {
+      if (activeTransport) {
+        const shutdownReq = activeTransport
+          .sendRequest('shutdown')
+          .then(() => 'responded' as const)
+          .catch(() => 'failed' as const);
+        const outcome = await Promise.race([shutdownReq, deadlinePromise]);
+        if (outcome === 'responded') {
+          activeTransport.sendNotification('exit');
+        }
+        activeTransport.close();
+      }
+
+      const exitOutcome = await Promise.race([
+        exitPromise.then(() => 'exited' as const),
+        deadlinePromise,
+      ]);
+      if (exitOutcome === 'timeout') {
+        await this.forceTerminateProcess(activeProc, exitPromise);
+      }
+    } finally {
+      if (deadlineTimer !== null) {
+        clearTimeout(deadlineTimer);
+      }
+      activeTransport?.close();
+    }
+  }
+
+  private async forceTerminateProcess(
+    child: ChildProcessWithoutNullStreams,
+    exitPromise: Promise<void>,
+  ): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill();
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const outcome = await Promise.race([
+        exitPromise.then(() => 'exited' as const),
+        new Promise<'force'>((resolve) => {
+          killTimer = setTimeout(() => resolve('force'), FORCE_KILL_GRACE_MS);
+        }),
+      ]);
+      if (outcome === 'force' && child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Ignore platform-specific signal errors if process already exited.
+        }
+        await exitPromise;
+      }
+    } finally {
+      if (killTimer !== null) {
+        clearTimeout(killTimer);
+      }
+    }
+  }
+
   private spawnProcess(): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       let settled = false;
@@ -308,7 +386,12 @@ export class NsxdStdioClient {
       });
 
       child.once('error', (err: NodeJS.ErrnoException) => {
-        this.running = false;
+        if (this.proc === child) {
+          this.running = false;
+          this.proc = null;
+          this.transport = null;
+          this.initResult = null;
+        }
         this.options.onServerMissing?.(this.options.executablePath, err);
         if (!settled) {
           settled = true;
@@ -317,15 +400,25 @@ export class NsxdStdioClient {
       });
 
       child.once('spawn', () => {
-        this.proc = child;
-        child.stderr.on('data', (chunk: Buffer | string) => {
-          this.options.onLog?.(String(chunk).trimEnd());
-        });
-        this.transport = new JsonRpcTransport(
+        const transport = new JsonRpcTransport(
           child.stdout,
           child.stdin,
           (method, params) => this.handleNotification(method, params),
         );
+        this.proc = child;
+        this.transport = transport;
+        child.stderr.on('data', (chunk: Buffer | string) => {
+          this.options.onLog?.(String(chunk).trimEnd());
+        });
+        child.once('exit', () => {
+          transport.close();
+          if (this.proc === child) {
+            this.running = false;
+            this.proc = null;
+            this.transport = null;
+            this.initResult = null;
+          }
+        });
         if (!settled) {
           settled = true;
           resolve(true);

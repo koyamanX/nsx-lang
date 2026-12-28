@@ -140,6 +140,7 @@
           "type": "number",
           "default": 20,
           "minimum": 1,
+          "maximum": 10000,
           "description": "Default cycle bound (--bound K) for NSX SMT verification."
         },
         "nsx.sim.maxCycles": {
@@ -160,7 +161,7 @@
     "build": "node ./scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "package": "npm run build && node ./scripts/package-vsix.mjs",
-    "test": "npm run package && tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
+    "test": "npm run package && tsc -p tsconfig.test.json --noEmit && node ./scripts/build-tests.mjs && node --test dist-test/test/*.test.js"
   },
   "devDependencies": {
     "@nsx/ui": "file:../../packages/ui",

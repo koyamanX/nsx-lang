@@ -10,5 +10,9 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/webview/**/*.ts", "src/panels/protocol.ts"]
+  "include": [
+    "src/webview/**/*.ts",
+    "src/panels/protocol.ts",
+    "src/panels/webviewStateSync.ts"
+  ]
 }

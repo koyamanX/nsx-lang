@@ -62,6 +62,16 @@ export class JsonRpcTransport {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
       this.appendChunk(buf);
     });
+    input.on('error', (err: unknown) => {
+      const reason =
+        err instanceof Error ? err : new Error(`LSP input stream error: ${String(err)}`);
+      this.disposeAllPending(reason);
+    });
+    output.on('error', (err: unknown) => {
+      const reason =
+        err instanceof Error ? err : new Error(`LSP output stream error: ${String(err)}`);
+      this.disposeAllPending(reason);
+    });
     input.on('close', () => {
       this.disposeAllPending(new Error('LSP stdio transport closed'));
     });
@@ -105,7 +115,17 @@ export class JsonRpcTransport {
   private writeFrame(payload: unknown): void {
     const body = Buffer.from(JSON.stringify(payload), 'utf8');
     const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii');
-    this.output.write(Buffer.concat([header, body]));
+    try {
+      this.output.write(Buffer.concat([header, body]), (err) => {
+        if (err) {
+          this.disposeAllPending(err);
+        }
+      });
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err : new Error(`LSP write error: ${String(err)}`);
+      this.disposeAllPending(reason);
+    }
   }
 
   private appendChunk(chunk: Buffer): void {

@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import * as vscode from 'vscode';
 import {
   CrossProbeCoordinator,
+  resolveSourceFilePath,
   type SourceNavigationRequest,
 } from './crossProbeCoordinator.js';
 import {
@@ -45,18 +46,20 @@ export class NsxPanelManager implements vscode.Disposable {
     moduleName: string,
     diagrams: Partial<Record<DiagramKind, DiagramGraphJson>>,
     debugMap: DebugMapJson | null,
+    sourceBaseDir: string | null = null,
   ): void {
     this.ensurePanel('diagram', `NSX Diagram: ${moduleName}`);
-    this.coordinator.loadDiagrams(moduleName, diagrams, debugMap);
+    this.coordinator.loadDiagrams(moduleName, diagrams, debugMap, { sourceBaseDir });
   }
 
   public showWaveformPanel(
     moduleName: string,
     waveform: RawWaveformPayload,
     debugMap: DebugMapJson | null,
+    sourceBaseDir: string | null = null,
   ): void {
     this.ensurePanel('waveform', `NSX Waveform: ${moduleName}`);
-    this.coordinator.loadWaveform(moduleName, waveform, debugMap);
+    this.coordinator.loadWaveform(moduleName, waveform, debugMap, { sourceBaseDir });
   }
 
   public revealActiveEditorCursor(): void {
@@ -137,8 +140,12 @@ export class NsxPanelManager implements vscode.Disposable {
   }
 
   private async revealInEditor(req: SourceNavigationRequest): Promise<void> {
-    if (!req.file || !existsSync(req.file)) return;
-    const uri = vscode.Uri.file(req.file);
+    const resolvedFile = resolveSourceFilePath(
+      req.file,
+      this.coordinator.getSourceBaseDir(),
+    );
+    if (!resolvedFile || !existsSync(resolvedFile)) return;
+    const uri = vscode.Uri.file(resolvedFile);
     const doc = await vscode.workspace.openTextDocument(uri);
     const line0 = Math.max(0, Math.min(doc.lineCount - 1, req.line - 1));
     const col0 = Math.max(0, req.column - 1);

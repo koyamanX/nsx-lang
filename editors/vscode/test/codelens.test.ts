@@ -60,6 +60,39 @@ test('parseNsxDeclarations extracts top-level declare/module items while ignorin
   );
 });
 
+test('parseNsxDeclarations skips single-line and multi-line #define replacement bodies while preserving #[...] attributes', () => {
+  const src = [
+    '#define OPEN {',
+    '#define UNUSED module FakeOne { output z; }',
+    '#define MULTI_LINE \\',
+    '    declare FakeTwo simulation { \\',
+    '        output bad; \\',
+    '    } \\',
+    '    module FakeTwo { \\',
+    '        { \\',
+    '    }',
+    '#[top]',
+    'declare Real {',
+    '    input a;',
+    '    output y;',
+    '}',
+    '#[inline] module Real {',
+    '    y = a;',
+    '}',
+    '',
+  ].join('\n');
+
+  const decls = parseNsxDeclarations(src);
+  assert.deepEqual(
+    decls.map((d) => `${d.kind}:${d.name}`),
+    ['declare:Real', 'module:Real'],
+  );
+
+  const lenses = buildNsxCodeLensSpecs(src, '/ws/src/real.nsx');
+  assert.equal(lenses.length, 3);
+  assert.ok(lenses.every((l) => l.moduleName === 'Real'));
+});
+
 test('buildNsxCodeLensSpecs generates Sim, Verify, Test, and Diagram lenses for hardware and simulation modules', () => {
   const lenses = buildNsxCodeLensSpecs(MULTI_MODULE_NSX, '/ws/src/counter.nsx');
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -32,6 +33,18 @@ EXPECTED_BUILTINS_16 = {
     "_time",
     "_write",
 }
+
+
+def discover_nsx_binary(repo_root: Path) -> Path | None:
+    env_bin = os.environ.get("NSX_BIN", "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return Path(env_bin).resolve()
+    exe_name = "nsx.exe" if os.name == "nt" else "nsx"
+    local_bin = repo_root / "build" / exe_name
+    if local_bin.is_file():
+        return local_bin.resolve()
+    which_bin = shutil.which("nsx")
+    return Path(which_bin).resolve() if which_bin else None
 
 
 def load_spec_reserved_words(repo_root: Path) -> set[str]:
@@ -160,6 +173,10 @@ def verify_vscode_manifest_and_configs(repo_root: Path) -> None:
     assert pkg["version"] == "1.0.0"
     assert pkg["license"] == "Apache-2.0"
 
+    bound_prop = pkg["contributes"]["configuration"]["properties"]["nsx.verify.bound"]
+    assert bound_prop["minimum"] == 1
+    assert bound_prop["maximum"] == 10000
+
     for rel in (
         "language-configuration.json",
         "nsx-toml.language-configuration.json",
@@ -171,14 +188,7 @@ def verify_vscode_manifest_and_configs(repo_root: Path) -> None:
         json.loads(target.read_text(encoding="utf-8"))
 
 
-def verify_elisp_parentheses_and_byte_compile(repo_root: Path) -> None:
-    el_path = repo_root / "editors" / "emacs" / "nsx-mode.el"
-    src = el_path.read_text(encoding="utf-8")
-    assert "(define-derived-mode nsx-mode prog-mode" in src
-    assert '("\\\\.nsx\\\\\'" . nsx-mode)' in src
-    assert '("\\\\.nsl\\\\\'" . nsx-mode)' in src
-    assert "eglot-server-programs" in src
-
+def check_balanced_elisp_parens(src: str) -> None:
     depth = 0
     idx = 0
     n = len(src)
@@ -210,13 +220,13 @@ def verify_elisp_parentheses_and_byte_compile(repo_root: Path) -> None:
         idx += 1
     assert depth == 0, f"Unbalanced parentheses in nsx-mode.el (remaining depth={depth})"
 
-    emacs_bin = shutil.which("emacs")
-    if emacs_bin is None:
-        return
+
+def run_batch_emacs_checks(emacs_bin: str, el_path: Path, nsx_bin: Path | None) -> None:
     with tempfile.TemporaryDirectory(prefix="nsx_emacs_check_") as td:
-        tmp_el = Path(td) / "nsx-mode.el"
+        work = Path(td)
+        tmp_el = work / "nsx-mode.el"
         shutil.copy2(el_path, tmp_el)
-        res = subprocess.run(
+        bc = subprocess.run(
             [
                 emacs_bin,
                 "--batch",
@@ -229,7 +239,157 @@ def verify_elisp_parentheses_and_byte_compile(repo_root: Path) -> None:
             capture_output=True,
             text=True,
         )
-        assert res.returncode == 0, f"Emacs byte-compile failed:\n{res.stderr}\n{res.stdout}"
+        assert bc.returncode == 0, f"Emacs byte-compile failed:\n{bc.stderr}\n{bc.stdout}"
+
+        indent_el = work / "check-indent.el"
+        nsx_exe_str = str(nsx_bin).replace("\\", "/") if nsx_bin else ""
+        indent_el.write_bytes(
+            (
+                "(with-temp-buffer\n"
+                '  (insert "module M {\\ninput a[4];\\n}\\n")\n'
+                "  (nsx-mode)\n"
+                "  (indent-region (point-min) (point-max))\n"
+                "  (goto-char (point-min)) (forward-line 1)\n"
+                "  (unless (= (current-indentation) 4) (kill-emacs 2))\n"
+                "  (forward-line 1)\n"
+                "  (unless (= (current-indentation) 0) (kill-emacs 3)))\n"
+                + (
+                    f'(setq nsx-executable "{nsx_exe_str}")\n'
+                    "(find-file \"src/main.nsx\")\n"
+                    "(nsx-format-buffer)\n"
+                    '(unless (string-match-p "y = a;" (buffer-string)) (kill-emacs 4))\n'
+                    if nsx_bin
+                    else ""
+                )
+            ).encode("utf-8")
+        )
+        if nsx_bin:
+            (work / "nsx.toml").write_bytes(
+                b'[package]\nname = "emcheck"\n\n[build]\nsources = ["src/main.nsx"]\n'
+            )
+            (work / "src").mkdir(exist_ok=True)
+            (work / "src" / "main.nsx").write_bytes(
+                b"declare M { input a; output y; }\nmodule M { y=a; }\n"
+            )
+        ind_res = subprocess.run(
+            [emacs_bin, "--batch", "-l", str(tmp_el), "-l", str(indent_el)],
+            cwd=str(work),
+            capture_output=True,
+            text=True,
+        )
+        assert ind_res.returncode == 0, (
+            f"Emacs headless check failed (rc={ind_res.returncode}):\n{ind_res.stderr}"
+        )
+
+
+def verify_elisp_parentheses_and_byte_compile(repo_root: Path) -> None:
+    el_path = repo_root / "editors" / "emacs" / "nsx-mode.el"
+    src = el_path.read_text(encoding="utf-8")
+    assert "(define-derived-mode nsx-mode prog-mode" in src
+    assert '("\\\\.nsx\\\\\'" . nsx-mode)' in src
+    assert '("\\\\.nsl\\\\\'" . nsx-mode)' in src
+    assert "eglot-server-programs" in src
+    assert '"^[ \\t]*[]})]"' in src
+    assert '"--lines"' in src
+    check_balanced_elisp_parens(src)
+
+    emacs_bin = shutil.which("emacs")
+    if emacs_bin is not None:
+        run_batch_emacs_checks(emacs_bin, el_path, discover_nsx_binary(repo_root))
+
+
+def build_vim_syntax_and_indent_fixtures(work: Path) -> None:
+    (work / "sample.nsx").write_bytes(
+        b"module M { /* ports */\n"
+        b"#ifdef FEATURE\n"
+        b"input a;\n"
+        b"#else\n"
+        b"output y[8];\n"
+        b"#endif\n"
+        b"}\n"
+    )
+    (work / "legacy.nsl").write_bytes(b"declare Legacy { input a; }\n")
+    (work / "syncheck.nsx").write_bytes(
+        b"// module Commented\n"
+        b"/* block */\n"
+        b"#define MAC %splice% \\\n"
+        b"    1\n"
+        b"wire a = 8'hFF + 4'b1010 + 0x9A + 42;\n"
+        b"wire b = 8'(a) + '0 | '1;\n"
+        b"reg r;\n"
+        b"r := 12.5;\n"
+    )
+
+
+def build_vim_check_script(include_fmt_test: bool) -> bytes:
+    script = (
+        "filetype off\n"
+        "set runtimepath^=./vim_rtp\n"
+        "filetype plugin indent on\n"
+        "syntax enable\n"
+        "set shiftwidth=4 expandtab hidden\n"
+        "edit! sample.nsx\n"
+        "normal! gg=G\n"
+        "let g:out = [&filetype, get(b:, 'current_syntax', ''), &commentstring, &l:formatprg, string(exists(':NsxFormat'))]\n"
+        "call extend(g:out, [string(indent(1)), string(indent(2)), string(indent(3)), string(indent(4)), string(indent(5)), string(indent(6)), string(indent(7))])\n"
+        "edit! syncheck.nsx\n"
+        "function! SynAt(lnum, col) abort\n"
+        "  return synIDattr(synID(a:lnum, a:col, 1), 'name')\n"
+        "endfunction\n"
+        "call extend(g:out, [SynAt(1, 1), SynAt(1, 5), SynAt(2, 1), SynAt(2, 5)])\n"
+        "call extend(g:out, [SynAt(3, 1), SynAt(3, 13), SynAt(3, 22)])\n"
+        "call extend(g:out, [SynAt(5, 10), SynAt(5, 14), SynAt(5, 18), SynAt(5, 28), SynAt(5, 35)])\n"
+        "call extend(g:out, [SynAt(6, 10), SynAt(6, 18), SynAt(6, 21), SynAt(6, 23)])\n"
+        "call extend(g:out, [SynAt(8, 3), SynAt(8, 6), SynAt(8, 8), SynAt(8, 9)])\n"
+        "edit! legacy.nsl\n"
+        "call add(g:out, &filetype)\n"
+    )
+    if include_fmt_test:
+        script += (
+            "edit! fmtproj/src/main.nsx\n"
+            "NsxFormat\n"
+            "let g:fmt_all = join(getline(1, '$'), ' ')\n"
+            "call add(g:out, g:fmt_all =~# 'y = a;' ? 'fmt-ok' : 'fmt-bad:' . g:fmt_all)\n"
+        )
+    script += "call writefile(g:out, 'vim_report.txt')\nqall!\n"
+    return script.encode("utf-8")
+
+
+EXPECTED_VIM_REPORT_BASE = [
+    "nsx",
+    "nsx",
+    "// %s",
+    "",
+    "2",
+    "0",
+    "0",
+    "4",
+    "0",
+    "4",
+    "0",
+    "0",
+    "nsxLineComment",
+    "nsxLineComment",
+    "nsxBlockComment",
+    "nsxBlockComment",
+    "nsxPreProc",
+    "nsxMacroSplice",
+    "nsxPreProc",
+    "nsxBasedNumber",
+    "nsxBasedNumber",
+    "nsxBasedNumber",
+    "nsxZeroBasedNumber",
+    "nsxDecimalNumber",
+    "nsxWidthCast",
+    "nsxUnsizedBit",
+    "nsxOperator",
+    "nsxUnsizedBit",
+    "nsxSyncAssign",
+    "nsxFloatNumber",
+    "nsxFloatNumber",
+    "nsxFloatNumber",
+    "nsx",
+]
 
 
 def verify_headless_vim(repo_root: Path) -> None:
@@ -243,44 +403,40 @@ def verify_headless_vim(repo_root: Path) -> None:
     ):
         assert (vim_dir / rel).is_file(), f"Missing Vim integration file: {vim_dir / rel}"
 
+    readme_txt = (vim_dir / "README.md").read_text(encoding="utf-8")
+    assert ":!nsx fmt %" not in readme_txt
+    assert "--lines" in readme_txt
+
     vim_bin = shutil.which("vim")
     if vim_bin is None:
         return
 
+    nsx_bin = discover_nsx_binary(repo_root)
     with tempfile.TemporaryDirectory(prefix="nsx_vim_check_") as td:
         work = Path(td)
         shutil.copytree(vim_dir, work / "vim_rtp")
-        (work / "sample.nsx").write_bytes(
-            b"declare Counter {\ninput en;\noutput y[4];\n}\n"
-        )
-        (work / "legacy.nsl").write_bytes(b"declare Legacy { input a; }\n")
-        report_file = work / "vim_report.txt"
-        vim_script = work / "check.vim"
-        vim_script.write_bytes(
-            b"filetype off\n"
-            b"set runtimepath^=./vim_rtp\n"
-            b"filetype plugin indent on\n"
-            b"syntax enable\n"
-            b"set shiftwidth=4 expandtab hidden\n"
-            b"edit! sample.nsx\n"
-            b"normal! gg=G\n"
-            b"let g:nsx_ft1 = &filetype\n"
-            b"let g:nsx_syn1 = get(b:, 'current_syntax', '')\n"
-            b"let g:nsx_cms1 = &commentstring\n"
-            b"let g:nsx_ind2 = indent(2)\n"
-            b"let g:nsx_ind4 = indent(4)\n"
-            b"edit! legacy.nsl\n"
-            b"let g:nsx_ft2 = &filetype\n"
-            b"call writefile([g:nsx_ft1, g:nsx_syn1, g:nsx_cms1, string(g:nsx_ind2), string(g:nsx_ind4), g:nsx_ft2], 'vim_report.txt')\n"
-            b"qall!\n"
-        )
+        build_vim_syntax_and_indent_fixtures(work)
 
+        env = dict(os.environ)
+        if nsx_bin is not None:
+            env["PATH"] = f"{nsx_bin.parent}{os.pathsep}{env.get('PATH', '')}"
+            proj = work / "fmtproj"
+            (proj / "src").mkdir(parents=True, exist_ok=True)
+            (proj / "nsx.toml").write_bytes(
+                b'[package]\nname = "vimfmt"\n\n[build]\nsources = ["src/main.nsx"]\n'
+            )
+            (proj / "src" / "main.nsx").write_bytes(
+                b"declare M { input a; output y; }\nmodule M {y=a;}\n"
+            )
+
+        (work / "check.vim").write_bytes(build_vim_check_script(nsx_bin is not None))
         res = subprocess.run(
             [vim_bin, "--clean", "-n", "-es", "-V1vim_err.log", "-S", "check.vim"],
             cwd=str(work),
+            env=env,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=20,
         )
         err_log = (
             (work / "vim_err.log").read_text(encoding="utf-8", errors="replace")
@@ -290,9 +446,13 @@ def verify_headless_vim(repo_root: Path) -> None:
         assert res.returncode == 0, (
             f"Headless Vim failed: rc={res.returncode} stderr={res.stderr} log={err_log}"
         )
-        lines = report_file.read_text(encoding="utf-8").splitlines()
-        assert lines == ["nsx", "nsx", "// %s", "4", "0", "nsx"], (
-            f"Unexpected Vim headless verification output: {lines}"
+
+        expected = list(EXPECTED_VIM_REPORT_BASE)
+        if nsx_bin is not None:
+            expected.append("fmt-ok")
+        lines = (work / "vim_report.txt").read_text(encoding="utf-8").splitlines()
+        assert lines == expected, (
+            f"Unexpected Vim headless verification output:\ngot: {lines}\nexp: {expected}"
         )
 
 

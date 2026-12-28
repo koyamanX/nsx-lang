@@ -109,10 +109,6 @@
               "match": "%[bodxc%]"
             }
           ]
-        },
-        {
-          "name": "string.quoted.single.legacy.nsx",
-          "match": "(?<![0-9A-Za-z_])'[^'\\n\\\\]{2,}'"
         }
       ]
     },

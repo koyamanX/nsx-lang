@@ -8,7 +8,7 @@ import type {
   VerifyWaveformJson,
 } from '@nsx/ui';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 
@@ -31,7 +31,8 @@ export interface NsxSimRunOutput {
   stderr: string;
   report: Record<string, unknown> | null;
   waveform: SimWaveformJson | null;
-  wavePath: string;
+  wavePath: string | null;
+  sourceBaseDir: string;
 }
 
 export interface NsxVerifyReportProperty {
@@ -51,7 +52,15 @@ export interface NsxVerifyRunOutput {
   violatedProperty: NsxVerifyReportProperty | null;
   waveform: VerifyWaveformJson | null;
   wavePath: string | null;
+  sourceBaseDir: string;
 }
+
+export interface NsxDiagramsRunOutput {
+  diagrams: Partial<Record<DiagramKind, DiagramGraphJson>>;
+  sourceBaseDir: string;
+}
+
+export type PackageTestVerdict = 'passed' | 'no_tests' | 'failed';
 
 export function resolveToolBinary(
   configuredPath: string,
@@ -112,16 +121,21 @@ export function execNsxCommand(
         maxBuffer: 32 * 1024 * 1024,
       },
       (err, stdout, stderr) => {
-        if (err && typeof (err as NodeJS.ErrnoException).code === 'string') {
+        if (err) {
+          const rawCode = (err as { code?: unknown }).code;
+          if (typeof rawCode === 'number' && rawCode !== 0) {
+            resolvePromise({
+              code: rawCode,
+              stdout: String(stdout),
+              stderr: String(stderr),
+            });
+            return;
+          }
           rejectPromise(err);
           return;
         }
-        const exitCode =
-          err && typeof (err as { code?: unknown }).code === 'number'
-            ? ((err as { code: number }).code)
-            : 0;
         resolvePromise({
-          code: exitCode,
+          code: 0,
           stdout: String(stdout),
           stderr: String(stderr),
         });
@@ -130,24 +144,47 @@ export function execNsxCommand(
   });
 }
 
+const MISSING_ANY_TOP_RE = new RegExp("top module '[^'\\r\\n]+' not found");
+
+function isMissingTopDiagnostic(
+  res: ExecCommandResult,
+  requestedTop?: string,
+): boolean {
+  const combined = `${res.stderr}\n${res.stdout}`;
+  if (combined.includes('unknown top module')) {
+    return true;
+  }
+  if (requestedTop) {
+    return combined.includes(`top module '${requestedTop}' not found`);
+  }
+  return MISSING_ANY_TOP_RE.test(combined);
+}
+
 async function execManifestOrDirectFile(
   ctx: NsxRunnerContext,
   baseArgs: readonly string[],
-): Promise<ExecCommandResult> {
+): Promise<{ result: ExecCommandResult; sourceBaseDir: string }> {
   const absFile = resolve(ctx.filePath);
   const manifestDir = findNearestManifestDir(absFile);
   if (manifestDir) {
-    const manifestRes = await execNsxCommand(ctx.nsxPath, baseArgs, manifestDir, ctx.env);
-    if (manifestRes.code === 0 || !manifestRes.stderr.includes('unknown top module')) {
-      return manifestRes;
+    const manifestRes = await execNsxCommand(
+      ctx.nsxPath,
+      baseArgs,
+      manifestDir,
+      ctx.env,
+    );
+    if (manifestRes.code === 0 || !isMissingTopDiagnostic(manifestRes, ctx.topModule)) {
+      return { result: manifestRes, sourceBaseDir: manifestDir };
     }
   }
-  return execNsxCommand(
+  const directDir = dirname(absFile);
+  const directRes = await execNsxCommand(
     ctx.nsxPath,
     [...baseArgs, absFile],
-    dirname(absFile),
+    directDir,
     ctx.env,
   );
+  return { result: directRes, sourceBaseDir: directDir };
 }
 
 function tryParseJson<T>(raw: string): T | null {
@@ -160,16 +197,26 @@ function tryParseJson<T>(raw: string): T | null {
   }
 }
 
-function createTempWavePath(prefix: string): string {
+async function withTempWaveFile<T>(
+  prefix: string,
+  fn: (wavePath: string) => Promise<T>,
+): Promise<T> {
+  const safePrefix = prefix.replace(/[^A-Za-z0-9_.-]/g, '_') || 'wave';
   const dir = mkdtempSync(join(tmpdir(), 'vscode-nsx-'));
-  return join(dir, `${prefix}.wave.json`);
+  const wavePath = join(dir, `${safePrefix}.wave.json`);
+  try {
+    return await fn(wavePath);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
-export async function fetchModuleDiagrams(
+export async function fetchModuleDiagramsWithContext(
   ctx: NsxRunnerContext,
-): Promise<Partial<Record<DiagramKind, DiagramGraphJson>>> {
+): Promise<NsxDiagramsRunOutput> {
   const kinds: readonly DiagramKind[] = ['block', 'fsm', 'flow'];
-  const out: Partial<Record<DiagramKind, DiagramGraphJson>> = {};
+  const diagrams: Partial<Record<DiagramKind, DiagramGraphJson>> = {};
+  let sourceBaseDir = dirname(resolve(ctx.filePath));
   let lastStderr = '';
 
   for (const kind of kinds) {
@@ -177,46 +224,56 @@ export async function fetchModuleDiagrams(
     if (ctx.topModule) {
       args.push('--top', ctx.topModule);
     }
-    const res = await execManifestOrDirectFile(ctx, args);
-    if (res.code === 0) {
-      const parsed = tryParseJson<DiagramGraphJson>(res.stdout);
+    const { result, sourceBaseDir: runDir } = await execManifestOrDirectFile(ctx, args);
+    if (result.code === 0) {
+      const parsed = tryParseJson<DiagramGraphJson>(result.stdout);
       if (parsed) {
-        out[kind] = parsed;
+        diagrams[kind] = parsed;
+        sourceBaseDir = runDir;
       }
-    } else if (res.stderr) {
-      lastStderr = res.stderr.trim();
+    } else if (result.stderr) {
+      lastStderr = result.stderr.trim();
     }
   }
 
-  if (Object.keys(out).length === 0) {
+  if (Object.keys(diagrams).length === 0) {
     throw new Error(lastStderr || 'nsx diagram produced no JSON output');
   }
-  return out;
+  return { diagrams, sourceBaseDir };
+}
+
+export async function fetchModuleDiagrams(
+  ctx: NsxRunnerContext,
+): Promise<Partial<Record<DiagramKind, DiagramGraphJson>>> {
+  const { diagrams } = await fetchModuleDiagramsWithContext(ctx);
+  return diagrams;
 }
 
 export async function runSimulation(
   ctx: NsxRunnerContext,
   maxCycles = 1000,
 ): Promise<NsxSimRunOutput> {
-  const wavePath = createTempWavePath(ctx.topModule ?? 'sim');
-  const args = ['sim', '--max-cycles', String(maxCycles), '--wave', wavePath, '--json'];
-  if (ctx.topModule) {
-    args.push('--top', ctx.topModule);
-  }
-  const res = await execManifestOrDirectFile(ctx, args);
-  const report = tryParseJson<Record<string, unknown>>(res.stdout);
-  const waveform = existsSync(wavePath)
-    ? tryParseJson<SimWaveformJson>(readFileSync(wavePath, 'utf8'))
-    : null;
+  return withTempWaveFile(ctx.topModule ?? 'sim', async (wavePath) => {
+    const args = ['sim', '--max-cycles', String(maxCycles), '--wave', wavePath, '--json'];
+    if (ctx.topModule) {
+      args.push('--top', ctx.topModule);
+    }
+    const { result, sourceBaseDir } = await execManifestOrDirectFile(ctx, args);
+    const report = tryParseJson<Record<string, unknown>>(result.stdout);
+    const waveform = existsSync(wavePath)
+      ? tryParseJson<SimWaveformJson>(readFileSync(wavePath, 'utf8'))
+      : null;
 
-  return {
-    code: res.code,
-    stdout: res.stdout,
-    stderr: res.stderr,
-    report,
-    waveform,
-    wavePath,
-  };
+    return {
+      code: result.code,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      report,
+      waveform,
+      wavePath: null,
+      sourceBaseDir,
+    };
+  });
 }
 
 export async function runPackageTest(
@@ -238,41 +295,67 @@ export async function runPackageTest(
   return { testResult, simOutput };
 }
 
+export function evaluatePackageTestVerdict(
+  testResult: ExecCommandResult | null,
+  simOutput: NsxSimRunOutput,
+): { verdict: PackageTestVerdict; totalTests: number } {
+  const simPassed = simOutput.code === 0 && simOutput.report?.['passed'] !== false;
+  if (!testResult) {
+    return { verdict: simPassed ? 'passed' : 'failed', totalTests: 0 };
+  }
+  const rep = tryParseJson<Record<string, unknown>>(testResult.stdout);
+  const total =
+    typeof rep?.['total'] === 'number' && Number.isFinite(rep['total'])
+      ? Math.max(0, Math.trunc(rep['total']))
+      : 0;
+  if (testResult.code !== 0 || !rep || rep['passed'] === false || !simPassed) {
+    return { verdict: 'failed', totalTests: total };
+  }
+  if (total <= 0) {
+    return { verdict: 'no_tests', totalTests: 0 };
+  }
+  return { verdict: 'passed', totalTests: total };
+}
+
 export async function runVerification(
   ctx: NsxRunnerContext,
   bound = 20,
 ): Promise<NsxVerifyRunOutput> {
-  const wavePath = createTempWavePath(ctx.topModule ?? 'verify');
-  const args = ['verify', '--bound', String(bound), '--wave', wavePath, '--json'];
-  if (ctx.topModule) {
-    args.push('--top', ctx.topModule);
-  }
-  const res = await execManifestOrDirectFile(ctx, args);
-  const rep = tryParseJson<Record<string, unknown>>(res.stdout);
-  const waveform = existsSync(wavePath)
-    ? tryParseJson<VerifyWaveformJson>(readFileSync(wavePath, 'utf8'))
-    : null;
+  return withTempWaveFile(ctx.topModule ?? 'verify', async (wavePath) => {
+    const args = ['verify', '--bound', String(bound), '--wave', wavePath, '--json'];
+    if (ctx.topModule) {
+      args.push('--top', ctx.topModule);
+    }
+    const { result, sourceBaseDir } = await execManifestOrDirectFile(ctx, args);
+    const rep = tryParseJson<Record<string, unknown>>(result.stdout);
+    const waveform = existsSync(wavePath)
+      ? tryParseJson<VerifyWaveformJson>(readFileSync(wavePath, 'utf8'))
+      : null;
 
-  const overallStatus =
-    typeof rep?.['overall_status'] === 'string'
-      ? rep['overall_status']
-      : res.code === 0
-        ? 'SAFE'
-        : 'VIOLATED';
-  const passed =
-    typeof rep?.['passed'] === 'boolean' ? rep['passed'] : overallStatus === 'SAFE';
-  const violatedProperty = waveform?.violated_property ?? null;
+    const overallStatus =
+      typeof rep?.['overall_status'] === 'string'
+        ? rep['overall_status']
+        : result.code === 0
+          ? 'SAFE'
+          : 'ERROR';
+    const passed =
+      typeof rep?.['passed'] === 'boolean'
+        ? rep['passed'] && result.code === 0
+        : result.code === 0 && overallStatus === 'SAFE';
+    const violatedProperty = waveform?.violated_property ?? null;
 
-  return {
-    code: res.code,
-    stdout: res.stdout,
-    stderr: res.stderr,
-    overallStatus,
-    passed,
-    violatedProperty,
-    waveform,
-    wavePath: waveform ? wavePath : null,
-  };
+    return {
+      code: result.code,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      overallStatus,
+      passed,
+      violatedProperty,
+      waveform,
+      wavePath: null,
+      sourceBaseDir,
+    };
+  });
 }
 
 export async function runPpaEstimate(ctx: NsxRunnerContext): Promise<ExecCommandResult> {
@@ -280,7 +363,8 @@ export async function runPpaEstimate(ctx: NsxRunnerContext): Promise<ExecCommand
   if (ctx.topModule) {
     args.push('--top', ctx.topModule);
   }
-  return execManifestOrDirectFile(ctx, args);
+  const { result } = await execManifestOrDirectFile(ctx, args);
+  return result;
 }
 
 export function loadAdjacentDebugMap(

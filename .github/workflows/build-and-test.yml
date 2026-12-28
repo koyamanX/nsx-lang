@@ -73,7 +73,14 @@ jobs:
               "specs/reserved-words.csv",
               "test/e2e/check_editor_integrations.py",
           }
-          EDITORS_PREFIXES = ("editors/", "packages/ui/")
+          EDITORS_PREFIXES = (
+              "editors/",
+              "packages/ui/",
+              "tools/nsx/",
+              "tools/nsxd/",
+              "lib/LSP/",
+              "include/nsx/LSP/",
+          )
 
           def is_core(path):
               return path in CORE_EXACT or path.startswith(CORE_PREFIXES)
@@ -454,7 +461,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.editors == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -467,18 +474,47 @@ jobs:
           cache-dependency-path: |
             packages/ui/package-lock.json
             editors/vscode/package-lock.json
+      - name: Install build and headless editor packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld vim emacs-nox
+      - name: Cache CIRCT SDK
+        id: circt-cache
+        uses: actions/cache@v5
+        with:
+          path: .tools/circt/firtool-1.164.0
+          key: circt-sdk-linux-x64-1.164.0
+      - name: Install CIRCT SDK
+        if: steps.circt-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
+          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
+          mkdir -p .tools/circt
+          tar -xzf /tmp/circt.tar.gz -C .tools/circt
+          rm -f /tmp/circt.tar.gz
+      - name: Build nsx and nsxd for live extension integration tests
+        run: |
+          source scripts/env.sh
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target nsx nsxd
       - name: Build shared UI package (packages/ui)
         run: |
           npm --prefix packages/ui ci
           npm --prefix packages/ui run build
       - name: Install, typecheck, test, and package vscode-nsx
         working-directory: editors/vscode
+        env:
+          NSX_BIN: ${{ github.workspace }}/build/nsx
+          NSXD_BIN: ${{ github.workspace }}/build/nsxd
+          NSX_REQUIRE_LIVE_BINARIES: '1'
         run: |
           npm ci
           npm run typecheck
           npm test
           npm run package
       - name: Run cross-editor keyword parity and headless integration checks
+        env:
+          NSX_BIN: ${{ github.workspace }}/build/nsx
         run: python3 test/e2e/check_editor_integrations.py
       - name: Upload vscode-nsx VSIX artifact
         uses: actions/upload-artifact@v4

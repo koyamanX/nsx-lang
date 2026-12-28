@@ -7,6 +7,7 @@ import {
   type DiagramGraphJson,
   type DiagramKind,
 } from '@nsx/ui';
+import { isAbsolute, resolve } from 'node:path';
 import type {
   HostToWebviewMessage,
   NsxPanelRole,
@@ -15,7 +16,7 @@ import type {
 } from './protocol.js';
 
 export interface WebviewMessagePort {
-  postMessage(message: HostToWebviewMessage): Thenable<boolean> | boolean | void;
+  postMessage(message: HostToWebviewMessage): PromiseLike<boolean> | boolean | void;
 }
 
 export interface SourceNavigationRequest {
@@ -30,11 +31,30 @@ export interface EditorNavigator {
   revealLocation(req: SourceNavigationRequest): Promise<void> | void;
 }
 
+export interface DatasetLoadOptions {
+  /** Producing manifest directory or direct-file directory for resolving relative `loc.file` paths. */
+  sourceBaseDir?: string | null;
+  /** Explicit module names associated with this dataset (e.g. linking a testbench to its DUT). */
+  associatedModules?: readonly string[];
+}
+
+export function resolveSourceFilePath(
+  rawFile: string,
+  sourceBaseDir: string | null,
+): string {
+  if (!rawFile || isAbsolute(rawFile) || !sourceBaseDir) {
+    return rawFile;
+  }
+  return resolve(sourceBaseDir, rawFile);
+}
+
 export class CrossProbeCoordinator {
   private readonly store: CrossProbeController;
   private readonly ports = new Map<NsxPanelRole, WebviewMessagePort>();
   private readonly editorNavigator: EditorNavigator;
+  private readonly associatedModules = new Set<string>();
   private moduleName = '';
+  private sourceBaseDir: string | null = null;
   private diagrams: Partial<Record<DiagramKind, DiagramGraphJson>> = {};
   private waveform: RawWaveformPayload | null = null;
   private debugMap: DebugMapJson | null = null;
@@ -52,6 +72,10 @@ export class CrossProbeCoordinator {
     return this.moduleName;
   }
 
+  public getSourceBaseDir(): string | null {
+    return this.sourceBaseDir;
+  }
+
   public attachPanel(role: NsxPanelRole, port: WebviewMessagePort): () => void {
     this.ports.set(role, port);
     this.sendHydrate(role);
@@ -66,24 +90,22 @@ export class CrossProbeCoordinator {
     moduleName: string,
     diagrams: Partial<Record<DiagramKind, DiagramGraphJson>>,
     debugMap: DebugMapJson | null = null,
+    options: DatasetLoadOptions = {},
   ): CrossProbeSnapshot {
-    this.moduleName = moduleName;
+    const related = this.isRelatedCircuit(moduleName, options);
+    if (!related) {
+      this.resetCircuitData();
+    }
+    const exactSameModule = related && moduleName === this.moduleName;
+    this.recordCircuitAssociation(moduleName, options);
     this.diagrams = { ...diagrams };
-    if (debugMap !== null) {
+
+    if (debugMap !== null || !related || exactSameModule) {
       this.debugMap = debugMap;
       this.store.setDebugMap(debugMap);
     }
 
-    const orderedKinds: readonly DiagramKind[] = ['block', 'fsm', 'flow'];
-    let firstLoaded = false;
-    for (const kind of orderedKinds) {
-      const graph = diagrams[kind];
-      if (graph) {
-        this.store.setDiagram(graph, !firstLoaded);
-        firstLoaded = true;
-      }
-    }
-
+    this.store.setDiagrams(diagrams);
     this.broadcastHydrate();
     return this.store.getSnapshot();
   }
@@ -92,13 +114,21 @@ export class CrossProbeCoordinator {
     moduleName: string,
     waveform: RawWaveformPayload,
     debugMap: DebugMapJson | null = null,
+    options: DatasetLoadOptions = {},
   ): CrossProbeSnapshot {
-    this.moduleName = moduleName || this.moduleName;
+    const related = this.isRelatedCircuit(moduleName, options);
+    if (!related) {
+      this.resetCircuitData();
+    }
+    const exactSameModule = related && moduleName === this.moduleName;
+    this.recordCircuitAssociation(moduleName, options);
     this.waveform = waveform;
-    if (debugMap !== null) {
+
+    if (debugMap !== null || !related || (exactSameModule && Object.keys(this.diagrams).length === 0)) {
       this.debugMap = debugMap;
       this.store.setDebugMap(debugMap);
     }
+
     this.store.setWaveform(waveform);
     const violationCycle = this.store.getPresentedWaveform()?.waveform.violationCycle;
     if (typeof violationCycle === 'number' && violationCycle >= 0) {
@@ -148,7 +178,7 @@ export class CrossProbeCoordinator {
         return;
       case 'navigateToSource':
         await this.editorNavigator.revealLocation({
-          file: msg.file,
+          file: resolveSourceFilePath(msg.file, this.sourceBaseDir),
           line: msg.line,
           column: msg.column,
           symbolName: msg.symbolName,
@@ -177,6 +207,55 @@ export class CrossProbeCoordinator {
     }
   }
 
+  private isRelatedCircuit(
+    nextModuleName: string,
+    options: DatasetLoadOptions,
+  ): boolean {
+    if (!this.moduleName) {
+      return false;
+    }
+    if (nextModuleName && (nextModuleName === this.moduleName || this.associatedModules.has(nextModuleName))) {
+      return true;
+    }
+    const explicit = options.associatedModules ?? [];
+    return explicit.some((m) => Boolean(m) && (m === this.moduleName || this.associatedModules.has(m)));
+  }
+
+  private recordCircuitAssociation(
+    nextModuleName: string,
+    options: DatasetLoadOptions,
+  ): void {
+    if (nextModuleName) {
+      this.moduleName = nextModuleName;
+      this.associatedModules.add(nextModuleName);
+    } else if (!this.moduleName) {
+      this.moduleName = '';
+    }
+    for (const assoc of options.associatedModules ?? []) {
+      if (assoc) {
+        this.associatedModules.add(assoc);
+      }
+    }
+    if (options.sourceBaseDir !== undefined) {
+      this.sourceBaseDir = options.sourceBaseDir;
+    }
+  }
+
+  private resetCircuitData(): void {
+    this.moduleName = '';
+    this.sourceBaseDir = null;
+    this.associatedModules.clear();
+    this.diagrams = {};
+    this.waveform = null;
+    this.debugMap = null;
+    this.store.clearSelection();
+    this.store.setDebugMap(null);
+    this.store.setDiagrams({});
+    this.store.setWaveform(null);
+    this.store.setSelectedCycle(0);
+    this.store.setSecondaryCycle(null);
+  }
+
   private async onDiagramElementSelected(
     senderRole: NsxPanelRole,
     msg: Extract<WebviewToHostMessage, { type: 'selectDiagramElement' }>,
@@ -187,7 +266,7 @@ export class CrossProbeCoordinator {
     const snap = this.store.selectDiagramElement(msg.target, 'diagram');
     if (snap.activeSource && isValidSourceLocation(snap.activeSource)) {
       await this.editorNavigator.revealLocation({
-        file: snap.activeSource.file,
+        file: resolveSourceFilePath(snap.activeSource.file, this.sourceBaseDir),
         line: snap.activeSource.line,
         column: snap.activeSource.column,
         ...(snap.activeSymbolName ? { symbolName: snap.activeSymbolName } : {}),
@@ -216,7 +295,7 @@ export class CrossProbeCoordinator {
     const snap = this.store.selectWaveformSignal(signalName, 'waveform');
     if (snap.activeSource && isValidSourceLocation(snap.activeSource)) {
       await this.editorNavigator.revealLocation({
-        file: snap.activeSource.file,
+        file: resolveSourceFilePath(snap.activeSource.file, this.sourceBaseDir),
         line: snap.activeSource.line,
         column: snap.activeSource.column,
         symbolName: snap.activeSymbolName ?? signalName,
@@ -243,6 +322,9 @@ export class CrossProbeCoordinator {
       debugMap: this.debugMap,
       selectedCycle: snap.selectedCycle,
       secondaryCycle: snap.secondaryCycle,
+      selectedSource: snap.activeSource,
+      selectedSignalName: snap.activeDiagramTarget ? null : snap.activeSymbolName,
+      selectedDiagramTarget: snap.activeDiagramTarget,
     });
   }
 

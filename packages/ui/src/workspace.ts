@@ -345,6 +345,8 @@ export function mountNsxWorkspace(
     }
   };
 
+  const includeInlineSvgStyles = options.injectStyles !== false;
+
   const renderAll = (): void => {
     const capturedFocus = captureFocusWithinRoot(doc, root);
     renderToolbar();
@@ -352,8 +354,11 @@ export function mountNsxWorkspace(
     diagramPane.innerHTML = store.renderDiagramSvg({
       viewportWidth: vpDims.width,
       viewportHeight: vpDims.height,
+      includeInlineStyle: includeInlineSvgStyles,
     });
-    waveformPane.innerHTML = store.renderWaveformSvg();
+    waveformPane.innerHTML = store.renderWaveformSvg({
+      includeInlineStyle: includeInlineSvgStyles,
+    });
 
     const snap = store.getSnapshot();
     const firstHighlightedSig = snap.highlightedSignalIds[0];
@@ -518,7 +523,9 @@ export function mountNsxWorkspace(
         const sigId = actionEl.getAttribute('data-signal-id');
         if (sigId) {
           store.waveformController.toggleRowExpanded(sigId);
-          waveformPane.innerHTML = store.renderWaveformSvg();
+          waveformPane.innerHTML = store.renderWaveformSvg({
+            includeInlineStyle: includeInlineSvgStyles,
+          });
         }
         return;
       }
@@ -529,7 +536,9 @@ export function mountNsxWorkspace(
           : undefined;
         if (row) {
           store.waveformController.cycleRowRadix(row);
-          waveformPane.innerHTML = store.renderWaveformSvg();
+          waveformPane.innerHTML = store.renderWaveformSvg({
+            includeInlineStyle: includeInlineSvgStyles,
+          });
         }
         return;
       }

@@ -58,6 +58,12 @@ body {
   height: 100%;
 }
 
+.nsx-vscode-host > .nsx-ui-workspace > .nsx-ui-panes {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
 body[data-nsx-role='diagram'] .nsx-ui-waveform-pane {
   display: none !important;
 }

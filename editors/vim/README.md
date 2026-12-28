@@ -74,7 +74,7 @@ lspconfig.nsxd.setup({})
 
 ## Formatting (`nsx fmt`)
 
-With `nsxd` attached, `:lua vim.lsp.buf.format()` formats the buffer (and ranges) using the built-in NSX formatter. You can also run `:!nsx fmt %` directly from Vim.
+With `nsxd` attached, `:lua vim.lsp.buf.format()` formats the buffer (and ranges) using the built-in NSX formatter. Without LSP attached, save the buffer and run the buffer-local `:NsxFormat` command (which saves changes, runs `nsx fmt --lines 1:<last-line> <file>` from the project directory, checks the exit status, and reloads the formatted file), or run `:update` followed by `nsx fmt --lines 1:<last-line> <file>` from the `nsx.toml` project directory and `:edit!` after it succeeds.
 
 ## License
 
