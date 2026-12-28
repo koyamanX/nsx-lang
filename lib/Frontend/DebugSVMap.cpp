@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory> // IWYU pragma: keep
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -94,16 +95,14 @@ void populateControlPortLocs(const StructuredModule &mod,
 
     for (const auto &fp : cp.params) {
       const SourceLoc fpLoc = (fp.loc.line > 0) ? fp.loc : cp.loc;
-      if (bundle.locByLogical.count(fp.name) == 0)
-        bundle.locByLogical[fp.name] = fpLoc;
+      bundle.locByLogical.try_emplace(fp.name, fpLoc);
       bundle.locByLogical[defaultDebugSVControlParamName(cp.name, fp.name)] =
           fpLoc;
     }
     if (cp.returnWidth > 0U || !cp.returnPortName.empty()) {
       std::string retName =
           defaultDebugSVControlReturnName(cp.name, cp.returnPortName);
-      if (bundle.locByLogical.count(retName) == 0)
-        bundle.locByLogical[retName] = cp.loc;
+      bundle.locByLogical.try_emplace(retName, cp.loc);
     }
   }
 }
