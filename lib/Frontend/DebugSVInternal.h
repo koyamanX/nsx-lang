@@ -187,6 +187,18 @@ std::string allocateUniqueIdent(std::string_view preferred,
                                 std::unordered_set<std::string> &used,
                                 std::string_view altFallback = {});
 
+std::vector<StructuredStructMember>
+sortedMembersMsbToLsb(const StructuredStructDef &sd);
+std::vector<const StructuredModule *>
+collectOrderedModules(const StructuredProgram &prog,
+                      std::vector<StructuredModule> &synthExternalStubs,
+                      bool filterSynthOnly = false);
+StructRegistry buildProgramStructRegistry(
+    const std::vector<const StructuredModule *> &ordered);
+ResolvedModulePlan buildModulePlan(const StructuredModule &mod,
+                                   const StructRegistry &structs,
+                                   const ChildPortMap *childPortMap);
+
 std::string formatFourStateLiteral(unsigned width, std::string_view valHex,
                                    std::string_view zMaskHex, bool hasZ,
                                    std::string_view xMaskHex = {},
@@ -197,15 +209,18 @@ std::string formatStructOrLogicType(std::string_view resolvedStructType,
                                     bool isInoutNet, bool isSigned,
                                     unsigned width);
 std::string formatSignalDeclLine(const EmittedSignalSpec &s,
-                                 bool emitInitComments);
+                                 bool emitInitComments,
+                                 bool emitVisibilityAttrs = false);
 std::string formatSourceLocComment(const SourceLoc &loc,
                                    const DebugSVOptions &opts);
 
 void writeModuleOpenHeader(std::ostringstream &os, const StructuredModule &mod,
-                           const ResolvedModulePlan &plan);
+                           const ResolvedModulePlan &plan,
+                           bool emitVisibilityAttrs = false);
 void writeFsmDeclarations(std::ostringstream &os,
                           const std::vector<EmittedFsmSpec> &fsms,
-                          bool emitInitComments);
+                          bool emitInitComments,
+                          bool emitVisibilityAttrs = false);
 void writeChildInstances(std::ostringstream &os,
                          const std::vector<EmittedInstanceSpec> &instances);
 

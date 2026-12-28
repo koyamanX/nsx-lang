@@ -457,19 +457,20 @@ def check_fsm_struct_and_control_ports(
     eb = enum_match.group(1)
     for idx, st_name in enumerate(("FSM_RESET", "FSM_DECODE", "FSM_COMMIT", "FSM_TRAP")):
         assert f"{st_name} = 2'd{idx}" in eb, eb
-    assert "state_t state; // init: FSM_DECODE" in eng_blk
+    vis = "/* verilator public_flat_rd */"
+    assert f"state_t state {vis}; // init: FSM_DECODE" in eng_blk
 
     # Struct signals (scalar & array), memory, variable, func_self, proc_name
-    assert "BusFrame frame_comb;" in eng_blk
-    assert "BusFrame frame_latched;" in eng_blk
-    assert "BusFrame frame_pipe [0:1];" in eng_blk
-    assert "BusFrame proc_pkt_r;" in eng_blk
-    assert "logic [15:0] scratch_ram [0:7];" in eng_blk
-    assert "logic [15:0] fold_tmp;" in eng_blk
-    assert "logic xform_word;" in eng_blk
-    assert "logic raise_notify;" in eng_blk
-    assert "logic run_seed;" in eng_blk
-    assert "logic run_frame;" in eng_blk
+    assert f"BusFrame frame_comb {vis};" in eng_blk
+    assert f"BusFrame frame_latched {vis};" in eng_blk
+    assert f"BusFrame frame_pipe [0:1] {vis};" in eng_blk
+    assert f"BusFrame proc_pkt_r {vis};" in eng_blk
+    assert f"logic [15:0] scratch_ram [0:7] {vis};" in eng_blk
+    assert f"logic [15:0] fold_tmp {vis};" in eng_blk
+    assert f"logic xform_word {vis};" in eng_blk
+    assert f"logic raise_notify {vis};" in eng_blk
+    assert f"logic run_seed {vis};" in eng_blk
+    assert f"logic run_frame {vis};" in eng_blk
     return sv_text
 
 

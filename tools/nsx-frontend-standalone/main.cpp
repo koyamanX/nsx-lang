@@ -1053,8 +1053,14 @@ bool emitStandaloneDebugMap(const StandaloneAppConfig &app,
                  "--emit-debug-map\n";
     return false;
   }
-  return emitDestination(app.fe.config.emitDebugMapPath,
-                         coreModuleToDebugMapJson(*res.selectedModule));
+  const bool hasDebugSvOutput =
+      !app.debugSvOutPath.empty() || !app.debugSvDeclOutPath.empty();
+  std::string payload =
+      hasDebugSvOutput
+          ? emitDebugSymbolMapJson(res.structuredProgram, res.selectedModule,
+                                   app.fe.config, !app.debugSvOutPath.empty())
+          : coreModuleToDebugMapJson(*res.selectedModule);
+  return emitDestination(app.fe.config.emitDebugMapPath, payload);
 }
 
 nsx::verify::EquivCliRequest
