@@ -8446,6 +8446,21 @@
           "file": "lib/Frontend/Sema.cpp",
           "line": 1422,
           "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/StructuredIR.cpp",
+          "line": 1406,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/StructuredIR.cpp",
+          "line": 1435,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/StructuredIR.cpp",
+          "line": 1496,
+          "via": "req-tag"
         }
       ],
       "lean": [
@@ -32592,7 +32607,7 @@
       "compiler": [
         {
           "file": "lib/Verify/CodegenEquiv.cpp",
-          "line": 5399,
+          "line": 5975,
           "via": "req-tag"
         },
         {
@@ -32628,7 +32643,7 @@
       "compiler": [
         {
           "file": "lib/Verify/CodegenEquiv.cpp",
-          "line": 5400,
+          "line": 5976,
           "via": "req-tag"
         },
         {
@@ -32663,7 +32678,7 @@
       "compiler": [
         {
           "file": "lib/Verify/CodegenEquiv.cpp",
-          "line": 5401,
+          "line": 5977,
           "via": "req-tag"
         },
         {

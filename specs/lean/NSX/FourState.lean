@@ -431,6 +431,42 @@ def cmpSigned (pred : String) (a b : Vec4) : Vec4 :=
     [Bit4.ofBool res]
   | _, _ => [Bit4.BX]
 
+def ofSignedInt (w : Nat) (z : Int) : Vec4 :=
+  if w == 0 then []
+  else
+    let m : Int := Int.ofNat (1 <<< w)
+    ofNat w (Int.toNat (z.emod m))
+
+def sdiv (a b : Vec4) (w : Nat) : Vec4 :=
+  match toSignedInt? (resizeSigned a w), toSignedInt? (resizeSigned b w) with
+  | some x, some y =>
+    if y == 0 then allX w
+    else ofSignedInt w (Int.tdiv x y)
+  | _, _ => allX w
+
+def smod (a b : Vec4) (w : Nat) : Vec4 :=
+  match toSignedInt? (resizeSigned a w), toSignedInt? (resizeSigned b w) with
+  | some x, some y =>
+    if y == 0 then allX w
+    else ofSignedInt w (Int.tmod x y)
+  | _, _ => allX w
+
+def ashr (a b : Vec4) (w : Nat) : Vec4 :=
+  let a' := resizeSigned a w
+  match toSignedInt? a', b.toNat? with
+  | some _, some sh =>
+    let signBit := a'.getLastD Bit4.B0
+    (List.range w).map fun i =>
+      if i + sh < w then a'.getD (i + sh) signBit else signBit
+  | _, _ => allX w
+
+def bitSelectSigned (v idx : Vec4) : Vec4 :=
+  match toSignedInt? idx with
+  | some z =>
+    if z < 0 then [Bit4.BX]
+    else [v.getD z.toNat Bit4.BX]
+  | none => [Bit4.BX]
+
 end Vec4
 
 end NSX

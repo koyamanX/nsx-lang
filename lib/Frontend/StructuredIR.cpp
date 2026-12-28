@@ -602,6 +602,82 @@ private:
     }
   }
 
+  static void appendStringParamOverrideIfDiff(
+      const ParamDeclAST &pr, const ScopeInfo &childScope,
+      const std::unordered_map<std::string, std::optional<std::string>>
+          &defStrs,
+      const SourceLoc &loc, StructuredInstance &inst) {
+    auto it = childScope.paramStrs.find(pr.name);
+    if (it == childScope.paramStrs.end())
+      return;
+    const std::optional<std::string> &optStr = it->second;
+    if (!optStr.has_value())
+      return;
+    const std::string &actualStr = *optStr;
+    if (pr.hasDefault) {
+      auto dit = defStrs.find(pr.name);
+      if (dit != defStrs.end() && dit->second.has_value() &&
+          *dit->second == actualStr)
+        return;
+    }
+    StructuredParam sp;
+    sp.name = pr.name;
+    sp.isString = true;
+    sp.strVal = actualStr;
+    sp.isOverridden = true;
+    sp.loc = loc;
+    inst.paramOverrides.push_back(std::move(sp));
+  }
+
+  static void appendIntParamOverrideIfDiff(
+      const ParamDeclAST &pr, const ScopeInfo &childScope,
+      const std::unordered_map<std::string, std::optional<int32_t>> &defInts,
+      const SourceLoc &loc, StructuredInstance &inst) {
+    auto it = childScope.paramInts.find(pr.name);
+    if (it == childScope.paramInts.end())
+      return;
+    const std::optional<int32_t> &optInt = it->second;
+    if (!optInt.has_value())
+      return;
+    const int32_t actualInt = *optInt;
+    if (pr.hasDefault) {
+      auto dit = defInts.find(pr.name);
+      if (dit != defInts.end() && dit->second.has_value() &&
+          *dit->second == actualInt)
+        return;
+    }
+    StructuredParam sp;
+    sp.name = pr.name;
+    sp.isString = false;
+    sp.intVal = actualInt;
+    sp.isOverridden = true;
+    sp.loc = loc;
+    inst.paramOverrides.push_back(std::move(sp));
+  }
+
+  void populateExternalScopeOverrides(const DeclareAST &decl,
+                                      const ScopeInfo &childScope,
+                                      const SourceLoc &loc,
+                                      StructuredInstance &inst) {
+    if (!inst.isExternal || decl.params.empty())
+      return;
+    std::unordered_map<std::string, std::optional<int32_t>> defInts;
+    std::unordered_map<std::string, std::optional<std::string>> defStrs;
+    computeDeclareDefaults(decl, registry_.lookupEnv(nullptr), defInts,
+                           defStrs);
+    for (const auto &pr : decl.params) {
+      bool already = std::any_of(
+          inst.paramOverrides.begin(), inst.paramOverrides.end(),
+          [&](const StructuredParam &p) { return p.name == pr.name; });
+      if (already)
+        continue;
+      if (pr.isString)
+        appendStringParamOverrideIfDiff(pr, childScope, defStrs, loc, inst);
+      else
+        appendIntParamOverrideIfDiff(pr, childScope, defInts, loc, inst);
+    }
+  }
+
   void populateInstances() {
     for (const auto &rec : elab_.childInstances_) {
       if (rec.decl == nullptr)
@@ -639,6 +715,7 @@ private:
         sp.loc = rec.loc;
         inst.paramOverrides.push_back(std::move(sp));
       }
+      populateExternalScopeOverrides(*rec.decl, childScope, rec.loc, inst);
       populateInstancePorts(rec, inst);
       instPrefixToIdx_[rec.instPrefix] = sm_.instances.size();
       sm_.instances.push_back(std::move(inst));
@@ -764,6 +841,63 @@ private:
     return it != fsm.stateIndex.end() && it->second == fsm.initIdx;
   }
 
+  bool isCompileTimeIdentExpr(const ExprAST *e) const {
+    if (e->name == "_time" || e->name == "_random")
+      return false;
+    std::string fq = elab_.resolveIdentReadFq(0, e->name);
+    auto it = elab_.syms_.find(fq);
+    if (it != elab_.syms_.end())
+      return it->second.kind == SymbolEntry::Kind::Integer;
+    auto pit = elab_.scopes_[0].paramInts.find(e->name);
+    if (pit != elab_.scopes_[0].paramInts.end() && pit->second.has_value())
+      return true;
+    auto pst = elab_.scopes_[0].paramStrs.find(e->name);
+    return pst != elab_.scopes_[0].paramStrs.end() && pst->second.has_value();
+  }
+
+  bool exprIsSignalIndependent(const ExprAST *e) const {
+    if (e == nullptr || e->kind == ExprAST::Kind::Error)
+      return false;
+    switch (e->kind) {
+    case ExprAST::Kind::UIntLit:
+    case ExprAST::Kind::BitsLit:
+    case ExprAST::Kind::NamedBitsLit:
+    case ExprAST::Kind::RealLit:
+    case ExprAST::Kind::StringLit:
+      return true;
+    case ExprAST::Kind::Ident:
+      return isCompileTimeIdentExpr(e);
+    case ExprAST::Kind::MemberAccess:
+    case ExprAST::Kind::IncDec:
+    case ExprAST::Kind::Error:
+      return false;
+    case ExprAST::Kind::Call:
+      return e->callee && e->callee->kind == ExprAST::Kind::Ident &&
+             isCompileTimeMathName(e->callee->name) &&
+             std::all_of(e->callArgs.begin(), e->callArgs.end(),
+                         [this](const CallArgAST &ca) {
+                           return exprIsSignalIndependent(ca.expr.get());
+                         });
+    case ExprAST::Kind::Cond: {
+      if (e->children.size() < 3U ||
+          !exprIsSignalIndependent(e->children[0].get())) {
+        return false;
+      }
+      const ExprEvalInfo cInfo =
+          elab_.analyzeExpr(e->children[0].get(), false, 0);
+      if (cInfo.kind != ExprEvalInfo::Kind::UnsizedInt)
+        return false;
+      const ExprAST *chosen =
+          !cInfo.intVal.isZero() ? e->children[1].get() : e->children[2].get();
+      return exprIsSignalIndependent(chosen);
+    }
+    default:
+      return std::all_of(e->children.begin(), e->children.end(),
+                         [this](const std::unique_ptr<ExprAST> &ch) {
+                           return exprIsSignalIndependent(ch.get());
+                         });
+    }
+  }
   bool exprUsesElabOnlyValue(const ExprAST *e) const {
     if (e == nullptr)
       return false;
@@ -1195,6 +1329,26 @@ private:
     return makeIntConstExpr(info.intVal, hintWidth, e->loc, e->name);
   }
 
+  static unsigned resolveContextExprWidth(const ExprEvalInfo &info,
+                                          unsigned hintWidth) {
+    if (info.kind == ExprEvalInfo::Kind::SizedSig)
+      return std::max({1U, hintWidth, info.w.s});
+    return std::max(1U, hintWidth > 0U ? hintWidth : 32U);
+  }
+
+  static unsigned resolveComparisonOperandWidth(const ExprEvalInfo &lInfo,
+                                                const ExprEvalInfo &rInfo,
+                                                bool lInt, bool rInt) {
+    unsigned rawCmpW = std::max(lInfo.w.s, rInfo.w.s);
+    if (lInt && rInt)
+      rawCmpW = 32U;
+    else if (rInt)
+      rawCmpW = lInfo.w.s;
+    else if (lInt)
+      rawCmpW = rInfo.w.s;
+    return std::max(1U, rawCmpW);
+  }
+
   std::shared_ptr<StructuredExpr>
   translateBinaryExpr(const ExprAST *e, const ExprEvalInfo &info,
                       unsigned hintWidth) {
@@ -1215,34 +1369,33 @@ private:
     case BinaryOpKind::BitAnd:
     case BinaryOpKind::BitOr:
     case BinaryOpKind::BitXor:
-      outW = std::max({1U, hintWidth, info.w.s});
+    case BinaryOpKind::Div:
+    case BinaryOpKind::Mod:
+      outW = resolveContextExprWidth(info, hintWidth);
       lHint = outW;
       rHint = outW;
       break;
     case BinaryOpKind::Shl:
-    case BinaryOpKind::Shr:
-      if (rInt && rInfo.intVal.isNegative()) {
-        return makeIntConstExpr(
-            FeAPInt(256, 0), std::max({1U, hintWidth, info.w.s}), e->loc);
-      }
-      outW = rInt ? std::max(1U, info.w.s)
-                  : std::max({1U, hintWidth, info.w.s});
+    case BinaryOpKind::Shr: {
+      const unsigned ctxW = resolveContextExprWidth(info, hintWidth);
+      if (rInt && rInfo.intVal.isNegative())
+        return makeIntConstExpr(FeAPInt(256, 0), ctxW, e->loc);
+      outW = (rInt && info.kind == ExprEvalInfo::Kind::SizedSig)
+                 ? std::max(1U, info.w.s)
+                 : ctxW;
       lHint = outW;
       rHint = rInt ? std::max({1U, outW, rInfo.intVal.getActiveBits()})
                    : rInfo.w.s;
       break;
+    }
     case BinaryOpKind::Eq:
     case BinaryOpKind::Ne:
     case BinaryOpKind::Lt:
     case BinaryOpKind::Le:
     case BinaryOpKind::Gt:
     case BinaryOpKind::Ge: {
-      unsigned rawCmpW = std::max(lInfo.w.s, rInfo.w.s);
-      if (rInt)
-        rawCmpW = lInfo.w.s;
-      else if (lInt)
-        rawCmpW = rInfo.w.s;
-      unsigned cmpW = std::max(1U, rawCmpW);
+      const unsigned cmpW =
+          resolveComparisonOperandWidth(lInfo, rInfo, lInt, rInt);
       lHint = lInt ? cmpW : lInfo.w.s;
       rHint = rInt ? cmpW : rInfo.w.s;
       outW = 1U;
@@ -1250,15 +1403,10 @@ private:
     }
     case BinaryOpKind::LogAnd:
     case BinaryOpKind::LogOr:
-      lHint = lInt ? 1U : lInfo.w.s;
-      rHint = rInt ? 1U : rInfo.w.s;
+      // @req NSX-2.3-018
+      lHint = lInt ? 0U : lInfo.w.s;
+      rHint = rInt ? 0U : rInfo.w.s;
       outW = 1U;
-      break;
-    case BinaryOpKind::Div:
-    case BinaryOpKind::Mod:
-      outW = std::max({1U, hintWidth, info.w.s});
-      lHint = outW;
-      rHint = outW;
       break;
     }
 
@@ -1278,18 +1426,15 @@ private:
     const ExprAST *cAst = e->children[0].get();
     const ExprEvalInfo cInfo = elab_.analyzeExpr(cAst, false, 0);
     if (cInfo.kind == ExprEvalInfo::Kind::UnsizedInt &&
-        exprUsesElabOnlyValue(cAst)) {
+        exprIsSignalIndependent(cAst) && exprUsesElabOnlyValue(cAst)) {
       const ExprAST *chosen =
           !cInfo.intVal.isZero() ? e->children[1].get() : e->children[2].get();
       return translateExpr(chosen, hintWidth);
     }
-    unsigned outW = 32U;
-    if (info.kind == ExprEvalInfo::Kind::SizedSig)
-      outW = std::max(hintWidth, info.w.s);
-    else if (hintWidth > 0)
-      outW = hintWidth;
+    unsigned outW = resolveContextExprWidth(info, hintWidth);
+    // @req NSX-2.3-018
     unsigned cw =
-        (cInfo.kind == ExprEvalInfo::Kind::UnsizedInt) ? 1U : cInfo.w.s;
+        (cInfo.kind == ExprEvalInfo::Kind::UnsizedInt) ? 0U : cInfo.w.s;
     auto node = std::make_shared<StructuredExpr>();
     node->kind = StructuredExpr::Kind::Ternary;
     node->width = std::max(1U, outW);
@@ -1348,12 +1493,11 @@ private:
                                       e->unaryOp == UnaryOpKind::Plus ||
                                       e->unaryOp == UnaryOpKind::BitNot);
     unsigned outW = 1U;
+    // @req NSX-2.3-018
     unsigned subHint =
-        (subInfo.kind == ExprEvalInfo::Kind::UnsizedInt) ? 1U : subInfo.w.s;
+        (subInfo.kind == ExprEvalInfo::Kind::UnsizedInt) ? 0U : subInfo.w.s;
     if (isWidthContextUnary) {
-      outW = (info.kind == ExprEvalInfo::Kind::SizedSig)
-                 ? std::max({1U, hintWidth, info.w.s})
-                 : std::max(1U, hintWidth > 0 ? hintWidth : 32U);
+      outW = resolveContextExprWidth(info, hintWidth);
       subHint = outW;
     }
     auto node = std::make_shared<StructuredExpr>();
@@ -1376,13 +1520,15 @@ private:
     return node;
   }
 
-  static bool shouldFoldElabOnlyExpr(const ExprAST *e,
-                                     const ExprEvalInfo &info) {
+  bool shouldFoldElabOnlyExpr(const ExprAST *e,
+                              const ExprEvalInfo &info) const {
     if (info.kind != ExprEvalInfo::Kind::UnsizedInt)
       return false;
-    return e->kind != ExprAST::Kind::Ident &&
-           e->kind != ExprAST::Kind::UIntLit &&
-           e->kind != ExprAST::Kind::Cond;
+    if (e->kind == ExprAST::Kind::Ident || e->kind == ExprAST::Kind::UIntLit ||
+        e->kind == ExprAST::Kind::Cond) {
+      return false;
+    }
+    return exprIsSignalIndependent(e);
   }
 
   std::shared_ptr<StructuredExpr> translateExpr(const ExprAST *e,
@@ -1737,7 +1883,8 @@ private:
       const StmtAST *st,
       std::vector<std::shared_ptr<StructuredStmt>> &outList) {
     auto cInfo = elab_.analyzeExpr(st->cond.get(), false, 0);
-    if (cInfo.kind == ExprEvalInfo::Kind::UnsizedInt) {
+    if (cInfo.kind == ExprEvalInfo::Kind::UnsizedInt &&
+        exprIsSignalIndependent(st->cond.get())) {
       if (!cInfo.intVal.isZero())
         appendBodyStmts(st->thenBranch.get(), outList, /*unwrapBlock=*/true);
       else if (st->elseBranch)

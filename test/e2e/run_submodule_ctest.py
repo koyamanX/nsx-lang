@@ -23,14 +23,14 @@ def is_truthy_flag(val: str | None) -> bool:
 def has_riscv_host_toolchain(env_path: str) -> bool:
     if shutil.which("verilator", path=env_path) is None:
         return False
-    for candidate in ("riscv64-unknown-elf-gcc", "riscv32-unknown-elf-gcc"):
-        if shutil.which(candidate, path=env_path) is not None:
-            return True
-    if Path("/tmp/bin/riscv32-unknown-elf-gcc").is_file():
+    required_tools = ("riscv64-unknown-elf-gcc", "riscv64-unknown-elf-as")
+    if all(shutil.which(tool, path=env_path) is not None for tool in required_tools):
         return True
     tools_root = os.environ.get("NSX_HOST_TOOLS_ROOT", "")
-    if tools_root and (Path(tools_root) / "usr" / "bin" / "riscv64-unknown-elf-gcc").is_file():
-        return True
+    if tools_root:
+        root_bin = Path(tools_root) / "usr" / "bin"
+        if all(os.access(root_bin / tool, os.X_OK) for tool in required_tools):
+            return True
     return False
 
 

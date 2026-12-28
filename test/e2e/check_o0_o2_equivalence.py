@@ -259,6 +259,65 @@ module LeanEquivPipe {
 }
 """
 
+EXT_PARAM_FORWARD_NSX = """\
+declare Foreign {
+    param_int W = 8;
+    param_str MODE = "dflt";
+    input a[W];
+    output b[W];
+}
+declare ExtParamTop {
+    input x8[8], x16[16];
+    output y8[8], y16[16];
+}
+module ExtParamTop {
+    Foreign u_def;
+    Foreign u_ovr(W=16, MODE="wide");
+    u_def.a = x8;
+    y8 = u_def.b;
+    u_ovr.a = x16;
+    y16 = u_ovr.b;
+}
+"""
+
+EXT_FOREIGN_IMPL_SV = """\
+module Foreign #(
+  parameter int W = 8,
+  parameter string MODE = "dflt"
+) (
+  input logic [W-1:0] a,
+  output logic [W-1:0] b,
+  input logic m_clock,
+  input logic p_reset
+);
+  wire _unused = &{1'b0, m_clock, p_reset};
+  localparam int BIAS = (MODE == "wide") ? 9 : 3;
+  assign b = a + W'(BIAS);
+endmodule
+
+module tb_ext_param;
+  logic m_clock = 1'b0;
+  logic p_reset = 1'b0;
+  logic [7:0] x8 = 8'h20;
+  logic [15:0] x16 = 16'h1230;
+  wire [7:0] y8;
+  wire [15:0] y16;
+  ExtParamTop dut (
+    .x8(x8), .x16(x16), .y8(y8), .y16(y16),
+    .m_clock(m_clock), .p_reset(p_reset)
+  );
+  initial begin
+    #2;
+    if (y8 !== 8'h23 || y16 !== 16'h1239) begin
+      $display("FAIL y8=%h y16=%h", y8, y16);
+      $fatal(1);
+    end
+    $display("EXT_OK %h %h", y8, y16);
+    $finish;
+  end
+endmodule
+"""
+
 
 def build_cases() -> list[EquivCase]:
     return [
@@ -506,6 +565,50 @@ def verify_single_case(tools: ToolEnv, case: EquivCase) -> None:
         run_codegen_lec_check(tools, case, src_paths, "-O2", "lean")
 
 
+def verify_external_param_forwarding(tools: ToolEnv) -> None:
+    ext_dir = tools.work_dir / "ext_param_forward"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    src_nsx = ext_dir / "ext_param.nsx"
+    src_nsx.write_text(EXT_PARAM_FORWARD_NSX, encoding="utf-8", newline="\n")
+    out_sv = ext_dir / "ExtParamTop_o0.sv"
+    proc = subprocess.run(
+        [str(tools.nsxc_bin), "-O0", "--top", "ExtParamTop", "--output", str(out_sv), str(src_nsx)],
+        cwd=ext_dir,
+        env=tools.env,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"nsxc -O0 failed on ExtParamTop:\n{proc.stderr}")
+    sv_text = out_sv.read_text(encoding="utf-8")
+    assert "(* blackbox *)" not in sv_text, sv_text
+    assert "Foreign_W16" not in sv_text, sv_text
+    assert "  Foreign u_def (\n" in sv_text, sv_text
+    assert '  Foreign #(.W(16), .MODE("wide")) u_ovr (\n' in sv_text, sv_text
+
+    impl_sv = ext_dir / "foreign_tb.sv"
+    impl_sv.write_text(EXT_FOREIGN_IMPL_SV, encoding="utf-8", newline="\n")
+    obj_dir = ext_dir / "obj_ext"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    exe_name = "sim_ext.exe" if os.name == "nt" else "sim_ext"
+    comp = subprocess.run(
+        [
+            str(tools.verilator_bin), "--binary", "-sv", "-Wno-lint", "-Wno-fatal",
+            "-j", "2", "--Mdir", str(obj_dir), "--top-module", "tb_ext_param",
+            "-o", exe_name, str(out_sv), str(impl_sv),
+        ],
+        cwd=obj_dir,
+        env=tools.env,
+        capture_output=True,
+        text=True,
+    )
+    if comp.returncode != 0:
+        raise RuntimeError(f"Verilator compile failed on ExtParamTop:\n{comp.stdout}\n{comp.stderr}")
+    sim = subprocess.run([str(obj_dir / exe_name)], cwd=obj_dir, env=tools.env, capture_output=True, text=True)
+    if sim.returncode != 0 or "EXT_OK 23 1239" not in sim.stdout:
+        raise RuntimeError(f"Verilator run failed on ExtParamTop:\n{sim.stdout}\n{sim.stderr}")
+
+
 def discover_tool_paths(args: argparse.Namespace) -> tuple[Path, Path, Path | None]:
     nsxc_bin = args.nsxc.resolve()
     ft_cand = args.firtool
@@ -566,11 +669,16 @@ def main() -> int:
             work_dir=Path(tmp),
             env=base_env,
         )
-        for case in build_cases():
+        cases = build_cases()
+        for case in cases:
             verify_single_case(tools, case)
+        verify_external_param_forwarding(tools)
 
     lean_note = "enabled" if nsx_tv_bin is not None else "skipped (nsx-tv/lake absent)"
-    print(f"[check_o0_o2_equivalence] ALL 7 -O0 vs -O2 EQUIVALENCE CASES PASSED (lean={lean_note})")
+    print(
+        f"[check_o0_o2_equivalence] ALL {len(cases)} -O0 vs -O2 EQUIVALENCE CASES + "
+        f"EXTERNAL PARAM CHECK PASSED (lean={lean_note})"
+    )
     return 0
 
 

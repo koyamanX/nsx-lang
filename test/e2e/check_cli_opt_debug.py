@@ -766,9 +766,144 @@ def verify_nsxc_frontend_alias_and_manifest(ctx: DriverCtx) -> None:
         assert_rejected([str(ctx.nsx), "check"], cwd=bad_proj, env=ctx.env)
 
 
+O0_COMB_GUARD_AND_UNSIZED_NSX = """\
+declare CombGuardUnsized {
+    input sel_i, flag_a, flag_b, a_in[8], b_in[8];
+    output mut_t_o[8], else_hit_o, alt_o[2], and_lit_o, or_lit_o;
+    output tern_lit_o[8], not_cond_o, cond_sum_o[8], cond_eq6_o, const_fold_o[8];
+}
+module CombGuardUnsized {
+    variable t[8], u[8];
+    t = a_in;
+    if (t) {
+        t = 8'h00;
+    } else {
+        else_hit_o = 1'b1;
+    }
+    mut_t_o = t;
+
+    u = b_in;
+    alt {
+        u[0]: {
+            u = 8'h02;
+            alt_o = 2'd1;
+        }
+        u[1]: {
+            alt_o = 2'd2;
+        }
+        else: {
+            alt_o = 2'd3;
+        }
+    }
+
+    and_lit_o = flag_a && 2;
+    or_lit_o = flag_b || 2;
+    tern_lit_o = if (2) a_in else b_in;
+    not_cond_o = !(if (sel_i) 2 else 0);
+    cond_sum_o = (if (sel_i) 3 else 5) + 1;
+    cond_eq6_o = (((if (sel_i) 3 else 5) + 1) == 6);
+    const_fold_o = (15 + 1) / 2;
+}
+"""
+
+O0_EXT_IFACE_NSX = """\
+declare VendorBusIp interface {
+    param_int DATA_W = 12;
+    param_str PROFILE = "std";
+    input req_vec[DATA_W];
+    output rsp_vec[DATA_W];
+}
+declare VendorBridge {
+    input lane_std[12], lane_hi[24];
+    output out_std[12], out_hi[24];
+}
+module VendorBridge {
+    VendorBusIp ip_std;
+    VendorBusIp ip_hi(DATA_W=24, PROFILE="turbo");
+    ip_std.req_vec = lane_std;
+    out_std = ip_std.rsp_vec;
+    ip_hi.req_vec = lane_hi;
+    out_hi = ip_hi.rsp_vec;
+}
+"""
+
+O0_EXT_IFACE_SV = """\
+module VendorBusIp #(
+  parameter int DATA_W = 12,
+  parameter string PROFILE = "std"
+) (
+  input logic [DATA_W-1:0] req_vec,
+  output logic [DATA_W-1:0] rsp_vec
+);
+  localparam int MASK = (PROFILE == "turbo") ? 21 : 7;
+  assign rsp_vec = req_vec ^ DATA_W'(MASK);
+endmodule
+"""
+
+
+def verify_o0_comb_guard_and_unsized_exprs(ctx: DriverCtx) -> None:
+    sem_dir = ctx.sandbox / "o0_comb_unsized"
+    sem_dir.mkdir()
+    src = sem_dir / "comb_unsized.nsx"
+    out_sv = sem_dir / "comb_unsized.sv"
+    src.write_text(O0_COMB_GUARD_AND_UNSIZED_NSX, encoding="utf-8", newline="\n")
+    res = invoke_binary(
+        [str(ctx.nsxc), "-O0", "--output", str(out_sv), str(src)],
+        env=ctx.env,
+    )
+    assert res.returncode == 0, res.stderr
+    sv = out_sv.read_text(encoding="utf-8")
+    assert "logic __nsx_cond_0;" in sv, sv
+    assert "__nsx_cond_0 = ((|(t))) ? 1'b1 : 1'b0;" in sv, sv
+    assert "if (__nsx_cond_0) begin" in sv and "if (!__nsx_cond_0) begin" in sv, sv
+    assert "end else begin\n      t = '0;\n    end" in sv, sv
+    assert "__nsx_cond_1 = (u[0]) ? 1'b1 : 1'b0;" in sv, sv
+    assert "__nsx_cond_2 = (u[1]) ? 1'b1 : 1'b0;" in sv, sv
+    assert "and_lit_o = ((flag_a) && ((|(32'h2))));" in sv, sv
+    assert "or_lit_o = ((flag_b) || ((|(32'h2))));" in sv, sv
+    assert "tern_lit_o = (((|(32'h2))) ? (a_in) : (b_in));" in sv, sv
+    assert "not_cond_o = (!(|(((sel_i) ? (32'h2) : (32'h0)))));" in sv, sv
+    assert "cond_sum_o = 8'((((sel_i) ? (8'h3) : (8'h5))) + (8'h1));" in sv, sv
+    assert "cond_eq6_o = ((32'((((sel_i) ? (32'h3) : (32'h5))) + (32'h1))) == (32'h6));" in sv, sv
+    assert "const_fold_o = 8'h8;" in sv, sv
+
+    cv_bin = shutil.which("circt-verilog", path=ctx.env.get("PATH"))
+    if cv_bin:
+        cv_res = invoke_binary([cv_bin, "--top=CombGuardUnsized", str(out_sv)], env=ctx.env)
+        assert cv_res.returncode == 0, cv_res.stderr
+
+
+def verify_o0_external_param_forwarding(ctx: DriverCtx) -> None:
+    ext_dir = ctx.sandbox / "o0_ext_params"
+    ext_dir.mkdir()
+    src = ext_dir / "vendor_bridge.nsx"
+    out_sv = ext_dir / "vendor_bridge.sv"
+    src.write_text(O0_EXT_IFACE_NSX, encoding="utf-8", newline="\n")
+    res = invoke_binary(
+        [str(ctx.nsxc), "-O0", "--top", "VendorBridge", "--output", str(out_sv), str(src)],
+        env=ctx.env,
+    )
+    assert res.returncode == 0, res.stderr
+    sv = out_sv.read_text(encoding="utf-8")
+    assert "(* blackbox *)" not in sv and "VendorBusIp_DATA_W24" not in sv, sv
+    assert "  VendorBusIp ip_std (\n" in sv, sv
+    assert '  VendorBusIp #(.DATA_W(24), .PROFILE("turbo")) ip_hi (\n' in sv, sv
+
+    cv_bin = shutil.which("circt-verilog", path=ctx.env.get("PATH"))
+    if cv_bin:
+        vendor_sv = ext_dir / "vendor_ip.sv"
+        vendor_sv.write_text(O0_EXT_IFACE_SV, encoding="utf-8", newline="\n")
+        cv_res = invoke_binary(
+            [cv_bin, "--top=VendorBridge", str(out_sv), str(vendor_sv)], env=ctx.env
+        )
+        assert cv_res.returncode == 0, cv_res.stderr
+
+
 def verify_nsxc_and_nsx_frontend_only(ctx: DriverCtx) -> None:
     verify_nsxc_frontend_rejections_and_stdout(ctx)
     verify_nsxc_frontend_dash_files(ctx)
+    verify_o0_comb_guard_and_unsized_exprs(ctx)
+    verify_o0_external_param_forwarding(ctx)
     verify_common_debug_map_collisions(
         ctx.nsxc,
         "nsxc",

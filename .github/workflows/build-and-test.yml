@@ -503,9 +503,7 @@ jobs:
             /tmp/linux_build/linux
             /tmp/linux_build/opensbi
             /tmp/linux_build/rv32xsoc.dtb
-          key: rv32x-linux-build-v2-${{ runner.os }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/rv32x_dev/scripts/nsx/build_and_run_linux.sh', 'third_party/rv32x_dev/scripts/nsx/patches/opensbi-rv32xsoc.patch', 'third_party/rv32x_dev/software/bootrom/rv32xsoc.dts') }}
-          restore-keys: |
-            rv32x-linux-build-v2-${{ runner.os }}-
+          key: rv32x-linux-build-v3-${{ runner.os }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/rv32x_dev/scripts/nsx/build_and_run_linux.sh', 'third_party/rv32x_dev/scripts/nsx/patches/opensbi-rv32xsoc.patch', 'third_party/rv32x_dev/software/bootrom/rv32xsoc.dts') }}
       - name: Build nsxc and run submodule regression suite (-O2 and -O0)
         run: |
           source scripts/env.sh

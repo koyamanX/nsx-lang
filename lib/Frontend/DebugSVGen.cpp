@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -280,6 +281,8 @@ void reserveModuleTypeIdentifiers(const StructuredModule &mod,
                            used);
     }
   }
+  for (const auto &inst : mod.instances)
+    reserveNonEmptyIdent(inst.declareName, used);
 }
 
 bool stmtListHasUnclockedSeq(
@@ -656,6 +659,10 @@ void bindSingleInstancePorts(const StructuredInstance &inst,
   const std::string instKey = effectiveInstanceKey(inst);
   EmittedInstanceSpec instSpec;
   instSpec.targetModuleName = effectiveInstanceTarget(inst);
+  instSpec.isExternal = inst.isExternal;
+  instSpec.externalDeclaredName =
+      inst.declareName.empty() ? instSpec.targetModuleName : inst.declareName;
+  instSpec.paramOverrides = inst.paramOverrides;
   instSpec.instanceSvIdent = instSv;
 
   for (const auto &cp : targetPorts) {
@@ -777,7 +784,7 @@ void writeModuleDeclaration(std::ostringstream &os, const StructuredModule &mod,
       os << formatSignalDeclLine(s, opts.emitInitComments, emitVis) << "\n";
     for (const auto &net : plan.interconnectNets)
       os << formatSignalDeclLine(net, false, emitVis) << "\n";
-    writeChildInstances(os, plan.instances);
+    writeChildInstances(os, plan.instances, opts.emitExternalStubs);
   }
   writeModuleCloseFooter(os, plan);
 }
@@ -897,6 +904,8 @@ StructRegistry buildSingleModuleStructRegistry(const StructuredModule &mod) {
     std::string target = effectiveInstanceTarget(inst);
     if (!target.empty())
       usedTypeNames.insert(std::move(target));
+    if (!inst.declareName.empty())
+      usedTypeNames.insert(inst.declareName);
   }
   registerModuleStructs(mod, structs, usedTypeNames);
   return structs;
@@ -944,6 +953,20 @@ std::string emitModuleImpl(const StructuredModule &mod,
   return os.str();
 }
 
+void noteSkippedExternalModule(std::ostringstream &os,
+                               const StructuredModule &mod,
+                               std::unordered_set<std::string> &notedExternals,
+                               bool &emittedBlock) {
+  std::string extName = mod.baseModuleName.empty() ? effectiveModuleName(mod)
+                                                   : mod.baseModuleName;
+  if (!notedExternals.insert(extName).second)
+    return;
+  if (emittedBlock)
+    os << "\n";
+  os << "// external module " << extName << "\n";
+  emittedBlock = true;
+}
+
 std::string emitProgramImpl(const StructuredProgram &prog,
                             const DebugSVOptions &opts, bool includeBehavior,
                             const char *headerText) {
@@ -970,14 +993,12 @@ std::string emitProgramImpl(const StructuredProgram &prog,
   }
 
   ChildPortMap portMap;
+  std::unordered_set<std::string> notedExternals;
   for (const StructuredModule *mod : ordered) {
     ResolvedModulePlan plan = buildModulePlan(*mod, structs, &portMap);
     if (mod->isExternal && !opts.emitExternalStubs) {
-      if (emittedBlock)
-        os << "\n";
-      os << "// external module " << effectiveModuleName(*mod) << "\n";
+      noteSkippedExternalModule(os, *mod, notedExternals, emittedBlock);
       portMap[effectiveModuleName(*mod)] = std::move(plan.ports);
-      emittedBlock = true;
       continue;
     }
     if (emittedBlock)
@@ -1054,8 +1075,11 @@ StructRegistry buildProgramStructRegistry(
     const std::vector<const StructuredModule *> &ordered) {
   StructRegistry structs;
   std::unordered_set<std::string> usedTypeNames;
-  for (const StructuredModule *mod : ordered)
+  for (const StructuredModule *mod : ordered) {
     usedTypeNames.insert(effectiveModuleName(*mod));
+    if (!mod->baseModuleName.empty())
+      usedTypeNames.insert(mod->baseModuleName);
+  }
   for (const StructuredModule *mod : ordered)
     registerModuleStructs(*mod, structs, usedTypeNames);
   return structs;
@@ -1293,10 +1317,45 @@ void writeFsmDeclarations(std::ostringstream &os,
   }
 }
 
+static std::string formatInstanceParamValue(const StructuredParam &param) {
+  if (param.isString)
+    return "\"" + escapeSVStringLiteral(param.strVal) + "\"";
+  if (param.intVal == INT32_MIN)
+    return "(-2147483647 - 1)";
+  return std::to_string(param.intVal);
+}
+
+static void
+appendExternalParamOverrides(std::string &head,
+                             const std::vector<StructuredParam> &params) {
+  if (params.empty())
+    return;
+  appendSepSpaceIfNeeded(head);
+  head += "#(";
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (i > 0U)
+      head += ", ";
+    head += ".";
+    head += formatDebugSVIdent(params[i].name);
+    head += "(";
+    head += formatInstanceParamValue(params[i]);
+    head += ")";
+  }
+  head.push_back(')');
+}
+
 void writeChildInstances(std::ostringstream &os,
-                         const std::vector<EmittedInstanceSpec> &instances) {
+                         const std::vector<EmittedInstanceSpec> &instances,
+                         bool emitExternalStubs) {
   for (const auto &inst : instances) {
-    std::string head = "  " + formatDebugSVIdent(inst.targetModuleName);
+    const bool useDeclaredExternal = !emitExternalStubs && inst.isExternal;
+    const std::string &modIdent =
+        (useDeclaredExternal && !inst.externalDeclaredName.empty())
+            ? inst.externalDeclaredName
+            : inst.targetModuleName;
+    std::string head = "  " + formatDebugSVIdent(modIdent);
+    if (useDeclaredExternal)
+      appendExternalParamOverrides(head, inst.paramOverrides);
     appendSepSpaceIfNeeded(head);
     head += formatDebugSVIdent(inst.instanceSvIdent);
     appendSepSpaceIfNeeded(head);

@@ -292,18 +292,26 @@ ensure_busybox_source() {
   local bb_ver="1.36.1"
   local bb_sha256="b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314"
   local tarball="$WORK_DIR/busybox-${bb_ver}.tar.bz2"
-  if download_and_verify_sha256 \
-      "busybox-${bb_ver}" \
-      "$tarball" \
-      "$bb_sha256" \
-      "https://busybox.net/downloads/busybox-${bb_ver}.tar.bz2" \
-      "https://mirrors.kernel.org/gentoo/distfiles/4f/busybox-${bb_ver}.tar.bz2"; then
-    rm -rf /tmp/linux_build/busybox "/tmp/linux_build/busybox-${bb_ver}"
-    mkdir -p /tmp/linux_build
-    tar -xjf "$tarball" -C /tmp/linux_build
-    rm -f "$tarball"
-    mv "/tmp/linux_build/busybox-${bb_ver}" /tmp/linux_build/busybox
-  fi
+  download_and_verify_sha256 \
+    "busybox-${bb_ver}" \
+    "$tarball" \
+    "$bb_sha256" \
+    "https://busybox.net/downloads/busybox-${bb_ver}.tar.bz2" \
+    "https://mirrors.kernel.org/gentoo/distfiles/4f/busybox-${bb_ver}.tar.bz2" || return $?
+
+  rm -rf /tmp/linux_build/busybox "/tmp/linux_build/busybox-${bb_ver}"
+  mkdir -p /tmp/linux_build
+  tar -xjf "$tarball" -C /tmp/linux_build
+  rm -f "$tarball"
+  mv "/tmp/linux_build/busybox-${bb_ver}" /tmp/linux_build/busybox
+}
+
+compute_rv32x_linux_payload_stamp() {
+  sha256sum \
+    "$SCRIPT_DIR/test_submodules.sh" \
+    "$RV32X_SRC_DIR/scripts/nsx/build_and_run_linux.sh" \
+    "$RV32X_SRC_DIR/scripts/nsx/patches/opensbi-rv32xsoc.patch" \
+    "$RV32X_SRC_DIR/software/bootrom/rv32xsoc.dts" | sha256sum | awk '{print $1}'
 }
 
 discover_host_toolchain_paths() {
@@ -343,7 +351,7 @@ stage_clean_submodule_tree() {
   local dst_dir="$2"
   mkdir -p "$dst_dir"
   if command -v rsync >/dev/null 2>&1; then
-    rsync -a --delete \
+    rsync -a --delete --delete-excluded \
       --exclude='.git' \
       --exclude='build' \
       --exclude='simulation/out' \
@@ -359,7 +367,8 @@ stage_clean_submodule_tree() {
     cp -a "$src_dir" "$dst_dir"
     find "$dst_dir" -name '.git' -exec rm -rf {} +
     rm -rf "$dst_dir/build" "$dst_dir/simulation/out" "$dst_dir/simulation/obj_dir" \
-      "$dst_dir/simulation/rv32x_simulation" "$dst_dir/FPGA/synth"
+      "$dst_dir/simulation/rv32x_simulation" "$dst_dir/simulation/bootrom.hex" \
+      "$dst_dir/simulation/failed" "$dst_dir/simulation/logs" "$dst_dir/FPGA/synth"
   fi
 }
 
@@ -433,7 +442,7 @@ for p in staged.rglob("*"):
         )
     txt = txt.replace('-j"$(nproc)"', f"-j{jobs}")
     txt = txt.replace("-j$$(nproc)", f"-j{jobs}")
-    txt = re.sub(r"\b(-j)\s*8\b", f"-j{jobs}", txt)
+    txt = re.sub(r"(?<!\S)-j\s*8\b", f"-j{jobs}", txt)
     if txt != orig:
         p.write_text(txt, encoding="utf-8")
 PY
@@ -531,6 +540,12 @@ if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
     export NSX_LINUX_BOOT_TIMEOUT="$LINUX_BOOT_TIMEOUT"
     rm -f "$STAGED_RV32X/simulation/rv32x_simulation" "$STAGED_RV32X/simulation/obj_dir/rv32x_simulation.o"
     FW_PAYLOAD="/tmp/linux_build/opensbi/build/platform/rv32xsoc/firmware/fw_payload.elf"
+    FW_STAMP_FILE="/tmp/linux_build/opensbi/.nsx_fw_payload.sha256"
+    EXPECTED_FW_STAMP="$(compute_rv32x_linux_payload_stamp)"
+    if [[ -f "$FW_PAYLOAD" && ( ! -f "$FW_STAMP_FILE" || "$(cat "$FW_STAMP_FILE")" != "$EXPECTED_FW_STAMP" ) ]]; then
+      echo "[rv32x_dev] invalidating stale OpenSBI/DTB payload (input provenance changed)..."
+      rm -rf /tmp/linux_build/opensbi/build /tmp/linux_build/rv32xsoc.dtb "$FW_STAMP_FILE"
+    fi
     if [[ -f "$FW_PAYLOAD" ]]; then
       make -C "$STAGED_RV32X/simulation" obj_dir SIMOPT=-DKERNEL_START_ADDR=0x80400000
       make -C "$STAGED_RV32X/simulation" rv32x_simulation SIMOPT=-DKERNEL_START_ADDR=0x80400000 -j"$JOBS"
@@ -541,6 +556,9 @@ if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
     else
       run_with_shared_lock ensure_busybox_source
       run_with_shared_lock "$STAGED_RV32X/scripts/nsx/build_and_run_linux.sh"
+      if [[ -d /tmp/linux_build/opensbi ]]; then
+        printf '%s\n' "$EXPECTED_FW_STAMP" > "$FW_STAMP_FILE"
+      fi
     fi
     RAN_SUITES+=("rv32x_dev(${OPT_LEVEL},linux-busybox)")
   fi

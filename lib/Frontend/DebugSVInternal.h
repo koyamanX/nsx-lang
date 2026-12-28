@@ -78,7 +78,10 @@ struct EmittedInstanceBinding {
 
 struct EmittedInstanceSpec {
   std::string targetModuleName;
+  std::string externalDeclaredName;
+  bool isExternal = false;
   std::string instanceSvIdent;
+  std::vector<StructuredParam> paramOverrides;
   std::vector<EmittedInstanceBinding> bindings;
 };
 
@@ -225,7 +228,8 @@ void writeFsmDeclarations(std::ostringstream &os,
                           bool emitInitComments,
                           bool emitVisibilityAttrs = false);
 void writeChildInstances(std::ostringstream &os,
-                         const std::vector<EmittedInstanceSpec> &instances);
+                         const std::vector<EmittedInstanceSpec> &instances,
+                         bool emitExternalStubs = true);
 
 std::string formatPureExpr(const StructuredExpr &e,
                            const BehaviorSymTable &syms);

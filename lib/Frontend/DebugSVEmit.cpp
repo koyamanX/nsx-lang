@@ -708,8 +708,24 @@ detectBackwardsCombNets(const std::vector<CombRegion> &ordered,
 struct CombWriteCtx {
   const BehaviorEmitEnv &env;
   const std::unordered_map<std::string, std::string> &nextShadowBySv;
+  std::unordered_set<std::string> &usedIdents;
+  std::vector<std::string> &condTmpSvs;
   std::string activeProc;
 };
+
+std::string emitSavedCombBoolCond(std::ostringstream &os, unsigned indent,
+                                  const std::string &condExpr,
+                                  const SourceLoc &loc,
+                                  const CombWriteCtx &wctx) {
+  std::string tmpSv = allocateUniqueIdent(
+      "__nsx_cond_" + std::to_string(wctx.condTmpSvs.size()), wctx.usedIdents);
+  wctx.condTmpSvs.push_back(tmpSv);
+  std::string tmpId = formatDebugSVIdent(tmpSv);
+  os << indentSpaces(indent) << tmpId << " = (" << condExpr
+     << ") ? 1'b1 : 1'b0;" << formatSourceLocComment(loc, wctx.env.opts)
+     << "\n";
+  return tmpId;
+}
 
 std::string resolveCombWriteIdent(const std::string &baseSv,
                                   const CombWriteCtx &wctx) {
@@ -1158,23 +1174,33 @@ void emitCombGuardedBranches(std::ostringstream &os, unsigned indent,
 
 void emitCombAltOrAnyStmt(std::ostringstream &os, unsigned indent,
                           const StructuredStmt &st, const CombWriteCtx &wctx) {
-  std::vector<std::string> postVars;
-  for (const auto &br : st.branches) {
-    emitExprPrePostCombSideEffects(os, indent, br.cond.get(), wctx, postVars);
-  }
-  for (const auto &pv : postVars)
-    os << pv;
-
   const bool isAlt = (st.kind == StructuredStmt::Kind::AltStmt);
-  std::vector<std::string> condTexts;
-  condTexts.reserve(st.branches.size());
   std::vector<std::string> anyWholeVars;
+  bool touchesVar = false;
   for (const auto &br : st.branches) {
-    condTexts.push_back(br.cond ? formatPureBoolExpr(*br.cond, wctx.env.syms, true)
-                                : std::string("1'b0"));
     collectWholeVarWritesInList(br.body, wctx.env, anyWholeVars);
+    touchesVar = touchesVar || stmtListTouchesVariable(br.body, wctx.env.syms);
   }
   collectWholeVarWritesInList(st.elseBody, wctx.env, anyWholeVars);
+  touchesVar =
+      touchesVar || stmtListTouchesVariable(st.elseBody, wctx.env.syms);
+
+  const bool saveConds =
+      !(isAlt && anyWholeVars.empty()) && (!anyWholeVars.empty() || touchesVar);
+  std::vector<std::string> condTexts;
+  condTexts.reserve(st.branches.size());
+  for (const auto &br : st.branches) {
+    std::vector<std::string> postVars;
+    emitExprPrePostCombSideEffects(os, indent, br.cond.get(), wctx, postVars);
+    std::string cExpr = br.cond
+                            ? formatPureBoolExpr(*br.cond, wctx.env.syms, true)
+                            : std::string("1'b0");
+    if (saveConds)
+      cExpr = emitSavedCombBoolCond(os, indent, cExpr, br.loc, wctx);
+    for (const auto &pv : postVars)
+      os << pv;
+    condTexts.push_back(std::move(cExpr));
+  }
 
   if (isAlt && anyWholeVars.empty()) {
     emitCombAltIfElseChain(os, indent, st, condTexts, wctx);
@@ -1198,11 +1224,13 @@ void emitCombIfChain(std::ostringstream &os, unsigned indent,
     collectWholeVarWritesInList(st.elseBody, wctx.env, branchWholeVars);
   }
   if (!branchWholeVars.empty()) {
+    std::string condTmpId =
+        emitSavedCombBoolCond(os, indent, cText, st.loc, wctx);
     for (const auto &pv : postVars)
       os << pv;
-    emitSequentialGuardedCombBranch(os, indent, cText, st.loc, st.thenBody,
+    emitSequentialGuardedCombBranch(os, indent, condTmpId, st.loc, st.thenBody,
                                     wctx);
-    emitSequentialGuardedCombBranch(os, indent, "!(" + cText + ")", st.loc,
+    emitSequentialGuardedCombBranch(os, indent, "!" + condTmpId, st.loc,
                                     st.elseBody, wctx);
     return;
   }
@@ -1426,7 +1454,8 @@ void emitCombRegion(std::ostringstream &os, unsigned indent,
        << indentSpaces(indent) << "endcase\n";
     return;
   }
-  CombWriteCtx subCtx{wctx.env, wctx.nextShadowBySv, reg.activeProc};
+  CombWriteCtx subCtx{wctx.env, wctx.nextShadowBySv, wctx.usedIdents,
+                      wctx.condTmpSvs, reg.activeProc};
   if (!reg.guardExpr.empty()) {
     os << indentSpaces(indent) << "if (" << reg.guardExpr << ") begin"
        << formatSourceLocComment(reg.loc, wctx.env.opts) << "\n";
@@ -1472,7 +1501,7 @@ std::vector<std::string> collectDrivenCombSvOrder(const BehaviorEmitEnv &env) {
 
 void emitMultiPassAlwaysCombLoop(
     std::ostringstream &os, const std::vector<std::string> &drivenOrder,
-    const std::vector<CombRegion> &orderedRegs,
+    const std::string &renderedRegions,
     const std::vector<std::string> &backwards, const std::string &passIterSv,
     const CombWriteCtx &wctx) {
   for (const auto &bSv : backwards)
@@ -1487,8 +1516,9 @@ void emitMultiPassAlwaysCombLoop(
     emitZeroCombTarget(
         os, 3U, nit != wctx.nextShadowBySv.end() ? nit->second : sv, info);
   }
-  for (const auto &reg : orderedRegs)
-    emitCombRegion(os, 3U, reg, wctx);
+  for (const auto &cSv : wctx.condTmpSvs)
+    os << "      " << formatDebugSVIdent(cSv) << " = 1'b0;\n";
+  os << renderedRegions;
   for (const auto &bSv : backwards) {
     const auto &info = wctx.env.syms.bySv.at(bSv);
     std::string dstId = formatDebugSVIdent(bSv);
@@ -1538,6 +1568,13 @@ void writeContinuousAssignsAndAlwaysComb(
     }
   }
 
+  std::vector<std::string> condTmpSvs;
+  CombWriteCtx wctx{env, nextShadowBySv, usedIdents, condTmpSvs, {}};
+  std::ostringstream regsOs;
+  const unsigned regIndent = backwards.empty() ? 2U : 3U;
+  for (const auto &reg : orderedRegs)
+    emitCombRegion(regsOs, regIndent, reg, wctx);
+
   os << "  always_comb begin\n";
   if (!passIterSv.empty())
     os << "    int " << formatDebugSVIdent(passIterSv) << ";\n";
@@ -1546,6 +1583,8 @@ void writeContinuousAssignsAndAlwaysComb(
        << formatPackedLogicType("logic", false, env.stats.maxUnpackWidthComb)
        << " " << formatDebugSVIdent(env.combUnpackTmpSv) << ";\n";
   }
+  for (const auto &cSv : condTmpSvs)
+    os << "    logic " << formatDebugSVIdent(cSv) << ";\n";
   for (const auto &bSv : backwards) {
     const auto &info = env.syms.bySv.at(bSv);
     EmittedSignalSpec nextSpec{
@@ -1560,16 +1599,15 @@ void writeContinuousAssignsAndAlwaysComb(
     os << "  " << formatSignalDeclLine(nextSpec, false) << "\n";
   }
 
-  CombWriteCtx wctx{env, nextShadowBySv, {}};
   if (backwards.empty()) {
     for (const auto &sv : drivenOrder)
       emitZeroCombTarget(os, 2U, sv, env.syms.bySv.at(sv));
-    for (const auto &reg : orderedRegs)
-      emitCombRegion(os, 2U, reg, wctx);
-    os << "  end\n";
+    for (const auto &cSv : condTmpSvs)
+      os << "    " << formatDebugSVIdent(cSv) << " = 1'b0;\n";
+    os << regsOs.str() << "  end\n";
     return;
   }
-  emitMultiPassAlwaysCombLoop(os, drivenOrder, orderedRegs, backwards,
+  emitMultiPassAlwaysCombLoop(os, drivenOrder, regsOs.str(), backwards,
                               passIterSv, wctx);
 }
 
@@ -2950,7 +2988,7 @@ void writeModuleBehavioral(std::ostringstream &os, const StructuredModule &mod,
     os << formatSignalDeclLine(es, false, emitVis) << "\n";
   for (const auto &net : plan.interconnectNets)
     os << formatSignalDeclLine(net, false, emitVis) << "\n";
-  writeChildInstances(os, plan.instances);
+  writeChildInstances(os, plan.instances, opts.emitExternalStubs);
 
   writeInitialBlockIfNeeded(os, env);
   writeContinuousAssignsAndAlwaysComb(os, usedIdents, env);
