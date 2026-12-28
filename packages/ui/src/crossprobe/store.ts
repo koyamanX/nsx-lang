@@ -9,6 +9,7 @@ import type {
   CrossProbeSnapshot,
   DebugMapJson,
   DiagramCycleOverlay,
+  DiagramElementTarget,
   DiagramGraphJson,
   DiagramKind,
   NormalizedDiagramEdge,
@@ -113,7 +114,7 @@ export class CrossProbeController {
 
   private activeSource: SourceLocation | null = null;
   private activeSymbolName: string | null = null;
-  private activeDiagramTarget: { nodeId?: string; portId?: string; edgeId?: string } | null = null;
+  private activeDiagramTarget: DiagramElementTarget | null = null;
   private activeWaveformSignalKey: string | null = null;
   private highlightedNodeIds: string[] = [];
   private highlightedPortIds: string[] = [];
@@ -210,6 +211,7 @@ export class CrossProbeController {
       activeDiagramKind: this.activeDiagramKind,
       activeSource: this.activeSource ? { ...this.activeSource } : null,
       activeSymbolName: this.activeSymbolName,
+      activeDiagramTarget: this.activeDiagramTarget ? { ...this.activeDiagramTarget } : null,
       highlightedNodeIds: [...this.highlightedNodeIds],
       highlightedPortIds: [...this.highlightedPortIds],
       highlightedEdgeIds: [...this.highlightedEdgeIds],
@@ -236,6 +238,37 @@ export class CrossProbeController {
     this.diagrams[norm.kind] = norm;
     if (makeActive) {
       this.activeDiagramKind = norm.kind;
+    }
+    this.rebuildPresentationAndOverlay();
+    return this.notifySelection();
+  }
+
+  public setDiagrams(
+    diagrams: Partial<Record<DiagramKind, DiagramGraphJson | NormalizedDiagramGraph | string>>,
+    preferredActiveKind?: DiagramKind,
+  ): CrossProbeSnapshot {
+    for (const kind of ['block', 'fsm', 'flow'] as const) {
+      delete this.diagrams[kind];
+    }
+    let firstAvail: DiagramKind | null = null;
+    for (const kind of ['block', 'fsm', 'flow'] as const) {
+      const graph = diagrams[kind];
+      if (graph) {
+        this.diagrams[kind] = normalizeDiagramGraph(graph);
+        if (firstAvail === null) {
+          firstAvail = kind;
+        }
+      }
+    }
+    if (preferredActiveKind && this.diagrams[preferredActiveKind]) {
+      this.activeDiagramKind = preferredActiveKind;
+    } else if (firstAvail) {
+      this.activeDiagramKind = firstAvail;
+    } else {
+      this.activeDiagramKind = preferredActiveKind ?? 'block';
+    }
+    if (this.activeDiagramTarget && !this.applyDiagramTargetSelection(this.activeDiagramTarget)) {
+      this.activeDiagramTarget = null;
     }
     this.rebuildPresentationAndOverlay();
     return this.notifySelection();
@@ -507,7 +540,11 @@ export class CrossProbeController {
   }
 
   public renderDiagramSvg(
-    options: { viewportWidth?: number; viewportHeight?: number } = {},
+    options: {
+      viewportWidth?: number;
+      viewportHeight?: number;
+      includeInlineStyle?: boolean;
+    } = {},
   ): string {
     const graph = this.getActiveDiagram();
     if (!graph) {
@@ -533,6 +570,7 @@ export class CrossProbeController {
       highlightedPortIds: this.highlightedPortIds,
       highlightedEdgeIds: this.highlightedEdgeIds,
       overlay: this.diagramOverlay,
+      includeInlineStyle: options.includeInlineStyle,
     });
   }
 

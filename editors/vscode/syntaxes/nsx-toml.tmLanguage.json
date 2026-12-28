@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "NSX Manifest (nsx.toml)",
+  "scopeName": "source.nsx-toml",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.nsx-toml",
+      "match": "#.*$"
+    },
+    {
+      "name": "meta.section.nsx-toml",
+      "match": "^\\s*(\\[)\\s*(package|build|test|dependencies)\\s*(\\])",
+      "captures": {
+        "1": { "name": "punctuation.definition.section.begin.nsx-toml" },
+        "2": { "name": "entity.name.section.nsx-toml" },
+        "3": { "name": "punctuation.definition.section.end.nsx-toml" }
+      }
+    },
+    {
+      "name": "meta.section.other.nsx-toml",
+      "match": "^\\s*(\\[)\\s*([A-Za-z0-9_.-]+)\\s*(\\])",
+      "captures": {
+        "1": { "name": "punctuation.definition.section.begin.nsx-toml" },
+        "2": { "name": "entity.name.tag.nsx-toml" },
+        "3": { "name": "punctuation.definition.section.end.nsx-toml" }
+      }
+    },
+    {
+      "name": "support.type.property-name.manifest.nsx-toml",
+      "match": "\\b(?:name|version|edition|sources|top|options|path|git|tag|rev)\\b(?=\\s*=)"
+    },
+    {
+      "name": "variable.other.dependency.nsx-toml",
+      "match": "^\\s*([A-Za-z0-9_-]+)(?=\\s*=)",
+      "captures": {
+        "1": { "name": "entity.other.attribute-name.dependency.nsx-toml" }
+      }
+    },
+    {
+      "name": "string.quoted.double.nsx-toml",
+      "begin": "\"",
+      "end": "\"|(?=$)",
+      "patterns": [
+        {
+          "name": "constant.character.escape.nsx-toml",
+          "match": "\\\\[ntr\"\\\\]"
+        }
+      ]
+    },
+    {
+      "name": "string.quoted.single.nsx-toml",
+      "begin": "'",
+      "end": "'|(?=$)"
+    },
+    {
+      "name": "constant.language.boolean.nsx-toml",
+      "match": "\\b(?:true|false)\\b"
+    },
+    {
+      "name": "constant.numeric.nsx-toml",
+      "match": "\\b[0-9]+(?:\\.[0-9]+)?\\b"
+    },
+    {
+      "name": "keyword.operator.assignment.nsx-toml",
+      "match": "="
+    }
+  ]
+}

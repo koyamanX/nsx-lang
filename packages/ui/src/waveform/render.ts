@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { WAVEFORM_SVG_CSS } from '../styles/stylesheet.js';
 import type {
   FourStateKind,
   PresentedSignalRow,
@@ -13,56 +14,26 @@ export interface RenderWaveformSvgOptions {
   highlightedSignalIds?: Iterable<string>;
   labelColumnWidth?: number;
   rowHeight?: number;
+  includeInlineStyle?: boolean;
 }
 
 const HEADER_HEIGHT = 44;
 
-function renderWaveformDefs(): string {
+function renderWaveformDefs(includeInlineStyle = true): string {
+  const styleLines = includeInlineStyle
+    ? [
+        '    <style><![CDATA[',
+        ...WAVEFORM_SVG_CSS.split('\n').map((ln) => `      ${ln}`),
+        '    ]]></style>',
+      ]
+    : [];
   return [
     '  <defs>',
     '    <pattern id="nsx-wave-hatch-x" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">',
     '      <rect width="8" height="8" fill="#fee2e2"/>',
     '      <line x1="0" y1="0" x2="0" y2="8" stroke="#dc2626" stroke-width="2.2"/>',
     '    </pattern>',
-    '    <style><![CDATA[',
-    '      .nsx-wave-bg { fill: #ffffff; }',
-    '      .nsx-wave-header-bg { fill: #f1f5f9; stroke: #cbd5e1; stroke-width: 1; }',
-    '      .nsx-wave-title { font-family: monospace, sans-serif; font-size: 12px; font-weight: bold; fill: #0f172a; }',
-    '      .nsx-wave-ruler-tick { stroke: #94a3b8; stroke-width: 1; }',
-    '      .nsx-wave-grid-line { stroke: #f1f5f9; stroke-width: 1; }',
-    '      .nsx-wave-ruler-text { font-family: monospace, sans-serif; font-size: 10px; fill: #475569; }',
-    '      .nsx-wave-row-even { fill: #ffffff; }',
-    '      .nsx-wave-row-odd { fill: #f8fafc; }',
-    '      .nsx-wave-row.nsx-highlighted .nsx-wave-row-bg { fill: #fef3c7; stroke: #f59e0b; stroke-width: 1.5; }',
-    '      .nsx-wave-sig-name { font-family: monospace, sans-serif; font-size: 11px; fill: #0f172a; cursor: pointer; }',
-    '      .nsx-wave-sig-scope { font-family: monospace, sans-serif; font-size: 9.5px; fill: #64748b; }',
-    '      .nsx-wave-sig-val { font-family: monospace, sans-serif; font-size: 10.5px; font-weight: bold; fill: #0f172a; }',
-    '      .nsx-wave-sig-val-x { fill: #dc2626; }',
-    '      .nsx-wave-sig-val-z { fill: #d97706; }',
-    '      .nsx-wave-radix-pill { fill: #e2e8f0; stroke: #94a3b8; stroke-width: 0.8; cursor: pointer; }',
-    '      .nsx-wave-radix-text { font-family: monospace, sans-serif; font-size: 9px; font-weight: bold; fill: #334155; cursor: pointer; }',
-    '      .nsx-wave-toggle { font-family: monospace, sans-serif; font-size: 11px; font-weight: bold; fill: #2563eb; cursor: pointer; }',
-    '      .nsx-wave-step { fill: none; stroke: #0284c7; stroke-width: 2; }',
-    '      .nsx-wave-step-high-fill { fill: #e0f2fe; fill-opacity: 0.45; }',
-    '      .nsx-wave-x-box { fill: url(#nsx-wave-hatch-x); stroke: #dc2626; stroke-width: 1.5; }',
-    '      .nsx-wave-z-line { fill: none; stroke: #d97706; stroke-width: 2.2; stroke-dasharray: 5,3; }',
-    '      .nsx-wave-z-box { fill: #fffbeb; stroke: #d97706; stroke-width: 1.4; stroke-dasharray: 4,2; }',
-    '      .nsx-wave-bus { fill: #f0f9ff; stroke: #0369a1; stroke-width: 1.5; }',
-    '      .nsx-wave-bus-fsm { fill: #ecfdf5; stroke: #047857; stroke-width: 1.6; }',
-    '      .nsx-wave-bus-struct { fill: #eef2ff; stroke: #4338ca; stroke-width: 1.5; }',
-    '      .nsx-wave-bus-x { fill: url(#nsx-wave-hatch-x); stroke: #dc2626; stroke-width: 1.6; }',
-    '      .nsx-wave-bus-text { font-family: monospace, sans-serif; font-size: 10px; fill: #0f172a; }',
-    '      .nsx-wave-bus-text-x { font-family: monospace, sans-serif; font-size: 10px; font-weight: bold; fill: #b91c1c; }',
-    '      .nsx-wave-bus-text-z { font-family: monospace, sans-serif; font-size: 10px; font-weight: bold; fill: #b45309; }',
-    '      .nsx-wave-proc-idle { stroke: #94a3b8; stroke-width: 1.4; stroke-dasharray: 3,3; }',
-    '      .nsx-wave-proc-active { fill: #d1fae5; stroke: #059669; stroke-width: 1.8; }',
-    '      .nsx-wave-proc-text { font-family: monospace, sans-serif; font-size: 9.5px; font-weight: bold; fill: #065f46; }',
-    '      .nsx-wave-cursor-primary-line { stroke: #2563eb; stroke-width: 2; }',
-    '      .nsx-wave-cursor-secondary-line { stroke: #9333ea; stroke-width: 2; stroke-dasharray: 5,3; }',
-    '      .nsx-wave-cursor-span { fill: #ede9fe; fill-opacity: 0.35; }',
-    '      .nsx-wave-violation-line { stroke: #dc2626; stroke-width: 1.6; stroke-dasharray: 3,3; }',
-    '      .nsx-wave-hit-col { fill: transparent; cursor: crosshair; }',
-    '    ]]></style>',
+    ...styleLines,
     '  </defs>',
   ].join('\n');
 }
@@ -345,7 +316,7 @@ export function renderWaveformSvg(
 
   const lines: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fmtSvgNum(canvasW)} ${fmtSvgNum(canvasH)}" width="${fmtSvgNum(canvasW)}" height="${fmtSvgNum(canvasH)}" data-waveform-format="${escapeXml(String(wf.format))}" data-module="${escapeXml(String(wf.moduleName))}" data-num-cycles="${escapeXml(String(safeNumCycles))}">`,
-    renderWaveformDefs(),
+    renderWaveformDefs(options.includeInlineStyle !== false),
     `  <rect class="nsx-wave-bg" x="0" y="0" width="${fmtSvgNum(canvasW)}" height="${fmtSvgNum(canvasH)}"/>`,
     `  <rect class="nsx-wave-header-bg" x="0" y="0" width="${fmtSvgNum(canvasW)}" height="${HEADER_HEIGHT}"/>`,
   ];

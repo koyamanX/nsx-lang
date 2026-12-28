@@ -517,10 +517,17 @@ export interface CursorDeltaMeasurement {
   delta: number;
 }
 
+export interface DiagramElementTarget {
+  nodeId?: string;
+  portId?: string;
+  edgeId?: string;
+}
+
 export interface CrossProbeSnapshot {
   activeDiagramKind: DiagramKind;
   activeSource: SourceLocation | null;
   activeSymbolName: string | null;
+  activeDiagramTarget: DiagramElementTarget | null;
   highlightedNodeIds: string[];
   highlightedPortIds: string[];
   highlightedEdgeIds: string[];

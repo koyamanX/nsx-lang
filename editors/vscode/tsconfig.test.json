@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+    "rootDir": "."
+  },
+  "include": [
+    "src/codelens/parser.ts",
+    "src/cli/nsxRunner.ts",
+    "src/lsp/types.ts",
+    "src/lsp/jsonRpcTransport.ts",
+    "src/lsp/nsxdClient.ts",
+    "src/panels/protocol.ts",
+    "src/panels/webviewStateSync.ts",
+    "src/panels/crossProbeCoordinator.ts",
+    "test/**/*.ts"
+  ]
+}
