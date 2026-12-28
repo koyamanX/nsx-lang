@@ -36,7 +36,14 @@ BRANCH_ISSUE_RE = re.compile(
     r"^(?:refs/heads/)?(?:feature|fix|chore|docs|refactor|test)/(\d+)(?:-|$)"
 )
 TITLE_ISSUE_RE = re.compile(r"\(#(\d+)\)")
-EPIC_TASK_ITEM_RE = re.compile(r"^\s*-\s*\[([ xX])\]\s+#(\d+)\b", re.MULTILINE)
+_TASK_MARKER_PREFIX = r"\s*(?:[-*+]|\d{1,9}[.)])\s+"
+EPIC_TASK_ITEM_RE = re.compile(
+    rf"^{_TASK_MARKER_PREFIX}\[([ xX])\]\s+#(\d+)\b", re.MULTILINE
+)
+UNCHECKED_TASK_ITEM_RE = re.compile(
+    rf"^{_TASK_MARKER_PREFIX}\[ \]", re.MULTILINE
+)
+_FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}[^`\r\n]*|~{3,}[^\r\n]*)$")
 
 REQUIRED_STATUSES = ("Todo", "In Progress", "In Review", "Done")
 ACTIVE_BASE_BRANCHES = frozenset({"develop", "master"})
@@ -140,8 +147,65 @@ def run_gh_rest_paginated(endpoint: str) -> list[dict[str, Any]]:
     return results
 
 
+def _is_closing_fence(line: str, fence_char: str, min_len: int) -> bool:
+    stripped = line.rstrip("\r\n")
+    lstripped = stripped.lstrip(" ")
+    if len(stripped) - len(lstripped) > 3:
+        return False
+    run = len(lstripped) - len(lstripped.lstrip(fence_char))
+    return run >= min_len and lstripped[run:].strip(" \t") == ""
+
+
+def _split_markdown_fenced_blocks(markdown_text: str) -> list[tuple[bool, str]]:
+    segments: list[tuple[bool, str]] = []
+    buf: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    for line in markdown_text.splitlines(keepends=True):
+        if not in_fence:
+            match = _FENCE_OPEN_RE.match(line.rstrip("\r\n"))
+            if match is not None:
+                if buf:
+                    segments.append((False, "".join(buf)))
+                    buf = []
+                token = match.group(1)
+                fence_char = token[0]
+                fence_len = len(token) - len(token.lstrip(fence_char))
+                in_fence = True
+            buf.append(line)
+        else:
+            buf.append(line)
+            if _is_closing_fence(line, fence_char, fence_len):
+                segments.append((True, "".join(buf)))
+                buf = []
+                in_fence = False
+    if buf:
+        segments.append((in_fence, "".join(buf)))
+    return segments
+
+
 def strip_fenced_code_blocks(markdown_text: str) -> str:
-    return re.sub(r"```.*?```", "", markdown_text, flags=re.DOTALL)
+    return "".join(
+        chunk
+        for is_fenced, chunk in _split_markdown_fenced_blocks(markdown_text)
+        if not is_fenced
+    )
+
+
+def _subn_outside_fenced_blocks(
+    pattern: re.Pattern[str], repl: str, markdown_text: str
+) -> tuple[str, int]:
+    out: list[str] = []
+    total = 0
+    for is_fenced, chunk in _split_markdown_fenced_blocks(markdown_text):
+        if is_fenced:
+            out.append(chunk)
+        else:
+            updated, count = pattern.subn(repl, chunk)
+            out.append(updated)
+            total += count
+    return "".join(out), total
 
 
 def extract_pr_issue_links(
@@ -425,8 +489,10 @@ def _tick_closed_epic_children(
         child = issues.get(child_num)
         if child is None or child.state != "closed":
             continue
-        item_re = re.compile(rf"^(\s*-\s*)\[ \](\s+#{child_num}\b)", re.MULTILINE)
-        updated, n_subs = item_re.subn(r"\1[x]\2", new_body)
+        item_re = re.compile(
+            rf"^({_TASK_MARKER_PREFIX})\[ \](\s+#{child_num}\b)", re.MULTILINE
+        )
+        updated, n_subs = _subn_outside_fenced_blocks(item_re, r"\1[x]\2", new_body)
         if n_subs > 0:
             new_body = updated
             ticked_children.append(child_num)
@@ -461,10 +527,7 @@ def _is_epic_completed(epic: IssueRecord, issues: dict[int, IssueRecord]) -> boo
     )
     if not all_children_closed:
         return False
-    return (
-        re.search(r"^\s*-\s*\[ \]", strip_fenced_code_blocks(epic.body), re.MULTILINE)
-        is None
-    )
+    return UNCHECKED_TASK_ITEM_RE.search(strip_fenced_code_blocks(epic.body)) is None
 
 
 def sync_merged_pr_closures_and_epic_checklists(
@@ -474,7 +537,7 @@ def sync_merged_pr_closures_and_epic_checklists(
     dry_run: bool,
 ) -> tuple[int, int]:
     closed_count = _close_merged_pr_issues(repo, issues, prs, dry_run)
-    epic_updated_count = 0
+    updated_epics: set[int] = set()
 
     progressed = True
     while progressed:
@@ -483,7 +546,7 @@ def sync_merged_pr_closures_and_epic_checklists(
             if epic.state != "open" or not epic.sub_issues:
                 continue
             if _tick_closed_epic_children(repo, epic, issues, dry_run):
-                epic_updated_count += 1
+                updated_epics.add(epic.number)
                 progressed = True
             if _is_epic_completed(epic, issues):
                 print(
@@ -507,7 +570,7 @@ def sync_merged_pr_closures_and_epic_checklists(
                 closed_count += 1
                 progressed = True
 
-    return closed_count, epic_updated_count
+    return closed_count, len(updated_epics)
 
 
 def add_item_to_project(project_id: str, content_node_id: str) -> str:

@@ -822,7 +822,10 @@ def _verify_safety_vcd_version(
             str(bad_nsx),
         ]
     else:
-        return
+        raise AssertionError(
+            "Safety VCD version check requires nsx, nsxc, or nsx-frontend-standalone; "
+            f"got {sorted(tested_bins)!r}"
+        )
     v_proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
     assert v_proc.returncode == 1 and vcd_out.is_file(), (
         f"Expected violation VCD from {cmd}: rc={v_proc.returncode} stderr={v_proc.stderr}"
