@@ -67,7 +67,13 @@ jobs:
           CPP_EXACT = {"CMakeLists.txt", "VERSION", ".clang-tidy", ".jscpd.json", ".github/workflows/build-and-test.yml"}
           CPP_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/tools/", "scripts/", "cmake/")
 
-          SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "third_party"}
+          SUB_EXACT = {
+              "CMakeLists.txt",
+              ".gitmodules",
+              ".github/workflows/build-and-test.yml",
+              "scripts/test_submodules.sh",
+              "third_party",
+          }
           SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "cmake/", "third_party/")
 
           UI_EXACT = {".github/workflows/build-and-test.yml"}
@@ -424,10 +430,11 @@ jobs:
           key: compliance-cache-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
           restore-keys: |
             compliance-cache-${{ runner.os }}-
-      - name: Run triple-adapter compliance suite and trace RTM check
+      - name: Run triple-adapter compliance suite (-O2 and -O0) and trace RTM check
         run: |
           source scripts/env.sh
           python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py
+          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py --opt-level O0
           python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_quint_adapter.py
           python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sim_adapter.py
           python3 specs/tools/rtm.py --check --require-phase 5 --trace-file build/Acc.ctest.trace.json --trace-file build/MultiFile.ctest.trace.json
@@ -437,7 +444,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.submodules == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -452,7 +459,7 @@ jobs:
             git submodule update --init third_party/turboV
           else
             git submodule update --init third_party/rv32x_dev
-            git -C third_party/rv32x_dev submodule update --init integration/mmcspi FPGA/SDRAM_Controler
+            git -C third_party/rv32x_dev submodule update --init integration/mmcspi FPGA/SDRAM_Controler software/opensbi
             git -C third_party/rv32x_dev submodule update --init --recursive software/riscv-tests
           fi
       - name: Install build, Verilator, and RISC-V cross-compilation packages
@@ -461,7 +468,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             ninja-build cmake make clang lld g++ verilator \
             gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
-            binutils-multiarch binutils-multiarch-dev libiberty-dev zlib1g-dev bc patch
+            linux-libc-dev-riscv64-cross \
+            binutils-multiarch binutils-multiarch-dev libiberty-dev zlib1g-dev \
+            bison flex m4 device-tree-compiler cpio libssl-dev libelf-dev rsync bc patch
       - name: Cache CIRCT SDK
         id: circt-cache
         uses: actions/cache@v5
@@ -482,13 +491,28 @@ jobs:
           path: |
             /tmp/host-tools
             /tmp/rv32-musl
-          key: rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
+          key: rv32-host-tools-v2-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
           restore-keys: |
-            rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-
-      - name: Build nsxc and run submodule regression suite
+            rv32-host-tools-v2-${{ runner.os }}-${{ matrix.submodule }}-
+      - name: Cache rv32x Linux, OpenSBI, and BusyBox build artifacts
+        if: matrix.submodule == 'rv32x'
+        uses: actions/cache@v5
+        with:
+          path: |
+            /tmp/linux_build/busybox
+            /tmp/linux_build/linux
+            /tmp/linux_build/opensbi
+            /tmp/linux_build/rv32xsoc.dtb
+          key: rv32x-linux-build-v3-${{ runner.os }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/rv32x_dev/scripts/nsx/build_and_run_linux.sh', 'third_party/rv32x_dev/scripts/nsx/patches/opensbi-rv32xsoc.patch', 'third_party/rv32x_dev/software/bootrom/rv32xsoc.dts') }}
+      - name: Build nsxc and run submodule regression suite (-O2 and -O0)
         run: |
           source scripts/env.sh
-          ./scripts/test_submodules.sh --only "${{ matrix.submodule }}"
+          O2_EXTRA_ARGS=()
+          if [[ "${{ matrix.submodule }}" == "rv32x" ]]; then
+            O2_EXTRA_ARGS+=(--with-linux)
+          fi
+          ./scripts/test_submodules.sh --only "${{ matrix.submodule }}" --opt-level O2 "${O2_EXTRA_ARGS[@]}"
+          ./scripts/test_submodules.sh --skip-nsxc-build --only "${{ matrix.submodule }}" --opt-level O0
       - name: Run formal verification sweep (BMC & --prove) on ${{ matrix.submodule }}
         run: |
           source scripts/env.sh

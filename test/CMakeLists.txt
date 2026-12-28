@@ -497,6 +497,14 @@ if(NSX_FIRTOOL_EXE)
               --verilator "${NSX_VERILATOR_EXE}"
               --work-dir "${CMAKE_BINARY_DIR}/sim_runtime_test"
     )
+    add_test(
+      NAME nsx_o0_o2_equivalence_e2e
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_o0_o2_equivalence.py"
+              --nsx $<TARGET_FILE:nsx>
+              --nsxc $<TARGET_FILE:nsxc>
+              --firtool "${NSX_FIRTOOL_EXE}"
+              --verilator "${NSX_VERILATOR_EXE}"
+    )
   endif()
   add_test(
     NAME nsx_cli_compliance
@@ -513,3 +521,31 @@ if(NSX_FIRTOOL_EXE)
             --with-firtool
   )
 endif()
+
+set(_nsx_submod_firtool_args)
+if(NSX_FIRTOOL_EXE)
+  list(APPEND _nsx_submod_firtool_args --firtool "${NSX_FIRTOOL_EXE}")
+endif()
+foreach(_nsx_submod IN ITEMS turbov rv32x)
+  foreach(_nsx_opt IN ITEMS O2 O0)
+    string(TOLOWER "${_nsx_opt}" _nsx_opt_low)
+    set(_nsx_sub_tname "nsx_submodule_${_nsx_submod}_${_nsx_opt_low}")
+    add_test(
+      NAME "${_nsx_sub_tname}"
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_SOURCE_DIR}/test/e2e/run_submodule_ctest.py"
+              --submodule "${_nsx_submod}"
+              --opt-level "${_nsx_opt}"
+              --nsxc $<TARGET_FILE:nsxc>
+              --work-dir "${CMAKE_BINARY_DIR}/ctest-submodules-${_nsx_submod}-${_nsx_opt}"
+              --cmake-enabled "${NSX_ENABLE_SUBMODULE_CTEST}"
+              ${_nsx_submod_firtool_args}
+    )
+    set_tests_properties("${_nsx_sub_tname}" PROPERTIES
+      SKIP_RETURN_CODE 77
+      LABELS "submodule"
+      RESOURCE_LOCK nsx_submodule_lock
+      TIMEOUT 1800
+    )
+  endforeach()
+endforeach()

@@ -78,7 +78,10 @@ struct EmittedInstanceBinding {
 
 struct EmittedInstanceSpec {
   std::string targetModuleName;
+  std::string externalDeclaredName;
+  bool isExternal = false;
   std::string instanceSvIdent;
+  std::vector<StructuredParam> paramOverrides;
   std::vector<EmittedInstanceBinding> bindings;
 };
 
@@ -163,6 +166,7 @@ struct BehaviorSymTable {
   std::string defaultClockLogical;
   std::string defaultResetLogical;
   bool defaultHasReset = false;
+  std::string unconnectedClockWireSv;
   std::string simTimeRegSv;
   std::string simRandRegSv;
   std::unordered_map<std::string, BehaviorSymInfo> byLogical;
@@ -217,12 +221,15 @@ std::string formatSourceLocComment(const SourceLoc &loc,
 void writeModuleOpenHeader(std::ostringstream &os, const StructuredModule &mod,
                            const ResolvedModulePlan &plan,
                            bool emitVisibilityAttrs = false);
+void writeModuleCloseFooter(std::ostringstream &os,
+                            const ResolvedModulePlan &plan);
 void writeFsmDeclarations(std::ostringstream &os,
                           const std::vector<EmittedFsmSpec> &fsms,
                           bool emitInitComments,
                           bool emitVisibilityAttrs = false);
 void writeChildInstances(std::ostringstream &os,
-                         const std::vector<EmittedInstanceSpec> &instances);
+                         const std::vector<EmittedInstanceSpec> &instances,
+                         bool emitExternalStubs = true);
 
 std::string formatPureExpr(const StructuredExpr &e,
                            const BehaviorSymTable &syms);
@@ -279,6 +286,7 @@ struct BehaviorEmitEnv {
   WriteStats stats;
   std::vector<InoutHelperDrive> inoutHelpers;
   std::unordered_map<const StructuredStmt *, size_t> stmtToInoutIdx;
+  std::unordered_map<const StructuredExpr *, size_t> callArgExprToInoutIdx;
   std::vector<MonitorTaskSpec> monitors;
   std::unordered_map<const StructuredStmt *, size_t> stmtToMonitorIdx;
   std::string combUnpackTmpSv;

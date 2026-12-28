@@ -20,9 +20,11 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant> // IWYU pragma: keep
 #include <vector>
 
 namespace nsx::verify {
@@ -144,7 +146,7 @@ struct SVLitData {
 };
 
 struct SVTok {
-  enum class Kind { Eof, Ident, Num, Str, Sym };
+  enum class Kind { Eof, Ident, Num, CastWidth, Str, Sym };
   Kind kind = Kind::Eof;
   std::string text;
   SVLitData lit;
@@ -392,6 +394,10 @@ struct SVLexer {
                         std::string &errOut) {
     ++pos; // consume '\''
     char ch = peek();
+    if (!widthOpt.has_value() && ch == '(') {
+      tokOut = {SVTok::Kind::Sym, "'", {}};
+      return true;
+    }
     if (!widthOpt.has_value() && isUnbasedFillChar(ch)) {
       ++pos;
       tokOut.kind = SVTok::Kind::Num;
@@ -437,6 +443,19 @@ struct SVLexer {
         errOut = "invalid bit-width prefix '" + dec + "' in SV literal";
         return false;
       }
+      size_t afterTick = look + 1U;
+      while (afterTick < src.size() &&
+             (src[afterTick] == ' ' || src[afterTick] == '\t')) {
+        ++afterTick;
+      }
+      if (afterTick < src.size() && src[afterTick] == '(') {
+        pos = look + 1U;
+        tokOut.kind = SVTok::Kind::CastWidth;
+        tokOut.text = dec;
+        tokOut.lit.hasWidth = true;
+        tokOut.lit.width = wVal;
+        return true;
+      }
       pos = look;
       return lexApostropheLit(wVal, tokOut, errOut);
     }
@@ -461,7 +480,8 @@ struct SVLexer {
       }
     }
     for (std::string_view duo : {"==", "!=", "<=", ">=", "<<", ">>", "&&",
-                                 "||", "~&", "~|", "~^", "^~", "+:", "-:"}) {
+                                 "||", "~&", "~|", "~^", "^~", "+:", "-:",
+                                 "|="}) {
       if (rem.size() >= 2U && rem.substr(0, 2U) == duo) {
         pos += 2U;
         return {SVTok::Kind::Sym, std::string(duo), {}};
@@ -549,6 +569,7 @@ struct SVExpr {
     Ident,
     CastSigned,
     CastUnsigned,
+    CastWidth,
     BitSel,
     DynBitSel,
     Slice,
@@ -577,19 +598,28 @@ struct SVStmt {
     Noop,
     Block,
     IfElse,
+    ForLoop,
     Nonblock,
+    NonblockSlice,
+    NonblockDynBit,
     Blocking,
+    BlockingSlice,
+    BlockingDynBit,
     MemNonblock,
     MemBlocking,
   };
   Kind kind = Kind::Noop;
   std::string target;
+  unsigned hi = 0;
+  unsigned lo = 0;
   SVExprPtr cond;
   SVExprPtr addr;
   SVExprPtr rhs;
   std::vector<std::shared_ptr<SVStmt>> stmts;
   std::shared_ptr<SVStmt> thenStmt;
   std::shared_ptr<SVStmt> elseStmt;
+  std::shared_ptr<SVStmt> initStmt;
+  std::shared_ptr<SVStmt> stepStmt;
 };
 
 using SVStmtPtr = std::shared_ptr<SVStmt>;
@@ -643,8 +673,48 @@ struct SVModuleAst {
   std::vector<SVAssignDecl> assigns;
   std::vector<SVAlwaysBlock> alwaysBlocks;
   std::vector<SVStmtPtr> initialBlocks;
+  std::unordered_set<std::string> localVarNames;
+  std::unordered_set<std::string> localMemNames;
   bool hasSubmoduleInstances = false;
+  unsigned inlinedDepth = 0;
 };
+
+SVExprPtr cloneSvExprWithRename(
+    const SVExprPtr &e,
+    const std::function<std::string(const std::string &)> &ren) {
+  if (!e)
+    return nullptr;
+  auto cp = std::make_shared<SVExpr>(*e);
+  if (cp->kind == SVExpr::Kind::Ident)
+    cp->name = ren(cp->name);
+  cp->args.clear();
+  cp->args.reserve(e->args.size());
+  for (const auto &a : e->args)
+    cp->args.push_back(cloneSvExprWithRename(a, ren));
+  return cp;
+}
+
+SVStmtPtr cloneSvStmtWithRename(
+    const SVStmtPtr &st,
+    const std::function<std::string(const std::string &)> &ren) {
+  if (!st)
+    return nullptr;
+  auto cp = std::make_shared<SVStmt>(*st);
+  if (!cp->target.empty())
+    cp->target = ren(cp->target);
+  cp->cond = cloneSvExprWithRename(st->cond, ren);
+  cp->addr = cloneSvExprWithRename(st->addr, ren);
+  cp->rhs = cloneSvExprWithRename(st->rhs, ren);
+  cp->stmts.clear();
+  cp->stmts.reserve(st->stmts.size());
+  for (const auto &sub : st->stmts)
+    cp->stmts.push_back(cloneSvStmtWithRename(sub, ren));
+  cp->thenStmt = cloneSvStmtWithRename(st->thenStmt, ren);
+  cp->elseStmt = cloneSvStmtWithRename(st->elseStmt, ren);
+  cp->initStmt = cloneSvStmtWithRename(st->initStmt, ren);
+  cp->stepStmt = cloneSvStmtWithRename(st->stepStmt, ren);
+  return cp;
+}
 
 bool isSvComparisonOp(std::string_view op) {
   static constexpr std::array<std::string_view, 8> kOps = {
@@ -662,8 +732,8 @@ bool isSvLogicalOp(std::string_view op) {
 }
 
 bool isSvContextArithBitOp(std::string_view op) {
-  static constexpr std::array<std::string_view, 8> kOps = {
-      "+", "-", "*", "&", "|", "^", "~^", "^~"};
+  static constexpr std::array<std::string_view, 10> kOps = {
+      "+", "-", "*", "/", "%", "&", "|", "^", "~^", "^~"};
   return std::any_of(kOps.begin(), kOps.end(),
                      [&](std::string_view k) { return op == k; });
 }
@@ -696,10 +766,65 @@ SVExprPtr makeSvBin(std::string op, SVExprPtr lhs, SVExprPtr rhs) {
   return n;
 }
 
+SVExprPtr makeSvWidthCast(unsigned width, SVExprPtr arg) {
+  auto n = std::make_shared<SVExpr>();
+  n->kind = SVExpr::Kind::CastWidth;
+  n->count = std::max(1U, width);
+  n->args.push_back(std::move(arg));
+  return n;
+}
+
+SVExprPtr makeSvSlice(SVExprPtr base, unsigned hi, unsigned lo) {
+  auto n = std::make_shared<SVExpr>();
+  if (hi == lo) {
+    n->kind = SVExpr::Kind::BitSel;
+    n->lo = lo;
+  } else {
+    n->kind = SVExpr::Kind::Slice;
+    n->hi = hi;
+    n->lo = lo;
+  }
+  n->args.push_back(std::move(base));
+  return n;
+}
+
+struct SVStructField {
+  std::string name;
+  unsigned msb = 0;
+  unsigned lsb = 0;
+  unsigned width = 1;
+  std::string structType;
+};
+
+struct SVStructDef {
+  std::string name;
+  unsigned width = 1;
+  std::vector<SVStructField> fields;
+};
+
+struct SVStructLeaf {
+  std::string varName;
+  unsigned msb = 0;
+  unsigned lsb = 0;
+  unsigned width = 1;
+};
+
 struct SVParser {
   const std::vector<SVTok> &toks;
   size_t pos = 0;
   std::string err;
+  std::unordered_map<std::string, SVStructDef> structs;
+  std::unordered_map<std::string, unsigned> enumWidths;
+  std::unordered_map<std::string, SVLitData> enumConsts;
+  std::unordered_map<std::string, SVStructDef> cuStructs;
+  std::unordered_map<std::string, unsigned> cuEnumWidths;
+  std::unordered_map<std::string, SVLitData> cuEnumConsts;
+  std::unordered_map<std::string, std::string> splitStructs;
+  std::unordered_map<std::string, std::string> packedStructs;
+  std::unordered_map<std::string, std::pair<std::string, unsigned>>
+      structArrays;
+  std::unordered_set<std::string> memVarNames;
+  unsigned nextTmpId = 0;
 
   const SVTok &peek(size_t off = 0) const {
     return (pos + off < toks.size()) ? toks[pos + off] : toks.back();
@@ -845,26 +970,110 @@ struct SVParser {
     return parseConcatTail();
   }
 
-  SVExprPtr parsePrimary() {
-    if (peek().kind == SVTok::Kind::Ident) {
-      std::string nm = advance().text;
-      if (nm == "$signed" || nm == "$unsigned") {
-        if (!expectSym("("))
-          return nullptr;
-        SVExprPtr inner = parseExpr();
-        if (!inner || !expectSym(")"))
-          return nullptr;
-        auto castNode = std::make_shared<SVExpr>();
-        castNode->kind = (nm == "$signed") ? SVExpr::Kind::CastSigned
-                                           : SVExpr::Kind::CastUnsigned;
-        castNode->args.push_back(std::move(inner));
-        return castNode;
+  void clearPerModuleScope() {
+    structs = cuStructs;
+    enumWidths = cuEnumWidths;
+    enumConsts = cuEnumConsts;
+    splitStructs.clear();
+    packedStructs.clear();
+    structArrays.clear();
+    memVarNames.clear();
+  }
+
+  std::optional<unsigned> lookupCustomTypeWidth(const std::string &nm) const {
+    auto sit = structs.find(nm);
+    if (sit != structs.end())
+      return sit->second.width;
+    auto eit = enumWidths.find(nm);
+    if (eit != enumWidths.end())
+      return eit->second;
+    return std::nullopt;
+  }
+
+  void collectStructLeaves(const std::string &prefix,
+                           const std::string &stName, unsigned baseLo,
+                           std::vector<SVStructLeaf> &out) const {
+    auto sit = structs.find(stName);
+    if (sit == structs.end())
+      return;
+    for (const auto &fld : sit->second.fields) {
+      std::string sub = prefix + "__m__" + fld.name;
+      unsigned lo = baseLo + fld.lsb;
+      if (!fld.structType.empty() && structs.count(fld.structType) > 0U) {
+        collectStructLeaves(sub, fld.structType, lo, out);
+      } else {
+        unsigned hi = baseLo + fld.msb;
+        out.push_back({std::move(sub), hi, lo, fld.width});
       }
-      auto idNode = std::make_shared<SVExpr>();
-      idNode->kind = SVExpr::Kind::Ident;
-      idNode->name = std::move(nm);
-      return idNode;
     }
+  }
+
+  SVExprPtr buildSplitStructConcat(const std::string &prefix,
+                                   const std::string &stName) const {
+    std::vector<SVStructLeaf> leaves;
+    collectStructLeaves(prefix, stName, 0U, leaves);
+    std::vector<SVExprPtr> parts;
+    parts.reserve(leaves.size());
+    for (const auto &lf : leaves) {
+      auto id = std::make_shared<SVExpr>();
+      id->kind = SVExpr::Kind::Ident;
+      id->name = lf.varName;
+      parts.push_back(std::move(id));
+    }
+    if (parts.size() == 1U)
+      return parts[0];
+    auto cat = std::make_shared<SVExpr>();
+    cat->kind = SVExpr::Kind::Concat;
+    cat->args = std::move(parts);
+    return cat;
+  }
+
+  SVExprPtr parsePrimaryIdent() {
+    std::string nm = advance().text;
+    if (nm == "$signed" || nm == "$unsigned") {
+      if (!expectSym("("))
+        return nullptr;
+      SVExprPtr inner = parseExpr();
+      if (!inner || !expectSym(")"))
+        return nullptr;
+      auto castNode = std::make_shared<SVExpr>();
+      castNode->kind = (nm == "$signed") ? SVExpr::Kind::CastSigned
+                                         : SVExpr::Kind::CastUnsigned;
+      castNode->args.push_back(std::move(inner));
+      return castNode;
+    }
+    if (isSym("'") && isSym("(", 1U)) {
+      unsigned cw = lookupCustomTypeWidth(nm).value_or(1U);
+      advance();
+      advance();
+      SVExprPtr inner = parseExpr();
+      return (inner && expectSym(")")) ? makeSvWidthCast(cw, std::move(inner))
+                                       : nullptr;
+    }
+    auto eit = enumConsts.find(nm);
+    if (eit != enumConsts.end()) {
+      auto litNode = std::make_shared<SVExpr>();
+      litNode->kind = SVExpr::Kind::Lit;
+      litNode->lit = eit->second;
+      return litNode;
+    }
+    auto idNode = std::make_shared<SVExpr>();
+    idNode->kind = SVExpr::Kind::Ident;
+    idNode->name = std::move(nm);
+    return idNode;
+  }
+
+  SVExprPtr parsePrimary() {
+    if (peek().kind == SVTok::Kind::CastWidth) {
+      unsigned cw = advance().lit.width;
+      if (!expectSym("("))
+        return nullptr;
+      SVExprPtr inner = parseExpr();
+      return (inner && expectSym(")")) ? makeSvWidthCast(cw, std::move(inner))
+                                       : nullptr;
+    }
+    if (peek().kind == SVTok::Kind::Ident)
+      return parsePrimaryIdent();
     if (peek().kind == SVTok::Kind::Num) {
       auto litNode = std::make_shared<SVExpr>();
       litNode->kind = SVExpr::Kind::Lit;
@@ -937,11 +1146,83 @@ struct SVParser {
     return dbs;
   }
 
+  SVExprPtr materializeSplitIdentIfNeeded(SVExprPtr cur) const {
+    if (cur && cur->kind == SVExpr::Kind::Ident) {
+      auto sit = splitStructs.find(cur->name);
+      if (sit != splitStructs.end())
+        return buildSplitStructConcat(cur->name, sit->second);
+    }
+    return cur;
+  }
+
+  SVExprPtr parseMemberDotPostfix(SVExprPtr cur, std::string &packedType) {
+    advance(); // consume '.'
+    std::string fname;
+    if (!expectIdent(fname))
+      return nullptr;
+    if (cur->kind == SVExpr::Kind::Ident) {
+      auto sit = splitStructs.find(cur->name);
+      if (sit != splitStructs.end()) {
+        const auto &sd = structs.at(sit->second);
+        auto fit = std::find_if(sd.fields.begin(), sd.fields.end(),
+                                [&](const auto &f) { return f.name == fname; });
+        if (fit == sd.fields.end()) {
+          err = "unknown struct member '" + fname + "'";
+          return nullptr;
+        }
+        cur->name += "__m__" + fname;
+        packedType.clear();
+        return cur;
+      }
+    }
+    auto pit = structs.find(packedType);
+    if (pit == structs.end()) {
+      err = "member access '." + fname + "' on non-struct SV expression";
+      return nullptr;
+    }
+    const auto &sd = pit->second;
+    auto fit = std::find_if(sd.fields.begin(), sd.fields.end(),
+                            [&](const auto &f) { return f.name == fname; });
+    if (fit == sd.fields.end()) {
+      err = "unknown field '" + fname + "' on struct '" + packedType + "'";
+      return nullptr;
+    }
+    packedType = fit->structType;
+    if (sd.width <= 1U && fit->msb == 0U && fit->lsb == 0U)
+      return cur;
+    return makeSvSlice(std::move(cur), fit->msb, fit->lsb);
+  }
+
   SVExprPtr parsePostfix() {
     SVExprPtr cur = parsePrimary();
-    while (cur && isSym("["))
+    if (!cur)
+      return nullptr;
+    std::string packedType;
+    if (cur->kind == SVExpr::Kind::Ident &&
+        packedStructs.count(cur->name) > 0U) {
+      packedType = packedStructs.at(cur->name);
+    }
+    while (cur && (isSym("[") || isSym("."))) {
+      if (isSym(".")) {
+        cur = parseMemberDotPostfix(std::move(cur), packedType);
+        continue;
+      }
+      if (cur->kind == SVExpr::Kind::Ident &&
+          structArrays.count(cur->name) > 0U &&
+          peek(1U).kind == SVTok::Kind::Num && isSym("]", 2U)) {
+        advance();
+        unsigned idx = 0;
+        if (!parseConstNat(idx) || !expectSym("]"))
+          return nullptr;
+        cur->name += "__" + std::to_string(idx);
+        packedType.clear();
+        continue;
+      }
+      cur = materializeSplitIdentIfNeeded(std::move(cur));
+      packedType.clear();
       cur = parseBracketSelect(std::move(cur));
-    return cur;
+    }
+    return materializeSplitIdentIfNeeded(std::move(cur));
   }
 
   SVExprPtr parseUnary() {
@@ -956,13 +1237,13 @@ struct SVParser {
   static int binOpPrecedence(const SVTok &t) {
     if (t.kind != SVTok::Kind::Sym)
       return -1;
-    static constexpr std::array<std::pair<std::string_view, int>, 22>
+    static constexpr std::array<std::pair<std::string_view, int>, 24>
         kPrecTable = {{
-            {"*", 10},  {"+", 9},   {"-", 9},   {"<<", 8},  {">>", 8},
-            {"<<<", 8}, {">>>", 8}, {"<", 7},   {"<=", 7},  {">", 7},
-            {">=", 7},  {"==", 6},  {"!=", 6},  {"===", 6}, {"!==", 6},
-            {"&", 5},   {"^", 4},   {"~^", 4},  {"^~", 4},  {"|", 3},
-            {"&&", 2},  {"||", 1},
+            {"*", 10},  {"/", 10},  {"%", 10},  {"+", 9},   {"-", 9},
+            {"<<", 8},  {">>", 8},  {"<<<", 8}, {">>>", 8}, {"<", 7},
+            {"<=", 7},  {">", 7},   {">=", 7},  {"==", 6},  {"!=", 6},
+            {"===", 6}, {"!==", 6}, {"&", 5},   {"^", 4},   {"~^", 4},
+            {"^~", 4},  {"|", 3},   {"&&", 2},  {"||", 1},
         }};
     for (const auto &[sym, prec] : kPrecTable) {
       if (t.text == sym)
@@ -1118,9 +1399,182 @@ struct SVParser {
     return acc;
   }
 
+  bool parseOneStructTypedefField(
+      std::tuple<std::string, unsigned, std::string> &out) {
+    unsigned mw = 1U;
+    std::string subSt;
+    if (isIdent("logic") || isIdent("bit") || isIdent("reg")) {
+      advance();
+      bool sgn = false;
+      if (!parseOptionalSignAndRange(sgn, mw))
+        return false;
+    } else {
+      std::string mTy;
+      if (!expectIdent(mTy))
+        return false;
+      auto tw = lookupCustomTypeWidth(mTy);
+      if (!tw) {
+        err = "unknown type '" + mTy + "' in struct typedef";
+        return false;
+      }
+      mw = *tw;
+      if (structs.count(mTy) > 0U)
+        subSt = mTy;
+    }
+    std::string mName;
+    if (!expectIdent(mName) || !expectSym(";"))
+      return false;
+    out = {std::move(mName), std::max(1U, mw), std::move(subSt)};
+    return true;
+  }
+
+  bool parseStructTypedefBody() {
+    advance(); // consume 'struct'
+    if (isIdent("packed"))
+      advance();
+    if (isIdent("signed") || isIdent("unsigned"))
+      advance();
+    if (!expectSym("{"))
+      return false;
+    std::vector<std::tuple<std::string, unsigned, std::string>> raw;
+    while (!isSym("}") && peek().kind != SVTok::Kind::Eof) {
+      std::tuple<std::string, unsigned, std::string> field;
+      if (!parseOneStructTypedefField(field))
+        return false;
+      raw.push_back(std::move(field));
+    }
+    std::string tName;
+    if (!expectSym("}") || !expectIdent(tName) || !expectSym(";"))
+      return false;
+    unsigned totalW = 0U;
+    for (const auto &[nm, w, st] : raw) {
+      (void)nm;
+      (void)st;
+      totalW += w;
+    }
+    totalW = std::max(1U, totalW);
+    SVStructDef sd{tName, totalW, {}};
+    unsigned rem = totalW;
+    for (const auto &[nm, w, st] : raw) {
+      unsigned lsb = rem - w;
+      unsigned msb = lsb + w - 1U;
+      rem = lsb;
+      sd.fields.push_back({nm, msb, lsb, w, st});
+    }
+    structs[tName] = std::move(sd);
+    return true;
+  }
+
+  bool parseEnumBaseWidth(unsigned &ewOut) {
+    ewOut = 32U;
+    if (!isIdent("logic") && !isIdent("bit") && !isIdent("reg") &&
+        !isIdent("int") && !isIdent("integer")) {
+      return true;
+    }
+    const bool isInt = isIdent("int") || isIdent("integer");
+    advance();
+    bool sgn = false;
+    return isInt || parseOptionalSignAndRange(sgn, ewOut);
+  }
+
+  bool parseEnumTypedefBody() {
+    advance(); // consume 'enum'
+    unsigned ew = 32U;
+    if (!parseEnumBaseWidth(ew) || !expectSym("{"))
+      return false;
+    unsigned nextOrd = 0U;
+    while (!isSym("}") && peek().kind != SVTok::Kind::Eof) {
+      std::string item;
+      if (!expectIdent(item))
+        return false;
+      SVLitData lit;
+      lit.hasWidth = true;
+      lit.width = ew;
+      lit.valBin = uint64ToBinWidth(ew, nextOrd);
+      lit.zBin.assign(ew, '0');
+      lit.xBin.assign(ew, '0');
+      if (isSym("=")) {
+        advance();
+        SVExprPtr valE = parseExpr();
+        if (!valE || valE->kind != SVExpr::Kind::Lit) {
+          err = "expected literal enum initializer for '" + item + "'";
+          return false;
+        }
+        lit = valE->lit;
+        lit.hasWidth = true;
+        lit.width = ew;
+        lit.valBin = fitBinToWidth(lit.valBin, ew, '0');
+        lit.zBin = fitBinToWidth(lit.zBin, ew, '0');
+        lit.xBin = fitBinToWidth(lit.xBin, ew, '0');
+        unsigned parsed = 0;
+        if (binToSmallNat(lit.valBin, parsed))
+          nextOrd = parsed + 1U;
+      } else {
+        ++nextOrd;
+      }
+      enumConsts[item] = std::move(lit);
+      if (isSym(","))
+        advance();
+    }
+    std::string tName;
+    if (!expectSym("}") || !expectIdent(tName) || !expectSym(";"))
+      return false;
+    enumWidths[tName] = ew;
+    return true;
+  }
+
+  bool parseTypedefDecl() {
+    advance(); // consume 'typedef'
+    if (isIdent("struct"))
+      return parseStructTypedefBody();
+    if (isIdent("enum"))
+      return parseEnumTypedefBody();
+    err = "unsupported typedef in SV";
+    return false;
+  }
+
   bool isLocalBlockDeclStart() const {
-    return isIdent("automatic") || isIdent("var") || isIdent("logic") ||
-           isIdent("reg") || isIdent("integer");
+    if (isIdent("automatic") || isIdent("var") || isIdent("logic") ||
+        isIdent("reg") || isIdent("integer") || isIdent("int")) {
+      return true;
+    }
+    if (peek().kind == SVTok::Kind::Ident && peek(1U).kind == SVTok::Kind::Ident)
+      return lookupCustomTypeWidth(peek().text).has_value();
+    return false;
+  }
+
+  bool parseOneLocalBlockDeclarator(SVModuleAst &mod, unsigned w,
+                                    bool isSigned,
+                                    const std::string &customStruct,
+                                    std::vector<SVStmtPtr> &outStmts) {
+    std::string vname;
+    if (!expectIdent(vname))
+      return false;
+    if (isSym("[")) {
+      unsigned depth = 1U;
+      if (!parseUnpackedDepth(depth))
+        return false;
+      mod.mems.push_back({vname, depth, w, isSigned});
+      mod.localMemNames.insert(vname);
+      memVarNames.insert(vname);
+      return true;
+    }
+    mod.regs.push_back({vname, w, isSigned, nullptr});
+    mod.localVarNames.insert(vname);
+    if (!customStruct.empty())
+      packedStructs[vname] = customStruct;
+    if (isSym("=")) {
+      advance();
+      SVExprPtr rhs = parseExpr();
+      if (!rhs)
+        return false;
+      auto assignSt = std::make_shared<SVStmt>();
+      assignSt->kind = SVStmt::Kind::Blocking;
+      assignSt->target = vname;
+      assignSt->rhs = std::move(rhs);
+      outStmts.push_back(std::move(assignSt));
+    }
+    return true;
   }
 
   bool parseLocalBlockDecl(SVModuleAst &mod,
@@ -1129,29 +1583,28 @@ struct SVParser {
       advance();
     if (isIdent("var"))
       advance();
-    bool isInt = isIdent("integer");
-    if (isIdent("logic") || isIdent("reg") || isIdent("integer"))
+    bool isSigned = false;
+    unsigned w = 1U;
+    std::string customStruct;
+    if (isIdent("integer") || isIdent("int")) {
       advance();
-    bool isSigned = isInt;
-    unsigned w = isInt ? 32U : 1U;
-    if (!isInt && !parseOptionalSignAndRange(isSigned, w))
-      return false;
+      isSigned = true;
+      w = 32U;
+    } else if (isIdent("logic") || isIdent("reg")) {
+      advance();
+      if (!parseOptionalSignAndRange(isSigned, w))
+        return false;
+    } else {
+      std::string ty = advance().text;
+      w = lookupCustomTypeWidth(ty).value_or(1U);
+      if (structs.count(ty) > 0U)
+        customStruct = ty;
+    }
 
     while (true) {
-      std::string vname;
-      if (!expectIdent(vname))
+      if (!parseOneLocalBlockDeclarator(mod, w, isSigned, customStruct,
+                                        outStmts)) {
         return false;
-      mod.regs.push_back({vname, w, isSigned, nullptr});
-      if (isSym("=")) {
-        advance();
-        SVExprPtr rhs = parseExpr();
-        if (!rhs)
-          return false;
-        auto assignSt = std::make_shared<SVStmt>();
-        assignSt->kind = SVStmt::Kind::Blocking;
-        assignSt->target = vname;
-        assignSt->rhs = std::move(rhs);
-        outStmts.push_back(std::move(assignSt));
       }
       if (!isSym(","))
         break;
@@ -1195,40 +1648,238 @@ struct SVParser {
     return blk;
   }
 
-  SVStmtPtr parseTargetAssignStmt() {
-    std::string target = advance().text;
-    if (!target.empty() && target[0] == '$')
-      return skipSystemTaskCall();
+  SVStmtPtr buildWholeSplitStructAssign(SVModuleAst &mod,
+                                        const std::string &prefix,
+                                        const std::string &stName,
+                                        bool isNonblock, bool isOrEq,
+                                        SVExprPtr rhs) {
+    const auto &sd = structs.at(stName);
+    std::vector<SVStructLeaf> leaves;
+    collectStructLeaves(prefix, stName, 0U, leaves);
+    auto blk = std::make_shared<SVStmt>();
+    blk->kind = SVStmt::Kind::Block;
+    SVExprPtr srcExpr = makeSvWidthCast(sd.width, std::move(rhs));
+    if (!isNonblock) {
+      std::string tmp = "__nsx_stmp_" + std::to_string(nextTmpId++);
+      mod.regs.push_back({tmp, sd.width, false, nullptr});
+      mod.localVarNames.insert(tmp);
+      auto pre = std::make_shared<SVStmt>();
+      pre->kind = SVStmt::Kind::Blocking;
+      pre->target = tmp;
+      pre->rhs = std::move(srcExpr);
+      blk->stmts.push_back(std::move(pre));
+      auto tmpRef = std::make_shared<SVExpr>();
+      tmpRef->kind = SVExpr::Kind::Ident;
+      tmpRef->name = tmp;
+      srcExpr = std::move(tmpRef);
+    }
+    for (const auto &lf : leaves) {
+      auto sub = std::make_shared<SVStmt>();
+      sub->kind =
+          isNonblock ? SVStmt::Kind::Nonblock : SVStmt::Kind::Blocking;
+      sub->target = lf.varName;
+      SVExprPtr part = (sd.width <= 1U && lf.msb == 0U && lf.lsb == 0U)
+                           ? srcExpr
+                           : makeSvSlice(srcExpr, lf.msb, lf.lsb);
+      if (isOrEq) {
+        auto selfId = std::make_shared<SVExpr>();
+        selfId->kind = SVExpr::Kind::Ident;
+        selfId->name = lf.varName;
+        part = makeSvBin("|", std::move(selfId), std::move(part));
+      }
+      sub->rhs = std::move(part);
+      blk->stmts.push_back(std::move(sub));
+    }
+    return blk;
+  }
 
-    SVExprPtr addrExpr;
-    if (isSym("[")) {
+  bool resolvePackedFieldSlice(const std::string &startSt, unsigned &hiOut,
+                               unsigned &loOut) {
+    std::string curSt = startSt;
+    unsigned baseLo = 0U;
+    while (isSym(".")) {
       advance();
-      addrExpr = parseExpr();
-      if (!addrExpr || !expectSym("]"))
-        return nullptr;
+      std::string fn;
+      if (!expectIdent(fn) || structs.count(curSt) == 0U) {
+        err = "invalid packed struct member target";
+        return false;
+      }
+      const auto &sd = structs.at(curSt);
+      auto fit = std::find_if(sd.fields.begin(), sd.fields.end(),
+                              [&](const auto &f) { return f.name == fn; });
+      if (fit == sd.fields.end()) {
+        err = "unknown struct field '" + fn + "'";
+        return false;
+      }
+      loOut = baseLo + fit->lsb;
+      hiOut = baseLo + fit->msb;
+      baseLo = loOut;
+      curSt = fit->structType;
     }
-    if (!isSym("<=") && !isSym("=")) {
-      err = "expected '<=' or '=' in SV procedural statement for '" + target +
-            "'";
-      return nullptr;
-    }
-    bool isNonblock = isSym("<=");
-    advance();
-    SVExprPtr rhs = parseExpr();
-    if (!rhs || !expectSym(";"))
-      return nullptr;
+    return true;
+  }
 
+  struct ParsedAssignLhs {
+    std::string target;
+    bool hasSlice = false;
+    unsigned slHi = 0U;
+    unsigned slLo = 0U;
+    SVExprPtr addrExpr;
+  };
+
+  bool parseTargetBracketSelector(ParsedAssignLhs &lhs) {
+    advance(); // consume '['
+    if (peek().kind == SVTok::Kind::Num && isSym(":", 1U)) {
+      lhs.hasSlice = true;
+      return parseConstNat(lhs.slHi) && expectSym(":") &&
+             parseConstNat(lhs.slLo) && expectSym("]");
+    }
+    lhs.addrExpr = parseExpr();
+    return lhs.addrExpr && expectSym("]");
+  }
+
+  bool parseAssignTargetLhs(ParsedAssignLhs &lhs) {
+    if (structArrays.count(lhs.target) > 0U && isSym("[")) {
+      advance();
+      unsigned idx = 0;
+      if (!parseConstNat(idx) || !expectSym("]"))
+        return false;
+      lhs.target += "__" + std::to_string(idx);
+    }
+    if (isSym(".") && splitStructs.count(lhs.target) > 0U) {
+      while (isSym(".")) {
+        advance();
+        std::string fn;
+        if (!expectIdent(fn))
+          return false;
+        lhs.target += "__m__" + fn;
+      }
+    }
+    if (isSym(".") && packedStructs.count(lhs.target) > 0U) {
+      lhs.hasSlice = true;
+      return resolvePackedFieldSlice(packedStructs.at(lhs.target), lhs.slHi,
+                                     lhs.slLo);
+    }
+    if (isSym("["))
+      return parseTargetBracketSelector(lhs);
+    return true;
+  }
+
+  static SVExprPtr makeIdentExpr(std::string name) {
+    auto id = std::make_shared<SVExpr>();
+    id->kind = SVExpr::Kind::Ident;
+    id->name = std::move(name);
+    return id;
+  }
+
+  static SVExprPtr makeHighZLit(unsigned width) {
+    unsigned w = std::max(1U, width);
+    auto z = std::make_shared<SVExpr>();
+    z->kind = SVExpr::Kind::Lit;
+    z->lit.hasWidth = true;
+    z->lit.width = w;
+    z->lit.valBin.assign(w, '0');
+    z->lit.zBin.assign(w, '1');
+    z->lit.xBin.assign(w, '0');
+    return z;
+  }
+
+  SVStmtPtr finalizeTargetAssignStmt(const ParsedAssignLhs &lhs,
+                                     bool isNonblock, bool isOrEq,
+                                     SVExprPtr rhs) const {
     auto st = std::make_shared<SVStmt>();
-    if (addrExpr) {
-      st->kind =
-          isNonblock ? SVStmt::Kind::MemNonblock : SVStmt::Kind::MemBlocking;
-      st->addr = std::move(addrExpr);
+    st->target = lhs.target;
+    if (lhs.hasSlice) {
+      st->kind = isNonblock ? SVStmt::Kind::NonblockSlice
+                            : SVStmt::Kind::BlockingSlice;
+      st->hi = lhs.slHi;
+      st->lo = lhs.slLo;
+      if (isOrEq) {
+        rhs = makeSvBin(
+            "|", makeSvSlice(makeIdentExpr(lhs.target), lhs.slHi, lhs.slLo),
+            std::move(rhs));
+      }
+    } else if (lhs.addrExpr) {
+      if (memVarNames.count(lhs.target) > 0U) {
+        st->kind = isNonblock ? SVStmt::Kind::MemNonblock
+                              : SVStmt::Kind::MemBlocking;
+      } else {
+        st->kind = isNonblock ? SVStmt::Kind::NonblockDynBit
+                              : SVStmt::Kind::BlockingDynBit;
+      }
+      st->addr = lhs.addrExpr;
+      if (isOrEq) {
+        auto sel = std::make_shared<SVExpr>();
+        sel->kind = SVExpr::Kind::DynBitSel;
+        sel->args = {makeIdentExpr(lhs.target), lhs.addrExpr};
+        rhs = makeSvBin("|", std::move(sel), std::move(rhs));
+      }
     } else {
       st->kind = isNonblock ? SVStmt::Kind::Nonblock : SVStmt::Kind::Blocking;
+      if (isOrEq)
+        rhs = makeSvBin("|", makeIdentExpr(lhs.target), std::move(rhs));
     }
-    st->target = std::move(target);
     st->rhs = std::move(rhs);
     return st;
+  }
+
+  SVStmtPtr parseTargetAssignCore(SVModuleAst &mod, bool expectTrailingSemi) {
+    ParsedAssignLhs lhs;
+    lhs.target = advance().text;
+    if (!lhs.target.empty() && lhs.target[0] == '$')
+      return skipSystemTaskCall();
+    if (!parseAssignTargetLhs(lhs))
+      return nullptr;
+
+    if (!isSym("<=") && !isSym("=") && !isSym("|=")) {
+      err = "expected '<=' or '=' in SV procedural statement for '" +
+            lhs.target + "'";
+      return nullptr;
+    }
+    const bool isNonblock = isSym("<=");
+    const bool isOrEq = isSym("|=");
+    advance();
+    SVExprPtr rhs = parseExpr();
+    if (!rhs || (expectTrailingSemi && !expectSym(";")))
+      return nullptr;
+
+    if (!lhs.hasSlice && !lhs.addrExpr && splitStructs.count(lhs.target) > 0U) {
+      return buildWholeSplitStructAssign(mod, lhs.target,
+                                         splitStructs.at(lhs.target),
+                                         isNonblock, isOrEq, std::move(rhs));
+    }
+    return finalizeTargetAssignStmt(lhs, isNonblock, isOrEq, std::move(rhs));
+  }
+
+  SVStmtPtr parseForStmt(SVModuleAst &mod) {
+    advance(); // consume 'for'
+    if (!expectSym("("))
+      return nullptr;
+    if (isIdent("int") || isIdent("integer")) {
+      advance();
+      std::string vname = peek().text;
+      mod.regs.push_back({vname, 32U, true, nullptr});
+      mod.localVarNames.insert(vname);
+    }
+    SVStmtPtr initSt = parseTargetAssignCore(mod, true);
+    if (!initSt)
+      return nullptr;
+    SVExprPtr cond = parseExpr();
+    if (!cond || !expectSym(";"))
+      return nullptr;
+    SVStmtPtr stepSt = parseTargetAssignCore(mod, false);
+    if (!stepSt || !expectSym(")"))
+      return nullptr;
+    SVStmtPtr body = parseStmt(mod);
+    if (!body)
+      return nullptr;
+    auto node = std::make_shared<SVStmt>();
+    node->kind = SVStmt::Kind::ForLoop;
+    node->initStmt = std::move(initSt);
+    node->cond = std::move(cond);
+    node->stepStmt = std::move(stepSt);
+    node->thenStmt = std::move(body);
+    return node;
   }
 
   SVStmtPtr parseIfStmt(SVModuleAst &mod) {
@@ -1267,10 +1918,12 @@ struct SVParser {
       return parseBeginBlock(mod);
     if (isIdent("if"))
       return parseIfStmt(mod);
+    if (isIdent("for"))
+      return parseForStmt(mod);
     if (isIdent("case") || isIdent("casez") || isIdent("casex"))
       return parseCaseStmt(mod);
     if (peek().kind == SVTok::Kind::Ident)
-      return parseTargetAssignStmt();
+      return parseTargetAssignCore(mod, true);
     err = "unexpected token '" + peek().text + "' in SV statement";
     return nullptr;
   }
@@ -1330,6 +1983,7 @@ struct SVParser {
     unsigned width = 1U;
     bool isSigned = false;
     bool isReg = false;
+    std::string structType;
   };
 
   bool parsePortDirectionHeader(PortParseState &st) {
@@ -1340,11 +1994,23 @@ struct SVParser {
     else if (dirKw == "inout")
       st.dir = CorePort::Dir::Inout;
     st.isReg = false;
+    st.structType.clear();
     if (isIdent("var"))
       advance();
     if (isIdent("wire") || isIdent("logic") || isIdent("reg")) {
       st.isReg = isIdent("reg");
       advance();
+    }
+    if (peek().kind == SVTok::Kind::Ident &&
+        peek(1U).kind == SVTok::Kind::Ident) {
+      if (auto cw = lookupCustomTypeWidth(peek().text)) {
+        std::string ty = advance().text;
+        st.width = *cw;
+        st.isSigned = false;
+        if (structs.count(ty) > 0U)
+          st.structType = ty;
+        return true;
+      }
     }
     return parseOptionalSignAndRange(st.isSigned, st.width);
   }
@@ -1373,6 +2039,8 @@ struct SVParser {
       if (!expectIdent(pname))
         return false;
       mod.ports.push_back({pname, st.dir, st.width, st.isSigned});
+      if (!st.structType.empty())
+        packedStructs[pname] = st.structType;
       if (st.isReg)
         mod.regs.push_back({pname, st.width, st.isSigned, nullptr});
       if (isSym(","))
@@ -1412,36 +2080,45 @@ struct SVParser {
     return expectSym(";");
   }
 
+  bool parseOneRegOrLogicDeclarator(SVModuleAst &mod, unsigned w,
+                                    bool isSigned) {
+    std::string nm;
+    if (!expectIdent(nm))
+      return false;
+    if (isSym("[")) {
+      unsigned depth = 1U;
+      if (!parseUnpackedDepth(depth))
+        return false;
+      memVarNames.insert(nm);
+      mod.mems.push_back({std::move(nm), depth, w, isSigned});
+      return true;
+    }
+    SVExprPtr initE;
+    if (isSym("=")) {
+      advance();
+      initE = parseExpr();
+      if (!initE)
+        return false;
+    }
+    mod.regs.push_back({std::move(nm), w, isSigned, std::move(initE)});
+    return true;
+  }
+
   bool parseRegOrLogicDecls(SVModuleAst &mod) {
     if (isIdent("automatic"))
       advance();
     if (isIdent("var"))
       advance();
-    if (isIdent("reg") || isIdent("logic"))
+    bool isInt = isIdent("int") || isIdent("integer");
+    if (isIdent("reg") || isIdent("logic") || isInt)
       advance();
-    bool isSigned = false;
-    unsigned w = 1U;
-    if (!parseOptionalSignAndRange(isSigned, w))
+    bool isSigned = isInt;
+    unsigned w = isInt ? 32U : 1U;
+    if (!isInt && !parseOptionalSignAndRange(isSigned, w))
       return false;
     while (true) {
-      std::string nm;
-      if (!expectIdent(nm))
+      if (!parseOneRegOrLogicDeclarator(mod, w, isSigned))
         return false;
-      if (isSym("[")) {
-        unsigned depth = 1U;
-        if (!parseUnpackedDepth(depth))
-          return false;
-        mod.mems.push_back({std::move(nm), depth, w, isSigned});
-      } else {
-        SVExprPtr initE;
-        if (isSym("=")) {
-          advance();
-          initE = parseExpr();
-          if (!initE)
-            return false;
-        }
-        mod.regs.push_back({std::move(nm), w, isSigned, std::move(initE)});
-      }
       if (!isSym(","))
         break;
       advance();
@@ -1474,33 +2151,477 @@ struct SVParser {
     return true;
   }
 
-  bool parseSubmoduleInst(SVModuleAst &mod) {
-    advance(); // module type name
+  void declareSplitStructInstance(SVModuleAst &mod, const std::string &prefix,
+                                  const std::string &stName) {
+    splitStructs[prefix] = stName;
+    const auto &sd = structs.at(stName);
+    for (const auto &fld : sd.fields) {
+      std::string sub = prefix + "__m__" + fld.name;
+      if (!fld.structType.empty() && structs.count(fld.structType) > 0U)
+        declareSplitStructInstance(mod, sub, fld.structType);
+      else
+        mod.regs.push_back({std::move(sub), fld.width, false, nullptr});
+    }
+  }
+
+  bool parseCustomTypedSignalDecls(SVModuleAst &mod, const std::string &ty) {
+    advance(); // consume type name
+    unsigned w = lookupCustomTypeWidth(ty).value_or(1U);
+    const bool isStruct = structs.count(ty) > 0U;
+    while (true) {
+      std::string nm;
+      if (!expectIdent(nm))
+        return false;
+      if (isSym("[")) {
+        unsigned depth = 1U;
+        if (!parseUnpackedDepth(depth))
+          return false;
+        if (isStruct) {
+          structArrays[nm] = {ty, depth};
+          for (unsigned k = 0; k < depth; ++k)
+            declareSplitStructInstance(mod, nm + "__" + std::to_string(k), ty);
+        } else {
+          memVarNames.insert(nm);
+          mod.mems.push_back({nm, depth, w, false});
+        }
+      } else if (isStruct) {
+        declareSplitStructInstance(mod, nm, ty);
+      } else {
+        mod.regs.push_back({nm, w, false, nullptr});
+      }
+      if (!isSym(","))
+        break;
+      advance();
+    }
+    return expectSym(";");
+  }
+
+  struct SVInstPortList {
+    bool hasNamed = false;
+    bool hasPositional = false;
+    bool hasWildcard = false;
+    bool hasDuplicateNamed = false;
+    std::unordered_map<std::string, SVExprPtr> named;
+    std::vector<SVExprPtr> positional;
+  };
+
+  bool parseOneNamedPortBinding(SVInstPortList &out) {
+    advance(); // consume '.'
+    if (isSym("*")) {
+      advance();
+      out.hasWildcard = true;
+      return true;
+    }
+    std::string pname;
+    if (!expectIdent(pname))
+      return false;
+    out.hasNamed = true;
+    SVExprPtr ce;
+    if (isSym("(")) {
+      advance();
+      if (!isSym(")")) {
+        ce = parseExpr();
+        if (!ce)
+          return false;
+      }
+      if (!expectSym(")"))
+        return false;
+    } else {
+      ce = makeIdentExpr(pname);
+    }
+    if (out.named.count(pname) > 0U)
+      out.hasDuplicateNamed = true;
+    out.named[pname] = std::move(ce);
+    return true;
+  }
+
+  bool parseInstPortBindings(SVInstPortList &out) {
+    if (!expectSym("("))
+      return false;
+    if (isSym(")")) {
+      advance();
+      return true;
+    }
+    while (!isSym(")") && peek().kind != SVTok::Kind::Eof) {
+      if (isSym(".")) {
+        if (!parseOneNamedPortBinding(out))
+          return false;
+      } else if (isSym(",")) {
+        out.hasPositional = true;
+        out.positional.push_back(nullptr);
+      } else {
+        out.hasPositional = true;
+        SVExprPtr ce = parseExpr();
+        if (!ce)
+          return false;
+        out.positional.push_back(std::move(ce));
+      }
+      if (!isSym(","))
+        break;
+      advance();
+      if (isSym(")")) {
+        out.hasPositional = true;
+        out.positional.push_back(nullptr);
+        break;
+      }
+    }
+    return expectSym(")");
+  }
+
+  static std::optional<unsigned>
+  lookupParentSignalWidth(const SVModuleAst &parent, const std::string &name) {
+    for (const auto &p : parent.ports) {
+      if (p.name == name)
+        return p.width;
+    }
+    for (const auto &w : parent.wires) {
+      if (w.name == name)
+        return w.width;
+    }
+    for (const auto &r : parent.regs) {
+      if (r.name == name && parent.localVarNames.count(r.name) == 0U)
+        return r.width;
+    }
+    return std::nullopt;
+  }
+
+  static std::optional<unsigned>
+  outputLvalueWidth(const SVModuleAst &parent, const SVExpr &lhs,
+                    bool topLevel) {
+    if (lhs.kind == SVExpr::Kind::Ident) {
+      auto pw = lookupParentSignalWidth(parent, lhs.name);
+      if (pw.has_value())
+        return pw;
+      return topLevel ? std::optional<unsigned>(1U) : std::nullopt;
+    }
+    if (lhs.kind == SVExpr::Kind::BitSel &&
+        lhs.args[0]->kind == SVExpr::Kind::Ident) {
+      auto pw = lookupParentSignalWidth(parent, lhs.args[0]->name);
+      return (pw.has_value() && lhs.lo < *pw) ? std::optional<unsigned>(1U)
+                                              : std::nullopt;
+    }
+    if (lhs.kind == SVExpr::Kind::Slice &&
+        lhs.args[0]->kind == SVExpr::Kind::Ident) {
+      auto pw = lookupParentSignalWidth(parent, lhs.args[0]->name);
+      if (pw.has_value() && lhs.hi >= lhs.lo && lhs.hi < *pw)
+        return lhs.hi - lhs.lo + 1U;
+      return std::nullopt;
+    }
+    if (lhs.kind == SVExpr::Kind::Concat && !lhs.args.empty()) {
+      unsigned sum = 0U;
+      for (const auto &sub : lhs.args) {
+        auto sw = outputLvalueWidth(parent, *sub, false);
+        if (!sw.has_value())
+          return std::nullopt;
+        sum += *sw;
+      }
+      return sum;
+    }
+    return std::nullopt;
+  }
+
+  static bool allNamedBindingsExist(const SVModuleAst &child,
+                                    const SVInstPortList &bindings) {
+    if (!bindings.hasNamed)
+      return true;
+    std::unordered_set<std::string> childPortNames;
+    for (const auto &cp : child.ports)
+      childPortNames.insert(cp.name);
+    return std::all_of(bindings.named.begin(), bindings.named.end(),
+                       [&](const auto &kv) {
+                         return childPortNames.count(kv.first) > 0U;
+                       });
+  }
+
+  static SVExprPtr selectChildPortExpr(const SVPortDecl &cp, size_t idx,
+                                       const SVInstPortList &bindings) {
+    if (bindings.hasPositional)
+      return (idx < bindings.positional.size()) ? bindings.positional[idx]
+                                                : nullptr;
+    auto nit = bindings.named.find(cp.name);
+    return (nit != bindings.named.end()) ? nit->second : nullptr;
+  }
+
+  static bool isInlineablePortConn(const SVModuleAst &parent,
+                                   const SVPortDecl &cp,
+                                   const SVExprPtr &ce) {
+    if (!ce)
+      return true;
+    if (cp.dir == CorePort::Dir::Inout)
+      return ce->kind == SVExpr::Kind::Ident;
+    if (cp.dir == CorePort::Dir::Output)
+      return outputLvalueWidth(parent, *ce, true).has_value();
+    return true;
+  }
+
+  static bool resolveChildInstConns(const SVModuleAst &parent,
+                                    const SVModuleAst &child,
+                                    const SVInstPortList &bindings,
+                                    std::vector<SVExprPtr> &resolvedOut) {
+    if (bindings.hasWildcard ||
+        bindings.positional.size() > child.ports.size() ||
+        !allNamedBindingsExist(child, bindings)) {
+      return false;
+    }
+    resolvedOut.assign(child.ports.size(), nullptr);
+    for (size_t idx = 0; idx < child.ports.size(); ++idx) {
+      SVExprPtr ce = selectChildPortExpr(child.ports[idx], idx, bindings);
+      if (!isInlineablePortConn(parent, child.ports[idx], ce))
+        return false;
+      resolvedOut[idx] = std::move(ce);
+    }
+    return true;
+  }
+
+  static void emitSliceOutputAssign(SVModuleAst &parent,
+                                    const std::string &baseName,
+                                    unsigned totalW, unsigned hi, unsigned lo,
+                                    SVExprPtr seg) {
+    unsigned segW = hi - lo + 1U;
+    if (segW >= totalW) {
+      parent.assigns.push_back({baseName, std::move(seg)});
+      return;
+    }
+    std::vector<SVExprPtr> parts;
+    if (hi + 1U < totalW)
+      parts.push_back(makeHighZLit(totalW - 1U - hi));
+    parts.push_back(std::move(seg));
+    if (lo > 0U)
+      parts.push_back(makeHighZLit(lo));
+    auto cat = std::make_shared<SVExpr>();
+    cat->kind = SVExpr::Kind::Concat;
+    cat->args = std::move(parts);
+    parent.assigns.push_back({baseName, std::move(cat)});
+  }
+
+  static void emitParentOutputLvalueAssigns(SVModuleAst &parent,
+                                            const SVExpr &lhs,
+                                            const SVExprPtr &rhsExpr,
+                                            const std::string &portPrefix,
+                                            unsigned &catSeq) {
+    if (lhs.kind == SVExpr::Kind::Ident) {
+      parent.assigns.push_back({lhs.name, rhsExpr});
+      return;
+    }
+    if (lhs.kind == SVExpr::Kind::BitSel || lhs.kind == SVExpr::Kind::Slice) {
+      const std::string &baseName = lhs.args[0]->name;
+      const std::optional<unsigned> optBaseW =
+          lookupParentSignalWidth(parent, baseName);
+      if (!optBaseW.has_value())
+        return;
+      const unsigned totalW = *optBaseW;
+      const unsigned hi =
+          (lhs.kind == SVExpr::Kind::BitSel) ? lhs.lo : lhs.hi;
+      const unsigned lo = lhs.lo;
+      emitSliceOutputAssign(parent, baseName, totalW, hi, lo,
+                            makeSvWidthCast(hi - lo + 1U, rhsExpr));
+      return;
+    }
+    const std::optional<unsigned> optTotalW =
+        outputLvalueWidth(parent, lhs, false);
+    if (!optTotalW.has_value())
+      return;
+    const unsigned totalW = *optTotalW;
+    std::string tmpW = portPrefix + "__cat" + std::to_string(catSeq++);
+    parent.wires.push_back({tmpW, totalW, false, nullptr});
+    parent.assigns.push_back({tmpW, makeSvWidthCast(totalW, rhsExpr)});
+    unsigned curLo = 0U;
+    for (size_t i = lhs.args.size(); i-- > 0U;) {
+      const SVExpr &sub = *lhs.args[i];
+      const std::optional<unsigned> optEw =
+          outputLvalueWidth(parent, sub, false);
+      if (!optEw.has_value())
+        return;
+      const unsigned ew = *optEw;
+      SVExprPtr part = (totalW == 1U && ew == 1U)
+                           ? makeIdentExpr(tmpW)
+                           : makeSvSlice(makeIdentExpr(tmpW),
+                                         curLo + ew - 1U, curLo);
+      emitParentOutputLvalueAssigns(parent, sub, part, portPrefix, catSeq);
+      curLo += ew;
+    }
+  }
+
+  static void bindInlinedChildPorts(
+      SVModuleAst &parent, const SVModuleAst &child,
+      const std::string &instName,
+      const std::vector<SVExprPtr> &resolvedConns,
+      std::unordered_map<std::string, std::string> &cmap) {
+    unsigned catSeq = 0U;
+    for (size_t idx = 0; idx < child.ports.size(); ++idx) {
+      const auto &cp = child.ports[idx];
+      SVExprPtr ce = resolvedConns[idx];
+      if (cp.dir == CorePort::Dir::Inout) {
+        if (ce) {
+          cmap[cp.name] = ce->name;
+        } else {
+          std::string pNet = instName + "__port__" + cp.name;
+          cmap[cp.name] = pNet;
+          parent.wires.push_back({pNet, cp.width, cp.isSigned, nullptr});
+        }
+        continue;
+      }
+      std::string pNet = instName + "__port__" + cp.name;
+      cmap[cp.name] = pNet;
+      if (cp.dir == CorePort::Dir::Input) {
+        parent.wires.push_back({pNet, cp.width, cp.isSigned, nullptr});
+        parent.assigns.push_back(
+            {pNet, ce ? std::move(ce) : makeHighZLit(cp.width)});
+      } else {
+        parent.regs.push_back({pNet, cp.width, cp.isSigned, nullptr});
+        if (ce) {
+          emitParentOutputLvalueAssigns(parent, *ce, makeIdentExpr(pNet), pNet,
+                                        catSeq);
+        }
+      }
+    }
+  }
+
+  static void copyInlinedChildBody(
+      SVModuleAst &parent, const SVModuleAst &child,
+      const std::function<std::string(const std::string &)> &ren) {
+    for (const auto &lp : child.localParams) {
+      parent.localParams.push_back(
+          {ren(lp.name), lp.width, lp.isSigned,
+           cloneSvExprWithRename(lp.initExpr, ren)});
+    }
+    for (const auto &w : child.wires) {
+      parent.wires.push_back({ren(w.name), w.width, w.isSigned,
+                              cloneSvExprWithRename(w.initExpr, ren)});
+    }
+    for (const auto &r : child.regs) {
+      std::string renamedReg = ren(r.name);
+      parent.regs.push_back({renamedReg, r.width, r.isSigned,
+                             cloneSvExprWithRename(r.initExpr, ren)});
+      if (child.localVarNames.count(r.name) > 0U)
+        parent.localVarNames.insert(renamedReg);
+    }
+    for (const auto &mem : child.mems) {
+      std::string renamedMem = ren(mem.name);
+      parent.mems.push_back({renamedMem, mem.depth, mem.width, mem.isSigned});
+      if (child.localMemNames.count(mem.name) > 0U)
+        parent.localMemNames.insert(renamedMem);
+    }
+    for (const auto &a : child.assigns)
+      parent.assigns.push_back(
+          {ren(a.target), cloneSvExprWithRename(a.expr, ren)});
+    for (const auto &ab : child.alwaysBlocks) {
+      SVAlwaysBlock cab;
+      cab.isComb = ab.isComb;
+      for (const auto &s : ab.sens)
+        cab.sens.push_back({s.edge, cloneSvExprWithRename(s.sig, ren)});
+      cab.body = cloneSvStmtWithRename(ab.body, ren);
+      parent.alwaysBlocks.push_back(std::move(cab));
+    }
+    for (const auto &ib : child.initialBlocks)
+      parent.initialBlocks.push_back(cloneSvStmtWithRename(ib, ren));
+  }
+
+  static void inlineChildModule(
+      SVModuleAst &parent, const SVModuleAst &child,
+      const std::string &instName,
+      const std::vector<SVExprPtr> &resolvedConns) {
+    if (child.hasSubmoduleInstances)
+      parent.hasSubmoduleInstances = true;
+    parent.inlinedDepth =
+        std::max(parent.inlinedDepth, child.inlinedDepth + 1U);
+
+    std::unordered_set<std::string> taken;
+    for (const auto &p : parent.ports)
+      taken.insert(p.name);
+    for (const auto &w : parent.wires)
+      taken.insert(w.name);
+    for (const auto &r : parent.regs)
+      taken.insert(r.name);
+    for (const auto &mem : parent.mems)
+      taken.insert(mem.name);
+
+    std::unordered_map<std::string, std::string> cmap;
+    bindInlinedChildPorts(parent, child, instName, resolvedConns, cmap);
+
+    auto allocInternal = [&](const std::string &cn) -> std::string {
+      auto it = cmap.find(cn);
+      if (it != cmap.end())
+        return it->second;
+      std::string cand = instName + "__" + cn;
+      if (taken.count(cand) > 0U)
+        cand = instName + "__priv__" + cn;
+      taken.insert(cand);
+      cmap[cn] = cand;
+      return cand;
+    };
+    for (const auto &lp : child.localParams)
+      (void)allocInternal(lp.name);
+    for (const auto &w : child.wires)
+      (void)allocInternal(w.name);
+    for (const auto &r : child.regs)
+      (void)allocInternal(r.name);
+    for (const auto &mem : child.mems)
+      (void)allocInternal(mem.name);
+
+    auto ren = [&](const std::string &nm) -> std::string {
+      auto it = cmap.find(nm);
+      return (it != cmap.end()) ? it->second : (instName + "__" + nm);
+    };
+    copyInlinedChildBody(parent, child, ren);
+  }
+
+  bool parseSubmoduleInst(SVModuleAst &mod,
+                          const std::vector<SVModuleAst> &knownMods) {
+    std::string modType = advance().text;
     if (isSym("#")) {
       advance();
       if (!skipParenBalanced())
         return false;
     }
     std::string instName;
-    if (!expectIdent(instName) || !skipParenBalanced() || !expectSym(";"))
+    SVInstPortList bindings;
+    if (!expectIdent(instName) || !parseInstPortBindings(bindings) ||
+        !expectSym(";")) {
       return false;
-    mod.hasSubmoduleInstances = true;
+    }
+    if (bindings.hasNamed && bindings.hasPositional) {
+      err = "cannot mix positional and named port connections on '" +
+            instName + "'";
+      return false;
+    }
+    if (bindings.hasDuplicateNamed) {
+      err = "duplicate named port connection on '" + instName + "'";
+      return false;
+    }
+    auto it = std::find_if(knownMods.begin(), knownMods.end(),
+                           [&](const auto &m) { return m.name == modType; });
+    std::vector<SVExprPtr> resolvedConns;
+    if (it != knownMods.end() &&
+        resolveChildInstConns(mod, *it, bindings, resolvedConns)) {
+      inlineChildModule(mod, *it, instName, resolvedConns);
+      for (const auto &m : mod.mems)
+        memVarNames.insert(m.name);
+    } else {
+      mod.hasSubmoduleInstances = true;
+    }
     return true;
   }
 
-  bool parseModuleBodyItem(SVModuleAst &mod) {
+  bool isRegOrLogicDeclStart() const {
+    return isIdent("var") || isIdent("reg") || isIdent("logic") ||
+           isIdent("automatic") || isIdent("int") || isIdent("integer");
+  }
+
+  bool parseModuleBodyItem(SVModuleAst &mod,
+                           const std::vector<SVModuleAst> &knownMods) {
     if (isSym(";")) {
       advance();
       return true;
     }
+    if (isIdent("typedef"))
+      return parseTypedefDecl();
     if (isIdent("wire") || isIdent("tri"))
       return parseWireOrParamDecls(mod.wires);
     if (isIdent("localparam") || isIdent("parameter"))
       return parseWireOrParamDecls(mod.localParams);
-    if (isIdent("var") || isIdent("reg") || isIdent("logic") ||
-        isIdent("automatic")) {
+    if (isRegOrLogicDeclStart())
       return parseRegOrLogicDecls(mod);
-    }
     if (isIdent("assign"))
       return parseContinuousAssign(mod);
     if (isIdent("always") || isIdent("always_ff"))
@@ -1515,39 +2636,63 @@ struct SVParser {
       mod.initialBlocks.push_back(std::move(ist));
       return true;
     }
-    if (peek().kind == SVTok::Kind::Ident)
-      return parseSubmoduleInst(mod);
+    if (peek().kind == SVTok::Kind::Ident) {
+      if (lookupCustomTypeWidth(peek().text).has_value() &&
+          peek(1U).kind == SVTok::Kind::Ident) {
+        return parseCustomTypedSignalDecls(mod, peek().text);
+      }
+      return parseSubmoduleInst(mod, knownMods);
+    }
     err = "unexpected token '" + peek().text + "' in SV module body";
     return false;
   }
 
-  bool parseAllModules(std::vector<SVModuleAst> &modsOut) {
-    while (peek().kind != SVTok::Kind::Eof) {
-      std::string kw;
-      if (!expectIdent(kw) || kw != "module") {
-        if (err.empty())
-          err = "expected 'module', got '" + kw + "'";
+  bool parseSingleModule(std::vector<SVModuleAst> &modsOut) {
+    std::string kw;
+    if (!expectIdent(kw) || kw != "module") {
+      if (err.empty())
+        err = "expected 'module', got '" + kw + "'";
+      return false;
+    }
+    clearPerModuleScope();
+    SVModuleAst mod;
+    if (!expectIdent(mod.name) || !parseModulePorts(mod) || !expectSym(";"))
+      return false;
+    while (!isIdent("endmodule") && peek().kind != SVTok::Kind::Eof) {
+      if (!parseModuleBodyItem(mod, modsOut))
         return false;
-      }
-      SVModuleAst mod;
-      if (!expectIdent(mod.name) || !parseModulePorts(mod) || !expectSym(";"))
-        return false;
-      while (!isIdent("endmodule") && peek().kind != SVTok::Kind::Eof) {
-        if (!parseModuleBodyItem(mod))
-          return false;
-      }
-      if (!isIdent("endmodule")) {
-        err = "expected 'endmodule' for module '" + mod.name + "'";
-        return false;
-      }
+    }
+    if (!isIdent("endmodule")) {
+      err = "expected 'endmodule' for module '" + mod.name + "'";
+      return false;
+    }
+    advance();
+    if (isSym(":")) {
       advance();
-      if (isSym(":")) {
-        advance();
-        std::string endModLbl;
-        if (!expectIdent(endModLbl))
+      std::string endModLbl;
+      if (!expectIdent(endModLbl))
+        return false;
+    }
+    modsOut.push_back(std::move(mod));
+    return true;
+  }
+
+  bool parseAllModules(std::vector<SVModuleAst> &modsOut) {
+    cuStructs = structs;
+    cuEnumWidths = enumWidths;
+    cuEnumConsts = enumConsts;
+    while (peek().kind != SVTok::Kind::Eof) {
+      if (isIdent("typedef")) {
+        clearPerModuleScope();
+        if (!parseTypedefDecl())
           return false;
+        cuStructs = structs;
+        cuEnumWidths = enumWidths;
+        cuEnumConsts = enumConsts;
+        continue;
       }
-      modsOut.push_back(std::move(mod));
+      if (!parseSingleModule(modsOut))
+        return false;
     }
     return true;
   }
@@ -1776,6 +2921,7 @@ public:
   }
 
   bool hasError() const { return !error_.empty(); }
+  bool isUnsupported() const { return unsupported_; }
   const std::string &error() const { return error_; }
 
   unsigned widthOf(const std::string &name) const {
@@ -1793,8 +2939,16 @@ public:
     return (it != infoMap_.end()) && it->second.isMem;
   }
 
-  bool evaluateCombinational() {
-    // Execute combinational always_comb / always @(*) blocks first if present
+  void clearDerivedCombNets() {
+    for (const auto &a : mod_.assigns)
+      combCache_.erase(a.target);
+    for (const auto &w : mod_.wires)
+      combCache_.erase(w.name);
+  }
+
+  bool runSingleCombPass() {
+    passSiteVisitCounts_.clear();
+    clearDerivedCombNets();
     for (const auto &ab : mod_.alwaysBlocks) {
       if (!ab.isComb)
         continue;
@@ -1802,13 +2956,18 @@ public:
       execStmt(*ab.body, env);
       if (hasError())
         return false;
-      for (const auto &[nm, val] : env.vars)
-        combCache_[nm] = ops_.resize(val, widthOf(nm), signedOf(nm));
-      for (const auto &[nm, val] : env.regNext)
-        combCache_[nm] = ops_.resize(val, widthOf(nm), signedOf(nm));
+      for (const auto &[nm, val] : env.vars) {
+        if (mod_.localVarNames.count(nm) == 0U)
+          combCache_[nm] = ops_.resize(val, widthOf(nm), signedOf(nm));
+      }
+      for (const auto &[nm, val] : env.regNext) {
+        if (mod_.localVarNames.count(nm) == 0U)
+          combCache_[nm] = ops_.resize(val, widthOf(nm), signedOf(nm));
+      }
+      clearDerivedCombNets();
     }
     for (const auto &p : mod_.ports) {
-      if (p.dir == CorePort::Dir::Output)
+      if (p.dir == CorePort::Dir::Output || p.dir == CorePort::Dir::Inout)
         (void)resolveNet(p.name);
     }
     for (const auto &w : mod_.wires)
@@ -1816,6 +2975,85 @@ public:
     for (const auto &a : mod_.assigns)
       (void)resolveNet(a.target);
     return !hasError();
+  }
+
+  static bool combMapsSyntacticallyEqual(
+      const std::unordered_map<std::string, BvVal> &lhs,
+      const std::unordered_map<std::string, BvVal> &rhs) {
+    if (lhs.size() != rhs.size())
+      return false;
+    return std::all_of(lhs.begin(), lhs.end(), [&](const auto &kv) {
+      auto it = rhs.find(kv.first);
+      return it != rhs.end() && it->second.term == kv.second.term &&
+             it->second.width == kv.second.width;
+    });
+  }
+
+  bool combMapsSemanticallyEqual(
+      const std::unordered_map<std::string, BvVal> &lhs,
+      const std::unordered_map<std::string, BvVal> &rhs) {
+    if (lhs.size() != rhs.size())
+      return false;
+    if (combMapsSyntacticallyEqual(lhs, rhs))
+      return true;
+    bitwuzla::Term anyDiff = ops_.tm.mk_false();
+    bool hasDiffTerm = false;
+    for (const auto &[k, lv] : lhs) {
+      auto it = rhs.find(k);
+      if (it == rhs.end())
+        return false;
+      BvVal a = ops_.resize(lv, lv.width, false);
+      BvVal b = ops_.resize(it->second, lv.width, false);
+      if (a.term != b.term) {
+        anyDiff = ops_.tm.mk_term(
+            bitwuzla::Kind::OR,
+            {anyDiff,
+             ops_.tm.mk_term(bitwuzla::Kind::DISTINCT, {a.term, b.term})});
+        hasDiffTerm = true;
+      }
+    }
+    if (!hasDiffTerm)
+      return true;
+    bitwuzla::Options cOpts;
+    bitwuzla::Bitwuzla cSolver(ops_.tm, cOpts);
+    return cSolver.check_sat({anyDiff}) == bitwuzla::Result::UNSAT;
+  }
+
+  bool evaluateCombinational() {
+    unsigned numCombBlocks = 0U;
+    std::unordered_set<std::string> combTargets;
+    std::unordered_set<std::string> dummyMems;
+    for (const auto &ab : mod_.alwaysBlocks) {
+      if (!ab.isComb)
+        continue;
+      ++numCombBlocks;
+      collectWrittenTargets(*ab.body, combTargets, dummyMems);
+    }
+    if (numCombBlocks == 0U)
+      return runSingleCombPass();
+
+    for (const auto &t : combTargets) {
+      if ((regNames_.count(t) == 0U || combOnlyTargets_.count(t) > 0U) &&
+          combCache_.count(t) == 0U && driversByTarget_.count(t) == 0U) {
+        combCache_[t] = ops_.mkZero(widthOf(t), signedOf(t));
+      }
+    }
+    unsigned maxPasses = std::min(
+        128U,
+        std::max(16U, static_cast<unsigned>(combTargets.size()) +
+                          numCombBlocks + (mod_.inlinedDepth * 2U) + 4U));
+    std::unordered_map<std::string, BvVal> prevCache;
+    for (unsigned pass = 0; pass < maxPasses; ++pass) {
+      if (!runSingleCombPass())
+        return false;
+      if (pass > 0U && combMapsSemanticallyEqual(prevCache, combCache_))
+        return true;
+      prevCache = combCache_;
+    }
+    markUnsupported(
+        "combinational always_comb evaluation did not converge within pass "
+        "limit");
+    return false;
   }
 
   BvVal resolveNet(const std::string &name) {
@@ -1865,6 +3103,22 @@ public:
     return std::max(selfWidth(*e.args[0]), selfWidth(*e.args[1]));
   }
 
+  unsigned selfWidthCompound(const SVExpr &e) const {
+    if (e.kind == SVExpr::Kind::Concat) {
+      unsigned sum = 0U;
+      for (const auto &sub : e.args)
+        sum += selfWidth(*sub);
+      return std::max(1U, sum);
+    }
+    if (e.kind == SVExpr::Kind::Rep)
+      return std::max(1U, e.count * selfWidth(*e.args[0]));
+    if (e.kind == SVExpr::Kind::Unary)
+      return isSvSignPreservingUnary(e.op) ? selfWidth(*e.args[0]) : 1U;
+    if (e.kind == SVExpr::Kind::Bin)
+      return selfWidthBin(e);
+    return std::max(selfWidth(*e.args[1]), selfWidth(*e.args[2]));
+  }
+
   unsigned selfWidth(const SVExpr &e) const {
     switch (e.kind) {
     case SVExpr::Kind::Lit:
@@ -1874,30 +3128,23 @@ public:
     case SVExpr::Kind::CastSigned:
     case SVExpr::Kind::CastUnsigned:
       return selfWidth(*e.args[0]);
-    case SVExpr::Kind::BitSel:
-    case SVExpr::Kind::DynBitSel:
-      if (e.args[0]->kind == SVExpr::Kind::Ident && isMem(e.args[0]->name))
-        return widthOf(e.args[0]->name);
-      return 1U;
-    case SVExpr::Kind::Slice:
-      return (e.hi >= e.lo) ? (e.hi - e.lo + 1U) : (e.lo - e.hi + 1U);
+    case SVExpr::Kind::CastWidth:
     case SVExpr::Kind::IdxPartPlus:
     case SVExpr::Kind::IdxPartMinus:
       return std::max(1U, e.count);
-    case SVExpr::Kind::Concat: {
-      unsigned sum = 0U;
-      for (const auto &sub : e.args)
-        sum += selfWidth(*sub);
-      return std::max(1U, sum);
-    }
+    case SVExpr::Kind::BitSel:
+    case SVExpr::Kind::DynBitSel:
+      return (e.args[0]->kind == SVExpr::Kind::Ident && isMem(e.args[0]->name))
+                 ? widthOf(e.args[0]->name)
+                 : 1U;
+    case SVExpr::Kind::Slice:
+      return (e.hi >= e.lo) ? (e.hi - e.lo + 1U) : (e.lo - e.hi + 1U);
+    case SVExpr::Kind::Concat:
     case SVExpr::Kind::Rep:
-      return std::max(1U, e.count * selfWidth(*e.args[0]));
     case SVExpr::Kind::Unary:
-      return isSvSignPreservingUnary(e.op) ? selfWidth(*e.args[0]) : 1U;
     case SVExpr::Kind::Bin:
-      return selfWidthBin(e);
     case SVExpr::Kind::Ternary:
-      return std::max(selfWidth(*e.args[1]), selfWidth(*e.args[2]));
+      return selfWidthCompound(e);
     }
     return 1U;
   }
@@ -1912,6 +3159,8 @@ public:
       return true;
     case SVExpr::Kind::CastUnsigned:
       return false;
+    case SVExpr::Kind::CastWidth:
+      return exprIsSigned(*e.args[0]);
     case SVExpr::Kind::Unary:
       return isSvSignPreservingUnary(e.op) && exprIsSigned(*e.args[0]);
     case SVExpr::Kind::Bin:
@@ -1930,7 +3179,7 @@ public:
                  const SVExecEnv *localEnv = nullptr) {
     switch (e.kind) {
     case SVExpr::Kind::Lit:
-      return evalLit(e.lit, ctxW);
+      return evalLit(&e, e.lit, ctxW);
     case SVExpr::Kind::Ident: {
       BvVal v = lookupIdent(e.name, localEnv);
       unsigned w = std::max(ctxW, v.width);
@@ -1947,6 +3196,15 @@ public:
       BvVal v = ops_.resize(evalExpr(*e.args[0], sw, localEnv), sw, false);
       v.isSigned = false;
       return ops_.resize(v, std::max(ctxW, sw), false);
+    }
+    case SVExpr::Kind::CastWidth: {
+      unsigned tw = std::max(1U, e.count);
+      unsigned sw = selfWidth(*e.args[0]);
+      bool sgn = exprIsSigned(*e.args[0]);
+      BvVal inner = ops_.resize(evalExpr(*e.args[0], sw, localEnv), sw, sgn);
+      BvVal casted = ops_.resize(inner, tw, sgn);
+      casted.isSigned = sgn;
+      return ops_.resize(casted, std::max(ctxW, tw), sgn);
     }
     case SVExpr::Kind::BitSel:
     case SVExpr::Kind::DynBitSel:
@@ -1979,28 +3237,159 @@ public:
     return ops_.mkZero(std::max(1U, ctxW));
   }
 
+  BvVal spliceBvSlice(const BvVal &cur, unsigned totalW, unsigned hi,
+                      unsigned lo, const BvVal &seg) {
+    unsigned h = std::min(totalW - 1U, std::max(hi, lo));
+    unsigned l = std::min(hi, lo);
+    unsigned sw = h - l + 1U;
+    BvVal base = ops_.resize(cur, totalW, false);
+    BvVal mid = ops_.resize(seg, sw, false);
+    if (sw >= totalW)
+      return mid;
+    std::vector<BvVal> parts;
+    if (h + 1U < totalW)
+      parts.push_back(ops_.extract(base, totalW - 1U, h + 1U));
+    parts.push_back(mid);
+    if (l > 0U)
+      parts.push_back(ops_.extract(base, l - 1U, 0U));
+    return ops_.concat(parts);
+  }
+
+  BvVal spliceBvDynBit(const BvVal &cur, unsigned totalW, const BvVal &idx,
+                       const BvVal &bitVal) {
+    BvVal base = ops_.resize(cur, totalW, false);
+    BvVal rb = ops_.resize(bitVal, 1U, false);
+    unsigned cmpW = std::max(idx.width, ceilLog2Depth(totalW) + 1U);
+    BvVal idxExt = ops_.resize(idx, cmpW, idx.isSigned);
+    if (totalW <= 1U) {
+      bitwuzla::Term zeroIdx =
+          ops_.tm.mk_term(bitwuzla::Kind::EQUAL,
+                          {idxExt.term, ops_.mkZero(cmpW).term});
+      return ops_.iteBv(zeroIdx, rb, base);
+    }
+    std::vector<BvVal> bits;
+    bits.reserve(totalW);
+    for (unsigned k = totalW; k-- > 0U;) {
+      BvVal kConst = ops_.mkConstBin(uint64ToBinWidth(cmpW, k));
+      bitwuzla::Term hit =
+          ops_.tm.mk_term(bitwuzla::Kind::EQUAL, {idxExt.term, kConst.term});
+      bits.push_back(ops_.iteBv(hit, rb, ops_.extract(base, k, k)));
+    }
+    return ops_.concat(bits);
+  }
+
+  void execForLoopStmt(const SVStmt &st, SVExecEnv &env) {
+    if (st.initStmt)
+      execStmt(*st.initStmt, env);
+    if (hasError())
+      return;
+    bitwuzla::Options lOpts;
+    bitwuzla::Bitwuzla lSolver(ops_.tm, lOpts);
+    bool terminated = false;
+    for (unsigned iter = 0; iter < 64U; ++iter) {
+      BvVal cv = evalExpr(*st.cond, selfWidth(*st.cond), &env);
+      if (hasError())
+        return;
+      bitwuzla::Term cBool = ops_.toTruthBool(cv);
+      bitwuzla::Term notC = ops_.tm.mk_term(bitwuzla::Kind::NOT, {cBool});
+      const bool canTrue = (lSolver.check_sat({cBool}) == bitwuzla::Result::SAT);
+      if (!canTrue) {
+        terminated = true;
+        break;
+      }
+      const bool canFalse = (lSolver.check_sat({notC}) == bitwuzla::Result::SAT);
+      if (!canFalse) {
+        execStmt(*st.thenStmt, env);
+        if (!hasError() && st.stepStmt)
+          execStmt(*st.stepStmt, env);
+      } else {
+        SVExecEnv thenEnv = env;
+        execStmt(*st.thenStmt, thenEnv);
+        if (!hasError() && st.stepStmt)
+          execStmt(*st.stepStmt, thenEnv);
+        SVExecEnv elseEnv = env;
+        mergeExecEnvs(cBool, thenEnv, elseEnv, env);
+      }
+      if (hasError())
+        return;
+    }
+    if (!terminated) {
+      BvVal postCv = evalExpr(*st.cond, selfWidth(*st.cond), &env);
+      if (hasError())
+        return;
+      bitwuzla::Term postBool = ops_.toTruthBool(postCv);
+      if (lSolver.check_sat({postBool}) != bitwuzla::Result::UNSAT)
+        markUnsupported("SV for-loop exceeded unroll bound of 64 iterations");
+    }
+  }
+
+  void execVectorAssignStmt(const SVStmt &st, SVExecEnv &env) {
+    unsigned tw = widthOf(st.target);
+    if (st.kind == SVStmt::Kind::Nonblock) {
+      env.regNext[st.target] = ops_.resize(evalExpr(*st.rhs, tw, &env), tw, false);
+      return;
+    }
+    if (st.kind == SVStmt::Kind::NonblockSlice) {
+      unsigned sw = (st.hi >= st.lo) ? (st.hi - st.lo + 1U) : (st.lo - st.hi + 1U);
+      BvVal seg = ops_.resize(evalExpr(*st.rhs, sw, &env), sw, false);
+      BvVal cur = env.regNext.count(st.target) > 0U ? env.regNext.at(st.target)
+                                                    : resolveNet(st.target);
+      env.regNext[st.target] = spliceBvSlice(cur, tw, st.hi, st.lo, seg);
+      return;
+    }
+    if (st.kind == SVStmt::Kind::NonblockDynBit) {
+      BvVal idx = evalExpr(*st.addr, selfWidth(*st.addr), &env);
+      BvVal rb = evalExpr(*st.rhs, 1U, &env);
+      BvVal cur = env.regNext.count(st.target) > 0U ? env.regNext.at(st.target)
+                                                    : resolveNet(st.target);
+      BvVal nxt = spliceBvDynBit(cur, tw, idx, rb);
+      nxt.isSigned = signedOf(st.target);
+      env.regNext[st.target] = nxt;
+      return;
+    }
+    BvVal nxt;
+    if (st.kind == SVStmt::Kind::Blocking) {
+      nxt = ops_.resize(evalExpr(*st.rhs, tw, &env), tw, signedOf(st.target));
+    } else if (st.kind == SVStmt::Kind::BlockingSlice) {
+      unsigned sw = (st.hi >= st.lo) ? (st.hi - st.lo + 1U) : (st.lo - st.hi + 1U);
+      BvVal seg = ops_.resize(evalExpr(*st.rhs, sw, &env), sw, false);
+      nxt = spliceBvSlice(lookupIdent(st.target, &env), tw, st.hi, st.lo, seg);
+      nxt.isSigned = signedOf(st.target);
+    } else {
+      BvVal idx = evalExpr(*st.addr, selfWidth(*st.addr), &env);
+      BvVal rb = evalExpr(*st.rhs, 1U, &env);
+      nxt = spliceBvDynBit(lookupIdent(st.target, &env), tw, idx, rb);
+      nxt.isSigned = signedOf(st.target);
+    }
+    env.vars[st.target] = nxt;
+    if (regNames_.count(st.target) > 0U)
+      env.regNext[st.target] = nxt;
+  }
+
   void execStmt(const SVStmt &st, SVExecEnv &env) {
+    if (hasError())
+      return;
     switch (st.kind) {
     case SVStmt::Kind::Noop:
       return;
     case SVStmt::Kind::Block:
-      for (const auto &sub : st.stmts)
+      for (const auto &sub : st.stmts) {
         execStmt(*sub, env);
+        if (hasError())
+          return;
+      }
       return;
-    case SVStmt::Kind::Nonblock: {
-      unsigned tw = widthOf(st.target);
-      BvVal v = ops_.resize(evalExpr(*st.rhs, tw, &env), tw, false);
-      env.regNext[st.target] = v;
+    case SVStmt::Kind::ForLoop:
+      execForLoopStmt(st, env);
       return;
-    }
-    case SVStmt::Kind::Blocking: {
-      unsigned tw = widthOf(st.target);
-      BvVal v = ops_.resize(evalExpr(*st.rhs, tw, &env), tw, signedOf(st.target));
-      env.vars[st.target] = v;
-      if (regNames_.count(st.target) > 0U)
-        env.regNext[st.target] = v;
+    case SVStmt::Kind::Nonblock:
+    case SVStmt::Kind::NonblockSlice:
+    case SVStmt::Kind::NonblockDynBit:
+    case SVStmt::Kind::Blocking:
+    case SVStmt::Kind::BlockingSlice:
+    case SVStmt::Kind::BlockingDynBit:
+      execVectorAssignStmt(st, env);
       return;
-    }
     case SVStmt::Kind::MemNonblock:
     case SVStmt::Kind::MemBlocking:
       execMemWriteStmt(st, env);
@@ -2011,9 +3400,10 @@ public:
       SVExecEnv thenEnv = env;
       execStmt(*st.thenStmt, thenEnv);
       SVExecEnv elseEnv = env;
-      if (st.elseStmt)
+      if (!hasError() && st.elseStmt)
         execStmt(*st.elseStmt, elseEnv);
-      mergeExecEnvs(cBool, thenEnv, elseEnv, env);
+      if (!hasError())
+        mergeExecEnvs(cBool, thenEnv, elseEnv, env);
       return;
     }
     }
@@ -2046,7 +3436,11 @@ public:
                                     std::unordered_set<std::string> &regsOut,
                                     std::unordered_set<std::string> &memsOut) {
     if (st.kind == SVStmt::Kind::Nonblock ||
-        st.kind == SVStmt::Kind::Blocking) {
+        st.kind == SVStmt::Kind::NonblockSlice ||
+        st.kind == SVStmt::Kind::NonblockDynBit ||
+        st.kind == SVStmt::Kind::Blocking ||
+        st.kind == SVStmt::Kind::BlockingSlice ||
+        st.kind == SVStmt::Kind::BlockingDynBit) {
       regsOut.insert(st.target);
     } else if (st.kind == SVStmt::Kind::MemNonblock ||
                st.kind == SVStmt::Kind::MemBlocking) {
@@ -2059,6 +3453,37 @@ public:
         collectWrittenTargets(*st.thenStmt, regsOut, memsOut);
       if (st.elseStmt)
         collectWrittenTargets(*st.elseStmt, regsOut, memsOut);
+    } else if (st.kind == SVStmt::Kind::ForLoop) {
+      if (st.initStmt)
+        collectWrittenTargets(*st.initStmt, regsOut, memsOut);
+      if (st.thenStmt)
+        collectWrittenTargets(*st.thenStmt, regsOut, memsOut);
+      if (st.stepStmt)
+        collectWrittenTargets(*st.stepStmt, regsOut, memsOut);
+    }
+  }
+
+  static void collectNonblockTargets(const SVStmt &st,
+                                     std::unordered_set<std::string> &regsOut) {
+    if (st.kind == SVStmt::Kind::Nonblock ||
+        st.kind == SVStmt::Kind::NonblockSlice ||
+        st.kind == SVStmt::Kind::NonblockDynBit) {
+      regsOut.insert(st.target);
+    } else if (st.kind == SVStmt::Kind::Block) {
+      for (const auto &sub : st.stmts)
+        collectNonblockTargets(*sub, regsOut);
+    } else if (st.kind == SVStmt::Kind::IfElse) {
+      if (st.thenStmt)
+        collectNonblockTargets(*st.thenStmt, regsOut);
+      if (st.elseStmt)
+        collectNonblockTargets(*st.elseStmt, regsOut);
+    } else if (st.kind == SVStmt::Kind::ForLoop) {
+      if (st.initStmt)
+        collectNonblockTargets(*st.initStmt, regsOut);
+      if (st.thenStmt)
+        collectNonblockTargets(*st.thenStmt, regsOut);
+      if (st.stepStmt)
+        collectNonblockTargets(*st.stepStmt, regsOut);
     }
   }
 
@@ -2068,6 +3493,8 @@ private:
       infoMap_[p.name] = {p.width, p.isSigned, false, 1U, 1U};
       if (p.dir == CorePort::Dir::Inout)
         inoutPorts_.insert(p.name);
+      else if (p.dir == CorePort::Dir::Output)
+        combOnlyTargets_.insert(p.name);
     }
     for (const auto &lp : mod_.localParams) {
       infoMap_[lp.name] = {lp.width, lp.isSigned, false, 1U, 1U};
@@ -2079,18 +3506,60 @@ private:
       if (w.initExpr)
         driversByTarget_[w.name].push_back(w.initExpr);
     }
+    std::unordered_set<std::string> seqWritten;
+    std::unordered_set<std::string> dummyMems;
+    for (const auto &ab : mod_.alwaysBlocks) {
+      if (!ab.isComb)
+        collectWrittenTargets(*ab.body, seqWritten, dummyMems);
+    }
     for (const auto &r : mod_.regs) {
       infoMap_[r.name] = {r.width, r.isSigned, false, 1U, 1U};
-      regNames_.insert(r.name);
+      if (mod_.localVarNames.count(r.name) == 0U) {
+        regNames_.insert(r.name);
+        if (seqWritten.count(r.name) == 0U)
+          combOnlyTargets_.insert(r.name);
+      }
       if (r.initExpr)
         regInitExprs_[r.name] = r.initExpr;
     }
     for (const auto &m : mod_.mems) {
-      infoMap_[m.name] = {m.width, m.isSigned, true, m.depth,
-                          ceilLog2Depth(m.depth)};
+      unsigned aw = ceilLog2Depth(m.depth);
+      infoMap_[m.name] = {m.width, m.isSigned, true, m.depth, aw};
+      if (mod_.localMemNames.count(m.name) > 0U)
+        memEnv_[m.name] = ops_.mkFreshArray("sv_local_mem_" + m.name, aw, m.width);
     }
     for (const auto &a : mod_.assigns)
       driversByTarget_[a.target].push_back(a.expr);
+  }
+
+  void markUnsupported(std::string msg) {
+    unsupported_ = true;
+    if (error_.empty())
+      error_ = std::move(msg);
+  }
+
+  BvVal getOrCreateNetUnkSym(const std::string &key, const std::string &prefix,
+                             unsigned w) {
+    auto it = netUnkSyms_.find(key);
+    if (it != netUnkSyms_.end() && it->second.width == w)
+      return it->second;
+    BvVal sym = ops_.mkFreshSym(prefix, w);
+    netUnkSyms_[key] = sym;
+    return sym;
+  }
+
+  BvVal getOrCreateSiteUnkSym(const SVExpr *site, unsigned occ, unsigned subIdx,
+                              const char *prefix, unsigned w) {
+    uint64_t key = (static_cast<uint64_t>(occ) << 40U) |
+                   (static_cast<uint64_t>(subIdx & 0xFFFFFU) << 20U) |
+                   static_cast<uint64_t>(w & 0xFFFFFU);
+    auto &slotMap = siteUnkSyms_[site];
+    auto it = slotMap.find(key);
+    if (it != slotMap.end())
+      return it->second;
+    BvVal sym = ops_.mkFreshSym(prefix, w);
+    slotMap.emplace(key, sym);
+    return sym;
   }
 
   BvVal computeNetUncached(const std::string &name) {
@@ -2100,7 +3569,7 @@ private:
       auto rInitIt = regInitExprs_.find(name);
       if (rInitIt != regInitExprs_.end() && rInitIt->second)
         return evalExpr(*rInitIt->second, w);
-      return ops_.mkFreshSym("sv_undriven_" + name, w);
+      return getOrCreateNetUnkSym("u:" + name, "sv_undriven_" + name, w);
     }
     const auto &drvs = drvIt->second;
     if (drvs.size() == 1U && inoutPorts_.count(name) == 0U)
@@ -2118,7 +3587,7 @@ private:
     auto symIt = sharedFloatSyms_.find(name);
     BvVal unk = (symIt != sharedFloatSyms_.end())
                     ? ops_.resize(symIt->second, w, false)
-                    : ops_.mkFreshSym("sv_tri_" + name, w);
+                    : getOrCreateNetUnkSym("t:" + name, "sv_tri_" + name, w);
     bitwuzla::Term defOnes = ops_.tm.mk_term(
         bitwuzla::Kind::BV_AND,
         {ones, ops_.tm.mk_term(bitwuzla::Kind::BV_NOT, {conflict})});
@@ -2131,7 +3600,7 @@ private:
   TriVal evalTriExpr(const SVExpr &e, unsigned ctxW) {
     unsigned w = std::max(1U, ctxW);
     if (e.kind == SVExpr::Kind::Lit) {
-      BvVal val = evalLit(e.lit, w);
+      BvVal val = evalLit(&e, e.lit, w);
       std::string zb = e.lit.isUnbasedFill
                            ? std::string(val.width,
                                          e.lit.fillBit == 'z' ? '1' : '0')
@@ -2181,20 +3650,52 @@ private:
     return {val, ops_.mkAllOnesTerm(val.width)};
   }
 
-  BvVal evalLit(const SVLitData &lit, unsigned ctxW) {
+  static bool litHasUnknownBits(const SVLitData &lit) {
+    if (lit.isUnbasedFill)
+      return lit.fillBit == 'z' || lit.fillBit == 'x';
+    return lit.zBin.find('1') != std::string::npos ||
+           lit.xBin.find('1') != std::string::npos;
+  }
+
+  BvVal evalLit(const SVExpr *site, const SVLitData &lit, unsigned ctxW) {
+    if (!litHasUnknownBits(lit)) {
+      if (lit.isUnbasedFill) {
+        unsigned w = std::max(1U, ctxW);
+        return ops_.mkConstBin(std::string(w, lit.fillBit == '1' ? '1' : '0'));
+      }
+      unsigned w = lit.hasWidth ? std::max(1U, lit.width)
+                                : std::max({1U, ctxW, lit.width});
+      BvVal base = ops_.mkConstBin(
+          fitBinToWidth(lit.valBin, std::max(1U, lit.width), '0'),
+          lit.isSigned);
+      return ops_.resize(base, std::max(ctxW, w), lit.isSigned);
+    }
+    unsigned occ = passSiteVisitCounts_[site]++;
+    unsigned effW = lit.isUnbasedFill
+                        ? std::max(1U, ctxW)
+                        : std::max(ctxW, lit.hasWidth
+                                             ? std::max(1U, lit.width)
+                                             : std::max({1U, ctxW, lit.width}));
+    uint64_t key = (static_cast<uint64_t>(occ) << 32U) |
+                   static_cast<uint64_t>(effW & 0xFFFFFFFFU);
+    auto &slotMap = siteUnkSyms_[site];
+    auto it = slotMap.find(key);
+    if (it != slotMap.end())
+      return it->second;
+    BvVal built;
     if (lit.isUnbasedFill) {
       unsigned w = std::max(1U, ctxW);
       std::string v(w, lit.fillBit == '1' ? '1' : '0');
       std::string z(w, lit.fillBit == 'z' ? '1' : '0');
       std::string x(w, lit.fillBit == 'x' ? '1' : '0');
-      return ops_.mkLitWithMasks(w, v, z, x, false);
+      built = ops_.mkLitWithMasks(w, v, z, x, false);
+    } else {
+      BvVal base = ops_.mkLitWithMasks(lit.width, lit.valBin, lit.zBin,
+                                       lit.xBin, lit.isSigned);
+      built = ops_.resize(base, effW, lit.isSigned);
     }
-    unsigned w =
-        lit.hasWidth ? std::max(1U, lit.width) : std::max({1U, ctxW, lit.width});
-    BvVal base =
-        ops_.mkLitWithMasks(lit.width, lit.valBin, lit.zBin, lit.xBin,
-                            lit.isSigned);
-    return ops_.resize(base, std::max(ctxW, w), lit.isSigned);
+    slotMap.emplace(key, built);
+    return built;
   }
 
   BvVal lookupIdent(const std::string &name, const SVExecEnv *localEnv) {
@@ -2228,8 +3729,12 @@ private:
     BvVal base = ops_.resize(evalExpr(*e.args[0], bw, localEnv), bw, false);
     BvVal bit;
     if (e.kind == SVExpr::Kind::BitSel) {
-      bit = (e.lo < base.width) ? ops_.extract(base, e.lo, e.lo)
-                                : ops_.mkFreshSym("sv_oob_bsel", 1U);
+      if (e.lo < base.width) {
+        bit = ops_.extract(base, e.lo, e.lo);
+      } else {
+        unsigned occ = passSiteVisitCounts_[&e]++;
+        bit = getOrCreateSiteUnkSym(&e, occ, e.lo, "sv_oob_bsel", 1U);
+      }
     } else {
       BvVal idx = evalExpr(*e.args[1], selfWidth(*e.args[1]), localEnv);
       bit = ops_.dynBitSelect(base, idx);
@@ -2241,27 +3746,28 @@ private:
                       const SVExecEnv *localEnv) {
     unsigned bw = selfWidth(*e.args[0]);
     BvVal base = ops_.resize(evalExpr(*e.args[0], bw, localEnv), bw, false);
-    auto safeBit = [&](unsigned i) -> BvVal {
-      return (i < base.width) ? ops_.extract(base, i, i)
-                              : ops_.mkFreshSym("sv_oob_sl", 1U);
-    };
-    BvVal sl;
     if (e.hi >= e.lo && e.hi < base.width) {
-      sl = ops_.extract(base, e.hi, e.lo);
-    } else if (e.hi >= e.lo) {
-      std::vector<BvVal> bits;
+      BvVal sl = ops_.extract(base, e.hi, e.lo);
+      return ops_.resize(sl, std::max(ctxW, sl.width), false);
+    }
+    unsigned occ = passSiteVisitCounts_[&e]++;
+    auto safeBit = [&](unsigned i) -> BvVal {
+      return (i < base.width)
+                 ? ops_.extract(base, i, i)
+                 : getOrCreateSiteUnkSym(&e, occ, i, "sv_oob_sl", 1U);
+    };
+    std::vector<BvVal> bits;
+    if (e.hi >= e.lo) {
       for (unsigned i = e.hi;; --i) {
         bits.push_back(safeBit(i));
         if (i == e.lo)
           break;
       }
-      sl = ops_.concat(bits);
     } else {
-      std::vector<BvVal> bits;
       for (unsigned i = e.hi; i <= e.lo; ++i)
         bits.push_back(safeBit(i));
-      sl = ops_.concat(bits);
     }
+    BvVal sl = ops_.concat(bits);
     return ops_.resize(sl, std::max(ctxW, sl.width), false);
   }
 
@@ -2381,11 +3887,15 @@ private:
     return out;
   }
 
-  static bitwuzla::Kind svArithBitKind(std::string_view op) {
+  static bitwuzla::Kind svArithBitKind(std::string_view op, bool isSigned) {
     if (op == "-")
       return bitwuzla::Kind::BV_SUB;
     if (op == "*")
       return bitwuzla::Kind::BV_MUL;
+    if (op == "/")
+      return isSigned ? bitwuzla::Kind::BV_SDIV : bitwuzla::Kind::BV_UDIV;
+    if (op == "%")
+      return isSigned ? bitwuzla::Kind::BV_SREM : bitwuzla::Kind::BV_UREM;
     if (op == "&")
       return bitwuzla::Kind::BV_AND;
     if (op == "|")
@@ -2421,7 +3931,8 @@ private:
           ops_.tm.mk_term(bitwuzla::Kind::BV_XOR, {lv.term, rv.term});
       return {ops_.tm.mk_term(bitwuzla::Kind::BV_NOT, {x}), w, sgn};
     }
-    return {ops_.tm.mk_term(svArithBitKind(e.op), {lv.term, rv.term}), w, sgn};
+    return {ops_.tm.mk_term(svArithBitKind(e.op, sgn), {lv.term, rv.term}), w,
+            sgn};
   }
 
   void execMemWriteStmt(const SVStmt &st, SVExecEnv &env) {
@@ -2496,10 +4007,12 @@ private:
     for (const auto &kv : elseEnv.regNext)
       regKeys.insert(kv.first);
     for (const auto &k : regKeys) {
+      BvVal fallback = dest.regNext.count(k) > 0U ? dest.regNext.at(k)
+                                                  : resolveNet(k);
       BvVal tv = thenEnv.regNext.count(k) > 0U ? thenEnv.regNext.at(k)
-                                               : resolveNet(k);
+                                               : fallback;
       BvVal fv = elseEnv.regNext.count(k) > 0U ? elseEnv.regNext.at(k)
-                                               : resolveNet(k);
+                                               : fallback;
       dest.regNext[k] = ops_.iteBv(cBool, tv, fv);
     }
     mergeMemEnvMaps(cBool, thenEnv, elseEnv, dest);
@@ -2508,14 +4021,20 @@ private:
   const SVModuleAst &mod_;
   SmtOps &ops_;
   std::string error_;
+  bool unsupported_ = false;
   std::unordered_map<std::string, SVNetInfo> infoMap_;
   std::unordered_set<std::string> regNames_;
+  std::unordered_set<std::string> combOnlyTargets_;
   std::unordered_set<std::string> inoutPorts_;
   std::unordered_map<std::string, std::vector<SVExprPtr>> driversByTarget_;
   std::unordered_map<std::string, SVExprPtr> regInitExprs_;
   std::unordered_map<std::string, BvVal> combCache_;
   std::unordered_map<std::string, bitwuzla::Term> memEnv_;
   std::unordered_map<std::string, BvVal> sharedFloatSyms_;
+  std::unordered_map<std::string, BvVal> netUnkSyms_;
+  std::unordered_map<const SVExpr *, std::unordered_map<uint64_t, BvVal>>
+      siteUnkSyms_;
+  std::unordered_map<const SVExpr *, unsigned> passSiteVisitCounts_;
   std::unordered_set<std::string> visiting_;
 };
 
@@ -3025,20 +4544,56 @@ struct RegMatchPlan {
   std::vector<MatchedMem> memories;
 };
 
+std::string normalizeArrayInstPrefix(std::string_view name) {
+  std::string out;
+  out.reserve(name.size());
+  size_t i = 0;
+  while (i < name.size()) {
+    if (i + 4U < name.size() && name[i] == '_' && name[i + 1U] == '_' &&
+        std::isdigit(static_cast<unsigned char>(name[i + 2U])) != 0) {
+      size_t j = i + 2U;
+      while (j < name.size() &&
+             std::isdigit(static_cast<unsigned char>(name[j])) != 0) {
+        ++j;
+      }
+      if (j + 1U < name.size() && name[j] == '_' && name[j + 1U] == '_') {
+        out.push_back('_');
+        out.append(name.substr(i + 2U, j - (i + 2U)));
+        out.append("__");
+        i = j + 2U;
+        continue;
+      }
+    }
+    out.push_back(name[i]);
+    ++i;
+  }
+  return out;
+}
+
+bool matchesEntityNameOrNorm(std::string_view svName, std::string_view coreName,
+                             const std::string &normName, bool suffixMode) {
+  if (!suffixMode)
+    return svName == coreName || svName == normName;
+  return isDisambiguatedSuffix(svName, coreName) ||
+         (normName != coreName && isDisambiguatedSuffix(svName, normName));
+}
+
 std::string findMatchingSvReg(
-    const CoreReg &cr, const std::vector<SVNetDecl> &svRegs,
+    const CoreReg &cr, const SVModuleAst &svMod,
     const std::unordered_set<std::string> &allCoreRegs,
     const std::unordered_set<std::string> &claimed) {
-  for (const auto &sr : svRegs) {
-    if (sr.name == cr.name && sr.width == cr.width &&
-        claimed.count(sr.name) == 0U) {
+  const std::string norm = normalizeArrayInstPrefix(cr.name);
+  for (const auto &sr : svMod.regs) {
+    if (svMod.localVarNames.count(sr.name) == 0U && sr.width == cr.width &&
+        claimed.count(sr.name) == 0U &&
+        matchesEntityNameOrNorm(sr.name, cr.name, norm, false)) {
       return sr.name;
     }
   }
-  for (const auto &sr : svRegs) {
-    if (sr.width == cr.width && claimed.count(sr.name) == 0U &&
-        allCoreRegs.count(sr.name) == 0U &&
-        isDisambiguatedSuffix(sr.name, cr.name)) {
+  for (const auto &sr : svMod.regs) {
+    if (svMod.localVarNames.count(sr.name) == 0U && sr.width == cr.width &&
+        claimed.count(sr.name) == 0U && allCoreRegs.count(sr.name) == 0U &&
+        matchesEntityNameOrNorm(sr.name, cr.name, norm, true)) {
       return sr.name;
     }
   }
@@ -3098,7 +4653,7 @@ void matchRegistersAndMemories(const CoreModule &coreMod,
   std::vector<const CoreReg *> elided;
   for (const auto &cr : coreMod.registers) {
     std::string chosen =
-        findMatchingSvReg(cr, svMod.regs, allCoreRegs, claimedSvRegs);
+        findMatchingSvReg(cr, svMod, allCoreRegs, claimedSvRegs);
     if (!chosen.empty()) {
       claimedSvRegs.insert(chosen);
       plan.surviving.push_back({&cr, std::move(chosen)});
@@ -3117,19 +4672,22 @@ void matchRegistersAndMemories(const CoreModule &coreMod,
 }
 
 std::string findMatchingSvMem(
-    const CoreMem &cm, const std::vector<SVMemDecl> &svMems,
+    const CoreMem &cm, const SVModuleAst &svMod,
     const std::unordered_set<std::string> &allCoreMems,
     const std::unordered_set<std::string> &claimed) {
-  for (const auto &sm : svMems) {
-    if (sm.name == cm.name && sm.width == cm.width && sm.depth == cm.depth &&
-        claimed.count(sm.name) == 0U) {
+  const std::string norm = normalizeArrayInstPrefix(cm.name);
+  for (const auto &sm : svMod.mems) {
+    if (svMod.localMemNames.count(sm.name) == 0U && sm.width == cm.width &&
+        sm.depth == cm.depth && claimed.count(sm.name) == 0U &&
+        matchesEntityNameOrNorm(sm.name, cm.name, norm, false)) {
       return sm.name;
     }
   }
-  for (const auto &sm : svMems) {
-    if (sm.width == cm.width && sm.depth == cm.depth &&
-        claimed.count(sm.name) == 0U && allCoreMems.count(sm.name) == 0U &&
-        isDisambiguatedSuffix(sm.name, cm.name)) {
+  for (const auto &sm : svMod.mems) {
+    if (svMod.localMemNames.count(sm.name) == 0U && sm.width == cm.width &&
+        sm.depth == cm.depth && claimed.count(sm.name) == 0U &&
+        allCoreMems.count(sm.name) == 0U &&
+        matchesEntityNameOrNorm(sm.name, cm.name, norm, true)) {
       return sm.name;
     }
   }
@@ -3146,7 +4704,7 @@ bool matchMemoriesAgainstSv(const CoreModule &coreMod, const SVModuleAst &svMod,
   std::unordered_set<std::string> claimed;
   for (const auto &cm : coreMod.memories) {
     std::string chosen =
-        findMatchingSvMem(cm, svMod.mems, allCoreMems, claimed);
+        findMatchingSvMem(cm, svMod, allCoreMems, claimed);
     if (!chosen.empty()) {
       claimed.insert(chosen);
       plan.memories.push_back({&cm, std::move(chosen)});
@@ -3367,6 +4925,7 @@ struct CodegenSolverCtx {
   std::unordered_map<std::string, BvVal> inputSyms;
   std::unordered_map<std::string, BvVal> survRegSyms;
   std::unordered_map<std::string, bitwuzla::Term> memBaseSyms;
+  std::vector<std::pair<std::string, std::string>> svConstRegs;
 
   CodegenSolverCtx(const CoreModule &cm, const SVModuleAst &sm)
       : coreMod(cm), svMod(sm), ops(tm), core(cm, ops), sv(sm, ops) {}
@@ -3396,6 +4955,8 @@ void bindPrimaryInputsAndState(const RegMatchPlan &plan,
     ctx.sv.bindSignal(sr.svName, sym);
     ctx.witnesses.push_back({sr.core->name, sym.term});
   }
+  for (const auto &[svName, binVal] : ctx.svConstRegs)
+    ctx.sv.bindSignal(svName, ctx.ops.mkConstBin(binVal));
   for (const auto *dr : plan.elidedDead) {
     BvVal sym = ctx.ops.mkFreshSym("dead_reg_" + dr->name, dr->width);
     ctx.core.bindSignal(dr->name, sym);
@@ -3516,19 +5077,38 @@ std::string resolveEffectiveClockName(const CoreModule &coreMod) {
 void populateClockProbeModel(const RegMatchPlan &plan,
                              const std::string &clkName,
                              const BvVal &fixedClkVal,
-                             const CodegenSolverCtx &ctx,
+                             CodegenSolverCtx &ctx,
                              SVModuleSmtModel &model) {
   for (const auto &[nm, sym] : ctx.inputSyms)
     model.bindSignal(nm, (nm == clkName) ? fixedClkVal : sym);
   for (const auto &sr : plan.surviving)
     model.bindSignal(sr.svName, ctx.survRegSyms.at(sr.core->name));
+  for (const auto &[svName, binVal] : ctx.svConstRegs)
+    model.bindSignal(svName, ctx.ops.mkConstBin(binVal));
   for (const auto &mm : plan.memories)
     model.bindMemory(mm.svName, ctx.memBaseSyms.at(mm.core->name));
 }
 
+bool failWithSvModelError(const CoreModule &coreMod,
+                          const SVModuleSmtModel &svModel,
+                          CodegenEquivResult &res) {
+  res.errorMessage = svModel.error();
+  if (svModel.isUnsupported()) {
+    DiagnosticEngine eng;
+    eng.warning("V6100", "verify", fallbackModuleLoc(coreMod),
+                svModel.error());
+    for (auto &d : eng.diags)
+      res.diagnostics.push_back(std::move(d));
+    res.status = CodegenEquivStatus::Inconclusive;
+  } else {
+    res.status = CodegenEquivStatus::ParseError;
+  }
+  return false;
+}
+
 bool evaluateClockEdgeFire(const RegMatchPlan &plan, const SVSensItem &clkSens,
-                           CodegenSolverCtx &ctx,
-                           bitwuzla::Term &firesBoolOut) {
+                           CodegenSolverCtx &ctx, bitwuzla::Term &firesBoolOut,
+                           CodegenEquivResult &res) {
   std::string clkName = resolveEffectiveClockName(ctx.coreMod);
   if (ctx.inputSyms.count(clkName) == 0U) {
     firesBoolOut = ctx.tm.mk_false();
@@ -3541,8 +5121,10 @@ bool evaluateClockEdgeFire(const RegMatchPlan &plan, const SVSensItem &clkSens,
                           ctx.ops.mkConstBin(rising ? "0" : "1"), ctx, svLow);
   populateClockProbeModel(plan, clkName,
                           ctx.ops.mkConstBin(rising ? "1" : "0"), ctx, svHigh);
-  if (!svLow.evaluateCombinational() || !svHigh.evaluateCombinational())
-    return false;
+  if (!svLow.evaluateCombinational())
+    return failWithSvModelError(ctx.coreMod, svLow, res);
+  if (!svHigh.evaluateCombinational())
+    return failWithSvModelError(ctx.coreMod, svHigh, res);
   unsigned sw = svLow.selfWidth(*clkSens.sig);
   bitwuzla::Term b0 = ctx.ops.toTruthBool(svLow.evalExpr(*clkSens.sig, sw));
   bitwuzla::Term b1 = ctx.ops.toTruthBool(svHigh.evalExpr(*clkSens.sig, sw));
@@ -3554,6 +5136,22 @@ bool evaluateClockEdgeFire(const RegMatchPlan &plan, const SVSensItem &clkSens,
                            bitwuzla::Kind::AND,
                            {b0, ctx.tm.mk_term(bitwuzla::Kind::NOT, {b1})});
   return true;
+}
+
+bitwuzla::Term evalAsyncSensLevelFire(const SVAlwaysBlock &ab,
+                                      CodegenSolverCtx &ctx) {
+  bitwuzla::Term fire = ctx.tm.mk_false();
+  for (size_t idx = 1U; idx < ab.sens.size(); ++idx) {
+    unsigned sw = ctx.sv.selfWidth(*ab.sens[idx].sig);
+    bitwuzla::Term sigTrue =
+        ctx.ops.toTruthBool(ctx.sv.evalExpr(*ab.sens[idx].sig, sw));
+    bitwuzla::Term trig =
+        (ab.sens[idx].edge == SVEdgeKind::Posedge)
+            ? sigTrue
+            : ctx.tm.mk_term(bitwuzla::Kind::NOT, {sigTrue});
+    fire = ctx.tm.mk_term(bitwuzla::Kind::OR, {fire, trig});
+  }
+  return fire;
 }
 
 bool checkAsyncResetSensitivity(const MatchedReg &mr, const SVAlwaysBlock &ab,
@@ -3583,17 +5181,7 @@ bool checkAsyncResetSensitivity(const MatchedReg &mr, const SVAlwaysBlock &ab,
   if (!expectAsync)
     return true;
 
-  bitwuzla::Term svRstFire = ctx.tm.mk_false();
-  for (size_t idx = 1U; idx < ab.sens.size(); ++idx) {
-    unsigned sw = ctx.sv.selfWidth(*ab.sens[idx].sig);
-    bitwuzla::Term sigTrue =
-        ctx.ops.toTruthBool(ctx.sv.evalExpr(*ab.sens[idx].sig, sw));
-    bitwuzla::Term trig =
-        (ab.sens[idx].edge == SVEdgeKind::Posedge)
-            ? sigTrue
-            : ctx.tm.mk_term(bitwuzla::Kind::NOT, {sigTrue});
-    svRstFire = ctx.tm.mk_term(bitwuzla::Kind::OR, {svRstFire, trig});
-  }
+  bitwuzla::Term svRstFire = evalAsyncSensLevelFire(ab, ctx);
   bitwuzla::Term coreRst = ctx.core.getResetActive(cr.resetSignal);
   bitwuzla::Term rstDiff =
       ctx.tm.mk_term(bitwuzla::Kind::DISTINCT, {coreRst, svRstFire});
@@ -3612,6 +5200,8 @@ bool executeSvSequentialStep(const RegMatchPlan &plan, CodegenSolverCtx &ctx,
                              CodegenEquivResult &res) {
   for (const auto &sr : plan.surviving)
     seqOut.regNext[sr.svName] = ctx.survRegSyms.at(sr.core->name);
+  for (const auto &[svName, binVal] : ctx.svConstRegs)
+    seqOut.regNext[svName] = ctx.ops.mkConstBin(binVal);
   for (const auto &mm : plan.memories)
     seqOut.memNext[mm.svName] = ctx.memBaseSyms.at(mm.core->name);
 
@@ -3634,20 +5224,14 @@ bool executeSvSequentialStep(const RegMatchPlan &plan, CodegenSolverCtx &ctx,
     }
 
     bitwuzla::Term fires;
-    if (!evaluateClockEdgeFire(plan, ab.sens[0], ctx, fires)) {
-      res.status = CodegenEquivStatus::ParseError;
-      res.errorMessage = "failed evaluating SV clock sensitivity";
+    if (!evaluateClockEdgeFire(plan, ab.sens[0], ctx, fires, res))
       return false;
-    }
     SVExecEnv stepEnv;
     stepEnv.regNext = seqOut.regNext;
     stepEnv.memNext = seqOut.memNext;
     ctx.sv.execStmt(*ab.body, stepEnv);
-    if (ctx.sv.hasError()) {
-      res.status = CodegenEquivStatus::ParseError;
-      res.errorMessage = ctx.sv.error();
-      return false;
-    }
+    if (ctx.sv.hasError())
+      return failWithSvModelError(ctx.coreMod, ctx.sv, res);
     for (const auto &[rn, nextVal] : stepEnv.regNext) {
       BvVal prev = seqOut.regNext.count(rn) > 0U ? seqOut.regNext.at(rn)
                                                  : ctx.sv.resolveNet(rn);
@@ -3716,6 +5300,65 @@ bool checkOutputsAndInouts(CodegenSolverCtx &ctx, bitwuzla::Bitwuzla &solver,
   return true;
 }
 
+bool checkSingleMemoryEquiv(const MatchedMem &mm, const SVExecEnv &svSeq,
+                            CodegenSolverCtx &ctx, bitwuzla::Bitwuzla &solver,
+                            CodegenEquivResult &res) {
+  const CoreMem &cm = *mm.core;
+  unsigned addrW = ceilLog2Depth(cm.depth);
+  BvVal probe = ctx.ops.mkFreshSym("mem_probe_" + cm.name, addrW);
+  bitwuzla::Term probeInB = ctx.ops.makeInBoundsBool(probe, cm.depth, addrW);
+
+  if (cm.hasInit) {
+    bool anyInitZ = std::any_of(cm.initHasZVals.begin(), cm.initHasZVals.end(),
+                                [](bool b) { return b; });
+    if (!anyInitZ) {
+      bitwuzla::Term initBase =
+          ctx.ops.mkFreshArray("init_base_" + cm.name, addrW, cm.width);
+      bitwuzla::Term cInit = ctx.core.computeMemInitArray(cm, initBase);
+      SVExecEnv initEnv;
+      initEnv.memVars[mm.svName] = initBase;
+      initEnv.memNext[mm.svName] = initBase;
+      for (const auto &ist : ctx.svMod.initialBlocks) {
+        ctx.sv.execStmt(*ist, initEnv);
+        if (ctx.sv.hasError())
+          return failWithSvModelError(ctx.coreMod, ctx.sv, res);
+      }
+      bitwuzla::Term sInit = initEnv.memNext.at(mm.svName);
+      bitwuzla::Term cWord =
+          ctx.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {cInit, probe.term});
+      bitwuzla::Term sWord =
+          ctx.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {sInit, probe.term});
+      bitwuzla::Term initBad = ctx.tm.mk_term(
+          bitwuzla::Kind::AND,
+          {probeInB,
+           ctx.tm.mk_term(bitwuzla::Kind::DISTINCT, {cWord, sWord})});
+      if (solver.check_sat({initBad}) == bitwuzla::Result::SAT) {
+        recordBvMismatch({"memory", cm.name, cm.width, cm.loc, cWord, sWord},
+                         solver, ctx.witnesses, res);
+        return false;
+      }
+    }
+  }
+
+  bitwuzla::Term cNextArr = ctx.core.computeMemNextArray(cm);
+  bitwuzla::Term sNextArr = svSeq.memNext.at(mm.svName);
+  bitwuzla::Term cSel =
+      ctx.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {cNextArr, probe.term});
+  bitwuzla::Term sSel =
+      ctx.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {sNextArr, probe.term});
+  bitwuzla::Term memBad = ctx.tm.mk_term(
+      bitwuzla::Kind::AND,
+      {probeInB, ctx.tm.mk_term(bitwuzla::Kind::DISTINCT, {cSel, sSel})});
+  if (solver.check_sat({memBad}) == bitwuzla::Result::SAT) {
+    ctx.witnesses.push_back({cm.name + "_addr", probe.term});
+    recordBvMismatch({"memory", cm.name, cm.width, cm.loc, cSel, sSel}, solver,
+                     ctx.witnesses, res);
+    return false;
+  }
+  ++res.checkedMemories;
+  return true;
+}
+
 bool checkRegistersAndMemories(const RegMatchPlan &plan,
                                const SVExecEnv &svSeq, CodegenSolverCtx &ctx,
                                bitwuzla::Bitwuzla &solver,
@@ -3738,58 +5381,8 @@ bool checkRegistersAndMemories(const RegMatchPlan &plan,
   }
 
   for (const auto &mm : plan.memories) {
-    const CoreMem &cm = *mm.core;
-    unsigned addrW = ceilLog2Depth(cm.depth);
-    BvVal probe = ctx.ops.mkFreshSym("mem_probe_" + cm.name, addrW);
-    bitwuzla::Term probeInB =
-        ctx.ops.makeInBoundsBool(probe, cm.depth, addrW);
-
-    if (cm.hasInit) {
-      bool anyInitZ =
-          std::any_of(cm.initHasZVals.begin(), cm.initHasZVals.end(),
-                      [](bool b) { return b; });
-      if (!anyInitZ) {
-        bitwuzla::Term initBase =
-            ctx.ops.mkFreshArray("init_base_" + cm.name, addrW, cm.width);
-        bitwuzla::Term cInit = ctx.core.computeMemInitArray(cm, initBase);
-        SVExecEnv initEnv;
-        initEnv.memVars[mm.svName] = initBase;
-        initEnv.memNext[mm.svName] = initBase;
-        for (const auto &ist : ctx.svMod.initialBlocks)
-          ctx.sv.execStmt(*ist, initEnv);
-        bitwuzla::Term sInit = initEnv.memNext.at(mm.svName);
-        bitwuzla::Term cWord = ctx.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT,
-                                              {cInit, probe.term});
-        bitwuzla::Term sWord = ctx.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT,
-                                              {sInit, probe.term});
-        bitwuzla::Term initBad = ctx.tm.mk_term(
-            bitwuzla::Kind::AND,
-            {probeInB,
-             ctx.tm.mk_term(bitwuzla::Kind::DISTINCT, {cWord, sWord})});
-        if (solver.check_sat({initBad}) == bitwuzla::Result::SAT) {
-          recordBvMismatch({"memory", cm.name, cm.width, cm.loc, cWord, sWord},
-                           solver, ctx.witnesses, res);
-          return false;
-        }
-      }
-    }
-
-    bitwuzla::Term cNextArr = ctx.core.computeMemNextArray(cm);
-    bitwuzla::Term sNextArr = svSeq.memNext.at(mm.svName);
-    bitwuzla::Term cSel = ctx.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT,
-                                         {cNextArr, probe.term});
-    bitwuzla::Term sSel = ctx.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT,
-                                         {sNextArr, probe.term});
-    bitwuzla::Term memBad = ctx.tm.mk_term(
-        bitwuzla::Kind::AND,
-        {probeInB, ctx.tm.mk_term(bitwuzla::Kind::DISTINCT, {cSel, sSel})});
-    if (solver.check_sat({memBad}) == bitwuzla::Result::SAT) {
-      ctx.witnesses.push_back({cm.name + "_addr", probe.term});
-      recordBvMismatch({"memory", cm.name, cm.width, cm.loc, cSel, sSel},
-                       solver, ctx.witnesses, res);
+    if (!checkSingleMemoryEquiv(mm, svSeq, ctx, solver, res))
       return false;
-    }
-    ++res.checkedMemories;
   }
   return true;
 }
@@ -3821,6 +5414,562 @@ void writeMismatchesJson(std::ostream &os,
   os << "]";
 }
 
+bool verifySvConstAsyncTriggers(const RegMatchPlan &plan,
+                                CodegenSolverCtx &ctx,
+                                bitwuzla::Bitwuzla &solver) {
+  std::unordered_map<std::string, BvVal> expected;
+  for (const auto &[svName, binVal] : ctx.svConstRegs)
+    expected[svName] = ctx.ops.mkConstBin(binVal);
+
+  for (const auto &ab : ctx.svMod.alwaysBlocks) {
+    if (ab.isComb || ab.sens.size() < 2U || !ab.body)
+      continue;
+    bitwuzla::Term asyncFire = evalAsyncSensLevelFire(ab, ctx);
+    SVExecEnv stepEnv;
+    for (const auto &sr : plan.surviving)
+      stepEnv.regNext[sr.svName] = ctx.survRegSyms.at(sr.core->name);
+    for (const auto &[svName, exp] : expected)
+      stepEnv.regNext[svName] = exp;
+    for (const auto &mm : plan.memories)
+      stepEnv.memNext[mm.svName] = ctx.memBaseSyms.at(mm.core->name);
+    ctx.sv.execStmt(*ab.body, stepEnv);
+    if (ctx.sv.hasError())
+      return false;
+    for (const auto &[svName, exp] : expected) {
+      BvVal act = ctx.ops.resize(stepEnv.regNext.at(svName), exp.width, false);
+      bitwuzla::Term bad = ctx.tm.mk_term(
+          bitwuzla::Kind::AND,
+          {asyncFire,
+           ctx.tm.mk_term(bitwuzla::Kind::DISTINCT, {act.term, exp.term})});
+      if (solver.check_sat({bad}) != bitwuzla::Result::UNSAT)
+        return false;
+    }
+  }
+  return true;
+}
+
+bool verifySvConstRegisterInvariants(const RegMatchPlan &plan,
+                                     const SVExecEnv &svSeq,
+                                     CodegenSolverCtx &ctx,
+                                     bitwuzla::Bitwuzla &solver) {
+  for (const auto &[svName, binVal] : ctx.svConstRegs) {
+    auto it = svSeq.regNext.find(svName);
+    if (it == svSeq.regNext.end())
+      return false;
+    BvVal exp = ctx.ops.mkConstBin(binVal);
+    BvVal act = ctx.ops.resize(it->second, exp.width, false);
+    bitwuzla::Term diff =
+        ctx.tm.mk_term(bitwuzla::Kind::DISTINCT, {act.term, exp.term});
+    if (solver.check_sat({diff}) != bitwuzla::Result::UNSAT)
+      return false;
+  }
+  return ctx.svConstRegs.empty() ||
+         verifySvConstAsyncTriggers(plan, ctx, solver);
+}
+
+bool runOneCycleEquivWithPlan(
+    const CoreModule &coreMod, const SVModuleAst &targetSv,
+    const RegMatchPlan &plan,
+    const std::vector<std::pair<std::string, std::string>> &svConstRegs,
+    CodegenEquivResult &res) {
+  res.checkedOutputs = 0;
+  res.checkedRegisters = 0;
+  res.checkedMemories = 0;
+  res.mismatches.clear();
+  res.diagnostics.clear();
+  res.errorMessage.clear();
+
+  CodegenSolverCtx ctx(coreMod, targetSv);
+  ctx.svConstRegs = svConstRegs;
+  bindPrimaryInputsAndState(plan, ctx);
+
+  std::vector<std::pair<const CoreReg *, BvVal>> elidedTargets;
+  if (!tryBindElidedActiveRegisters(plan, ctx, elidedTargets, res))
+    return false;
+
+  ctx.core.evaluateWiresAndOutputs();
+  if (!ctx.sv.evaluateCombinational())
+    return failWithSvModelError(coreMod, ctx.sv, res);
+
+  bitwuzla::Options bOpts;
+  bOpts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
+  bitwuzla::Bitwuzla solver(ctx.tm, bOpts);
+
+  if (!verifyElidedRegistersInvariant(plan, ctx, elidedTargets, solver, res))
+    return false;
+  ctx.core.evaluateWiresAndOutputs();
+
+  SVExecEnv svSeq;
+  if (!executeSvSequentialStep(plan, ctx, solver, svSeq, res))
+    return false;
+  if (!verifySvConstRegisterInvariants(plan, svSeq, ctx, solver))
+    return false;
+
+  if (!checkOutputsAndInouts(ctx, solver, res) ||
+      !checkRegistersAndMemories(plan, svSeq, ctx, solver, res)) {
+    return false;
+  }
+
+  res.status = CodegenEquivStatus::Proved;
+  return true;
+}
+
+std::string resolveEffectiveResetName(const CoreModule &coreMod) {
+  for (const auto &p : coreMod.ports) {
+    if (p.role == "reset" && p.width == 1U)
+      return p.name;
+  }
+  return coreMod.config.resetName;
+}
+
+std::vector<const SVNetDecl *>
+collectUnclaimedSvSeqRegs(const SVModuleAst &svMod, const RegMatchPlan &plan) {
+  std::unordered_set<std::string> seqWritten;
+  for (const auto &ab : svMod.alwaysBlocks) {
+    if (!ab.isComb && ab.body)
+      SVModuleSmtModel::collectNonblockTargets(*ab.body, seqWritten);
+  }
+  std::unordered_set<std::string> claimed;
+  for (const auto &sr : plan.surviving)
+    claimed.insert(sr.svName);
+
+  std::vector<const SVNetDecl *> out;
+  for (const auto &r : svMod.regs) {
+    if (svMod.localVarNames.count(r.name) == 0U &&
+        claimed.count(r.name) == 0U && seqWritten.count(r.name) > 0U) {
+      out.push_back(&r);
+    }
+  }
+  return out;
+}
+
+struct ResetProbeData {
+  bitwuzla::TermManager tm;
+  SmtOps ops;
+  std::unordered_map<std::string, std::array<BvVal, 3>> coreTrace;
+  std::unordered_map<std::string, std::array<BvVal, 3>> svTrace;
+  std::unordered_map<std::string, std::string> svConstBins;
+
+  ResetProbeData() : ops(tm) {}
+};
+
+struct ProbeStepInputs {
+  std::string clkName;
+  std::string rstName;
+  bool risingClk = true;
+  bool actHighRst = true;
+  bool isAsyncResetStep = false;
+  std::unordered_map<std::string, BvVal> inSyms;
+  std::unordered_map<std::string, std::pair<BvVal, BvVal>> ioSyms;
+};
+
+struct ProbeSeqState {
+  std::unordered_map<std::string, BvVal> regs;
+  std::unordered_map<std::string, bitwuzla::Term> mems;
+};
+
+void stepCoreProbeOnce(const CoreModule &coreMod, SmtOps &ops,
+                       const ProbeStepInputs &stepIn, ProbeSeqState &state) {
+  CoreModuleSmtModel model(coreMod, ops);
+  for (const auto &[nm, v] : stepIn.inSyms)
+    model.bindSignal(nm, v);
+  for (const auto &[nm, pr] : stepIn.ioSyms) {
+    model.bindSignal(nm, pr.first);
+    model.bindInoutExtOe(nm, pr.second);
+  }
+  for (const auto &[nm, v] : state.regs)
+    model.bindSignal(nm, v);
+  for (const auto &[nm, arr] : state.mems)
+    model.bindMemory(nm, arr);
+  model.evaluateWiresAndOutputs();
+
+  std::unordered_map<std::string, BvVal> nextRegs;
+  for (const auto &r : coreMod.registers)
+    nextRegs[r.name] = model.computeRegNextAndDefined(r).first;
+  std::unordered_map<std::string, bitwuzla::Term> nextMems;
+  for (const auto &m : coreMod.memories)
+    nextMems[m.name] = model.computeMemNextArray(m);
+  state.regs = std::move(nextRegs);
+  state.mems = std::move(nextMems);
+}
+
+void populateSvProbeModel(const ProbeStepInputs &stepIn,
+                          const std::string &overrideName,
+                          const BvVal *overrideVal, const ProbeSeqState &state,
+                          SVModuleSmtModel &model) {
+  for (const auto &[nm, v] : stepIn.inSyms) {
+    model.bindSignal(
+        nm, (overrideVal != nullptr && nm == overrideName) ? *overrideVal : v);
+  }
+  for (const auto &[nm, pr] : stepIn.ioSyms)
+    model.bindSharedFloatSym(nm, pr.first);
+  for (const auto &[nm, v] : state.regs)
+    model.bindSignal(nm, v);
+  for (const auto &[nm, arr] : state.mems)
+    model.bindMemory(nm, arr);
+}
+
+bitwuzla::Term evaluateProbeSensTransition(const SVAlwaysBlock &ab,
+                                           SVModuleSmtModel &preModel,
+                                           SVModuleSmtModel &postModel,
+                                           SmtOps &ops) {
+  bitwuzla::Term fires = ops.tm.mk_false();
+  for (const auto &si : ab.sens) {
+    unsigned sw = preModel.selfWidth(*si.sig);
+    bitwuzla::Term b0 = ops.toTruthBool(preModel.evalExpr(*si.sig, sw));
+    bitwuzla::Term b1 = ops.toTruthBool(postModel.evalExpr(*si.sig, sw));
+    bitwuzla::Term edge =
+        (si.edge == SVEdgeKind::Posedge)
+            ? ops.tm.mk_term(bitwuzla::Kind::AND,
+                             {ops.tm.mk_term(bitwuzla::Kind::NOT, {b0}), b1})
+            : ops.tm.mk_term(bitwuzla::Kind::AND,
+                             {b0, ops.tm.mk_term(bitwuzla::Kind::NOT, {b1})});
+    fires = ops.tm.mk_term(bitwuzla::Kind::OR, {fires, edge});
+  }
+  return fires;
+}
+
+bool computeProbeAlwaysFires(const SVModuleAst &svMod, SmtOps &ops,
+                             const ProbeStepInputs &stepIn,
+                             const ProbeSeqState &state,
+                             SVModuleSmtModel &postModel,
+                             std::vector<bitwuzla::Term> &firesOut) {
+  firesOut.assign(svMod.alwaysBlocks.size(), ops.tm.mk_false());
+  const bool hasClk =
+      !stepIn.clkName.empty() && stepIn.inSyms.count(stepIn.clkName) > 0U;
+  if (hasClk) {
+    SVModuleSmtModel clkLow(svMod, ops);
+    BvVal preClk = ops.mkConstBin(stepIn.risingClk ? "0" : "1");
+    populateSvProbeModel(stepIn, stepIn.clkName, &preClk, state, clkLow);
+    if (!clkLow.evaluateCombinational())
+      return false;
+    for (size_t i = 0; i < svMod.alwaysBlocks.size(); ++i) {
+      const auto &ab = svMod.alwaysBlocks[i];
+      if (!ab.isComb && !ab.sens.empty() && ab.body) {
+        firesOut[i] =
+            evaluateProbeSensTransition(ab, clkLow, postModel, ops);
+      }
+    }
+  }
+  if (stepIn.isAsyncResetStep && !stepIn.rstName.empty() &&
+      stepIn.inSyms.count(stepIn.rstName) > 0U) {
+    SVModuleSmtModel rstPre(svMod, ops);
+    BvVal inactiveRst = ops.mkConstBin(stepIn.actHighRst ? "0" : "1");
+    populateSvProbeModel(stepIn, stepIn.rstName, &inactiveRst, state, rstPre);
+    if (!rstPre.evaluateCombinational())
+      return false;
+    for (size_t i = 0; i < svMod.alwaysBlocks.size(); ++i) {
+      const auto &ab = svMod.alwaysBlocks[i];
+      if (!ab.isComb && !ab.sens.empty() && ab.body) {
+        bitwuzla::Term rstFire =
+            evaluateProbeSensTransition(ab, rstPre, postModel, ops);
+        firesOut[i] = ops.tm.mk_term(bitwuzla::Kind::OR, {firesOut[i], rstFire});
+      }
+    }
+  }
+  return true;
+}
+
+bool stepSvProbeOnce(const SVModuleAst &svMod, SmtOps &ops,
+                     const ProbeStepInputs &stepIn, ProbeSeqState &state) {
+  SVModuleSmtModel model(svMod, ops);
+  populateSvProbeModel(stepIn, "", nullptr, state, model);
+  if (!model.evaluateCombinational())
+    return false;
+
+  std::vector<bitwuzla::Term> blockFires;
+  if (!computeProbeAlwaysFires(svMod, ops, stepIn, state, model, blockFires))
+    return false;
+
+  SVExecEnv seqEnv;
+  seqEnv.regNext = state.regs;
+  seqEnv.memNext = state.mems;
+  for (size_t i = 0; i < svMod.alwaysBlocks.size(); ++i) {
+    const auto &ab = svMod.alwaysBlocks[i];
+    if (ab.isComb || ab.sens.empty() || !ab.body)
+      continue;
+    SVExecEnv stepEnv;
+    stepEnv.regNext = seqEnv.regNext;
+    stepEnv.memNext = seqEnv.memNext;
+    model.execStmt(*ab.body, stepEnv);
+    if (model.hasError())
+      return false;
+    for (const auto &[rn, nextVal] : stepEnv.regNext) {
+      BvVal prev = seqEnv.regNext.count(rn) > 0U ? seqEnv.regNext.at(rn)
+                                                 : model.resolveNet(rn);
+      seqEnv.regNext[rn] = ops.iteBv(blockFires[i], nextVal, prev);
+    }
+    for (const auto &[mn, nextArr] : stepEnv.memNext) {
+      bitwuzla::Term prev = seqEnv.memNext.at(mn);
+      seqEnv.memNext[mn] =
+          ops.tm.mk_term(bitwuzla::Kind::ITE, {blockFires[i], nextArr, prev});
+    }
+  }
+  for (const auto &[nm, cur] : state.regs) {
+    if (seqEnv.regNext.count(nm) > 0U)
+      state.regs[nm] = ops.resize(seqEnv.regNext.at(nm), cur.width, cur.isSigned);
+  }
+  for (const auto &[nm, cur] : state.mems) {
+    if (seqEnv.memNext.count(nm) > 0U)
+      state.mems[nm] = seqEnv.memNext.at(nm);
+  }
+  return true;
+}
+
+void initProbeStates(const CoreModule &coreMod, const RegMatchPlan &basePlan,
+                     const std::vector<const SVNetDecl *> &unclaimedSv,
+                     SmtOps &ops,
+                     std::unordered_map<std::string, BvVal> &coreRegs,
+                     std::unordered_map<std::string, BvVal> &svRegs) {
+  std::unordered_map<std::string, std::string> coreToSv;
+  for (const auto &sr : basePlan.surviving)
+    coreToSv[sr.core->name] = sr.svName;
+  for (const auto &cr : coreMod.registers) {
+    BvVal init = (cr.hasInit && !cr.initHasZ)
+                     ? ops.mkConstHex(cr.width, cr.initHexVal)
+                     : ops.mkFreshSym("pr_cr_" + cr.name, cr.width);
+    coreRegs[cr.name] = init;
+    auto it = coreToSv.find(cr.name);
+    if (it != coreToSv.end())
+      svRegs[it->second] = init;
+  }
+  for (const auto *sr : unclaimedSv)
+    svRegs[sr->name] = ops.mkFreshSym("pr_sv_" + sr->name, sr->width);
+}
+
+void detectConstantUnclaimedSvRegs(
+    const std::vector<const SVNetDecl *> &unclaimedSv, ResetProbeData &probe) {
+  bitwuzla::Options opts;
+  opts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
+  bitwuzla::Bitwuzla solver(probe.tm, opts);
+  if (solver.check_sat() != bitwuzla::Result::SAT)
+    return;
+
+  std::vector<std::string> candBins;
+  candBins.reserve(unclaimedSv.size());
+  for (const auto *sr : unclaimedSv) {
+    const auto &tr = probe.svTrace.at(sr->name);
+    candBins.push_back(solver.get_value(tr[0].term).value<std::string>(2));
+  }
+
+  for (size_t i = 0; i < unclaimedSv.size(); ++i) {
+    const auto *sr = unclaimedSv[i];
+    const auto &tr = probe.svTrace.at(sr->name);
+    BvVal cVal = probe.ops.mkConstBin(candBins[i]);
+    bool allEq = true;
+    for (size_t step = 0; step < 3U; ++step) {
+      BvVal sVal = probe.ops.resize(tr[step], cVal.width, false);
+      bitwuzla::Term diff = probe.tm.mk_term(bitwuzla::Kind::DISTINCT,
+                                             {sVal.term, cVal.term});
+      if (solver.check_sat({diff}) != bitwuzla::Result::UNSAT) {
+        allEq = false;
+        break;
+      }
+    }
+    if (allEq)
+      probe.svConstBins[sr->name] = std::move(candBins[i]);
+  }
+}
+
+ProbeStepInputs makeProbeStepInputs(const CoreModule &coreMod, size_t step,
+                                    const std::string &clkName,
+                                    const std::string &rstName, SmtOps &ops) {
+  const bool actHigh =
+      (coreMod.config.resetPolarity == ResetPolarity::ActiveHigh);
+  const bool riseClk = (coreMod.config.clockEdge == ClockEdge::Rising);
+  ProbeStepInputs out;
+  out.clkName = clkName;
+  out.rstName = rstName;
+  out.risingClk = riseClk;
+  out.actHighRst = actHigh;
+  out.isAsyncResetStep =
+      (step == 0U && coreMod.config.resetMode == ResetMode::Async);
+  for (const auto &p : coreMod.ports) {
+    if (p.dir == CorePort::Dir::Input) {
+      if (p.name == rstName && p.width == 1U) {
+        const bool rstBit = ((step == 0U) == actHigh);
+        out.inSyms[p.name] = ops.mkConstBin(rstBit ? "1" : "0");
+      } else if (p.name == clkName && p.width == 1U) {
+        out.inSyms[p.name] = ops.mkConstBin(riseClk ? "1" : "0");
+      } else {
+        out.inSyms[p.name] = ops.mkFreshSym(
+            "pr_in_" + std::to_string(step) + "_" + p.name, p.width);
+      }
+    } else if (p.dir == CorePort::Dir::Inout) {
+      out.ioSyms[p.name] = {
+          ops.mkFreshSym("pr_io_" + std::to_string(step) + "_" + p.name,
+                         p.width),
+          ops.mkFreshSym("pr_oe_" + std::to_string(step) + "_" + p.name,
+                         p.width)};
+    }
+  }
+  return out;
+}
+
+bool buildResetProbeTraces(const CoreModule &coreMod, const SVModuleAst &svMod,
+                           const RegMatchPlan &basePlan,
+                           const std::vector<const SVNetDecl *> &unclaimedSv,
+                           ResetProbeData &probe) {
+  const std::string clkName = resolveEffectiveClockName(coreMod);
+  const std::string rstName = resolveEffectiveResetName(coreMod);
+
+  ProbeSeqState coreState;
+  ProbeSeqState svState;
+  initProbeStates(coreMod, basePlan, unclaimedSv, probe.ops, coreState.regs,
+                  svState.regs);
+
+  std::unordered_map<std::string, std::string> memCoreToSv;
+  for (const auto &mm : basePlan.memories)
+    memCoreToSv[mm.core->name] = mm.svName;
+  for (const auto &cm : coreMod.memories) {
+    bitwuzla::Term arr = probe.ops.mkFreshArray(
+        "pr_mem_" + cm.name, ceilLog2Depth(cm.depth), cm.width);
+    coreState.mems[cm.name] = arr;
+    if (memCoreToSv.count(cm.name) > 0U)
+      svState.mems[memCoreToSv.at(cm.name)] = arr;
+  }
+
+  for (size_t step = 0; step < 3U; ++step) {
+    ProbeStepInputs stepIn =
+        makeProbeStepInputs(coreMod, step, clkName, rstName, probe.ops);
+    stepCoreProbeOnce(coreMod, probe.ops, stepIn, coreState);
+    if (!stepSvProbeOnce(svMod, probe.ops, stepIn, svState))
+      return false;
+    for (const auto *er : basePlan.elidedActive)
+      probe.coreTrace[er->name][step] = coreState.regs.at(er->name);
+    for (const auto *sr : unclaimedSv)
+      probe.svTrace[sr->name][step] = svState.regs.at(sr->name);
+  }
+  detectConstantUnclaimedSvRegs(unclaimedSv, probe);
+  return true;
+}
+
+bool tracesEqualOnProbe(const std::array<BvVal, 3> &lhs,
+                        const std::array<BvVal, 3> &rhs,
+                        ResetProbeData &probe, bitwuzla::Bitwuzla &solver) {
+  for (size_t step = 0; step < 3U; ++step) {
+    BvVal a = probe.ops.resize(lhs[step], lhs[step].width, false);
+    BvVal b = probe.ops.resize(rhs[step], lhs[step].width, false);
+    bitwuzla::Term diff =
+        probe.tm.mk_term(bitwuzla::Kind::DISTINCT, {a.term, b.term});
+    if (solver.check_sat({diff}) == bitwuzla::Result::SAT)
+      return false;
+  }
+  return true;
+}
+
+struct ControlBijectionSearch {
+  const CoreModule &coreMod;
+  const SVModuleAst &svMod;
+  const RegMatchPlan &basePlan;
+  const std::vector<const SVNetDecl *> &unclaimedSv;
+  const ResetProbeData &probe;
+  std::vector<std::vector<int>> candidates;
+  std::vector<int> chosen;
+  std::vector<bool> usedSv;
+  unsigned attempts = 0U;
+  CodegenEquivResult *outRes = nullptr;
+};
+
+bool evaluateControlBijectionLeaf(ControlBijectionSearch &st) {
+  ++st.attempts;
+  RegMatchPlan trialPlan;
+  trialPlan.surviving = st.basePlan.surviving;
+  trialPlan.elidedDead = st.basePlan.elidedDead;
+  trialPlan.memories = st.basePlan.memories;
+  for (size_t i = 0; i < st.basePlan.elidedActive.size(); ++i) {
+    const CoreReg *er = st.basePlan.elidedActive[i];
+    if (st.chosen[i] >= 0) {
+      trialPlan.surviving.push_back(
+          {er, st.unclaimedSv[static_cast<size_t>(st.chosen[i])]->name});
+    } else {
+      trialPlan.elidedActive.push_back(er);
+    }
+  }
+  std::vector<std::pair<std::string, std::string>> svConsts;
+  for (size_t j = 0; j < st.unclaimedSv.size(); ++j) {
+    if (st.usedSv[j])
+      continue;
+    auto cit = st.probe.svConstBins.find(st.unclaimedSv[j]->name);
+    if (cit != st.probe.svConstBins.end())
+      svConsts.emplace_back(cit->first, cit->second);
+  }
+  CodegenEquivResult trialRes;
+  trialRes.moduleName = st.coreMod.name;
+  trialRes.backend = "smt";
+  if (runOneCycleEquivWithPlan(st.coreMod, st.svMod, trialPlan, svConsts,
+                               trialRes)) {
+    *st.outRes = std::move(trialRes);
+    return true;
+  }
+  return false;
+}
+
+bool dfsControlBijection(size_t idx, ControlBijectionSearch &st) {
+  if (st.attempts >= 32U)
+    return false;
+  if (idx == st.basePlan.elidedActive.size())
+    return evaluateControlBijectionLeaf(st);
+
+  for (int cand : st.candidates[idx]) {
+    if (cand >= 0 && st.usedSv[static_cast<size_t>(cand)])
+      continue;
+    if (cand >= 0)
+      st.usedSv[static_cast<size_t>(cand)] = true;
+    st.chosen[idx] = cand;
+    if (dfsControlBijection(idx + 1U, st))
+      return true;
+    if (cand >= 0)
+      st.usedSv[static_cast<size_t>(cand)] = false;
+  }
+  return false;
+}
+
+bool tryProveWithControlRegMatching(const CoreModule &coreMod,
+                                    const SVModuleAst &targetSv,
+                                    const RegMatchPlan &basePlan,
+                                    CodegenEquivResult &res) {
+  auto unclaimedSv = collectUnclaimedSvSeqRegs(targetSv, basePlan);
+  if (unclaimedSv.empty())
+    return false;
+
+  ResetProbeData probe;
+  if (!buildResetProbeTraces(coreMod, targetSv, basePlan, unclaimedSv, probe))
+    return false;
+
+  bitwuzla::Options opts;
+  bitwuzla::Bitwuzla solver(probe.tm, opts);
+  std::vector<std::vector<int>> candidates(basePlan.elidedActive.size());
+  for (size_t i = 0; i < basePlan.elidedActive.size(); ++i) {
+    const CoreReg *er = basePlan.elidedActive[i];
+    const auto &cTr = probe.coreTrace.at(er->name);
+    for (size_t j = 0; j < unclaimedSv.size(); ++j) {
+      if (unclaimedSv[j]->width == er->width &&
+          tracesEqualOnProbe(cTr, probe.svTrace.at(unclaimedSv[j]->name), probe,
+                             solver)) {
+        candidates[i].push_back(static_cast<int>(j));
+      }
+    }
+    if (er->hasInit && !er->initHasZ)
+      candidates[i].push_back(-1);
+    if (candidates[i].empty())
+      return false;
+  }
+
+  ControlBijectionSearch search{
+      coreMod,
+      targetSv,
+      basePlan,
+      unclaimedSv,
+      probe,
+      std::move(candidates),
+      std::vector<int>(basePlan.elidedActive.size(), -1),
+      std::vector<bool>(unclaimedSv.size(), false),
+      0U,
+      &res};
+  return dfsControlBijection(0U, search);
+}
+
 } // namespace
 
 const char *codegenEquivStatusToString(CodegenEquivStatus status) {
@@ -3836,7 +5985,6 @@ const char *codegenEquivStatusToString(CodegenEquivStatus status) {
   }
   return "PROVED";
 }
-
 // @req CLI-1.6-003
 // @req CLI-1.6-004
 // @req CLI-1.6-005
@@ -3892,38 +6040,13 @@ CodegenEquivResult checkCodegenEquivalence(const CoreModule &coreMod,
   if (!matchMemoriesAgainstSv(coreMod, *targetSv, coi, plan, res))
     return res;
 
-  CodegenSolverCtx ctx(coreMod, *targetSv);
-  bindPrimaryInputsAndState(plan, ctx);
-
-  std::vector<std::pair<const CoreReg *, BvVal>> elidedTargets;
-  if (!tryBindElidedActiveRegisters(plan, ctx, elidedTargets, res))
+  if (runOneCycleEquivWithPlan(coreMod, *targetSv, plan, {}, res))
     return res;
-
-  ctx.core.evaluateWiresAndOutputs();
-  if (!ctx.sv.evaluateCombinational()) {
-    res.status = CodegenEquivStatus::ParseError;
-    res.errorMessage = ctx.sv.error();
-    return res;
+  if (!plan.elidedActive.empty() &&
+      res.status != CodegenEquivStatus::ParseError &&
+      res.status != CodegenEquivStatus::Inconclusive) {
+    (void)tryProveWithControlRegMatching(coreMod, *targetSv, plan, res);
   }
-
-  bitwuzla::Options bOpts;
-  bOpts.set(bitwuzla::Option::PRODUCE_MODELS, 1);
-  bitwuzla::Bitwuzla solver(ctx.tm, bOpts);
-
-  if (!verifyElidedRegistersInvariant(plan, ctx, elidedTargets, solver, res))
-    return res;
-  ctx.core.evaluateWiresAndOutputs();
-
-  SVExecEnv svSeq;
-  if (!executeSvSequentialStep(plan, ctx, solver, svSeq, res))
-    return res;
-
-  if (!checkOutputsAndInouts(ctx, solver, res) ||
-      !checkRegistersAndMemories(plan, svSeq, ctx, solver, res)) {
-    return res;
-  }
-
-  res.status = CodegenEquivStatus::Proved;
   return res;
 }
 

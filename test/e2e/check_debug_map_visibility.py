@@ -908,6 +908,26 @@ def _verify_decl_o2_and_external_debug_map(
 def _verify_auto_derived_debug_map(
     exe: Path, firtool: Path, inc_dir: Path, src_files: list[Path], wdir: Path, dmap: dict
 ) -> None:
+    auto_o0_sv = wdir / "auto_o0.sv"
+    r_auto_o0 = run_cmd(
+        [
+            str(exe),
+            "--firtool",
+            str(firtool),
+            "-I",
+            str(inc_dir),
+            "--top",
+            "HierDebugTop",
+            "--debug",
+            "--output",
+            str(auto_o0_sv),
+            *[str(f) for f in src_files],
+        ]
+    )
+    assert r_auto_o0.returncode == 0, r_auto_o0.stderr
+    auto_o0_map = wdir / "auto_o0.debug.json"
+    assert auto_o0_map.is_file() and json.loads(auto_o0_map.read_text(encoding="utf-8")) == dmap
+
     auto_sv = wdir / "auto_circt.sv"
     r_auto = run_cmd(
         [
@@ -919,6 +939,7 @@ def _verify_auto_derived_debug_map(
             "--top",
             "HierDebugTop",
             "--debug",
+            "-O2",
             "--output",
             str(auto_sv),
             *[str(f) for f in src_files],

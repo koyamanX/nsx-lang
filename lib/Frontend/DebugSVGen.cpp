@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -31,6 +33,45 @@ constexpr std::array<std::string_view, 23> kNslOnlyKeywords = {
     "param_str",  "proc",      "proc_name",  "seq",       "simulation",
     "state",      "state_name", "variable",
 };
+
+constexpr std::array<std::string_view, 68> kVerilatorSymRsvdWords = {
+    "MS",               "alignas",       "alignof",      "and",
+    "and_eq",           "asm",           "atomic_cancel","atomic_commit",
+    "atomic_noexcept",  "auto",          "bitand",       "bitor",
+    "bool",             "catch",         "char",         "char16_t",
+    "char32_t",         "char8_t",       "class",        "co_await",
+    "co_return",        "co_yield",      "compl",        "concept",
+    "const_cast",       "consteval",     "constexpr",    "constinit",
+    "decltype",         "delete",        "double",       "dynamic_cast",
+    "explicit",         "export",        "false",        "float",
+    "friend",           "inline",        "interrupt",    "main",
+    "mutable",          "namespace",     "new",          "noexcept",
+    "not",              "not_eq",        "nullptr",      "operator",
+    "or",               "or_eq",         "private",      "protected",
+    "public",           "reflexpr",      "register",     "reinterpret_cast",
+    "requires",         "sizeof",        "static_assert","static_cast",
+    "switch",           "synchronized",  "template",     "this",
+    "thread_local",     "throw",         "true",         "try",
+};
+
+constexpr std::array<std::string_view, 8> kVerilatorSymRsvdWordsTail = {
+    "typeid",  "typename", "using",   "virtual",
+    "volatile","wchar_t",  "xor",     "xor_eq",
+};
+
+bool isVerilatorSymRsvdWord(std::string_view ident) {
+  return std::binary_search(kVerilatorSymRsvdWords.begin(),
+                            kVerilatorSymRsvdWords.end(), ident) ||
+         std::binary_search(kVerilatorSymRsvdWordsTail.begin(),
+                            kVerilatorSymRsvdWordsTail.end(), ident);
+}
+
+bool planNeedsVerilatorSymRsvdGuard(const ResolvedModulePlan &plan) {
+  return std::any_of(plan.usedIdents.begin(), plan.usedIdents.end(),
+                     [](const std::string &id) {
+                       return isVerilatorSymRsvdWord(id);
+                     });
+}
 
 constexpr bool constexprSvLess(std::string_view a, std::string_view b) {
   const size_t n = a.size() < b.size() ? a.size() : b.size();
@@ -240,11 +281,97 @@ void reserveModuleTypeIdentifiers(const StructuredModule &mod,
                            used);
     }
   }
+  for (const auto &inst : mod.instances)
+    reserveNonEmptyIdent(inst.declareName, used);
+}
+
+bool stmtListHasUnclockedSeq(
+    const std::vector<std::shared_ptr<StructuredStmt>> &list);
+
+bool stmtHasUnclockedSeq(const StructuredStmt *st) {
+  if (st == nullptr)
+    return false;
+  if (st->kind == StructuredStmt::Kind::SeqBlock)
+    return st->seqMeta.clockSignal.empty();
+  if (st->kind == StructuredStmt::Kind::SimTaskStmt)
+    return st->clockSignal.empty();
+  if (stmtListHasUnclockedSeq(st->thenBody) ||
+      stmtListHasUnclockedSeq(st->elseBody) ||
+      stmtListHasUnclockedSeq(st->stmts)) {
+    return true;
+  }
+  return std::any_of(st->branches.begin(), st->branches.end(),
+                     [](const auto &br) {
+                       return stmtListHasUnclockedSeq(br.body);
+                     });
+}
+
+bool stmtListHasUnclockedSeq(
+    const std::vector<std::shared_ptr<StructuredStmt>> &list) {
+  return std::any_of(list.begin(), list.end(),
+                     [](const auto &s) { return stmtHasUnclockedSeq(s.get()); });
+}
+
+bool childMapHasImplicitClock(const StructuredModule &mod,
+                              const ChildPortMap *childPortMap) {
+  if (childPortMap == nullptr)
+    return false;
+  for (const auto &inst : mod.instances) {
+    auto cit = childPortMap->find(effectiveInstanceTarget(inst));
+    if (cit == childPortMap->end())
+      continue;
+    if (std::any_of(cit->second.begin(), cit->second.end(),
+                    [](const EmittedPortSpec &ep) {
+                      return ep.isImplicit && ep.role == "clock";
+                    })) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool moduleHasUnclockedLocalSeq(const StructuredModule &mod) {
+  if (!mod.fsmStates.empty() || !mod.procDefs.empty())
+    return true;
+  if (std::any_of(mod.controlPorts.begin(), mod.controlPorts.end(),
+                  [](const StructuredControlPort &cp) {
+                    return cp.kind == StructuredControlPort::Kind::ProcName;
+                  })) {
+    return true;
+  }
+  if (std::any_of(mod.signals.begin(), mod.signals.end(),
+                  [](const StructuredSignal &s) {
+                    return (s.kind == StructuredSignal::Kind::Reg ||
+                            s.kind == StructuredSignal::Kind::StructReg ||
+                            s.kind == StructuredSignal::Kind::Mem) &&
+                           s.clockSignal.empty();
+                  })) {
+    return true;
+  }
+  if (stmtListHasUnclockedSeq(mod.topStmts))
+    return true;
+  return std::any_of(
+      mod.funcDefs.begin(), mod.funcDefs.end(),
+      [](const auto &fd) { return stmtListHasUnclockedSeq(fd.body); });
+}
+
+bool interfaceModuleNeedsParentClock(const StructuredModule &mod,
+                                     const ChildPortMap *childPortMap) {
+  if (!mod.isInterface || mod.isExternal || mod.clockName.empty())
+    return false;
+  if (std::any_of(mod.ports.begin(), mod.ports.end(), [&](const auto &p) {
+        return p.name == mod.clockName;
+      })) {
+    return false;
+  }
+  return moduleHasUnclockedLocalSeq(mod) ||
+         childMapHasImplicitClock(mod, childPortMap);
 }
 
 void collectBasePortsAndSignals(
     const StructuredModule &mod, const StructRegistry &structs,
-    ResolvedModulePlan &plan, std::unordered_set<std::string> &used,
+    const ChildPortMap *childPortMap, ResolvedModulePlan &plan,
+    std::unordered_set<std::string> &used,
     std::unordered_map<std::string, size_t> &portIdx) {
   plan.symbols.moduleName = effectiveModuleName(mod);
   const std::string &modName = plan.symbols.moduleName;
@@ -257,6 +384,15 @@ void collectBasePortsAndSignals(
     plan.ports.push_back(EmittedPortSpec{
         p.name, std::move(sv), p.dir, std::max(1U, p.width), p.isSigned,
         p.isImplicit, p.role, structs.resolveType(modName, p.structTypeName)});
+  }
+  if (!mod.isTop && childPortMap != nullptr &&
+      interfaceModuleNeedsParentClock(mod, childPortMap)) {
+    std::string clkSv = allocateUniqueIdent(mod.clockName, used);
+    plan.symbols.portNames[mod.clockName] = clkSv;
+    portIdx[mod.clockName] = plan.ports.size();
+    plan.ports.push_back(EmittedPortSpec{mod.clockName, std::move(clkSv),
+                                         StructuredPort::Dir::Input, 1U, false,
+                                         true, "clock", {}});
   }
 
   for (const auto &s : mod.signals) {
@@ -523,14 +659,20 @@ void bindSingleInstancePorts(const StructuredInstance &inst,
   const std::string instKey = effectiveInstanceKey(inst);
   EmittedInstanceSpec instSpec;
   instSpec.targetModuleName = effectiveInstanceTarget(inst);
+  instSpec.isExternal = inst.isExternal;
+  instSpec.externalDeclaredName =
+      inst.declareName.empty() ? instSpec.targetModuleName : inst.declareName;
+  instSpec.paramOverrides = inst.paramOverrides;
   instSpec.instanceSvIdent = instSv;
 
   for (const auto &cp : targetPorts) {
     if (cp.isImplicit && (cp.role == "clock" || cp.role == "reset")) {
       const std::string &rawBind =
           (cp.role == "clock") ? inst.clockBinding : inst.resetBinding;
+      const std::string &effBind =
+          (rawBind.empty() && cp.role == "clock") ? cp.logicalName : rawBind;
       instSpec.bindings.push_back(
-          {cp.svIdent, resolveImplicitPortExpr(plan.symbols, rawBind)});
+          {cp.svIdent, resolveImplicitPortExpr(plan.symbols, effBind)});
       continue;
     }
 
@@ -606,8 +748,20 @@ bool signalHasUnpackedDimension(const EmittedSignalSpec &s) {
   return false;
 }
 
+bool structNeedsVerilatorSymRsvdGuard(const EmittedStructRecord &rec) {
+  if (isVerilatorSymRsvdWord(rec.svTypeName))
+    return true;
+  return std::any_of(rec.def.members.begin(), rec.def.members.end(),
+                     [](const StructuredStructMember &m) {
+                       return isVerilatorSymRsvdWord(m.name);
+                     });
+}
+
 void writeStructTypedef(std::ostringstream &os,
                         const EmittedStructRecord &rec) {
+  const bool guardSym = structNeedsVerilatorSymRsvdGuard(rec);
+  if (guardSym)
+    os << "/* verilator lint_off SYMRSVDWORD */\n";
   os << "typedef struct packed {\n";
   auto members = sortedMembersMsbToLsb(rec.def);
   for (const auto &m : members) {
@@ -615,6 +769,8 @@ void writeStructTypedef(std::ostringstream &os,
        << " " << formatDebugSVIdent(m.name) << ";\n";
   }
   os << "} " << formatDebugSVIdent(rec.svTypeName) << ";\n";
+  if (guardSym)
+    os << "/* verilator lint_on SYMRSVDWORD */\n";
 }
 
 void writeModuleDeclaration(std::ostringstream &os, const StructuredModule &mod,
@@ -628,9 +784,9 @@ void writeModuleDeclaration(std::ostringstream &os, const StructuredModule &mod,
       os << formatSignalDeclLine(s, opts.emitInitComments, emitVis) << "\n";
     for (const auto &net : plan.interconnectNets)
       os << formatSignalDeclLine(net, false, emitVis) << "\n";
-    writeChildInstances(os, plan.instances);
+    writeChildInstances(os, plan.instances, opts.emitExternalStubs);
   }
-  os << "endmodule\n";
+  writeModuleCloseFooter(os, plan);
 }
 
 StructuredModule synthesizeExternalStubModule(const StructuredInstance &inst) {
@@ -695,6 +851,24 @@ void markReachableFromSynth(
 }
 
 std::vector<const StructuredModule *>
+filterModulesForRoot(const std::vector<const StructuredModule *> &all,
+                     const std::string &rootName) {
+  std::unordered_map<std::string, const StructuredModule *> byName;
+  for (const StructuredModule *m : all)
+    byName[effectiveModuleName(*m)] = m;
+  if (byName.count(rootName) == 0)
+    return all;
+  std::unordered_set<std::string> keep;
+  markReachableFromSynth(rootName, byName, keep);
+  std::vector<const StructuredModule *> out;
+  out.reserve(all.size());
+  for (const StructuredModule *m : all) {
+    if (keep.count(effectiveModuleName(*m)) > 0)
+      out.push_back(m);
+  }
+  return out;
+}
+std::vector<const StructuredModule *>
 filterModulesForSynthTarget(const std::vector<const StructuredModule *> &all) {
   std::unordered_map<std::string, const StructuredModule *> byName;
   std::unordered_set<std::string> instantiatedBySynth;
@@ -730,6 +904,8 @@ StructRegistry buildSingleModuleStructRegistry(const StructuredModule &mod) {
     std::string target = effectiveInstanceTarget(inst);
     if (!target.empty())
       usedTypeNames.insert(std::move(target));
+    if (!inst.declareName.empty())
+      usedTypeNames.insert(inst.declareName);
   }
   registerModuleStructs(mod, structs, usedTypeNames);
   return structs;
@@ -777,6 +953,20 @@ std::string emitModuleImpl(const StructuredModule &mod,
   return os.str();
 }
 
+void noteSkippedExternalModule(std::ostringstream &os,
+                               const StructuredModule &mod,
+                               std::unordered_set<std::string> &notedExternals,
+                               bool &emittedBlock) {
+  std::string extName = mod.baseModuleName.empty() ? effectiveModuleName(mod)
+                                                   : mod.baseModuleName;
+  if (!notedExternals.insert(extName).second)
+    return;
+  if (emittedBlock)
+    os << "\n";
+  os << "// external module " << extName << "\n";
+  emittedBlock = true;
+}
+
 std::string emitProgramImpl(const StructuredProgram &prog,
                             const DebugSVOptions &opts, bool includeBehavior,
                             const char *headerText) {
@@ -788,6 +978,8 @@ std::string emitProgramImpl(const StructuredProgram &prog,
   const bool filterSynth =
       includeBehavior && (opts.target == CompileTarget::Synth);
   auto ordered = collectOrderedModules(prog, synthStubs, filterSynth);
+  if (!opts.rootModule.empty())
+    ordered = filterModulesForRoot(ordered, opts.rootModule);
   if (ordered.empty())
     return os.str();
 
@@ -801,10 +993,16 @@ std::string emitProgramImpl(const StructuredProgram &prog,
   }
 
   ChildPortMap portMap;
+  std::unordered_set<std::string> notedExternals;
   for (const StructuredModule *mod : ordered) {
+    ResolvedModulePlan plan = buildModulePlan(*mod, structs, &portMap);
+    if (mod->isExternal && !opts.emitExternalStubs) {
+      noteSkippedExternalModule(os, *mod, notedExternals, emittedBlock);
+      portMap[effectiveModuleName(*mod)] = std::move(plan.ports);
+      continue;
+    }
     if (emittedBlock)
       os << "\n";
-    ResolvedModulePlan plan = buildModulePlan(*mod, structs, &portMap);
     if (includeBehavior)
       writeModuleBehavioral(os, *mod, plan, structs, opts);
     else
@@ -877,8 +1075,11 @@ StructRegistry buildProgramStructRegistry(
     const std::vector<const StructuredModule *> &ordered) {
   StructRegistry structs;
   std::unordered_set<std::string> usedTypeNames;
-  for (const StructuredModule *mod : ordered)
+  for (const StructuredModule *mod : ordered) {
     usedTypeNames.insert(effectiveModuleName(*mod));
+    if (!mod->baseModuleName.empty())
+      usedTypeNames.insert(mod->baseModuleName);
+  }
   for (const StructuredModule *mod : ordered)
     registerModuleStructs(*mod, structs, usedTypeNames);
   return structs;
@@ -889,7 +1090,8 @@ ResolvedModulePlan buildModulePlan(const StructuredModule &mod,
                                    const ChildPortMap *childPortMap) {
   ResolvedModulePlan plan;
   std::unordered_map<std::string, size_t> portIdx;
-  collectBasePortsAndSignals(mod, structs, plan, plan.usedIdents, portIdx);
+  collectBasePortsAndSignals(mod, structs, childPortMap, plan, plan.usedIdents,
+                             portIdx);
 
   for (const auto &cp : mod.controlPorts) {
     if (cp.kind == StructuredControlPort::Kind::FuncIn ||
@@ -1059,6 +1261,8 @@ std::string formatSourceLocComment(const SourceLoc &loc,
 void writeModuleOpenHeader(std::ostringstream &os, const StructuredModule &mod,
                            const ResolvedModulePlan &plan,
                            bool emitVisibilityAttrs) {
+  if (planNeedsVerilatorSymRsvdGuard(plan))
+    os << "/* verilator lint_off SYMRSVDWORD */\n";
   const std::string modName = effectiveModuleName(mod);
   if (mod.isExternal)
     os << "(* blackbox *)\n";
@@ -1076,6 +1280,13 @@ void writeModuleOpenHeader(std::ostringstream &os, const StructuredModule &mod,
     os << "\n";
   }
   os << ");\n";
+}
+
+void writeModuleCloseFooter(std::ostringstream &os,
+                            const ResolvedModulePlan &plan) {
+  os << "endmodule\n";
+  if (planNeedsVerilatorSymRsvdGuard(plan))
+    os << "/* verilator lint_on SYMRSVDWORD */\n";
 }
 
 void writeFsmDeclarations(std::ostringstream &os,
@@ -1106,10 +1317,45 @@ void writeFsmDeclarations(std::ostringstream &os,
   }
 }
 
+static std::string formatInstanceParamValue(const StructuredParam &param) {
+  if (param.isString)
+    return "\"" + escapeSVStringLiteral(param.strVal) + "\"";
+  if (param.intVal == INT32_MIN)
+    return "(-2147483647 - 1)";
+  return std::to_string(param.intVal);
+}
+
+static void
+appendExternalParamOverrides(std::string &head,
+                             const std::vector<StructuredParam> &params) {
+  if (params.empty())
+    return;
+  appendSepSpaceIfNeeded(head);
+  head += "#(";
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (i > 0U)
+      head += ", ";
+    head += ".";
+    head += formatDebugSVIdent(params[i].name);
+    head += "(";
+    head += formatInstanceParamValue(params[i]);
+    head += ")";
+  }
+  head.push_back(')');
+}
+
 void writeChildInstances(std::ostringstream &os,
-                         const std::vector<EmittedInstanceSpec> &instances) {
+                         const std::vector<EmittedInstanceSpec> &instances,
+                         bool emitExternalStubs) {
   for (const auto &inst : instances) {
-    std::string head = "  " + formatDebugSVIdent(inst.targetModuleName);
+    const bool useDeclaredExternal = !emitExternalStubs && inst.isExternal;
+    const std::string &modIdent =
+        (useDeclaredExternal && !inst.externalDeclaredName.empty())
+            ? inst.externalDeclaredName
+            : inst.targetModuleName;
+    std::string head = "  " + formatDebugSVIdent(modIdent);
+    if (useDeclaredExternal)
+      appendExternalParamOverrides(head, inst.paramOverrides);
     appendSepSpaceIfNeeded(head);
     head += formatDebugSVIdent(inst.instanceSvIdent);
     appendSepSpaceIfNeeded(head);

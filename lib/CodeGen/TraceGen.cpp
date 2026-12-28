@@ -100,11 +100,44 @@ bool isValidReqId(const std::string &id) {
   return cur < sec.size();
 }
 
+std::string stripInlineBlockComments(const std::string &raw) {
+  std::string out;
+  out.reserve(raw.size());
+  bool inString = false;
+  for (size_t i = 0; i < raw.size(); ++i) {
+    char c = raw[i];
+    if (inString) {
+      out.push_back(c);
+      if (c == '\\' && i + 1 < raw.size())
+        out.push_back(raw[++i]);
+      else if (c == '"')
+        inString = false;
+      continue;
+    }
+    if (c == '"') {
+      inString = true;
+      out.push_back(c);
+      continue;
+    }
+    if (c == '/' && i + 1 < raw.size() && raw[i + 1] == '*') {
+      size_t end = raw.find("*/", i + 2);
+      if (end == std::string::npos)
+        break;
+      out.push_back(' ');
+      i = end + 1;
+      continue;
+    }
+    out.push_back(c);
+  }
+  return out;
+}
+
 std::pair<std::string, std::string>
 splitCodeAndComment(const std::string &rawLine) {
   std::string line = rawLine;
   if (!line.empty() && line.back() == '\r')
     line.pop_back();
+  line = stripInlineBlockComments(line);
 
   bool inString = false;
   for (size_t i = 0; i < line.size(); ++i) {
@@ -187,7 +220,16 @@ size_t skipSVNumberLiteral(const std::string &code, size_t i) {
 }
 
 bool isTwoCharEqOpStart(char c) {
-  return c == '<' || c == '=' || c == '!' || c == '>';
+  return c == '<' || c == '=' || c == '!' || c == '>' || c == '|';
+}
+
+size_t readEscapedSVIdentEnd(const std::string &code, size_t start) {
+  size_t i = start + 1;
+  while (i < code.size() &&
+         !std::isspace(static_cast<unsigned char>(code[i]))) {
+    ++i;
+  }
+  return i;
 }
 
 std::vector<SVTok> tokenizeSVCode(const std::string &code) {
@@ -202,6 +244,13 @@ std::vector<SVTok> tokenizeSVCode(const std::string &code) {
     }
     if (c == '"') {
       i = skipSVStringLiteral(code, i);
+      continue;
+    }
+    if (c == '\\' && i + 1 < n &&
+        !std::isspace(static_cast<unsigned char>(code[i + 1]))) {
+      size_t end = readEscapedSVIdentEnd(code, i);
+      toks.push_back({SVTok::Kind::Ident, code.substr(i + 1, end - i - 1)});
+      i = end;
       continue;
     }
     if (isSVIdentStart(c)) {
@@ -238,16 +287,16 @@ bool isNonInstanceStmtKeyword(const std::string &tok) {
   static const std::set<std::string> kws = {
       "always",    "always_ff",   "always_comb", "always_latch",
       "assign",    "wire",        "reg",         "logic",
-      "var",       "initial",     "final",       "localparam",
-      "parameter", "genvar",      "generate",    "endgenerate",
-      "for",       "if",          "else",        "case",
-      "casex",     "casez",       "default",     "begin",
-      "end",       "function",    "endfunction", "task",
-      "endtask",   "typedef",     "struct",      "enum",
-      "assert",    "assume",      "cover",       "property",
-      "sequence",  "endmodule",   "specify",     "endspecify",
-      "supply0",   "supply1",     "tri",         "signed",
-      "unsigned"};
+      "var",       "int",         "initial",     "final",
+      "localparam","parameter",   "genvar",      "generate",
+      "endgenerate","for",        "if",          "else",
+      "case",      "casex",       "casez",       "default",
+      "begin",     "end",         "function",    "endfunction",
+      "task",      "endtask",     "typedef",     "struct",
+      "enum",      "assert",      "assume",      "cover",
+      "property",  "sequence",    "endmodule",   "specify",
+      "endspecify","supply0",     "supply1",     "tri",
+      "signed",    "unsigned"};
   return kws.count(tok) > 0;
 }
 
@@ -327,6 +376,7 @@ struct SVModuleParser {
   bool instCapturedConnIdent = false;
 
   bool inAlways = false;
+  bool curAlwaysIsComb = false;
   AlwaysSpan curAlways;
   bool alwaysExpectSensParen = false;
   int alwaysSensParenDepth = 0;
@@ -337,6 +387,7 @@ struct SVModuleParser {
   int alwaysBracketDepth = 0;
   bool alwaysExpectLhsIdent = false;
   bool alwaysExpectCondParen = false;
+  bool alwaysSkipMemberIdent = false;
   std::string alwaysCandidateLhs;
   bool alwaysCandidateValid = false;
   bool alwaysPendingElseCheck = false;
@@ -560,9 +611,21 @@ struct SVModuleParser {
   void stepAlwaysBodySym(const std::string &sym, int ln) {
     if (stepAlwaysParenOrBracket(sym))
       return;
+    if (sym == "." && alwaysExprParenDepth == 0 && alwaysBracketDepth == 0 &&
+        alwaysCandidateValid) {
+      alwaysSkipMemberIdent = true;
+      return;
+    }
+    alwaysSkipMemberIdent = false;
     if (sym == "<=" && alwaysExprParenDepth == 0 && alwaysBracketDepth == 0 &&
         alwaysCandidateValid) {
       recordAlwaysTarget(alwaysCandidateLhs, ln);
+      alwaysCandidateValid = false;
+    } else if ((sym == "=" || sym == "|=") && curAlwaysIsComb &&
+               alwaysExprParenDepth == 0 && alwaysBracketDepth == 0 &&
+               alwaysCandidateValid) {
+      out.assignLine.try_emplace(alwaysCandidateLhs, ln);
+      out.assignAllLines[alwaysCandidateLhs].push_back(ln);
       alwaysCandidateValid = false;
     } else if (sym == ";") {
       alwaysExprParenDepth = 0;
@@ -577,6 +640,10 @@ struct SVModuleParser {
   }
 
   bool stepAlwaysBodyIdent(const std::string &ident, int ln) {
+    if (alwaysSkipMemberIdent) {
+      alwaysSkipMemberIdent = false;
+      return true;
+    }
     if (ident == "begin") {
       alwaysSeenBegin = true;
       ++alwaysBeginDepth;
@@ -793,6 +860,7 @@ struct SVModuleParser {
   void startAlwaysBlock(const std::string &kw, const std::vector<SVTok> &toks,
                         int ln) {
     inAlways = true;
+    curAlwaysIsComb = (kw == "always_comb");
     curAlways = AlwaysSpan{};
     curAlways.startLine = ln;
     curAlways.endLine = ln;
@@ -806,6 +874,7 @@ struct SVModuleParser {
     alwaysBracketDepth = 0;
     alwaysExpectLhsIdent = alwaysHeaderDone;
     alwaysExpectCondParen = false;
+    alwaysSkipMemberIdent = false;
     alwaysCandidateValid = false;
     alwaysPendingElseCheck = false;
     stepAlwaysTokens(toks, 1, ln);
@@ -823,6 +892,20 @@ struct SVModuleParser {
     stepInstTokens(toks, 1, ln);
   }
 
+  static bool isTypedVarDeclLine(const std::vector<SVTok> &toks) {
+    if (toks.size() < 3 || toks[1].kind != SVTok::Kind::Ident ||
+        toks[2].kind != SVTok::Kind::Sym) {
+      return false;
+    }
+    const std::string &s = toks[2].text;
+    return s == ";" || s == "," || s == "=" || s == "[";
+  }
+
+  void parseTypedDeclLine(const std::vector<SVTok> &toks, int ln) {
+    std::vector<SVTok> rest(toks.begin() + 1, toks.end());
+    parseDeclLine(rest, ln);
+  }
+
   void dispatchBodyIdentStmt(const std::vector<SVTok> &toks, int ln) {
     const std::string &kw = toks[0].text;
     if (kw == "always" || kw == "always_ff" || kw == "always_comb" ||
@@ -830,7 +913,8 @@ struct SVModuleParser {
       startAlwaysBlock(kw, toks, ln);
       return;
     }
-    if (kw == "wire" || kw == "reg" || kw == "logic" || kw == "var") {
+    if (kw == "wire" || kw == "reg" || kw == "logic" || kw == "var" ||
+        kw == "int") {
       parseDeclLine(toks, ln);
       return;
     }
@@ -842,7 +926,10 @@ struct SVModuleParser {
       return;
     }
     if (!isNonInstanceStmtKeyword(kw)) {
-      startInstStmt(toks, ln);
+      if (isTypedVarDeclLine(toks))
+        parseTypedDeclLine(toks, ln);
+      else
+        startInstStmt(toks, ln);
       return;
     }
     if (!hasSemicolonFrom(toks) && kw != "begin" && kw != "end" &&

@@ -214,12 +214,23 @@ struct CliOptions {
     return explicitVerifyFlag ||
            (!isEquivMode() && (proveMode || !wavePath.empty()));
   }
+  bool skipsPrimarySvOutput() const {
+    return checkOnly ||
+           ((isSafetyVerifyMode() || isEquivMode() || simMode) &&
+            !hasOutputFlag);
+  }
+  bool emitsPrimaryDebugSv() const {
+    return config.optLevel == OptLevel::O0 &&
+           !config.elaborateSpecializations && !preprocessOnly &&
+           !skipsPrimarySvOutput();
+  }
   bool hasStructuredArtifactFlag() const {
     return !emitStructuredIRPath.empty() || !emitDebugSVDeclPath.empty() ||
            !emitDebugSVPath.empty();
   }
   bool needsStructuredIR() const {
-    return config.elaborateSpecializations || hasStructuredArtifactFlag();
+    return config.elaborateSpecializations || hasStructuredArtifactFlag() ||
+           emitsPrimaryDebugSv();
   }
 };
 
@@ -1328,12 +1339,15 @@ bool emitDebugMapIfRequested(const CliOptions &opts,
   }
   if (!checkNsxcDebugMapNoCollisions(opts, extra))
     return false;
-  const bool hasDebugSvOutput =
-      !opts.emitDebugSVPath.empty() || !opts.emitDebugSVDeclPath.empty();
+  const bool hasDebugSvOutput = !opts.emitDebugSVPath.empty() ||
+                                !opts.emitDebugSVDeclPath.empty() ||
+                                opts.emitsPrimaryDebugSv();
+  const bool includeBehavioralHelpers =
+      !opts.emitDebugSVPath.empty() || opts.emitsPrimaryDebugSv();
   std::string payload =
       hasDebugSvOutput
           ? emitDebugSymbolMapJson(structuredProg, selectedMod, opts.config,
-                                   !opts.emitDebugSVPath.empty())
+                                   includeBehavioralHelpers)
           : coreModuleToDebugMapJson(*selectedMod);
   if (opts.hasAutoDerivedDebugMap) {
     std::string err;
@@ -1650,23 +1664,45 @@ bool runOptimizedMlirCirctPipeline(const char *argv0, const CliOptions &opts,
          emitSystemVerilogWithFirtool(argv0, opts, *modOp, reqIds, svText);
 }
 
-bool runUnoptimizedDebugSvPipeline(const char *argv0, const CliOptions &opts,
+bool runUnoptimizedDebugSvPipeline(const CliOptions &opts,
                                    const CoreProgram &prog,
+                                   const StructuredProgram &structuredProg,
                                    std::vector<std::string> &reqIds,
                                    std::string &svText) {
   // @req CLI-2.0-012
-  // Dedicated -O0 / --debug dispatch entry point; delegates to the active SV
-  // emission pipeline until StructuredIR 1:1 emitters (#117-#119) land.
-  return runOptimizedMlirCirctPipeline(argv0, opts, prog, reqIds, svText);
+  if (!opts.emitMLIRPath.empty() || !opts.emitHWMLIRPath.empty()) {
+    mlir::MLIRContext ctx;
+    if (!generateAndLowerMLIR(opts, prog, ctx, reqIds))
+      return false;
+  }
+  if (skipSvSynthesis(opts))
+    return true;
+  // @req NSX-0.1-002
+  reqIds.emplace_back("CLI-2.0-002");
+  reqIds.emplace_back("NSX-0.1-002");
+  DebugSVOptions dbgOpts = makeDebugSVOptions(opts.config);
+  dbgOpts.emitExternalStubs = false;
+  if (!opts.topName.empty())
+    dbgOpts.rootModule = opts.topName;
+  svText = emitDebugSV(structuredProg, dbgOpts);
+  std::string writeErr;
+  if (!writeTextFile(opts.outputPath, svText, writeErr)) {
+    std::cerr << "nsxc: " << writeErr << "\n";
+    return false;
+  }
+  return true;
 }
 
 bool dispatchBackendCodegen(const char *argv0, const CliOptions &opts,
                             const CoreProgram &prog,
+                            const StructuredProgram &structuredProg,
                             std::vector<std::string> &reqIds,
                             std::string &svText) {
   // @req CLI-2.0-012
-  if (opts.config.optLevel == OptLevel::O0)
-    return runUnoptimizedDebugSvPipeline(argv0, opts, prog, reqIds, svText);
+  if (opts.emitsPrimaryDebugSv()) {
+    return runUnoptimizedDebugSvPipeline(opts, prog, structuredProg, reqIds,
+                                         svText);
+  }
   return runOptimizedMlirCirctPipeline(argv0, opts, prog, reqIds, svText);
 }
 
@@ -1967,8 +2003,10 @@ int main(int argc, char **argv) {
   }
 
   std::string svText;
-  if (!dispatchBackendCodegen(argv[0], opts, prog, reqIds, svText))
+  if (!dispatchBackendCodegen(argv[0], opts, prog, feRes.structuredProgram,
+                              reqIds, svText)) {
     return 1;
+  }
   const bool debugOk = emitPostCodegenDebugArtifacts(
       opts, selectedMod, feRes.structuredProgram, mapInputs);
   const bool traceOk =

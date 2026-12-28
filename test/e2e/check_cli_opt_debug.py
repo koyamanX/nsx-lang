@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -150,19 +151,24 @@ def check_debug_map_payload(
     )
 
 
-def verify_common_debug_map_collisions(
-    tool_bin: Path,
-    tag: str,
-    artifact_flags: list[tuple[list[str], str, str]],
-    sandbox: Path,
-    env: dict[str, str] | None = None,
-) -> None:
-    col_dir = sandbox / f"collisions_{tag}"
-    col_dir.mkdir()
+@dataclass(frozen=True)
+class DriverCtx:
+    nsx: Path
+    nsxc: Path
+    nsxc_ft: list[str]
+    design: Path
+    empty_src: Path
+    proj: Path
+    sandbox: Path
+    env: dict[str, str]
 
-    # Input source file collision (e.g. `--check --emit-debug-map a.nsx a.nsx`)
-    src_victim = col_dir / "a.nsx"
-    src_victim.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+
+def verify_input_and_include_map_collisions(
+    tool_bin: Path,
+    col_dir: Path,
+    src_victim: Path,
+    env: dict[str, str] | None,
+) -> None:
     assert_rejected(
         [str(tool_bin), "--check", "--emit-debug-map", str(src_victim), str(src_victim)],
         env=env,
@@ -170,7 +176,6 @@ def verify_common_debug_map_collisions(
     )
     assert src_victim.read_text(encoding="utf-8") == SAMPLE_CIRCUIT
 
-    # `#include`d header file collision
     hdr_text = "#define ACC_SEED 8'h00\n"
     inc_hdr = col_dir / "defs.nh"
     inc_hdr.write_text(hdr_text, encoding="utf-8", newline="\n")
@@ -187,19 +192,20 @@ def verify_common_debug_map_collisions(
     )
     assert inc_hdr.read_text(encoding="utf-8") == hdr_text
 
-    # Simulation stimulus file (--sim-stim, including literal '-') and --equiv-rhs input collisions
+
+def verify_stim_rhs_and_readmem_map_collisions(
+    tool_bin: Path,
+    col_dir: Path,
+    src_victim: Path,
+    env: dict[str, str] | None,
+) -> None:
     stim_text = "tick 1\n"
     stim_victim = col_dir / "session.stim"
     stim_victim.write_text(stim_text, encoding="utf-8", newline="\n")
     assert_rejected(
         [
-            str(tool_bin),
-            "--sim",
-            "--sim-stim",
-            str(stim_victim),
-            "--emit-debug-map",
-            str(stim_victim),
-            str(src_victim),
+            str(tool_bin), "--sim", "--sim-stim", str(stim_victim),
+            "--emit-debug-map", str(stim_victim), str(src_victim),
         ],
         env=env,
         stderr_substr="must not alias --sim-stim file",
@@ -211,15 +217,7 @@ def verify_common_debug_map_collisions(
     dash_stim_file = dash_stim_dir / "-"
     dash_stim_file.write_text(stim_text, encoding="utf-8", newline="\n")
     assert_rejected(
-        [
-            str(tool_bin),
-            "--sim",
-            "--sim-stim",
-            "-",
-            "--emit-debug-map",
-            "./-",
-            str(src_victim),
-        ],
+        [str(tool_bin), "--sim", "--sim-stim", "-", "--emit-debug-map", "./-", str(src_victim)],
         cwd=dash_stim_dir,
         env=env,
         stderr_substr="must not alias --sim-stim file",
@@ -230,30 +228,22 @@ def verify_common_debug_map_collisions(
     rhs_victim.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
     assert_rejected(
         [
-            str(tool_bin),
-            "--equiv-rhs",
-            str(rhs_victim),
-            "--emit-debug-map",
-            str(rhs_victim),
-            str(src_victim),
+            str(tool_bin), "--equiv-rhs", str(rhs_victim),
+            "--emit-debug-map", str(rhs_victim), str(src_victim),
         ],
         env=env,
         stderr_substr="must not alias --equiv-rhs file",
     )
     assert rhs_victim.read_text(encoding="utf-8") == SAMPLE_CIRCUIT
 
-    # _readmemh / _readmemb input files must be protected from --emit-debug-map
     rom_hex_text = "A5 3C\n"
     rom_hex = col_dir / "rom_seed.hex"
     rom_hex.write_text(rom_hex_text, encoding="utf-8", newline="\n")
     rom_src = col_dir / "rom_reader.nsx"
     rom_src.write_text(
         "declare RomReader { input addr; output q[8]; }\n"
-        "module RomReader {\n"
-        "    mem rom[2][8];\n"
-        '    _readmemh("rom_seed.hex", rom);\n'
-        "    q = rom[addr];\n"
-        "}\n",
+        "module RomReader {\n    mem rom[2][8];\n"
+        '    _readmemh("rom_seed.hex", rom);\n    q = rom[addr];\n}\n',
         encoding="utf-8",
         newline="\n",
     )
@@ -264,7 +254,14 @@ def verify_common_debug_map_collisions(
     )
     assert rom_hex.read_text(encoding="utf-8") == rom_hex_text
 
-    # Empty LHS + --emit-debug-map + --equiv-rhs + --diagnostics-json <rhs_header> must not clobber RHS header
+
+def verify_empty_lhs_and_artifact_map_collisions(
+    tool_bin: Path,
+    col_dir: Path,
+    src_victim: Path,
+    artifact_flags: list[tuple[list[str], str, str]],
+    env: dict[str, str] | None,
+) -> None:
     empty_lhs = col_dir / "empty_lhs.nsx"
     empty_lhs.write_text("// empty translation unit\n", encoding="utf-8", newline="\n")
     rhs_hdr_text = "#define RHS_HDR_VAL 8'h5A\n"
@@ -273,164 +270,149 @@ def verify_common_debug_map_collisions(
     rhs_with_hdr = col_dir / "rhs_with_hdr.nsx"
     rhs_with_hdr.write_text(
         '#include "rhs_defs.nh"\n'
-        "declare RhsWithHdr { output y[8]; }\n"
-        "module RhsWithHdr { y = RHS_HDR_VAL; }\n",
+        "declare RhsWithHdr { output y[8]; }\nmodule RhsWithHdr { y = RHS_HDR_VAL; }\n",
         encoding="utf-8",
         newline="\n",
     )
     assert_rejected(
         [
-            str(tool_bin),
-            "--equiv-rhs",
-            str(rhs_with_hdr),
-            "--emit-debug-map",
-            str(col_dir / "unused_empty.debug.json"),
-            "--diagnostics-json",
-            str(rhs_hdr),
-            str(empty_lhs),
+            str(tool_bin), "--equiv-rhs", str(rhs_with_hdr),
+            "--emit-debug-map", str(col_dir / "unused_empty.debug.json"),
+            "--diagnostics-json", str(rhs_hdr), str(empty_lhs),
         ],
         env=env,
     )
     assert rhs_hdr.read_text(encoding="utf-8") == rhs_hdr_text
 
-    # Active artifact output collisions (including --verify-json and --wave)
     for idx, (prefix_flags, suffix_ext, expected_role) in enumerate(artifact_flags):
         shared_out = col_dir / f"shared_{idx}{suffix_ext}"
         assert_rejected(
             [
-                str(tool_bin),
-                *prefix_flags,
-                str(shared_out),
-                "--emit-debug-map",
-                str(shared_out),
-                str(src_victim),
+                str(tool_bin), *prefix_flags, str(shared_out),
+                "--emit-debug-map", str(shared_out), str(src_victim),
             ],
             env=env,
             stderr_substr=f"must not alias {expected_role}",
         )
         assert not shared_out.exists()
 
-    # Pre-existing --wave file must neither be overwritten nor deleted on collision
     existing_wave = col_dir / "keep_wave.json"
     existing_wave.write_text('{"keep":true}\n', encoding="utf-8")
     assert_rejected(
         [
-            str(tool_bin),
-            "--verify",
-            "--bound",
-            "1",
-            "--wave",
-            str(existing_wave),
-            "--emit-debug-map",
-            str(existing_wave),
-            str(src_victim),
+            str(tool_bin), "--verify", "--bound", "1", "--wave", str(existing_wave),
+            "--emit-debug-map", str(existing_wave), str(src_victim),
         ],
         env=env,
         stderr_substr="must not alias --wave output",
     )
     assert existing_wave.read_text(encoding="utf-8") == '{"keep":true}\n'
 
-    # POSIX /dev/null sink (direct and symlinked) is exempt; literal 'NUL' is a normal file
+
+def verify_posix_symlink_hop_chains(
+    tool_bin: Path,
+    deep_dir: Path,
+    src_victim: Path,
+    env: dict[str, str] | None,
+) -> None:
+    mid_target = deep_dir / "mid_20_target.json"
+    mid_cur = mid_target
+    for hop in range(20):
+        nxt = deep_dir / f"mid_hop_{hop}.json"
+        nxt.symlink_to(mid_cur.name)
+        mid_cur = nxt
+    assert_rejected(
+        [
+            str(tool_bin), "--check", "--diagnostics-json", str(mid_target),
+            "--emit-debug-map", str(mid_cur), str(src_victim),
+        ],
+        env=env,
+        stderr_substr="must not alias --diagnostics-json output",
+    )
+    assert not mid_target.exists()
+    r_mid_ok = invoke_binary(
+        [str(tool_bin), "--check", "--debug", "--emit-debug-map", str(mid_cur), str(src_victim)],
+        env=env,
+    )
+    assert r_mid_ok.returncode == 0, r_mid_ok.stderr
+    check_debug_map_payload(
+        json.loads(mid_target.read_text(encoding="utf-8")),
+        expected_opt="O0",
+        expected_debug=True,
+    )
+
+    deep_target = deep_dir / "deep_45_target.json"
+    deep_cur = deep_target
+    for hop in range(45):
+        nxt = deep_dir / f"deep_hop_{hop}.json"
+        nxt.symlink_to(deep_cur.name)
+        deep_cur = nxt
+    assert_rejected(
+        [
+            str(tool_bin), "--check", "--diagnostics-json", str(deep_target),
+            "--emit-debug-map", str(deep_cur), str(src_victim),
+        ],
+        env=env,
+        stderr_substr="cannot resolve debug map path",
+    )
+    assert_rejected(
+        [
+            str(tool_bin), "--check", "--diagnostics-json", str(deep_cur),
+            "--emit-debug-map", str(deep_target), str(src_victim),
+        ],
+        env=env,
+        stderr_substr="unresolvable --diagnostics-json output",
+    )
+    assert not deep_target.exists()
+
+
+def verify_posix_devnull_and_chain_collisions(
+    tool_bin: Path,
+    col_dir: Path,
+    src_victim: Path,
+    env: dict[str, str] | None,
+) -> None:
+    null_link = col_dir / "dev_null_alias.json"
+    null_link.symlink_to("/dev/null")
+    for null_dest in ("/dev/null", str(null_link)):
+        null_res = invoke_binary(
+            [
+                str(tool_bin), "--check", "--emit-core-ir", "/dev/null",
+                "--emit-debug-map", null_dest, str(src_victim),
+            ],
+            env=env,
+        )
+        assert null_res.returncode == 0, null_res.stderr
+    assert_rejected(
+        [str(tool_bin), "--check", "--emit-core-ir", "NUL", "--emit-debug-map", "./NUL", str(src_victim)],
+        cwd=col_dir,
+        env=env,
+        stderr_substr="must not alias --emit-core-ir output",
+    )
+    assert not (col_dir / "NUL").exists()
+
+    deep_dir = col_dir / "symlink_chains"
+    deep_dir.mkdir()
+    verify_posix_symlink_hop_chains(tool_bin, deep_dir, src_victim, env)
+
+
+def verify_common_debug_map_collisions(
+    tool_bin: Path,
+    tag: str,
+    artifact_flags: list[tuple[list[str], str, str]],
+    sandbox: Path,
+    env: dict[str, str] | None = None,
+) -> None:
+    col_dir = sandbox / f"collisions_{tag}"
+    col_dir.mkdir()
+    src_victim = col_dir / "a.nsx"
+    src_victim.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+
+    verify_input_and_include_map_collisions(tool_bin, col_dir, src_victim, env)
+    verify_stim_rhs_and_readmem_map_collisions(tool_bin, col_dir, src_victim, env)
+    verify_empty_lhs_and_artifact_map_collisions(tool_bin, col_dir, src_victim, artifact_flags, env)
     if os.name != "nt":
-        null_link = col_dir / "dev_null_alias.json"
-        null_link.symlink_to("/dev/null")
-        for null_dest in ("/dev/null", str(null_link)):
-            null_res = invoke_binary(
-                [
-                    str(tool_bin),
-                    "--check",
-                    "--emit-core-ir",
-                    "/dev/null",
-                    "--emit-debug-map",
-                    null_dest,
-                    str(src_victim),
-                ],
-                env=env,
-            )
-            assert null_res.returncode == 0, null_res.stderr
-        assert_rejected(
-            [
-                str(tool_bin),
-                "--check",
-                "--emit-core-ir",
-                "NUL",
-                "--emit-debug-map",
-                "./NUL",
-                str(src_victim),
-            ],
-            cwd=col_dir,
-            env=env,
-            stderr_substr="must not alias --emit-core-ir output",
-        )
-        assert not (col_dir / "NUL").exists()
-
-        # Symlink chains: <=40 hops resolve for alias detection; >40 hops are rejected upfront
-        deep_dir = col_dir / "symlink_chains"
-        deep_dir.mkdir()
-        mid_target = deep_dir / "mid_20_target.json"
-        mid_cur = mid_target
-        for hop in range(20):
-            nxt = deep_dir / f"mid_hop_{hop}.json"
-            nxt.symlink_to(mid_cur.name)
-            mid_cur = nxt
-        assert_rejected(
-            [
-                str(tool_bin),
-                "--check",
-                "--diagnostics-json",
-                str(mid_target),
-                "--emit-debug-map",
-                str(mid_cur),
-                str(src_victim),
-            ],
-            env=env,
-            stderr_substr="must not alias --diagnostics-json output",
-        )
-        assert not mid_target.exists()
-        r_mid_ok = invoke_binary(
-            [str(tool_bin), "--check", "--debug", "--emit-debug-map", str(mid_cur), str(src_victim)],
-            env=env,
-        )
-        assert r_mid_ok.returncode == 0, r_mid_ok.stderr
-        check_debug_map_payload(
-            json.loads(mid_target.read_text(encoding="utf-8")),
-            expected_opt="O0",
-            expected_debug=True,
-        )
-
-        deep_target = deep_dir / "deep_45_target.json"
-        deep_cur = deep_target
-        for hop in range(45):
-            nxt = deep_dir / f"deep_hop_{hop}.json"
-            nxt.symlink_to(deep_cur.name)
-            deep_cur = nxt
-        assert_rejected(
-            [
-                str(tool_bin),
-                "--check",
-                "--diagnostics-json",
-                str(deep_target),
-                "--emit-debug-map",
-                str(deep_cur),
-                str(src_victim),
-            ],
-            env=env,
-            stderr_substr="cannot resolve debug map path",
-        )
-        assert_rejected(
-            [
-                str(tool_bin),
-                "--check",
-                "--diagnostics-json",
-                str(deep_cur),
-                "--emit-debug-map",
-                str(deep_target),
-                str(src_victim),
-            ],
-            env=env,
-            stderr_substr="unresolvable --diagnostics-json output",
-        )
-        assert not deep_target.exists()
+        verify_posix_devnull_and_chain_collisions(tool_bin, col_dir, src_victim, env)
 
 
 def assert_true(cond: bool, detail: object = None) -> None:
@@ -457,20 +439,12 @@ def verify_nsxc_dash_file_with_stdout_map(
     dash_file.unlink()
 
 
-def verify_standalone_frontend(
+def verify_standalone_opt_matrix(
     standalone: Path,
     ref_nsxc: Path | None,
+    design: Path,
     sandbox: Path,
 ) -> None:
-    design = sandbox / "standalone_design.nsx"
-    design.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
-    empty_src = sandbox / "standalone_empty.nsx"
-    empty_src.write_text("// empty translation unit\n", encoding="utf-8", newline="\n")
-
-    help_proc = invoke_binary([str(standalone), "--help"])
-    assert help_proc.returncode == 0
-    assert "-O0" in help_proc.stdout and "--emit-debug-map" in help_proc.stdout
-
     matrix = [
         ([], "O2", False),
         (["-O0"], "O0", False),
@@ -486,43 +460,42 @@ def verify_standalone_frontend(
     for idx, (extra_flags, exp_opt, exp_dbg) in enumerate(matrix):
         core_out = sandbox / f"st_{idx}.core.json"
         map_out = sandbox / f"st_{idx}.debug.json"
-        cmd = [
-            str(standalone),
-            "--check",
-            *extra_flags,
-            "--emit-core-ir",
-            str(core_out),
-            "--emit-debug-map",
-            str(map_out),
-            str(design),
-        ]
-        res = invoke_binary(cmd)
+        res = invoke_binary(
+            [
+                str(standalone), "--check", *extra_flags,
+                "--emit-core-ir", str(core_out),
+                "--emit-debug-map", str(map_out), str(design),
+            ]
+        )
         assert res.returncode == 0, f"standalone case {idx} failed: {res.stderr}"
         core_data = json.loads(core_out.read_text(encoding="utf-8"))
         assert core_data["config"]["opt_level"] == exp_opt, core_data["config"]
         assert core_data["config"]["debug"] is exp_dbg, core_data["config"]
-        map_data = json.loads(map_out.read_text(encoding="utf-8"))
-        check_debug_map_payload(map_data, expected_opt=exp_opt, expected_debug=exp_dbg)
-
+        check_debug_map_payload(
+            json.loads(map_out.read_text(encoding="utf-8")),
+            expected_opt=exp_opt,
+            expected_debug=exp_dbg,
+        )
         if ref_nsxc is not None and "--opt-level" not in extra_flags:
             nsxc_core = sandbox / f"nsxc_ref_{idx}.core.json"
             nsxc_map = sandbox / f"nsxc_ref_{idx}.debug.json"
             ref_res = invoke_binary(
                 [
-                    str(ref_nsxc),
-                    "--check",
-                    *extra_flags,
-                    "--emit-core-ir",
-                    str(nsxc_core),
-                    f"--emit-debug-map={nsxc_map}",
-                    str(design),
+                    str(ref_nsxc), "--check", *extra_flags,
+                    "--emit-core-ir", str(nsxc_core),
+                    f"--emit-debug-map={nsxc_map}", str(design),
                 ]
             )
             assert ref_res.returncode == 0, f"nsxc parity {idx} failed: {ref_res.stderr}"
             assert core_out.read_text(encoding="utf-8") == nsxc_core.read_text(encoding="utf-8")
             assert map_out.read_text(encoding="utf-8") == nsxc_map.read_text(encoding="utf-8")
 
-    # Attached --emit-debug-map=- writes valid JSON to stdout (including with --verify)
+
+def verify_standalone_stdout_and_verify_cleanup(
+    standalone: Path,
+    design: Path,
+    sandbox: Path,
+) -> None:
     for ok_stdout_cmd in (
         [str(standalone), "--check", "--debug", "--emit-debug-map=-", str(design)],
         [str(standalone), "--verify", "--bound", "2", "--debug", "--emit-debug-map", "-", str(design)],
@@ -531,7 +504,6 @@ def verify_standalone_frontend(
         assert stdout_res.returncode == 0, stdout_res.stderr
         check_debug_map_payload(json.loads(stdout_res.stdout), expected_opt="O0", expected_debug=True)
 
-    # Reject shared stdout '-' between --emit-debug-map and other '-' outputs
     for other_stdout_flags in (
         ["--check", "--emit-core-ir", "-"],
         ["--check", "--emit-program-core-ir", "-"],
@@ -545,7 +517,6 @@ def verify_standalone_frontend(
             stderr_substr="cannot share stdout",
         )
 
-    # Failed --emit-debug-map write must NOT skip --verify report/SMT2/stale-waveform cleanup
     stale_wave = sandbox / "st_verify_stale.vcd"
     stale_wave.write_text("STALE_WAVEFORM\n", encoding="utf-8")
     verify_rep = sandbox / "st_verify_after_map_err.json"
@@ -553,19 +524,9 @@ def verify_standalone_frontend(
     unwritable_map = sandbox / "nonexistent_map_dir" / "fail.debug.json"
     v_fail_map = invoke_binary(
         [
-            str(standalone),
-            "--verify",
-            "--bound",
-            "2",
-            "--verify-json",
-            str(verify_rep),
-            "--emit-smt2",
-            str(verify_smt),
-            "--wave",
-            str(stale_wave),
-            "--emit-debug-map",
-            str(unwritable_map),
-            str(design),
+            str(standalone), "--verify", "--bound", "2",
+            "--verify-json", str(verify_rep), "--emit-smt2", str(verify_smt),
+            "--wave", str(stale_wave), "--emit-debug-map", str(unwritable_map), str(design),
         ]
     )
     assert v_fail_map.returncode != 0, "expected non-zero exit when debug-map write fails"
@@ -574,7 +535,13 @@ def verify_standalone_frontend(
     assert verify_smt.is_file() and "(set-logic QF_ABV)" in verify_smt.read_text(encoding="utf-8")
     assert not stale_wave.exists(), "stale --wave file was not cleaned up when debug-map failed"
 
-    # Empty .nsx without --emit-debug-map succeeds; explicit --emit-debug-map fails
+
+def verify_standalone_mode_and_flag_rejections(
+    standalone: Path,
+    design: Path,
+    empty_src: Path,
+    sandbox: Path,
+) -> None:
     assert invoke_binary([str(standalone), "--check", "--debug", str(empty_src)]).returncode == 0
     empty_map = sandbox / "st_empty_uncreated.debug.json"
     assert_rejected(
@@ -583,7 +550,6 @@ def verify_standalone_frontend(
     )
     assert not empty_map.exists()
 
-    # Plain --format succeeds; -E or --format combined with --emit-debug-map is rejected
     assert invoke_binary([str(standalone), "--format", str(design)]).returncode == 0
     for idx_mode, mode_flag in enumerate(("-E", "--format")):
         uncreated_a = sandbox / f"bad_mode_{idx_mode}_a.debug.json"
@@ -609,6 +575,25 @@ def verify_standalone_frontend(
     ):
         assert_rejected(bad)
 
+
+def verify_standalone_frontend(
+    standalone: Path,
+    ref_nsxc: Path | None,
+    sandbox: Path,
+) -> None:
+    design = sandbox / "standalone_design.nsx"
+    design.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+    empty_src = sandbox / "standalone_empty.nsx"
+    empty_src.write_text("// empty translation unit\n", encoding="utf-8", newline="\n")
+
+    help_proc = invoke_binary([str(standalone), "--help"])
+    assert help_proc.returncode == 0
+    assert "-O0" in help_proc.stdout and "--emit-debug-map" in help_proc.stdout
+
+    verify_standalone_opt_matrix(standalone, ref_nsxc, design, sandbox)
+    verify_standalone_stdout_and_verify_cleanup(standalone, design, sandbox)
+    verify_standalone_mode_and_flag_rejections(standalone, design, empty_src, sandbox)
+
     verify_common_debug_map_collisions(
         standalone,
         "standalone",
@@ -625,40 +610,31 @@ def verify_standalone_frontend(
     )
 
 
-def verify_nsxc_and_nsx_frontend_only(
-    nsx: Path,
-    nsxc: Path,
-    design: Path,
-    empty_src: Path,
-    proj: Path,
-    sandbox: Path,
-    env: dict[str, str],
-) -> None:
+def verify_nsxc_frontend_rejections_and_stdout(ctx: DriverCtx) -> None:
     for bad_nsxc in (
-        [str(nsxc), "-O3", "--check", str(design)],
-        [str(nsxc), "-O", "--check", str(design)],
-        [str(nsxc), "-Oz", "--check", str(design)],
-        [str(nsxc), "--emit-debug-map"],
-        [str(nsxc), "--emit-debug-map=", "--check", str(design)],
+        [str(ctx.nsxc), "-O3", "--check", str(ctx.design)],
+        [str(ctx.nsxc), "-O", "--check", str(ctx.design)],
+        [str(ctx.nsxc), "-Oz", "--check", str(ctx.design)],
+        [str(ctx.nsxc), "--emit-debug-map"],
+        [str(ctx.nsxc), "--emit-debug-map=", "--check", str(ctx.design)],
     ):
-        assert_rejected(bad_nsxc, env=env)
+        assert_rejected(bad_nsxc, env=ctx.env)
 
     for bad_pp in (
-        [str(nsxc), "-E", "--emit-debug-map", str(sandbox / "pp.json"), str(design)],
-        [str(nsxc), f"--emit-debug-map={sandbox / 'pp2.json'}", "-E", str(design)],
-        [str(nsxc), "-E", "--emit-debug-map", "-", str(design)],
-        [str(nsxc), "-E", "--output", "-", "--emit-debug-map", "-", str(design)],
+        [str(ctx.nsxc), "-E", "--emit-debug-map", str(ctx.sandbox / "pp.json"), str(ctx.design)],
+        [str(ctx.nsxc), f"--emit-debug-map={ctx.sandbox / 'pp2.json'}", "-E", str(ctx.design)],
+        [str(ctx.nsxc), "-E", "--emit-debug-map", "-", str(ctx.design)],
+        [str(ctx.nsxc), "-E", "--output", "-", "--emit-debug-map", "-", str(ctx.design)],
     ):
         assert_rejected(
             bad_pp,
-            env=env,
+            env=ctx.env,
             stderr_substr="--emit-debug-map cannot be combined with -E",
         )
 
-    # Sole stdout '--emit-debug-map -' succeeds with --verify; shared '-' is rejected
     nsxc_v_stdout = invoke_binary(
-        [str(nsxc), "--verify", "--bound", "2", "--debug", "--emit-debug-map", "-", str(design)],
-        env=env,
+        [str(ctx.nsxc), "--verify", "--bound", "2", "--debug", "--emit-debug-map", "-", str(ctx.design)],
+        env=ctx.env,
     )
     assert nsxc_v_stdout.returncode == 0, nsxc_v_stdout.stderr
     check_debug_map_payload(
@@ -666,19 +642,19 @@ def verify_nsxc_and_nsx_frontend_only(
         expected_opt="O0",
         expected_debug=True,
     )
-    # Actual stdout writers in nsxc conflict with '--emit-debug-map -'
     for nsxc_stdout_conflict in (
         ["--verify", "--bound", "1", "--emit-smt2", "-"],
         ["--verify", "--bound", "1", "--verify-json", "-"],
         ["--verify-json", "-"],
     ):
         assert_rejected(
-            [str(nsxc), *nsxc_stdout_conflict, "--emit-debug-map", "-", str(design)],
-            env=env,
+            [str(ctx.nsxc), *nsxc_stdout_conflict, "--emit-debug-map", "-", str(ctx.design)],
+            env=ctx.env,
             stderr_substr="cannot share stdout",
         )
 
-    # File-only '-' flags in nsxc write literal '-' file while '--emit-debug-map=-' writes stdout
+
+def verify_nsxc_frontend_dash_files(ctx: DriverCtx) -> None:
     nsxc_dash_cases = [
         (
             ["--check", "--debug", "--emit-core-ir", "-"],
@@ -688,52 +664,248 @@ def verify_nsxc_and_nsx_frontend_only(
                 txt,
             ),
         ),
-        (
-            ["--check", "--debug", "--emit-mlir", "-"],
-            lambda txt: assert_true("DebugTarget" in txt, txt),
-        ),
-        (
-            ["--check", "--debug", "--emit-hw-mlir", "-"],
-            lambda txt: assert_true("hw.module" in txt, txt),
-        ),
+        (["--check", "--debug", "--emit-mlir", "-"], lambda txt: assert_true("DebugTarget" in txt, txt)),
+        (["--check", "--debug", "--emit-hw-mlir", "-"], lambda txt: assert_true("hw.module" in txt, txt)),
         (
             ["--check", "--debug", "--emit-trace", "-"],
             lambda txt: assert_true("applied_requirements" in json.loads(txt), txt),
         ),
-        (
-            ["--check", "--debug", "--emit-smt2", "-"],
-            lambda txt: assert_true("(set-logic QF_ABV)" in txt, txt),
-        ),
+        (["--check", "--debug", "--emit-smt2", "-"], lambda txt: assert_true("(set-logic QF_ABV)" in txt, txt)),
         (
             ["--check", "--debug", "--emit-semantic-index", "-"],
             lambda txt: assert_true(isinstance(json.loads(txt), dict), txt),
         ),
-        (
-            ["--check", "--debug", "--diagnostics-json", "-"],
-            lambda txt: assert_true(json.loads(txt) == [], txt),
-        ),
+        (["--check", "--debug", "--diagnostics-json", "-"], lambda txt: assert_true(json.loads(txt) == [], txt)),
     ]
     for idx_dash, (dash_flags, validator) in enumerate(nsxc_dash_cases):
         verify_nsxc_dash_file_with_stdout_map(
-            [str(nsxc), *dash_flags, "--emit-debug-map=-", str(design)],
-            sandbox / f"nsxc_dash_fe_{idx_dash}",
+            [str(ctx.nsxc), *dash_flags, "--emit-debug-map=-", str(ctx.design)],
+            ctx.sandbox / f"nsxc_dash_fe_{idx_dash}",
             validator,
-            env,
+            ctx.env,
         )
 
-    # Literal '-' file output MUST collide with '--emit-debug-map ./-'
-    dash_alias_dir = sandbox / "nsxc_dash_alias"
+    dash_alias_dir = ctx.sandbox / "nsxc_dash_alias"
     dash_alias_dir.mkdir()
     assert_rejected(
-        [str(nsxc), "--check", "--emit-core-ir", "-", "--emit-debug-map", "./-", str(design)],
+        [str(ctx.nsxc), "--check", "--emit-core-ir", "-", "--emit-debug-map", "./-", str(ctx.design)],
         cwd=dash_alias_dir,
-        env=env,
+        env=ctx.env,
         stderr_substr="must not alias --emit-core-ir output",
     )
     assert not (dash_alias_dir / "-").exists()
 
+
+def verify_nsxc_frontend_alias_and_manifest(ctx: DriverCtx) -> None:
+    alias_sv = ctx.sandbox / "alias_same.sv"
+    for alias_cmd in (
+        [str(ctx.nsxc), "--output", str(alias_sv), "--emit-debug-map", str(alias_sv), str(ctx.design)],
+        [
+            str(ctx.nsxc), "--output", str(ctx.sandbox / "sub_nonexistent" / ".." / "alias_same.sv"),
+            "--emit-debug-map", str(alias_sv), str(ctx.design),
+        ],
+    ):
+        assert_rejected(alias_cmd, env=ctx.env, stderr_substr="must not alias SystemVerilog output")
+    assert not alias_sv.exists()
+    assert_rejected(
+        [str(ctx.nsx), "build", "--emit-debug-map", "target/pkg_opt.sv"],
+        cwd=ctx.proj,
+        env=ctx.env,
+        stderr_substr="must not alias SystemVerilog output",
+    )
+
+    assert invoke_binary([str(ctx.nsxc), "--check", "--debug", str(ctx.empty_src)], env=ctx.env).returncode == 0
+    empty_chk_map = ctx.sandbox / "nsxc_empty_chk.debug.json"
+    assert_rejected(
+        [str(ctx.nsxc), "--check", "--emit-debug-map", str(empty_chk_map), str(ctx.empty_src)],
+        env=ctx.env,
+        stderr_substr="no target module available for --emit-debug-map",
+    )
+    assert not empty_chk_map.exists()
+
+    chk_dbg = invoke_binary([str(ctx.nsxc), "--check", "--debug", str(ctx.design)], env=ctx.env)
+    assert chk_dbg.returncode == 0, chk_dbg.stderr
+    assert not (ctx.sandbox / "full_design.debug.json").exists()
+    assert not (ctx.sandbox / "full_design.sv").exists()
+
+    chk_o2_map = ctx.sandbox / "chk_o2.debug.json"
+    chk_o2 = invoke_binary(
+        [str(ctx.nsxc), "--check", "-O2", "--emit-debug-map", str(chk_o2_map), str(ctx.design)],
+        env=ctx.env,
+    )
+    assert chk_o2.returncode == 0, chk_o2.stderr
+    check_debug_map_payload(
+        json.loads(chk_o2_map.read_text(encoding="utf-8")),
+        expected_opt="O2",
+        expected_debug=False,
+    )
+
+    for subcmd in (["fmt", "--check"], ["lint"], ["verify", "--bound", "3"], ["check"], ["check", "-O2"]):
+        assert invoke_binary([str(ctx.nsx), *subcmd], cwd=ctx.proj, env=ctx.env).returncode == 0
+
+    for bad_nsx in (
+        [str(ctx.nsx), "build", "-O3"],
+        [str(ctx.nsx), "build", "-O"],
+        [str(ctx.nsx), "build", "--emit-debug-map"],
+        [str(ctx.nsx), "build", "--emit-debug-map="],
+        [str(ctx.nsx), "check", "-O3"],
+        [str(ctx.nsx), "check", "--emit-debug-map", str(ctx.sandbox / "x.json")],
+    ):
+        assert_rejected(bad_nsx, cwd=ctx.proj, env=ctx.env)
+
+    bad_proj = ctx.sandbox / "bad_manifest_opt"
+    (bad_proj / "src").mkdir(parents=True)
+    (bad_proj / "src" / "main.nsx").write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
+    for bad_opt_entry in ('"-O3"', '"--emit-debug-map", "out.json"'):
+        (bad_proj / "nsx.toml").write_text(
+            f'[package]\nname = "bad_manifest_opt"\n[build]\nsources = ["src/main.nsx"]\n'
+            f"options = [{bad_opt_entry}]\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        assert_rejected([str(ctx.nsx), "check"], cwd=bad_proj, env=ctx.env)
+
+
+O0_COMB_GUARD_AND_UNSIZED_NSX = """\
+declare CombGuardUnsized {
+    input sel_i, flag_a, flag_b, a_in[8], b_in[8];
+    output mut_t_o[8], else_hit_o, alt_o[2], and_lit_o, or_lit_o;
+    output tern_lit_o[8], not_cond_o, cond_sum_o[8], cond_eq6_o, const_fold_o[8];
+}
+module CombGuardUnsized {
+    variable t[8], u[8];
+    t = a_in;
+    if (t) {
+        t = 8'h00;
+    } else {
+        else_hit_o = 1'b1;
+    }
+    mut_t_o = t;
+
+    u = b_in;
+    alt {
+        u[0]: {
+            u = 8'h02;
+            alt_o = 2'd1;
+        }
+        u[1]: {
+            alt_o = 2'd2;
+        }
+        else: {
+            alt_o = 2'd3;
+        }
+    }
+
+    and_lit_o = flag_a && 2;
+    or_lit_o = flag_b || 2;
+    tern_lit_o = if (2) a_in else b_in;
+    not_cond_o = !(if (sel_i) 2 else 0);
+    cond_sum_o = (if (sel_i) 3 else 5) + 1;
+    cond_eq6_o = (((if (sel_i) 3 else 5) + 1) == 6);
+    const_fold_o = (15 + 1) / 2;
+}
+"""
+
+O0_EXT_IFACE_NSX = """\
+declare VendorBusIp interface {
+    param_int DATA_W = 12;
+    param_str PROFILE = "std";
+    input req_vec[DATA_W];
+    output rsp_vec[DATA_W];
+}
+declare VendorBridge {
+    input lane_std[12], lane_hi[24];
+    output out_std[12], out_hi[24];
+}
+module VendorBridge {
+    VendorBusIp ip_std;
+    VendorBusIp ip_hi(DATA_W=24, PROFILE="turbo");
+    ip_std.req_vec = lane_std;
+    out_std = ip_std.rsp_vec;
+    ip_hi.req_vec = lane_hi;
+    out_hi = ip_hi.rsp_vec;
+}
+"""
+
+O0_EXT_IFACE_SV = """\
+module VendorBusIp #(
+  parameter int DATA_W = 12,
+  parameter string PROFILE = "std"
+) (
+  input logic [DATA_W-1:0] req_vec,
+  output logic [DATA_W-1:0] rsp_vec
+);
+  localparam int MASK = (PROFILE == "turbo") ? 21 : 7;
+  assign rsp_vec = req_vec ^ DATA_W'(MASK);
+endmodule
+"""
+
+
+def verify_o0_comb_guard_and_unsized_exprs(ctx: DriverCtx) -> None:
+    sem_dir = ctx.sandbox / "o0_comb_unsized"
+    sem_dir.mkdir()
+    src = sem_dir / "comb_unsized.nsx"
+    out_sv = sem_dir / "comb_unsized.sv"
+    src.write_text(O0_COMB_GUARD_AND_UNSIZED_NSX, encoding="utf-8", newline="\n")
+    res = invoke_binary(
+        [str(ctx.nsxc), "-O0", "--output", str(out_sv), str(src)],
+        env=ctx.env,
+    )
+    assert res.returncode == 0, res.stderr
+    sv = out_sv.read_text(encoding="utf-8")
+    assert "logic __nsx_cond_0;" in sv, sv
+    assert "__nsx_cond_0 = ((|(t))) ? 1'b1 : 1'b0;" in sv, sv
+    assert "if (__nsx_cond_0) begin" in sv and "if (!__nsx_cond_0) begin" in sv, sv
+    assert "end else begin\n      t = '0;\n    end" in sv, sv
+    assert "__nsx_cond_1 = (u[0]) ? 1'b1 : 1'b0;" in sv, sv
+    assert "__nsx_cond_2 = (u[1]) ? 1'b1 : 1'b0;" in sv, sv
+    assert "and_lit_o = ((flag_a) && ((|(32'h2))));" in sv, sv
+    assert "or_lit_o = ((flag_b) || ((|(32'h2))));" in sv, sv
+    assert "tern_lit_o = (((|(32'h2))) ? (a_in) : (b_in));" in sv, sv
+    assert "not_cond_o = (!(|(((sel_i) ? (32'h2) : (32'h0)))));" in sv, sv
+    assert "cond_sum_o = 8'((((sel_i) ? (8'h3) : (8'h5))) + (8'h1));" in sv, sv
+    assert "cond_eq6_o = ((32'((((sel_i) ? (32'h3) : (32'h5))) + (32'h1))) == (32'h6));" in sv, sv
+    assert "const_fold_o = 8'h8;" in sv, sv
+
+    cv_bin = shutil.which("circt-verilog", path=ctx.env.get("PATH"))
+    if cv_bin:
+        cv_res = invoke_binary([cv_bin, "--top=CombGuardUnsized", str(out_sv)], env=ctx.env)
+        assert cv_res.returncode == 0, cv_res.stderr
+
+
+def verify_o0_external_param_forwarding(ctx: DriverCtx) -> None:
+    ext_dir = ctx.sandbox / "o0_ext_params"
+    ext_dir.mkdir()
+    src = ext_dir / "vendor_bridge.nsx"
+    out_sv = ext_dir / "vendor_bridge.sv"
+    src.write_text(O0_EXT_IFACE_NSX, encoding="utf-8", newline="\n")
+    res = invoke_binary(
+        [str(ctx.nsxc), "-O0", "--top", "VendorBridge", "--output", str(out_sv), str(src)],
+        env=ctx.env,
+    )
+    assert res.returncode == 0, res.stderr
+    sv = out_sv.read_text(encoding="utf-8")
+    assert "(* blackbox *)" not in sv and "VendorBusIp_DATA_W24" not in sv, sv
+    assert "  VendorBusIp ip_std (\n" in sv, sv
+    assert '  VendorBusIp #(.DATA_W(24), .PROFILE("turbo")) ip_hi (\n' in sv, sv
+
+    cv_bin = shutil.which("circt-verilog", path=ctx.env.get("PATH"))
+    if cv_bin:
+        vendor_sv = ext_dir / "vendor_ip.sv"
+        vendor_sv.write_text(O0_EXT_IFACE_SV, encoding="utf-8", newline="\n")
+        cv_res = invoke_binary(
+            [cv_bin, "--top=VendorBridge", str(out_sv), str(vendor_sv)], env=ctx.env
+        )
+        assert cv_res.returncode == 0, cv_res.stderr
+
+
+def verify_nsxc_and_nsx_frontend_only(ctx: DriverCtx) -> None:
+    verify_nsxc_frontend_rejections_and_stdout(ctx)
+    verify_nsxc_frontend_dash_files(ctx)
+    verify_o0_comb_guard_and_unsized_exprs(ctx)
+    verify_o0_external_param_forwarding(ctx)
     verify_common_debug_map_collisions(
-        nsxc,
+        ctx.nsxc,
         "nsxc",
         [
             (["--check", "--emit-core-ir"], ".json", "--emit-core-ir output"),
@@ -747,113 +919,24 @@ def verify_nsxc_and_nsx_frontend_only(
             (["--check", "--emit-semantic-index"], ".json", "--emit-semantic-index output"),
             (["--check", "--diagnostics-json"], ".json", "--diagnostics-json output"),
         ],
-        sandbox,
-        env=env,
+        ctx.sandbox,
+        env=ctx.env,
     )
-
-    # Reject debug-map path aliasing --output SV destination
-    alias_sv = sandbox / "alias_same.sv"
-    for alias_cmd in (
-        [str(nsxc), "--output", str(alias_sv), "--emit-debug-map", str(alias_sv), str(design)],
-        [
-            str(nsxc),
-            "--output",
-            str(sandbox / "sub_nonexistent" / ".." / "alias_same.sv"),
-            "--emit-debug-map",
-            str(alias_sv),
-            str(design),
-        ],
-    ):
-        assert_rejected(alias_cmd, env=env, stderr_substr="must not alias SystemVerilog output")
-    assert not alias_sv.exists()
-    assert_rejected(
-        [str(nsx), "build", "--emit-debug-map", "target/pkg_opt.sv"],
-        cwd=proj,
-        env=env,
-        stderr_substr="must not alias SystemVerilog output",
-    )
-
-    # Empty .nsx: --check --debug succeeds; --check --emit-debug-map fails loudly
-    assert invoke_binary([str(nsxc), "--check", "--debug", str(empty_src)], env=env).returncode == 0
-    empty_chk_map = sandbox / "nsxc_empty_chk.debug.json"
-    assert_rejected(
-        [str(nsxc), "--check", "--emit-debug-map", str(empty_chk_map), str(empty_src)],
-        env=env,
-        stderr_substr="no target module available for --emit-debug-map",
-    )
-    assert not empty_chk_map.exists()
-
-    # Check-only with --debug must NOT create an implicit sibling .debug.json
-    chk_dbg = invoke_binary([str(nsxc), "--check", "--debug", str(design)], env=env)
-    assert chk_dbg.returncode == 0, chk_dbg.stderr
-    assert not (sandbox / "full_design.debug.json").exists()
-    assert not (sandbox / "full_design.sv").exists()
-
-    # Check-only with -O2 --emit-debug-map marks user wire emitted=false, sv_name=null
-    chk_o2_map = sandbox / "chk_o2.debug.json"
-    chk_o2 = invoke_binary(
-        [str(nsxc), "--check", "-O2", "--emit-debug-map", str(chk_o2_map), str(design)],
-        env=env,
-    )
-    assert chk_o2.returncode == 0, chk_o2.stderr
-    check_debug_map_payload(
-        json.loads(chk_o2_map.read_text(encoding="utf-8")),
-        expected_opt="O2",
-        expected_debug=False,
-    )
-
-    # fmt / lint / verify / check all succeed with ["-O0", "--debug"] in build.options
-    assert invoke_binary([str(nsx), "fmt", "--check"], cwd=proj, env=env).returncode == 0
-    assert invoke_binary([str(nsx), "lint"], cwd=proj, env=env).returncode == 0
-    assert invoke_binary([str(nsx), "verify", "--bound", "3"], cwd=proj, env=env).returncode == 0
-    assert invoke_binary([str(nsx), "check"], cwd=proj, env=env).returncode == 0
-    assert invoke_binary([str(nsx), "check", "-O2"], cwd=proj, env=env).returncode == 0
-
-    for bad_nsx in (
-        [str(nsx), "build", "-O3"],
-        [str(nsx), "build", "-O"],
-        [str(nsx), "build", "--emit-debug-map"],
-        [str(nsx), "build", "--emit-debug-map="],
-        [str(nsx), "check", "-O3"],
-        [str(nsx), "check", "--emit-debug-map", str(sandbox / "x.json")],
-    ):
-        assert_rejected(bad_nsx, cwd=proj, env=env)
-
-    bad_proj = sandbox / "bad_manifest_opt"
-    (bad_proj / "src").mkdir(parents=True)
-    (bad_proj / "src" / "main.nsx").write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
-    for bad_opt_entry in ('"-O3"', '"--emit-debug-map", "out.json"'):
-        (bad_proj / "nsx.toml").write_text(
-            f'[package]\nname = "bad_manifest_opt"\n[build]\nsources = ["src/main.nsx"]\n'
-            f"options = [{bad_opt_entry}]\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        assert_rejected([str(nsx), "check"], cwd=bad_proj, env=env)
+    verify_nsxc_frontend_alias_and_manifest(ctx)
 
 
-def verify_nsxc_and_nsx_sv_synthesis(
-    nsx: Path,
-    nsxc: Path,
-    firtool: Path,
-    design: Path,
-    empty_src: Path,
-    proj: Path,
-    sandbox: Path,
-    env: dict[str, str],
-) -> None:
-    nsxc_ft = [str(nsxc), "--firtool", str(firtool)]
-    sv_default = sandbox / "out_default.sv"
-    sv_o2 = sandbox / "out_o2.sv"
-    map_o2 = sandbox / "out_o2.debug.json"
-    sv_o1 = sandbox / "out_o1.sv"
-    sv_o0 = sandbox / "out_o0.sv"
-    trace_o0 = sandbox / "out_o0.trace.json"
+def verify_nsxc_opt_level_sv_outputs(ctx: DriverCtx) -> None:
+    sv_default = ctx.sandbox / "out_default.sv"
+    sv_o2 = ctx.sandbox / "out_o2.sv"
+    map_o2 = ctx.sandbox / "out_o2.debug.json"
+    sv_o1 = ctx.sandbox / "out_o1.sv"
+    sv_o0 = ctx.sandbox / "out_o0.sv"
+    trace_o0 = ctx.sandbox / "out_o0.trace.json"
 
-    assert invoke_binary([*nsxc_ft, "--output", str(sv_default), str(design)], env=env).returncode == 0
+    assert invoke_binary([*ctx.nsxc_ft, "--output", str(sv_default), str(ctx.design)], env=ctx.env).returncode == 0
     r_o2 = invoke_binary(
-        [*nsxc_ft, "-O2", "--emit-debug-map", str(map_o2), "--output", str(sv_o2), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "-O2", "--emit-debug-map", str(map_o2), "--output", str(sv_o2), str(ctx.design)],
+        env=ctx.env,
     )
     assert r_o2.returncode == 0, r_o2.stderr
     sv_o2_text = sv_o2.read_text(encoding="utf-8")
@@ -865,87 +948,82 @@ def verify_nsxc_and_nsx_sv_synthesis(
         expected_debug=False,
     )
 
-    assert invoke_binary([*nsxc_ft, "-O1", "--output", str(sv_o1), str(design)], env=env).returncode == 0
+    assert invoke_binary([*ctx.nsxc_ft, "-O1", "--output", str(sv_o1), str(ctx.design)], env=ctx.env).returncode == 0
     assert "module DebugTarget(" in sv_o1.read_text(encoding="utf-8")
 
     r_o0 = invoke_binary(
-        [*nsxc_ft, "-O0", "--emit-trace", str(trace_o0), "--output", str(sv_o0), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "-O0", "--emit-trace", str(trace_o0), "--output", str(sv_o0), str(ctx.design)],
+        env=ctx.env,
     )
     assert r_o0.returncode == 0, r_o0.stderr
     sv_o0_text = sv_o0.read_text(encoding="utf-8")
-    assert "module DebugTarget(" in sv_o0_text
-    assert re.search(r"\bwire\b[^\n;]*\bpipe_out\b", sv_o0_text) is not None, sv_o0_text
-    assert not (sandbox / "out_o0.debug.json").exists(), "-O0 without --debug must not auto-emit .debug.json"
+    assert re.search(r"\bmodule\s+DebugTarget\s*\(", sv_o0_text) is not None, sv_o0_text
+    assert re.search(r"\b(?:wire|logic)\b[^\n;]*\bpipe_out\b", sv_o0_text) is not None, sv_o0_text
+    assert not (ctx.sandbox / "out_o0.debug.json").exists(), "-O0 without --debug must not auto-emit .debug.json"
     trace_reqs = set(json.loads(trace_o0.read_text(encoding="utf-8"))["applied_requirements"])
     assert "CLI-2.0-012" in trace_reqs, trace_reqs
 
-    # `--output -` in nsxc writes SV to literal '-' file alongside '--emit-debug-map=-' stdout
     for idx_sv_dash, sv_dash_flags in enumerate(
-        (
-            ["--debug", "--output", "-"],
-            ["--verify", "--bound", "1", "--debug", "--output", "-"],
-        )
+        (["--debug", "--output", "-"], ["--verify", "--bound", "1", "--debug", "--output", "-"])
     ):
         verify_nsxc_dash_file_with_stdout_map(
-            [*nsxc_ft, *sv_dash_flags, "--emit-debug-map=-", str(design)],
-            sandbox / f"nsxc_dash_sv_{idx_sv_dash}",
-            lambda txt: assert_true("module DebugTarget(" in txt, txt),
-            env,
+            [*ctx.nsxc_ft, *sv_dash_flags, "--emit-debug-map=-", str(ctx.design)],
+            ctx.sandbox / f"nsxc_dash_sv_{idx_sv_dash}",
+            lambda txt: assert_true(re.search(r"\bmodule\s+DebugTarget\s*\(", txt) is not None, txt),
+            ctx.env,
         )
 
-    # Empty .nsx: plain synthesis succeeds; --debug fails because companion .debug.json has no module
-    empty_plain_sv = sandbox / "empty_plain.sv"
-    assert invoke_binary([*nsxc_ft, "--output", str(empty_plain_sv), str(empty_src)], env=env).returncode == 0
-    empty_dbg_sv = sandbox / "empty_dbg.sv"
+
+def verify_nsxc_single_and_empty_debug_sv(ctx: DriverCtx) -> None:
+    empty_plain_sv = ctx.sandbox / "empty_plain.sv"
+    assert invoke_binary([*ctx.nsxc_ft, "--output", str(empty_plain_sv), str(ctx.empty_src)], env=ctx.env).returncode == 0
+    empty_dbg_sv = ctx.sandbox / "empty_dbg.sv"
     assert_rejected(
-        [*nsxc_ft, "--debug", "--output", str(empty_dbg_sv), str(empty_src)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(empty_dbg_sv), str(ctx.empty_src)],
+        env=ctx.env,
         stderr_substr="no target module available for --emit-debug-map",
     )
-    assert not empty_dbg_sv.exists() and not (sandbox / "empty_dbg.debug.json").exists()
+    assert not empty_dbg_sv.exists() and not (ctx.sandbox / "empty_dbg.debug.json").exists()
 
-    # Single-file default output path with --debug emits <in>.sv (with wire preserved) and <in>.debug.json
-    single_dir = sandbox / "single_dbg"
+    single_dir = ctx.sandbox / "single_dbg"
     single_dir.mkdir()
     single_nsx = single_dir / "unit.nsx"
     single_nsx.write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
-    r_single = invoke_binary([*nsxc_ft, "--debug", str(single_nsx)], env=env)
+    r_single = invoke_binary([*ctx.nsxc_ft, "--debug", str(single_nsx)], env=ctx.env)
     assert r_single.returncode == 0, r_single.stderr
     unit_sv_text = (single_dir / "unit.sv").read_text(encoding="utf-8")
-    assert re.search(r"\bwire\b[^\n;]*\bpipe_out\b", unit_sv_text) is not None, unit_sv_text
+    assert re.search(r"\b(?:wire|logic)\b[^\n;]*\bpipe_out\b", unit_sv_text) is not None, unit_sv_text
     check_debug_map_payload(
         json.loads((single_dir / "unit.debug.json").read_text(encoding="utf-8")),
         expected_opt="O0",
         expected_debug=True,
     )
 
-    # Failed compilation with --debug must NOT overwrite an existing .debug.json (CLI-3.0-004)
     broken_nsx = single_dir / "broken.nsx"
     broken_nsx.write_text("declare Bad { output y; }\nmodule Bad { y = missing_sig; }\n", encoding="utf-8")
     prev_map_txt = (single_dir / "unit.debug.json").read_text(encoding="utf-8")
     r_fail = invoke_binary(
-        [*nsxc_ft, "--debug", "--output", str(single_dir / "unit.sv"), str(broken_nsx)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(single_dir / "unit.sv"), str(broken_nsx)],
+        env=ctx.env,
     )
     assert r_fail.returncode != 0
     assert (single_dir / "unit.debug.json").read_text(encoding="utf-8") == prev_map_txt
 
-    # `nsx build` without CLI override uses manifest ["-O0", "--debug"]
-    b_manifest = invoke_binary([str(nsx), "build"], cwd=proj, env=env)
+
+def verify_nsx_manifest_build_modes(ctx: DriverCtx) -> None:
+    b_manifest = invoke_binary([str(ctx.nsx), "build"], cwd=ctx.proj, env=ctx.env)
     assert b_manifest.returncode == 0, b_manifest.stderr
-    target_sv = proj / "target" / "pkg_opt.sv"
-    target_map = proj / "target" / "pkg_opt.debug.json"
+    target_sv = ctx.proj / "target" / "pkg_opt.sv"
+    target_map = ctx.proj / "target" / "pkg_opt.debug.json"
     assert target_sv.is_file() and target_map.is_file()
-    assert re.search(r"\bwire\b[^\n;]*\bpipe_out\b", target_sv.read_text(encoding="utf-8")) is not None
+    assert re.search(r"\b(?:wire|logic)\b[^\n;]*\bpipe_out\b", target_sv.read_text(encoding="utf-8")) is not None
     check_debug_map_payload(
         json.loads(target_map.read_text(encoding="utf-8")),
         expected_opt="O0",
         expected_debug=True,
     )
 
-    # `nsx build -O2` overrides manifest -O0 to O2 while preserving debug=true (and wire symbol!)
-    b_override = invoke_binary([str(nsx), "build", "-O2"], cwd=proj, env=env)
+    b_override = invoke_binary([str(ctx.nsx), "build", "-O2"], cwd=ctx.proj, env=ctx.env)
     assert b_override.returncode == 0, b_override.stderr
     assert re.search(r"\bwire\b[^\n;]*\bpipe_out\b", target_sv.read_text(encoding="utf-8")) is not None
     check_debug_map_payload(
@@ -954,14 +1032,13 @@ def verify_nsxc_and_nsx_sv_synthesis(
         expected_debug=True,
     )
 
-    # `nsx build --emit-debug-map rel_sub.debug.json` from proj/src resolves path relative to caller CWD
     b_sub = invoke_binary(
-        [str(nsx), "build", "-O1", "--emit-debug-map", "rel_sub.debug.json"],
-        cwd=proj / "src",
-        env=env,
+        [str(ctx.nsx), "build", "-O1", "--emit-debug-map", "rel_sub.debug.json"],
+        cwd=ctx.proj / "src",
+        env=ctx.env,
     )
     assert b_sub.returncode == 0, b_sub.stderr
-    sub_map = proj / "src" / "rel_sub.debug.json"
+    sub_map = ctx.proj / "src" / "rel_sub.debug.json"
     assert sub_map.is_file()
     check_debug_map_payload(
         json.loads(sub_map.read_text(encoding="utf-8")),
@@ -969,160 +1046,125 @@ def verify_nsxc_and_nsx_sv_synthesis(
         expected_debug=True,
     )
 
-    # Pre-existing unrelated regular files at auto-derived <out>.debug.json / target/<pkg>.debug.json
-    verify_auto_map_unrelated_file_protection(nsx, nsxc_ft, design, proj, sandbox, env)
 
-    # Failed debug-map emission in nsxc backend path must still flush --emit-trace & --diagnostics-json
-    verify_nsxc_backend_trace_and_diag_on_map_failure(nsxc_ft, design, sandbox, env)
+def verify_nsxc_and_nsx_sv_synthesis(ctx: DriverCtx) -> None:
+    verify_nsxc_opt_level_sv_outputs(ctx)
+    verify_nsxc_single_and_empty_debug_sv(ctx)
+    verify_nsx_manifest_build_modes(ctx)
+    verify_auto_map_unrelated_file_protection(ctx)
+    verify_nsxc_backend_trace_and_diag_on_map_failure(ctx.nsxc_ft, ctx.design, ctx.sandbox, ctx.env)
 
-    # POSIX symlink & permission checks: '..' resolution, 0300 dirs, auto-map symlink refusal, alias guards
     if os.name != "nt":
-        real_a = sandbox / "real_a"
+        real_a = ctx.sandbox / "real_a"
         (real_a / "sub").mkdir(parents=True)
-        (proj / "link_sub").symlink_to(real_a / "sub", target_is_directory=True)
+        (ctx.proj / "link_sub").symlink_to(real_a / "sub", target_is_directory=True)
         b_sym = invoke_binary(
-            [str(nsx), "build", "--emit-debug-map", "link_sub/../map.json"],
-            cwd=proj,
-            env=env,
+            [str(ctx.nsx), "build", "--emit-debug-map", "link_sub/../map.json"],
+            cwd=ctx.proj,
+            env=ctx.env,
         )
         assert b_sym.returncode == 0, b_sym.stderr
-        assert (real_a / "map.json").is_file()
-        assert not (proj / "map.json").exists()
+        assert (real_a / "map.json").is_file() and not (ctx.proj / "map.json").exists()
         check_debug_map_payload(
             json.loads((real_a / "map.json").read_text(encoding="utf-8")),
             expected_opt="O0",
             expected_debug=True,
         )
-        verify_posix_write_search_only_output_dir(nsxc_ft, design, sandbox, env)
-        verify_posix_debug_map_symlink_safety(nsx, nsxc_ft, design, proj, sandbox, env)
+        verify_posix_write_search_only_output_dir(ctx.nsxc_ft, ctx.design, ctx.sandbox, ctx.env)
+        verify_posix_debug_map_symlink_safety(ctx)
 
 
-def verify_auto_map_unrelated_file_protection(
-    nsx: Path,
-    nsxc_ft: list[str],
-    design: Path,
-    proj: Path,
-    sandbox: Path,
-    env: dict[str, str],
-) -> None:
-    prot_dir = sandbox / "unrelated_guard"
-    prot_dir.mkdir()
+def verify_auto_map_nsxc_and_manifest_guards(ctx: DriverCtx, prot_dir: Path) -> None:
     core_sample_path = prot_dir / "sample_core.json"
     r_core = invoke_binary(
-        [nsxc_ft[0], "--check", "--emit-core-ir", str(core_sample_path), str(design)],
-        env=env,
+        [ctx.nsxc_ft[0], "--check", "--emit-core-ir", str(core_sample_path), str(ctx.design)],
+        env=ctx.env,
     )
     assert r_core.returncode == 0, r_core.stderr
     core_sample_txt = core_sample_path.read_text(encoding="utf-8")
 
-    for idx_case, unrelated_body in enumerate(
-        (
-            '{"unrelated":"keep_me"}\n',
-            core_sample_txt,
-            "",
-        )
-    ):
+    for idx_case, unrelated_body in enumerate(('{"unrelated":"keep_me"}\n', core_sample_txt, "")):
         sv_dest = prot_dir / f"case_{idx_case}.sv"
         map_dest = prot_dir / f"case_{idx_case}.debug.json"
         map_dest.write_text(unrelated_body, encoding="utf-8")
         assert_rejected(
-            [*nsxc_ft, "--debug", "--output", str(sv_dest), str(design)],
-            env=env,
+            [*ctx.nsxc_ft, "--debug", "--output", str(sv_dest), str(ctx.design)],
+            env=ctx.env,
             stderr_substr="refusing to overwrite existing non-debug-map file",
         )
-        assert map_dest.read_text(encoding="utf-8") == unrelated_body
-        assert not sv_dest.exists()
+        assert map_dest.read_text(encoding="utf-8") == unrelated_body and not sv_dest.exists()
 
-    # Explicit --emit-debug-map overwrites unrelated file; subsequent auto-derived --debug updates it
     ow_sv = prot_dir / "case_0.sv"
     ow_map = prot_dir / "case_0.debug.json"
     r_explicit = invoke_binary(
-        [*nsxc_ft, "--debug", "--output", str(ow_sv), "--emit-debug-map", str(ow_map), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(ow_sv), "--emit-debug-map", str(ow_map), str(ctx.design)],
+        env=ctx.env,
     )
     assert r_explicit.returncode == 0, r_explicit.stderr
     check_debug_map_payload(
-        json.loads(ow_map.read_text(encoding="utf-8")),
-        expected_opt="O0",
-        expected_debug=True,
+        json.loads(ow_map.read_text(encoding="utf-8")), expected_opt="O0", expected_debug=True
     )
     r_auto_next = invoke_binary(
-        [*nsxc_ft, "--debug", "-O2", "--output", str(ow_sv), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "-O2", "--output", str(ow_sv), str(ctx.design)], env=ctx.env
     )
     assert r_auto_next.returncode == 0, r_auto_next.stderr
     check_debug_map_payload(
-        json.loads(ow_map.read_text(encoding="utf-8")),
-        expected_opt="O2",
-        expected_debug=True,
+        json.loads(ow_map.read_text(encoding="utf-8")), expected_opt="O2", expected_debug=True
     )
 
-    # Manifest-driven `nsx build` refuses unrelated regular file at target/<pkg>.debug.json
-    target_map = proj / "target" / "pkg_opt.debug.json"
+    target_map = ctx.proj / "target" / "pkg_opt.debug.json"
     manifest_user_note = "USER_FILE_DO_NOT_CLOBBER\n"
     target_map.write_text(manifest_user_note, encoding="utf-8")
     assert_rejected(
-        [str(nsx), "build"],
-        cwd=proj,
-        env=env,
+        [str(ctx.nsx), "build"], cwd=ctx.proj, env=ctx.env,
         stderr_substr="refusing to overwrite existing non-debug-map file",
     )
     assert target_map.read_text(encoding="utf-8") == manifest_user_note
-    r_proj_exp = invoke_binary(
-        [str(nsx), "build", "--emit-debug-map", "target/pkg_opt.debug.json"],
-        cwd=proj,
-        env=env,
-    )
-    assert r_proj_exp.returncode == 0, r_proj_exp.stderr
-    r_proj_auto = invoke_binary([str(nsx), "build", "-O1"], cwd=proj, env=env)
+    assert invoke_binary(
+        [str(ctx.nsx), "build", "--emit-debug-map", "target/pkg_opt.debug.json"],
+        cwd=ctx.proj, env=ctx.env,
+    ).returncode == 0
+    r_proj_auto = invoke_binary([str(ctx.nsx), "build", "-O1"], cwd=ctx.proj, env=ctx.env)
     assert r_proj_auto.returncode == 0, r_proj_auto.stderr
     check_debug_map_payload(
-        json.loads(target_map.read_text(encoding="utf-8")),
-        expected_opt="O1",
-        expected_debug=True,
+        json.loads(target_map.read_text(encoding="utf-8")), expected_opt="O1", expected_debug=True
     )
 
-    # Auto-derived debug map recognizes pre-existing generated map even when module name > 4096 chars
-    long_dir = sandbox / "long_mod_auto_map"
+
+def verify_auto_map_long_and_near_max_names(ctx: DriverCtx) -> None:
+    long_dir = ctx.sandbox / "long_mod_auto_map"
     long_dir.mkdir()
     long_mod_name = "LongMod_" + ("A" * 5000)
     long_src = long_dir / "long_mod.nsx"
     long_src.write_text(
-        f"declare {long_mod_name} {{ input x; output y; }}\n"
-        f"module {long_mod_name} {{ y = x; }}\n",
+        f"declare {long_mod_name} {{ input x; output y; }}\nmodule {long_mod_name} {{ y = x; }}\n",
         encoding="utf-8",
         newline="\n",
     )
     long_sv = long_dir / "long_mod.sv"
     long_map = long_dir / "long_mod.debug.json"
     r_seed_long = invoke_binary(
-        [*nsxc_ft, "--check", "--emit-debug-map", str(long_map), str(long_src)],
-        env=env,
+        [*ctx.nsxc_ft, "--check", "--emit-debug-map", str(long_map), str(long_src)], env=ctx.env
     )
     assert r_seed_long.returncode == 0, r_seed_long.stderr
     assert json.loads(long_map.read_text(encoding="utf-8"))["module"] == long_mod_name
     r_auto_long = invoke_binary(
-        [*nsxc_ft, "--debug", "--output", str(long_sv), str(long_src)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(long_sv), str(long_src)], env=ctx.env
     )
     assert r_auto_long.returncode == 0, f"Long-module auto-map rejected: {r_auto_long.stderr}"
     long_map_obj = json.loads(long_map.read_text(encoding="utf-8"))
-    assert long_map_obj["module"] == long_mod_name
-    assert long_map_obj["debug"] is True
+    assert long_map_obj["module"] == long_mod_name and long_map_obj["debug"] is True
 
-    # Near-limit derived .debug.json basename (251 bytes under POSIX NAME_MAX=255, or ~245 total chars
-    # under Windows MAX_PATH=260) stages & replaces via short temp name without ENAMETOOLONG / MAX_PATH failure
-    if os.name == "nt":
-        near_stem_len = max(40, 245 - len(str(long_dir)) - len(".debug.json") - 1)
-    else:
-        near_stem_len = 240
+    near_stem_len = (
+        max(40, 245 - len(str(long_dir)) - len(".debug.json") - 1) if os.name == "nt" else 240
+    )
     near_max_stem = "a" * near_stem_len
     near_max_sv = long_dir / f"{near_max_stem}.sv"
     near_max_map = long_dir / f"{near_max_stem}.debug.json"
     for near_opt in ("-O0", "-O1"):
         r_near = invoke_binary(
-            [*nsxc_ft, "--debug", near_opt, "--output", str(near_max_sv), str(design)],
-            env=env,
+            [*ctx.nsxc_ft, "--debug", near_opt, "--output", str(near_max_sv), str(ctx.design)],
+            env=ctx.env,
         )
         assert r_near.returncode == 0, f"Near-limit auto-map failed ({near_opt}): {r_near.stderr}"
         check_debug_map_payload(
@@ -1130,6 +1172,13 @@ def verify_auto_map_unrelated_file_protection(
             expected_opt=near_opt[1:],
             expected_debug=True,
         )
+
+
+def verify_auto_map_unrelated_file_protection(ctx: DriverCtx) -> None:
+    prot_dir = ctx.sandbox / "unrelated_guard"
+    prot_dir.mkdir()
+    verify_auto_map_nsxc_and_manifest_guards(ctx, prot_dir)
+    verify_auto_map_long_and_near_max_names(ctx)
 
 
 def verify_nsxc_backend_trace_and_diag_on_map_failure(
@@ -1161,7 +1210,9 @@ def verify_nsxc_backend_trace_and_diag_on_map_failure(
         env=env,
     )
     assert res_a.returncode != 0, "expected non-zero exit when explicit debug-map write fails"
-    assert sv_a.is_file() and "module DebugTarget(" in sv_a.read_text(encoding="utf-8")
+    assert sv_a.is_file() and re.search(
+        r"\bmodule\s+DebugTarget\s*\(", sv_a.read_text(encoding="utf-8")
+    )
     assert trace_a.is_file() and "applied_requirements" in json.loads(
         trace_a.read_text(encoding="utf-8")
     )
@@ -1227,7 +1278,10 @@ def verify_posix_write_search_only_output_dir(
             env=env,
         )
         assert r_rel1.returncode == 0, f"0300 relative output failed: {r_rel1.stderr}"
-        assert "module DebugTarget(" in (out_rel / "design.sv").read_text(encoding="utf-8")
+        assert re.search(
+            r"\bmodule\s+DebugTarget\s*\(",
+            (out_rel / "design.sv").read_text(encoding="utf-8"),
+        )
         check_debug_map_payload(
             json.loads((out_rel / "design.debug.json").read_text(encoding="utf-8")),
             expected_opt="O0",
@@ -1260,82 +1314,70 @@ def verify_posix_write_search_only_output_dir(
         out_abs.chmod(0o700)
 
 
-def verify_posix_debug_map_symlink_safety(
-    nsx: Path,
-    nsxc_ft: list[str],
-    design: Path,
-    proj: Path,
-    sandbox: Path,
-    env: dict[str, str],
+def verify_posix_symlink_and_hardlink_refusals(
+    ctx: DriverCtx,
+    sym_dir: Path,
+    victim: Path,
+    target_map: Path,
 ) -> None:
-    sym_dir = sandbox / "sym_guard"
-    sym_dir.mkdir()
-    victim = sym_dir / "protected.txt"
-    victim.write_text("KEEP_INTACT\n", encoding="utf-8")
-
-    # Auto-derived <output>.debug.json refuses both live and dangling symlinks
     auto_sv = sym_dir / "auto_live.sv"
     (sym_dir / "auto_live.debug.json").symlink_to(victim)
     assert_rejected(
-        [*nsxc_ft, "--debug", "--output", str(auto_sv), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(auto_sv), str(ctx.design)],
+        env=ctx.env,
         stderr_substr="refusing to overwrite symlink",
     )
-    assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
-    assert not auto_sv.exists()
+    assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n" and not auto_sv.exists()
 
     dangling_target = sym_dir / "dangling_victim.txt"
     (sym_dir / "auto_dangling.debug.json").symlink_to(dangling_target)
     assert_rejected(
-        [*nsxc_ft, "--debug", "--output", str(sym_dir / "auto_dangling.sv"), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(sym_dir / "auto_dangling.sv"), str(ctx.design)],
+        env=ctx.env,
         stderr_substr="refusing to overwrite symlink",
     )
     assert not dangling_target.exists()
 
-    # Auto-derived target/<pkg>.debug.json from nsx.toml [build].options = ["--debug"]
-    target_map = proj / "target" / "pkg_opt.debug.json"
     target_map.unlink()
     target_map.symlink_to(victim)
     assert_rejected(
-        [str(nsx), "build"],
-        cwd=proj,
-        env=env,
-        stderr_substr="refusing to overwrite symlink",
+        [str(ctx.nsx), "build"], cwd=ctx.proj, env=ctx.env, stderr_substr="refusing to overwrite symlink"
     )
     assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
     target_map.unlink()
 
-    # Auto-derived debug map refuses hard-linked target/<pkg>.debug.json and direct <out>.debug.json
     hl_sv = sym_dir / "auto_hardlink.sv"
     hl_map = sym_dir / "auto_hardlink.debug.json"
     os.link(victim, hl_map)
     assert_rejected(
-        [*nsxc_ft, "--debug", "--output", str(hl_sv), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(hl_sv), str(ctx.design)],
+        env=ctx.env,
         stderr_substr="refusing to overwrite multi-linked file",
     )
-    assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
-    assert not hl_sv.exists()
+    assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n" and not hl_sv.exists()
     hl_map.unlink()
 
     os.link(victim, target_map)
     assert_rejected(
-        [str(nsx), "build"],
-        cwd=proj,
-        env=env,
+        [str(ctx.nsx), "build"],
+        cwd=ctx.proj,
+        env=ctx.env,
         stderr_substr="refusing to overwrite multi-linked file",
     )
     assert victim.read_text(encoding="utf-8") == "KEEP_INTACT\n"
     target_map.unlink()
 
-    # Auto-derived debug map refuses symlinked relative parent directory `target` in `nsx build`
+
+def verify_posix_target_dir_and_explicit_symlinks(
+    ctx: DriverCtx,
+    sym_dir: Path,
+    target_map: Path,
+) -> None:
     sym_target_proj = sym_dir / "sym_target_proj"
     (sym_target_proj / "src").mkdir(parents=True)
     (sym_target_proj / "src" / "main.nsx").write_text(SAMPLE_CIRCUIT, encoding="utf-8", newline="\n")
     (sym_target_proj / "nsx.toml").write_text(
-        '[package]\nname = "sym_pkg"\n[build]\nsources = ["src/main.nsx"]\n'
-        'options = ["--debug"]\n',
+        '[package]\nname = "sym_pkg"\n[build]\nsources = ["src/main.nsx"]\noptions = ["--debug"]\n',
         encoding="utf-8",
         newline="\n",
     )
@@ -1345,63 +1387,60 @@ def verify_posix_debug_map_symlink_safety(
     outside_victim.write_text("OUTSIDE_KEEP\n", encoding="utf-8")
     (sym_target_proj / "target").symlink_to(outside_target, target_is_directory=True)
     assert_rejected(
-        [str(nsx), "build"],
+        [str(ctx.nsx), "build"],
         cwd=sym_target_proj,
-        env=env,
+        env=ctx.env,
         stderr_substr="refusing to overwrite symlink",
     )
     assert outside_victim.read_text(encoding="utf-8") == "OUTSIDE_KEEP\n"
 
-    # Consecutive normal `nsx build` runs create and overwrite single-link target/<pkg>.debug.json cleanly
-    b_clean1 = invoke_binary([str(nsx), "build"], cwd=proj, env=env)
-    assert b_clean1.returncode == 0, b_clean1.stderr
-    assert target_map.stat().st_nlink == 1
-    check_debug_map_payload(
-        json.loads(target_map.read_text(encoding="utf-8")),
-        expected_opt="O0",
-        expected_debug=True,
-    )
-    b_clean2 = invoke_binary([str(nsx), "build", "-O1"], cwd=proj, env=env)
-    assert b_clean2.returncode == 0, b_clean2.stderr
-    assert target_map.stat().st_nlink == 1
-    check_debug_map_payload(
-        json.loads(target_map.read_text(encoding="utf-8")),
-        expected_opt="O1",
-        expected_debug=True,
-    )
+    for cli_extra, exp_opt in (([], "O0"), (["-O1"], "O1")):
+        b_clean = invoke_binary([str(ctx.nsx), "build", *cli_extra], cwd=ctx.proj, env=ctx.env)
+        assert b_clean.returncode == 0, b_clean.stderr
+        assert target_map.stat().st_nlink == 1
+        check_debug_map_payload(
+            json.loads(target_map.read_text(encoding="utf-8")), expected_opt=exp_opt, expected_debug=True
+        )
 
-    # Explicit --emit-debug-map <symlink> continues to work when not aliasing --output
     explicit_real = sym_dir / "explicit_real.json"
     explicit_link = sym_dir / "explicit_link.json"
     explicit_link.symlink_to(explicit_real)
     explicit_sv = sym_dir / "explicit_ok.sv"
     r_exp = invoke_binary(
-        [*nsxc_ft, "--debug", "--output", str(explicit_sv), "--emit-debug-map", str(explicit_link), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(explicit_sv), "--emit-debug-map", str(explicit_link), str(ctx.design)],
+        env=ctx.env,
     )
     assert r_exp.returncode == 0, r_exp.stderr
     check_debug_map_payload(
-        json.loads(explicit_real.read_text(encoding="utf-8")),
-        expected_opt="O0",
-        expected_debug=True,
+        json.loads(explicit_real.read_text(encoding="utf-8")), expected_opt="O0", expected_debug=True
     )
 
-    # Symlinked debug-map or --output aliasing the same destination is rejected
     sv_via_link = sym_dir / "aliased_out.sv"
     map_to_sv = sym_dir / "map_points_to_sv.json"
     map_to_sv.symlink_to(sv_via_link)
     assert_rejected(
-        [*nsxc_ft, "--output", str(sv_via_link), "--emit-debug-map", str(map_to_sv), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "--output", str(sv_via_link), "--emit-debug-map", str(map_to_sv), str(ctx.design)],
+        env=ctx.env,
         stderr_substr="must not alias SystemVerilog output",
     )
     sv_to_auto_map = sym_dir / "sv_points_to_map.sv"
     sv_to_auto_map.symlink_to(sym_dir / "sv_points_to_map.debug.json")
     assert_rejected(
-        [*nsxc_ft, "--debug", "--output", str(sv_to_auto_map), str(design)],
-        env=env,
+        [*ctx.nsxc_ft, "--debug", "--output", str(sv_to_auto_map), str(ctx.design)],
+        env=ctx.env,
         stderr_substr="must not alias SystemVerilog output",
     )
+
+
+def verify_posix_debug_map_symlink_safety(ctx: DriverCtx) -> None:
+    sym_dir = ctx.sandbox / "sym_guard"
+    sym_dir.mkdir()
+    victim = sym_dir / "protected.txt"
+    victim.write_text("KEEP_INTACT\n", encoding="utf-8")
+    target_map = ctx.proj / "target" / "pkg_opt.debug.json"
+
+    verify_posix_symlink_and_hardlink_refusals(ctx, sym_dir, victim, target_map)
+    verify_posix_target_dir_and_explicit_symlinks(ctx, sym_dir, target_map)
 
 
 def verify_nsxc_and_nsx_driver(
@@ -1434,11 +1473,11 @@ def verify_nsxc_and_nsx_driver(
     env = os.environ.copy()
     env["NSXC"] = str(nsxc)
     if firtool is not None:
-        # `nsx build` does not accept `--firtool`; it spawns `nsxc`, which
-        # discovers `firtool` via a companion binary or `PATH`.
         env["PATH"] = f"{firtool.parent}{os.pathsep}{env.get('PATH', '')}"
 
-    verify_nsxc_and_nsx_frontend_only(nsx, nsxc, design, empty_src, proj, sandbox, env)
+    nsxc_ft = [str(nsxc), "--firtool", str(firtool)] if firtool is not None else [str(nsxc)]
+    ctx = DriverCtx(nsx, nsxc, nsxc_ft, design, empty_src, proj, sandbox, env)
+    verify_nsxc_and_nsx_frontend_only(ctx)
 
     if firtool is None:
         if without_firtool:
@@ -1448,9 +1487,7 @@ def verify_nsxc_and_nsx_driver(
             "(provide --firtool or --without-firtool)"
         )
 
-    verify_nsxc_and_nsx_sv_synthesis(
-        nsx, nsxc, firtool, design, empty_src, proj, sandbox, env
-    )
+    verify_nsxc_and_nsx_sv_synthesis(ctx)
 
 
 def parse_arguments() -> argparse.Namespace:
