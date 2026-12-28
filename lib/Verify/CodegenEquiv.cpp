@@ -2405,21 +2405,34 @@ struct SVParser {
     }
     if (lhs.kind == SVExpr::Kind::BitSel || lhs.kind == SVExpr::Kind::Slice) {
       const std::string &baseName = lhs.args[0]->name;
-      unsigned totalW = *lookupParentSignalWidth(parent, baseName);
-      unsigned hi = (lhs.kind == SVExpr::Kind::BitSel) ? lhs.lo : lhs.hi;
-      unsigned lo = lhs.lo;
+      const std::optional<unsigned> optBaseW =
+          lookupParentSignalWidth(parent, baseName);
+      if (!optBaseW.has_value())
+        return;
+      const unsigned totalW = *optBaseW;
+      const unsigned hi =
+          (lhs.kind == SVExpr::Kind::BitSel) ? lhs.lo : lhs.hi;
+      const unsigned lo = lhs.lo;
       emitSliceOutputAssign(parent, baseName, totalW, hi, lo,
                             makeSvWidthCast(hi - lo + 1U, rhsExpr));
       return;
     }
-    unsigned totalW = *outputLvalueWidth(parent, lhs, false);
+    const std::optional<unsigned> optTotalW =
+        outputLvalueWidth(parent, lhs, false);
+    if (!optTotalW.has_value())
+      return;
+    const unsigned totalW = *optTotalW;
     std::string tmpW = portPrefix + "__cat" + std::to_string(catSeq++);
     parent.wires.push_back({tmpW, totalW, false, nullptr});
     parent.assigns.push_back({tmpW, makeSvWidthCast(totalW, rhsExpr)});
     unsigned curLo = 0U;
     for (size_t i = lhs.args.size(); i-- > 0U;) {
       const SVExpr &sub = *lhs.args[i];
-      unsigned ew = *outputLvalueWidth(parent, sub, false);
+      const std::optional<unsigned> optEw =
+          outputLvalueWidth(parent, sub, false);
+      if (!optEw.has_value())
+        return;
+      const unsigned ew = *optEw;
       SVExprPtr part = (totalW == 1U && ew == 1U)
                            ? makeIdentExpr(tmpW)
                            : makeSvSlice(makeIdentExpr(tmpW),
