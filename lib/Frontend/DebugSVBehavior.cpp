@@ -59,10 +59,8 @@ std::string castExprToWidth(const std::string &exprText, unsigned srcWidth,
 std::string castExprToTargetType(const std::string &exprText, unsigned srcWidth,
                                  unsigned dstWidth,
                                  std::string_view dstStructSvType) {
-  std::string sized = castExprToWidth(exprText, srcWidth, dstWidth);
-  if (dstStructSvType.empty())
-    return sized;
-  return formatDebugSVIdent(dstStructSvType) + "'(" + sized + ")";
+  (void)dstStructSvType;
+  return castExprToWidth(exprText, srcWidth, dstWidth);
 }
 
 std::string resolveChildNetSv(const BehaviorSymTable &syms,
@@ -613,7 +611,24 @@ std::string formatPureBoolExpr(const StructuredExpr &e,
 
 namespace {
 
+bool moduleHasUnboundSeqClock(const StructuredModule &mod) {
+  if (!mod.fsmStates.empty() || !mod.procDefs.empty())
+    return true;
+  for (const auto &cp : mod.controlPorts) {
+    if (cp.kind == StructuredControlPort::Kind::ProcName)
+      return true;
+  }
+  return std::any_of(mod.signals.begin(), mod.signals.end(),
+                     [](const StructuredSignal &s) {
+                       return (s.kind == StructuredSignal::Kind::Reg ||
+                               s.kind == StructuredSignal::Kind::StructReg ||
+                               s.kind == StructuredSignal::Kind::Mem) &&
+                              s.clockSignal.empty();
+                     });
+}
+
 void initDefaultModuleClockReset(const StructuredModule &mod,
+                                 std::unordered_set<std::string> &usedIdents,
                                  BehaviorSymTable &syms) {
   if (syms.byLogical.count(mod.clockName) > 0)
     syms.defaultClockLogical = mod.clockName;
@@ -630,6 +645,17 @@ void initDefaultModuleClockReset(const StructuredModule &mod,
       syms.defaultHasReset = s.hasReset && !s.resetSignal.empty();
       return;
     }
+  }
+  if (moduleHasUnboundSeqClock(mod)) {
+    std::string tieSv = allocateUniqueIdent("__nsx_unconnected_clk", usedIdents);
+    syms.unconnectedClockWireSv = tieSv;
+    syms.defaultClockLogical = tieSv;
+    BehaviorSymInfo info;
+    info.logicalName = tieSv;
+    info.svIdent = tieSv;
+    info.width = 1U;
+    syms.byLogical[tieSv] = info;
+    syms.bySv[tieSv] = std::move(info);
   }
 }
 
@@ -707,13 +733,14 @@ void populatePortsAndSignals(const StructuredModule &mod,
 void populateControlAndChildSymbols(const StructuredModule &mod,
                                     const ResolvedModulePlan &plan,
                                     const StructRegistry &structs,
+                                    std::unordered_set<std::string> &usedIdents,
                                     BehaviorSymTable &syms) {
   syms.modName = plan.symbols.moduleName;
   for (const auto &rec : structs.orderedDefs)
     syms.structDefsBySv[rec.svTypeName] = rec.def;
 
   populatePortsAndSignals(mod, plan, syms);
-  initDefaultModuleClockReset(mod, syms);
+  initDefaultModuleClockReset(mod, usedIdents, syms);
 
   for (const auto &cp : mod.controlPorts) {
     syms.controlParams[cp.name] = cp.params;
@@ -955,8 +982,60 @@ void recordProcCallWriteCounts(const CallDescriptor &call,
   }
 }
 
+size_t allocateInoutDriveHelper(const std::string &ioSv, unsigned width,
+                                const SourceLoc &loc,
+                                std::unordered_set<std::string> &usedIdents,
+                                BehaviorEmitEnv &env) {
+  unsigned siteNo = env.stats.inoutSiteCount[ioSv]++;
+  std::string stem =
+      (siteNo == 0U) ? ioSv : (ioSv + "_" + std::to_string(siteNo));
+  std::string oeSv = allocateUniqueIdent(stem + "_oe", usedIdents);
+  std::string outSv = allocateUniqueIdent(stem + "_out", usedIdents);
+  const unsigned w = std::max(1U, width);
+  env.seqBundle.extraSignals.push_back(
+      EmittedSignalSpec{oeSv, oeSv, StructuredSignal::Kind::Wire, 1U});
+  env.seqBundle.extraSignals.push_back(
+      EmittedSignalSpec{outSv, outSv, StructuredSignal::Kind::Wire, w});
+
+  BehaviorSymInfo oeInfo{oeSv, oeSv, 1U};
+  oeInfo.isCombDriven = true;
+  BehaviorSymInfo outInfo{outSv, outSv, w};
+  outInfo.isCombDriven = true;
+  env.syms.byLogical[oeSv] = oeInfo;
+  env.syms.bySv[oeSv] = std::move(oeInfo);
+  env.syms.byLogical[outSv] = outInfo;
+  env.syms.bySv[outSv] = std::move(outInfo);
+
+  size_t idx = env.inoutHelpers.size();
+  env.inoutHelpers.push_back({ioSv, w, oeSv, outSv, loc});
+  return idx;
+}
+
+void recordFuncCallParamDrive(const std::string &pSv,
+                              const StructuredCallArg &ca,
+                              std::unordered_set<std::string> &usedIdents,
+                              BehaviorEmitEnv &env, SubtreeCounts &out) {
+  if (pSv.empty())
+    return;
+  auto bit = env.syms.bySv.find(pSv);
+  if (bit != env.syms.bySv.end() && bit->second.isInout && ca.expr) {
+    auto [it, inserted] =
+        env.callArgExprToInoutIdx.try_emplace(ca.expr.get(), 0U);
+    if (inserted) {
+      it->second = allocateInoutDriveHelper(
+          pSv, bit->second.width, ca.loc, usedIdents, env);
+    }
+    const auto &ioh = env.inoutHelpers[it->second];
+    addToCountMap(out.comb, ioh.oeWireSv);
+    addToCountMap(out.comb, ioh.outWireSv);
+    return;
+  }
+  addToCountMap(out.comb, pSv);
+}
+
 void recordFuncCallWriteCounts(const CallDescriptor &call,
-                               const BehaviorEmitEnv &env, SubtreeCounts &out) {
+                               std::unordered_set<std::string> &usedIdents,
+                               BehaviorEmitEnv &env, SubtreeCounts &out) {
   if (call.kind == StructuredExpr::CallKind::SubmoduleFuncIn) {
     addToCountMap(out.comb,
                   resolveChildNetSv(env.syms, call.instanceName, call.calleeName));
@@ -965,8 +1044,9 @@ void recordFuncCallWriteCounts(const CallDescriptor &call,
     for (const auto &ca : *call.args) {
       std::string synth =
           defaultDebugSVControlParamName(call.calleeName, ca.paramName);
-      addToCountMap(out.comb, resolveChildNetSv(env.syms, call.instanceName,
-                                                ca.paramName, synth));
+      std::string pSv = resolveChildNetSv(env.syms, call.instanceName,
+                                          ca.paramName, synth);
+      recordFuncCallParamDrive(pSv, ca, usedIdents, env, out);
     }
     return;
   }
@@ -976,14 +1056,15 @@ void recordFuncCallWriteCounts(const CallDescriptor &call,
   if (call.args == nullptr)
     return;
   for (const auto &ca : *call.args) {
-    addToCountMap(out.comb,
-                  resolveLocalParamSv(env.syms, call.calleeName, ca.paramName));
+    std::string pSv =
+        resolveLocalParamSv(env.syms, call.calleeName, ca.paramName);
+    recordFuncCallParamDrive(pSv, ca, usedIdents, env, out);
   }
 }
 
 void recordCallWriteCounts(const CallDescriptor &call,
-                           const WalkScopeCtx &scope,
-                           const BehaviorEmitEnv &env, SubtreeCounts &out) {
+                           const WalkScopeCtx &scope, BehaviorEmitEnv &env,
+                           SubtreeCounts &out) {
   if (call.kind == StructuredExpr::CallKind::StructCast ||
       call.kind == StructuredExpr::CallKind::BuiltinTime) {
     return;
@@ -1003,13 +1084,12 @@ void recordCallWriteCounts(const CallDescriptor &call,
     recordProcCallWriteCounts(call, scope, env, out);
     return;
   }
-  recordFuncCallWriteCounts(call, env, out);
+  recordFuncCallWriteCounts(call, scope.usedIdents, env, out);
 }
 
 void collectExprSideWriteCounts(const StructuredExpr *e,
                                 const WalkScopeCtx &scope,
-                                const BehaviorEmitEnv &env,
-                                SubtreeCounts &out) {
+                                BehaviorEmitEnv &env, SubtreeCounts &out) {
   if (e == nullptr)
     return;
   if (e->kind == StructuredExpr::Kind::Ternary && e->args.size() >= 3U) {
@@ -1041,37 +1121,19 @@ void collectExprSideWriteCounts(const StructuredExpr *e,
 void registerInoutHelperIfNeeded(const StructuredStmt &st,
                                  std::unordered_set<std::string> &usedIdents,
                                  BehaviorEmitEnv &env) {
-  if (st.kind != StructuredStmt::Kind::ContinuousAssign || st.isUnpack)
+  if ((st.kind != StructuredStmt::Kind::ContinuousAssign &&
+       st.kind != StructuredStmt::Kind::ReturnStmt) ||
+      st.isUnpack) {
     return;
+  }
   bool isIo = false;
   bool isVar = false;
   std::string ioSv = resolveTargetBaseSv(st.target, env.syms, isIo, isVar);
   if (!isIo || ioSv.empty())
     return;
 
-  unsigned siteNo = env.stats.inoutSiteCount[ioSv]++;
-  std::string stem =
-      (siteNo == 0U) ? ioSv : (ioSv + "_" + std::to_string(siteNo));
-  std::string oeSv = allocateUniqueIdent(stem + "_oe", usedIdents);
-  std::string outSv = allocateUniqueIdent(stem + "_out", usedIdents);
-  const unsigned w = std::max(1U, st.target.width);
-  env.seqBundle.extraSignals.push_back(
-      EmittedSignalSpec{oeSv, oeSv, StructuredSignal::Kind::Wire, 1U});
-  env.seqBundle.extraSignals.push_back(
-      EmittedSignalSpec{outSv, outSv, StructuredSignal::Kind::Wire, w});
-
-  BehaviorSymInfo oeInfo{oeSv, oeSv, 1U};
-  oeInfo.isCombDriven = true;
-  BehaviorSymInfo outInfo{outSv, outSv, w};
-  outInfo.isCombDriven = true;
-  env.syms.byLogical[oeSv] = oeInfo;
-  env.syms.bySv[oeSv] = std::move(oeInfo);
-  env.syms.byLogical[outSv] = outInfo;
-  env.syms.bySv[outSv] = std::move(outInfo);
-
-  size_t idx = env.inoutHelpers.size();
-  env.inoutHelpers.push_back({ioSv, w, oeSv, outSv, st.loc});
-  env.stmtToInoutIdx[&st] = idx;
+  env.stmtToInoutIdx[&st] = allocateInoutDriveHelper(
+      ioSv, st.target.width, st.loc, usedIdents, env);
 }
 
 void registerMonitorHelperIfNeeded(const StructuredStmt &st,
@@ -1175,7 +1237,8 @@ void analyzeLeafStmtCounts(const StructuredStmt &st, const WalkScopeCtx &scope,
     return;
   }
   if (st.kind == StructuredStmt::Kind::ReturnStmt) {
-    addToCountMap(res.comb, resolveAssignWriteKey(st.target, env.syms, true));
+    if (env.stmtToInoutIdx.count(&st) == 0)
+      addToCountMap(res.comb, resolveAssignWriteKey(st.target, env.syms, true));
     return;
   }
   if (st.kind == StructuredStmt::Kind::RegAssign) {
@@ -1349,7 +1412,8 @@ void analyzeModuleWriteStats(std::unordered_set<std::string> &usedIdents,
 
 void prepareBehaviorEmitEnv(std::unordered_set<std::string> &usedIdents,
                             BehaviorEmitEnv &env) {
-  populateControlAndChildSymbols(env.mod, env.plan, env.structs, env.syms);
+  populateControlAndChildSymbols(env.mod, env.plan, env.structs, usedIdents,
+                                 env.syms);
   registerSimBuiltinsIfNeeded(usedIdents, env);
   lowerProcsAndSeqsForModule(env.mod, env.opts, env.syms, usedIdents,
                              env.seqBundle, env.regions);

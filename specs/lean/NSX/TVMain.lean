@@ -154,6 +154,21 @@ private partial def extractSVRegNext (svMod : SVModule) (widths : String → Nat
   | .nonblock target rhs =>
     if target == regTarget then rhs.toLeanBV widths rename (widths regTarget)
     else fallback
+  | .nonblockSlice target msb lsb rhs =>
+    if target != regTarget then fallback
+    else
+      let tw := widths regTarget
+      let hi := Nat.max msb lsb
+      let lo := Nat.min msb lsb
+      let sw := hi - lo + 1
+      let seg := rhs.toLeanBV widths rename sw
+      if sw == tw then seg
+      else if hi + 1 == tw && lo > 0 then
+        s!"(({seg}) ++ (BitVec.extractLsb' 0 {lo} ({fallback})))"
+      else if hi + 1 < tw && lo == 0 then
+        s!"((BitVec.extractLsb' {hi + 1} {tw - (hi + 1)} ({fallback})) ++ ({seg}))"
+      else
+        s!"((BitVec.extractLsb' {hi + 1} {tw - (hi + 1)} ({fallback})) ++ ({seg}) ++ (BitVec.extractLsb' 0 {lo} ({fallback})))"
   | .block stmts =>
     stmts.foldl (fun acc sub => extractSVRegNext svMod widths rename regTarget sub acc) fallback
   | .ifElse cond tS fS? =>
@@ -165,7 +180,99 @@ private partial def extractSVRegNext (svMod : SVModule) (widths : String → Nat
       | none => fallback
     if tExpr == fallback && fExpr == fallback then fallback
     else s!"(if ({cs}) != 0#{cw} then ({tExpr}) else ({fExpr}))"
-  | .regBlock _ _ | .memNonblock _ _ _ | .memBlock _ _ _ | .noop => fallback
+  | .forLoop _ _ _ _ _ | .regBlock _ _ | .regSliceBlock _ _ _ _
+  | .regDynBitBlock _ _ _ | .memNonblock _ _ _ | .memBlock _ _ _ | .noop => fallback
+
+private structure SymCombState where
+  lets : Array String := #[]
+  env : List (String × String) := []
+  nextId : Nat := 0
+
+private def SymCombState.lookup (st : SymCombState) (baseRename : String → String) (nm : String) : String :=
+  (st.env.find? (·.1 == nm)).map (·.2) |>.getD (baseRename nm)
+
+private def SymCombState.bindTemp (st : SymCombState) (w : Nat) (rhs : String) : (String × SymCombState) :=
+  let ssa := s!"v_comb_{st.nextId}"
+  let line := s!"  let {ssa} : BitVec {w} := {rhs}"
+  (ssa, { st with lets := st.lets.push line, nextId := st.nextId + 1 })
+
+private def SymCombState.bindVar (st : SymCombState) (nm : String) (w : Nat) (rhs : String) : SymCombState :=
+  let (ssa, st1) := st.bindTemp w rhs
+  { st1 with env := (nm, ssa) :: st1.env.filter (·.1 != nm) }
+
+private partial def symExecCombStmt (widths : String → Nat) (baseRename : String → String)
+    (st : SymCombState) : SVStmt → SymCombState
+  | .noop => st
+  | .block stmts => stmts.foldl (symExecCombStmt widths baseRename) st
+  | .regBlock target rhs =>
+    let tw := widths target
+    let valStr := rhs.toLeanBV widths (st.lookup baseRename) tw
+    st.bindVar target tw valStr
+  | .regSliceBlock target msb lsb rhs =>
+    let tw := widths target
+    let hi := Nat.max msb lsb
+    let lo := Nat.min msb lsb
+    let sw := hi - lo + 1
+    let seg := rhs.toLeanBV widths (st.lookup baseRename) sw
+    let cur := st.lookup baseRename target
+    let merged :=
+      if sw == tw then seg
+      else if hi + 1 == tw && lo > 0 then
+        s!"(({seg}) ++ (BitVec.extractLsb' 0 {lo} ({cur})))"
+      else if hi + 1 < tw && lo == 0 then
+        s!"((BitVec.extractLsb' {hi + 1} {tw - (hi + 1)} ({cur})) ++ ({seg}))"
+      else
+        s!"((BitVec.extractLsb' {hi + 1} {tw - (hi + 1)} ({cur})) ++ ({seg}) ++ (BitVec.extractLsb' 0 {lo} ({cur})))"
+    st.bindVar target tw merged
+  | .regDynBitBlock target idx rhs =>
+    let tw := widths target
+    let rb := rhs.toLeanBV widths (st.lookup baseRename) 1
+    let cur := st.lookup baseRename target
+    match idx with
+    | .lit _ hv _ _ =>
+      let bIdx := Vec4.parseHexNat hv
+      if bIdx ≥ tw then st
+      else if tw ≤ 1 then st.bindVar target tw rb
+      else if bIdx + 1 == tw then
+        st.bindVar target tw s!"(({rb}) ++ (BitVec.extractLsb' 0 {bIdx} ({cur})))"
+      else if bIdx == 0 then
+        st.bindVar target tw s!"((BitVec.extractLsb' 1 {tw - 1} ({cur})) ++ ({rb}))"
+      else
+        st.bindVar target tw s!"((BitVec.extractLsb' {bIdx + 1} {tw - (bIdx + 1)} ({cur})) ++ ({rb}) ++ (BitVec.extractLsb' 0 {bIdx} ({cur})))"
+    | _ =>
+      let iw := idx.selfWidth widths
+      let is := idx.toLeanBV widths (st.lookup baseRename) iw
+      let bits := (List.range tw).reverse.map fun k =>
+        s!"(if ({is}) == {k}#{iw} then ({rb}) else (BitVec.extractLsb' {k} 1 ({cur})))"
+      let merged := match bits with
+        | [] => "0#1"
+        | hd :: tl => tl.foldl (fun acc b => s!"({acc} ++ {b})") hd
+      st.bindVar target tw merged
+  | .ifElse cond tS fS? =>
+    let cw := cond.selfWidth widths
+    let cs := cond.toLeanBV widths (st.lookup baseRename) cw
+    let (cVar, stCond) := st.bindTemp cw cs
+    let stT := symExecCombStmt widths baseRename stCond tS
+    let stF := match fS? with
+      | some fs => symExecCombStmt widths baseRename { stT with env := stCond.env } fs
+      | none => { stT with env := stCond.env }
+    let allKeys := (stT.env.map (·.1) ++ stF.env.map (·.1)).foldl
+      (fun acc k => if acc.contains k then acc else acc ++ [k]) []
+    allKeys.foldl (fun curSt k =>
+      let vt := stT.lookup baseRename k
+      let vf := stF.lookup baseRename k
+      if vt == vf then
+        { curSt with env := (k, vt) :: curSt.env.filter (·.1 != k) }
+      else
+        curSt.bindVar k (widths k) s!"(if ({cVar}) != 0#{cw} then ({vt}) else ({vf}))")
+      { stF with env := stCond.env }
+  | .forLoop _ _ cond _ body =>
+    let bound : Nat :=
+      match cond with
+      | .bin "<" _ (.lit _ hv _ _) => Nat.min 32 (Vec4.parseHexNat hv)
+      | _ => 2
+    (List.range bound).foldl (fun curSt _ => symExecCombStmt widths baseRename curSt body) st
+  | _ => st
 
 private def checkTraceJson (coreMod : CoreIR.Module) (svMod : SVModule) (traceJson : Lean.Json) :
     Except String Unit := do
@@ -225,16 +332,34 @@ private def checkTraceJson (coreMod : CoreIR.Module) (svMod : SVModule) (traceJs
   for co in coreMod.outputs do
     let _ ← requireTraceElem "assign" co.name
 
+private def normalizeArrayInstPrefix (s : String) : String :=
+  let parts := s.splitOn "__"
+  let rec go : List String → String
+    | [] => ""
+    | [x] => x
+    | a :: b :: rest =>
+      if !b.isEmpty && b.all Char.isDigit then
+        a ++ "_" ++ b ++ (if rest.isEmpty then "" else "__" ++ go rest)
+      else
+        a ++ "__" ++ go (b :: rest)
+  go parts
+
 private def findSpecSVRegName (svMod : SVModule) (coreRegName : String) : Option String :=
   if svMod.regs.any (·.name == coreRegName) then some coreRegName
   else
-    -- firtool may disambiguate register name e.g. `r_0` if `r` collides with port name `r`
-    (svMod.regs.find? (fun r => r.name.startsWith (coreRegName ++ "_"))).map (·.name)
+    let alt := normalizeArrayInstPrefix coreRegName
+    if svMod.regs.any (·.name == alt) then some alt
+    else
+      -- firtool may disambiguate register name e.g. `r_0` if `r` collides with port name `r`
+      (svMod.regs.find? (fun r => r.name.startsWith (coreRegName ++ "_"))).map (·.name)
 
 private def findSpecSVMemName (svMod : SVModule) (coreMemName : String) : Option String :=
   if svMod.mems.any (·.name == coreMemName) then some coreMemName
   else
-    (svMod.mems.find? (fun m => m.name.startsWith (coreMemName ++ "_"))).map (·.name)
+    let alt := normalizeArrayInstPrefix coreMemName
+    if svMod.mems.any (·.name == alt) then some alt
+    else
+      (svMod.mems.find? (fun m => m.name.startsWith (coreMemName ++ "_"))).map (·.name)
 
 private partial def collectCoreExprRefs (e : CoreIR.Expr)
     (wires regs : Std.HashSet String) : (Std.HashSet String × Std.HashSet String) :=
@@ -260,6 +385,46 @@ private def collectGuardedRefs (gvs : List CoreIR.GuardedValue)
   gvs.foldl (fun (w, r) gv =>
     let (w1, r1) := collectCoreExprRefs gv.guard w r
     collectCoreExprRefs gv.value w1 r1) (wires, regs)
+
+private def extractIdentTokens (s : String) : List String :=
+  let flush (cur : List Char) (acc : List String) : List String :=
+    if cur.isEmpty then acc else String.mk cur.reverse :: acc
+  let (cur, acc) := s.foldl (fun (cur, acc) c =>
+    if c.isAlphanum || c == '_' then (c :: cur, acc)
+    else ([], flush cur acc)) ([], [])
+  flush cur acc
+
+private def parseLetLhsAndRhs (line : String) : Option (String × String) :=
+  match line.splitOn " := " with
+  | lhsPart :: rhsParts =>
+    let rhs := String.intercalate " := " rhsParts
+    let afterLet := (lhsPart.trimLeft.drop 4).trimLeft
+    match afterLet.splitOn " " with
+    | nm :: _ => if nm.isEmpty then none else some (nm, rhs)
+    | [] => none
+  | [] => none
+
+private def pruneUnusedLets (lets : List String) (rootExpr : String) : List String :=
+  let initUsed := extractIdentTokens rootExpr
+  let (_, keptRev) := lets.reverse.foldl (fun (used, acc) line =>
+    match parseLetLhsAndRhs line with
+    | some (nm, rhs) =>
+      if used.contains nm then
+        let newUsed := (extractIdentTokens rhs).foldl
+          (fun u tok => if u.contains tok then u else tok :: u) used
+        (newUsed, line :: acc)
+      else
+        (used, acc)
+    | none => (used, line :: acc)) (initUsed, [])
+  keptRev
+
+private def pushProofTactic (ls : Array String) (isEmptyParams : Bool) : Array String :=
+  if isEmptyParams then
+    ls.push "  decide"
+  else
+    let ls := ls.push "  first"
+    let ls := ls.push "  | bv_decide"
+    ls.push "  | (try simp only [BitVec.sub_toAdd, BitVec.add_assoc, BitVec.mul_assoc]; first | done | decide | rfl | bv_decide (config := { acNf := true }))"
 
 private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Except String String := do
   -- Identify surviving vs. firtool-elided registers and compute cone of influence
@@ -330,22 +495,29 @@ private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Exc
     s!"  let {sanitizeIdent w.name} : BitVec {w.width} := {rhs}"
   let corePrefixLets := coreConstLets ++ coreWireLets
 
-  -- Collect SV wire let-bindings (topological in firtool output)
+  -- Collect SV wire let-bindings (topological in firtool output) and always_comb SSA bindings
   let svWidths := svMod.widthLookup
   let svWireLets := svMod.wires.filterMap fun w =>
     match w.initExpr? with
     | some e => some s!"  let {sanitizeIdent w.name} : BitVec {w.width} := {e.toLeanBV svWidths svBaseRename w.width}"
     | none => none
 
+  let combBlocks := svMod.alwaysBlocks.filter (·.sens.isEmpty)
+  let combSt := combBlocks.foldl (fun st ab => symExecCombStmt svWidths svBaseRename st ab.body) {}
+  let svCombLets := combSt.lets.toList
+  let svCombRename : String → String := combSt.lookup svBaseRename
+
   let svAssignMap := svMod.assigns.map fun a => (a.target, a.expr)
   let svAssignLets := svMod.assigns.map fun a =>
     let aw := svWidths a.target
-    s!"  let {sanitizeIdent a.target} : BitVec {aw} := {a.expr.toLeanBV svWidths svBaseRename aw}"
+    s!"  let {sanitizeIdent a.target} : BitVec {aw} := {a.expr.toLeanBV svWidths svCombRename aw}"
+  let svAllPrefixLets := svWireLets ++ svCombLets ++ svAssignLets
 
   let mut lines : Array String := #[
     "-- SPDX-License-Identifier: Apache-2.0",
     "import Std.Tactic.BVDecide",
     "set_option linter.unusedVariables false",
+    "set_option maxHeartbeats 800000",
     "",
     s!"namespace NSX.TV.{sanitizeIdent coreMod.name}",
     ""
@@ -357,22 +529,22 @@ private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Exc
   for o in coreMod.outputs do
     let coreExprStr := coreGuardedToLeanBV coreBaseRename o.width o.drives
     let svExprStr ← match svAssignMap.find? (·.1 == o.name) with
-      | some (_, e) => pure (e.toLeanBV svWidths svBaseRename o.width)
+      | some (_, e) => pure (e.toLeanBV svWidths svCombRename o.width)
       | none =>
-        if svMod.wires.any (·.name == o.name) then pure (sanitizeIdent o.name)
-        else throw s!"output '{o.name}' assignment not found in generated SV"
+        if combSt.env.any (·.1 == o.name) then
+          pure (svCombRename o.name)
+        else if svMod.wires.any (·.name == o.name) then
+          pure (sanitizeIdent o.name)
+        else
+          throw s!"output '{o.name}' assignment not found in generated SV"
 
     let thmName := s!"equiv_out_{sanitizeIdent o.name}"
     theoremNames := theoremNames.push thmName
     lines := lines.push s!"theorem {thmName} {paramClause} :"
-    let coreBlock := String.intercalate "\n" (corePrefixLets ++ [s!"  {coreExprStr}"])
-    let svBlock := String.intercalate "\n" (svWireLets ++ svAssignLets ++ [s!"  {svExprStr}"])
+    let coreBlock := String.intercalate "\n" (pruneUnusedLets corePrefixLets coreExprStr ++ [s!"  {coreExprStr}"])
+    let svBlock := String.intercalate "\n" (pruneUnusedLets svAllPrefixLets svExprStr ++ [s!"  {svExprStr}"])
     lines := lines.push s!"  (\n{svBlock}\n  ) = (\n{coreBlock}\n  ) := by"
-    if paramSig.isEmpty then
-      lines := lines.push "  decide"
-    else
-      lines := lines.push "  try simp only [BitVec.sub_toAdd, BitVec.add_assoc, BitVec.mul_assoc]"
-      lines := lines.push "  first | done | bv_decide (config := { acNf := true })"
+    lines := pushProofTactic lines paramSig.isEmpty
     lines := lines.push ""
 
   -- Constant elided register inductive invariance theorems
@@ -382,13 +554,9 @@ private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Exc
     let thmName := s!"equiv_const_reg_{sanitizeIdent r.name}"
     theoremNames := theoremNames.push thmName
     lines := lines.push s!"theorem {thmName} {paramClause} :"
-    let coreBlock := String.intercalate "\n" (corePrefixLets ++ [s!"  {coreNext}"])
+    let coreBlock := String.intercalate "\n" (pruneUnusedLets corePrefixLets coreNext ++ [s!"  {coreNext}"])
     lines := lines.push s!"  ({initStr}) = (\n{coreBlock}\n  ) := by"
-    if paramSig.isEmpty then
-      lines := lines.push "  decide"
-    else
-      lines := lines.push "  try simp only [BitVec.sub_toAdd, BitVec.add_assoc, BitVec.mul_assoc]"
-      lines := lines.push "  first | done | bv_decide (config := { acNf := true })"
+    lines := pushProofTactic lines paramSig.isEmpty
     lines := lines.push ""
 
   -- Register next-state equivalence theorems
@@ -398,21 +566,18 @@ private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Exc
       | none => throw s!"register '{r.name}' missing in SV"
     let coreNext := coreRegNextToLeanBV coreMod.config coreBaseRename r
     let fallback := svBaseRename svRegName
-    let svNext := svMod.alwaysBlocks.foldl
-      (fun acc ab => extractSVRegNext svMod svWidths svBaseRename svRegName ab.body acc)
+    let seqBlocks := svMod.alwaysBlocks.filter (fun ab => !ab.sens.isEmpty)
+    let svNext := seqBlocks.foldl
+      (fun acc ab => extractSVRegNext svMod svWidths svCombRename svRegName ab.body acc)
       fallback
 
     let thmName := s!"equiv_reg_{sanitizeIdent r.name}"
     theoremNames := theoremNames.push thmName
     lines := lines.push s!"theorem {thmName} {paramClause} :"
-    let coreBlock := String.intercalate "\n" (corePrefixLets ++ [s!"  {coreNext}"])
-    let svBlock := String.intercalate "\n" (svWireLets ++ [s!"  {svNext}"])
+    let coreBlock := String.intercalate "\n" (pruneUnusedLets corePrefixLets coreNext ++ [s!"  {coreNext}"])
+    let svBlock := String.intercalate "\n" (pruneUnusedLets svAllPrefixLets svNext ++ [s!"  {svNext}"])
     lines := lines.push s!"  (\n{svBlock}\n  ) = (\n{coreBlock}\n  ) := by"
-    if paramSig.isEmpty then
-      lines := lines.push "  decide"
-    else
-      lines := lines.push "  try simp only [BitVec.sub_toAdd, BitVec.add_assoc, BitVec.mul_assoc]"
-      lines := lines.push "  first | done | bv_decide (config := { acNf := true })"
+    lines := pushProofTactic lines paramSig.isEmpty
     lines := lines.push ""
 
   for tn in theoremNames do

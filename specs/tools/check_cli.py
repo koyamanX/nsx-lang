@@ -720,6 +720,8 @@ def test_dependencies_path_git_and_cycles(nsx: Path, nsxc: Path) -> None:
             assert _run(["git", "init", "-q"], cwd=git_repo).returncode == 0
             assert _run(["git", "config", "user.email", "ci@example.com"], cwd=git_repo).returncode == 0
             assert _run(["git", "config", "user.name", "NSX CI"], cwd=git_repo).returncode == 0
+            assert _run(["git", "config", "commit.gpgsign", "false"], cwd=git_repo).returncode == 0
+            assert _run(["git", "config", "tag.gpgSign", "false"], cwd=git_repo).returncode == 0
 
             (git_repo / "include").mkdir()
             (git_repo / "src").mkdir()
@@ -747,6 +749,8 @@ def test_dependencies_path_git_and_cycles(nsx: Path, nsxc: Path) -> None:
             assert _run(["git", "init", "-q"], cwd=rev_repo).returncode == 0
             assert _run(["git", "config", "user.email", "ci@example.com"], cwd=rev_repo).returncode == 0
             assert _run(["git", "config", "user.name", "NSX CI"], cwd=rev_repo).returncode == 0
+            assert _run(["git", "config", "commit.gpgsign", "false"], cwd=rev_repo).returncode == 0
+            assert _run(["git", "config", "tag.gpgSign", "false"], cwd=rev_repo).returncode == 0
             (rev_repo / "src").mkdir()
             (rev_repo / "src" / "old.nsx").write_text(
                 "declare OldMod { output y; }\nmodule OldMod { y = 0; }\n",

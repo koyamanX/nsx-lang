@@ -20,6 +20,8 @@ struct DebugSVOptions {
   bool emitInitComments = true;
   bool emitSourceLocComments = true;
   bool emitVisibilityAttrs = false;
+  bool emitExternalStubs = true;
+  std::string rootModule;
   std::optional<ClockEdge> clockEdge;
   std::optional<ResetPolarity> resetPolarity;
   std::optional<ResetMode> resetMode;

@@ -104,6 +104,9 @@ endif()
 option(NSX_EMBED_BUILD_PATHS "Embed local SDK RPATH and firtool path for non-packaged dev builds" ON)
 option(NSX_BUNDLE_FIRTOOL "Bundle firtool executable in installed packages" OFF)
 set(NSX_BUNDLE_FIRTOOL_PATH "" CACHE FILEPATH "Explicit firtool executable path to bundle")
+option(NSX_ENABLE_SUBMODULE_CTEST
+  "Run turboV and rv32x_dev submodule regression suites in CTest"
+  OFF)
 
 if(NOT NSX_STANDALONE_FRONTEND_ONLY)
   # Fall back to the local user-space CIRCT SDK if CMAKE_PREFIX_PATH was not passed.

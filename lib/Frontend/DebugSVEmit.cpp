@@ -214,6 +214,27 @@ struct CombRegion {
   std::unordered_set<std::string> writes;
 };
 
+void recordCallArgCombWriteDeps(const std::string &pSv,
+                                const StructuredCallArg &ca,
+                                const BehaviorEmitEnv &env,
+                                std::unordered_set<std::string> &writes) {
+  if (ca.expr) {
+    auto ioIt = env.callArgExprToInoutIdx.find(ca.expr.get());
+    if (ioIt != env.callArgExprToInoutIdx.end()) {
+      writes.insert(env.inoutHelpers[ioIt->second].oeWireSv);
+      writes.insert(env.inoutHelpers[ioIt->second].outWireSv);
+      return;
+    }
+  }
+  if (pSv.empty())
+    return;
+  auto bit = env.syms.bySv.find(pSv);
+  if (bit != env.syms.bySv.end() && bit->second.isCombDriven &&
+      !bit->second.isVariable) {
+    writes.insert(pSv);
+  }
+}
+
 void collectLocalFuncCallCombDeps(const StructuredExpr &e,
                                   const BehaviorEmitEnv &env,
                                   std::unordered_set<std::string> &reads,
@@ -223,11 +244,7 @@ void collectLocalFuncCallCombDeps(const StructuredExpr &e,
     writes.insert(enIt->second);
   for (const auto &ca : e.callArgs) {
     std::string pSv = resolveLocalParamSv(env.syms, e.name, ca.paramName);
-    auto bit = env.syms.bySv.find(pSv);
-    if (bit != env.syms.bySv.end() && bit->second.isCombDriven &&
-        !bit->second.isVariable) {
-      writes.insert(pSv);
-    }
+    recordCallArgCombWriteDeps(pSv, ca, env, writes);
   }
   auto rit = env.syms.controlReturnSv.find(e.name);
   if (rit != env.syms.controlReturnSv.end()) {
@@ -243,7 +260,8 @@ void collectCallExprCombDeps(const StructuredExpr &e,
                              std::unordered_set<std::string> &reads,
                              std::unordered_set<std::string> &writes) {
   if (e.callKind == StructuredExpr::CallKind::FuncSelf ||
-      e.callKind == StructuredExpr::CallKind::FuncOut) {
+      e.callKind == StructuredExpr::CallKind::FuncOut ||
+      e.callKind == StructuredExpr::CallKind::FuncIn) {
     collectLocalFuncCallCombDeps(e, env, reads, writes);
     return;
   }
@@ -255,8 +273,7 @@ void collectCallExprCombDeps(const StructuredExpr &e,
       std::string synth = defaultDebugSVControlParamName(e.name, ca.paramName);
       std::string pSv =
           resolveChildNetSv(env.syms, e.instanceName, ca.paramName, synth);
-      if (!pSv.empty())
-        writes.insert(pSv);
+      recordCallArgCombWriteDeps(pSv, ca, env, writes);
     }
     return;
   }
@@ -733,9 +750,6 @@ void emitCombScalarOrStructDrive(std::ostringstream &os, unsigned indent,
   os << indentSpaces(indent) << spec.lhsText << " = ";
   if (!useOr) {
     os << spec.typedRhs;
-  } else if (!spec.structSvType.empty()) {
-    os << formatDebugSVIdent(spec.structSvType) << "'(" << spec.lhsText << " | "
-       << spec.typedRhs << ")";
   } else {
     os << "(" << spec.lhsText << " | " << spec.typedRhs << ")";
   }
@@ -826,12 +840,32 @@ void emitExprPrePostCombSideEffects(std::ostringstream &os, unsigned indent,
   }
 }
 
+void emitInoutHelperCombDrive(std::ostringstream &os, unsigned indent,
+                              const InoutHelperDrive &ioh,
+                              const StructuredExpr &rhsExpr,
+                              const SourceLoc &loc, const CombWriteCtx &wctx) {
+  std::string rhsVal = castExprToWidth(formatPureExpr(rhsExpr, wctx.env.syms),
+                                       rhsExpr.width, ioh.width);
+  os << indentSpaces(indent) << resolveCombWriteIdent(ioh.oeWireSv, wctx)
+     << " = 1'b1;" << formatSourceLocComment(loc, wctx.env.opts) << "\n";
+  os << indentSpaces(indent) << resolveCombWriteIdent(ioh.outWireSv, wctx)
+     << " = " << rhsVal << ";\n";
+}
+
 void emitCombBoundCallParam(std::ostringstream &os, unsigned indent,
                             const std::string &pSv, const StructuredCallArg &ca,
                             const CombWriteCtx &wctx) {
   if (pSv.empty() || !ca.expr)
     return;
+  auto ioIt = wctx.env.callArgExprToInoutIdx.find(ca.expr.get());
+  if (ioIt != wctx.env.callArgExprToInoutIdx.end()) {
+    emitInoutHelperCombDrive(os, indent, wctx.env.inoutHelpers[ioIt->second],
+                             *ca.expr, ca.loc, wctx);
+    return;
+  }
   auto bit = wctx.env.syms.bySv.find(pSv);
+  if (bit != wctx.env.syms.bySv.end() && bit->second.isInout)
+    return;
   std::string sType = (bit != wctx.env.syms.bySv.end())
                           ? bit->second.structSvType
                           : std::string();
@@ -996,6 +1030,132 @@ void emitCombStmtList(std::ostringstream &os, unsigned indent,
                       const std::vector<std::shared_ptr<StructuredStmt>> &list,
                       const CombWriteCtx &wctx);
 
+void collectWholeVarWritesInList(
+    const std::vector<std::shared_ptr<StructuredStmt>> &list,
+    const BehaviorEmitEnv &env, std::vector<std::string> &outVars);
+
+void recordTargetWholeVarWrite(const StructuredAssignTarget &tgt,
+                               const BehaviorEmitEnv &env,
+                               std::vector<std::string> &outVars) {
+  if (tgt.kind != StructuredAssignTarget::Kind::Signal &&
+      tgt.kind != StructuredAssignTarget::Kind::WholeStruct) {
+    return;
+  }
+  bool isIo = false;
+  bool isVar = false;
+  std::string sv = resolveTargetBaseSv(tgt, env.syms, isIo, isVar);
+  if (!sv.empty() && isVar &&
+      std::find(outVars.begin(), outVars.end(), sv) == outVars.end()) {
+    outVars.push_back(std::move(sv));
+  }
+}
+
+void collectWholeVarWritesInList(
+    const std::vector<std::shared_ptr<StructuredStmt>> &list,
+    const BehaviorEmitEnv &env, std::vector<std::string> &outVars) {
+  for (const auto &sp : list) {
+    if (!sp)
+      continue;
+    const auto &st = *sp;
+    if (st.kind == StructuredStmt::Kind::VarAssign ||
+        st.kind == StructuredStmt::Kind::ContinuousAssign) {
+      if (st.isUnpack) {
+        for (const auto &ut : st.unpackTargets)
+          recordTargetWholeVarWrite(ut, env, outVars);
+      } else {
+        recordTargetWholeVarWrite(st.target, env, outVars);
+      }
+    } else if (st.kind == StructuredStmt::Kind::BlockStmt) {
+      collectWholeVarWritesInList(st.stmts, env, outVars);
+    } else if (st.kind == StructuredStmt::Kind::IfStmt) {
+      collectWholeVarWritesInList(st.thenBody, env, outVars);
+      collectWholeVarWritesInList(st.elseBody, env, outVars);
+    } else if (st.kind == StructuredStmt::Kind::AltStmt ||
+               st.kind == StructuredStmt::Kind::AnyStmt) {
+      for (const auto &br : st.branches)
+        collectWholeVarWritesInList(br.body, env, outVars);
+      collectWholeVarWritesInList(st.elseBody, env, outVars);
+    }
+  }
+}
+
+void emitSequentialGuardedCombBranch(
+    std::ostringstream &os, unsigned indent, const std::string &condExpr,
+    const SourceLoc &loc,
+    const std::vector<std::shared_ptr<StructuredStmt>> &body,
+    const CombWriteCtx &wctx) {
+  if (!stmtListHasCombEffect(body, wctx.env))
+    return;
+  std::vector<std::string> wholeVars;
+  collectWholeVarWritesInList(body, wctx.env, wholeVars);
+  os << indentSpaces(indent) << "if (" << condExpr << ") begin"
+     << formatSourceLocComment(loc, wctx.env.opts) << "\n";
+  emitCombStmtList(os, indent + 1U, body, wctx);
+  if (!wholeVars.empty()) {
+    os << indentSpaces(indent) << "end else begin\n";
+    for (const auto &vSv : wholeVars)
+      os << indentSpaces(indent + 1U) << formatDebugSVIdent(vSv) << " = '0;\n";
+  }
+  os << indentSpaces(indent) << "end\n";
+}
+
+void emitCombAltIfElseChain(std::ostringstream &os, unsigned indent,
+                            const StructuredStmt &st,
+                            const std::vector<std::string> &condTexts,
+                            const CombWriteCtx &wctx) {
+  for (size_t i = 0; i < st.branches.size(); ++i) {
+    os << indentSpaces(indent) << (i == 0U ? "if (" : "end else if (")
+       << condTexts[i] << ") begin"
+       << formatSourceLocComment(st.branches[i].loc, wctx.env.opts) << "\n";
+    emitCombStmtList(os, indent + 1U, st.branches[i].body, wctx);
+  }
+  if (st.hasElse && stmtListHasCombEffect(st.elseBody, wctx.env)) {
+    os << indentSpaces(indent) << "end else begin"
+       << formatSourceLocComment(st.loc, wctx.env.opts) << "\n";
+    emitCombStmtList(os, indent + 1U, st.elseBody, wctx);
+  }
+  if (!st.branches.empty())
+    os << indentSpaces(indent) << "end\n";
+}
+
+void emitCombGuardedBranches(std::ostringstream &os, unsigned indent,
+                             const StructuredStmt &st,
+                             const std::vector<std::string> &condTexts,
+                             const CombWriteCtx &wctx) {
+  const bool isAlt = (st.kind == StructuredStmt::Kind::AltStmt);
+  std::string priorFalse;
+  for (size_t i = 0; i < st.branches.size(); ++i) {
+    std::string eff = condTexts[i];
+    if (isAlt && !priorFalse.empty()) {
+      eff = priorFalse;
+      eff.append(" && (");
+      eff.append(condTexts[i]);
+      eff.push_back(')');
+    }
+    emitSequentialGuardedCombBranch(os, indent, eff, st.branches[i].loc,
+                                    st.branches[i].body, wctx);
+    if (isAlt) {
+      std::string neg = "!(" + condTexts[i] + ")";
+      if (priorFalse.empty()) {
+        priorFalse = std::move(neg);
+      } else {
+        priorFalse.append(" && ");
+        priorFalse.append(neg);
+      }
+    }
+  }
+  if (st.hasElse && !condTexts.empty()) {
+    std::string anyTrue = "(" + condTexts.front() + ")";
+    for (size_t i = 1U; i < condTexts.size(); ++i) {
+      anyTrue.append(" || (");
+      anyTrue.append(condTexts[i]);
+      anyTrue.push_back(')');
+    }
+    emitSequentialGuardedCombBranch(os, indent, "!(" + anyTrue + ")", st.loc,
+                                    st.elseBody, wctx);
+  }
+}
+
 void emitCombAltOrAnyStmt(std::ostringstream &os, unsigned indent,
                           const StructuredStmt &st, const CombWriteCtx &wctx) {
   std::vector<std::string> postVars;
@@ -1008,46 +1168,19 @@ void emitCombAltOrAnyStmt(std::ostringstream &os, unsigned indent,
   const bool isAlt = (st.kind == StructuredStmt::Kind::AltStmt);
   std::vector<std::string> condTexts;
   condTexts.reserve(st.branches.size());
+  std::vector<std::string> anyWholeVars;
   for (const auto &br : st.branches) {
     condTexts.push_back(br.cond ? formatPureBoolExpr(*br.cond, wctx.env.syms, true)
                                 : std::string("1'b0"));
+    collectWholeVarWritesInList(br.body, wctx.env, anyWholeVars);
   }
+  collectWholeVarWritesInList(st.elseBody, wctx.env, anyWholeVars);
 
-  if (isAlt) {
-    for (size_t i = 0; i < st.branches.size(); ++i) {
-      os << indentSpaces(indent) << (i == 0U ? "if (" : "end else if (")
-         << condTexts[i] << ") begin"
-         << formatSourceLocComment(st.branches[i].loc, wctx.env.opts) << "\n";
-      emitCombStmtList(os, indent + 1U, st.branches[i].body, wctx);
-    }
-    if (st.hasElse && stmtListHasCombEffect(st.elseBody, wctx.env)) {
-      os << indentSpaces(indent) << "end else begin"
-         << formatSourceLocComment(st.loc, wctx.env.opts) << "\n";
-      emitCombStmtList(os, indent + 1U, st.elseBody, wctx);
-    }
-    if (!st.branches.empty())
-      os << indentSpaces(indent) << "end\n";
+  if (isAlt && anyWholeVars.empty()) {
+    emitCombAltIfElseChain(os, indent, st, condTexts, wctx);
     return;
   }
-
-  for (size_t i = 0; i < st.branches.size(); ++i) {
-    if (!stmtListHasCombEffect(st.branches[i].body, wctx.env))
-      continue;
-    os << indentSpaces(indent) << "if (" << condTexts[i] << ") begin"
-       << formatSourceLocComment(st.branches[i].loc, wctx.env.opts) << "\n";
-    emitCombStmtList(os, indent + 1U, st.branches[i].body, wctx);
-    os << indentSpaces(indent) << "end\n";
-  }
-  if (st.hasElse && stmtListHasCombEffect(st.elseBody, wctx.env) &&
-      !condTexts.empty()) {
-    std::string anyTrue = "(" + condTexts.front() + ")";
-    for (size_t i = 1U; i < condTexts.size(); ++i)
-      anyTrue += " || (" + condTexts[i] + ")";
-    os << indentSpaces(indent) << "if (!(" << anyTrue << ")) begin"
-       << formatSourceLocComment(st.loc, wctx.env.opts) << "\n";
-    emitCombStmtList(os, indent + 1U, st.elseBody, wctx);
-    os << indentSpaces(indent) << "end\n";
-  }
+  emitCombGuardedBranches(os, indent, st, condTexts, wctx);
 }
 
 void emitCombIfChain(std::ostringstream &os, unsigned indent,
@@ -1058,6 +1191,22 @@ void emitCombIfChain(std::ostringstream &os, unsigned indent,
     emitExprPrePostCombSideEffects(os, indent, st.cond.get(), wctx, postVars);
   std::string cText = st.cond ? formatPureBoolExpr(*st.cond, wctx.env.syms, false)
                               : std::string("1'b0");
+
+  std::vector<std::string> branchWholeVars;
+  if (!isElseIf) {
+    collectWholeVarWritesInList(st.thenBody, wctx.env, branchWholeVars);
+    collectWholeVarWritesInList(st.elseBody, wctx.env, branchWholeVars);
+  }
+  if (!branchWholeVars.empty()) {
+    for (const auto &pv : postVars)
+      os << pv;
+    emitSequentialGuardedCombBranch(os, indent, cText, st.loc, st.thenBody,
+                                    wctx);
+    emitSequentialGuardedCombBranch(os, indent, "!(" + cText + ")", st.loc,
+                                    st.elseBody, wctx);
+    return;
+  }
+
   if (!isElseIf) {
     for (const auto &pv : postVars)
       os << pv;
@@ -1088,13 +1237,8 @@ void emitCombAssignStmtBody(std::ostringstream &os, unsigned indent,
                             const CombWriteCtx &wctx) {
   auto ioIt = wctx.env.stmtToInoutIdx.find(&st);
   if (ioIt != wctx.env.stmtToInoutIdx.end()) {
-    const auto &ioh = wctx.env.inoutHelpers[ioIt->second];
-    std::string rhsVal = castExprToWidth(formatPureExpr(*st.rhs, wctx.env.syms),
-                                         st.rhs->width, ioh.width);
-    os << indentSpaces(indent) << resolveCombWriteIdent(ioh.oeWireSv, wctx)
-       << " = 1'b1;" << formatSourceLocComment(st.loc, wctx.env.opts) << "\n";
-    os << indentSpaces(indent) << resolveCombWriteIdent(ioh.outWireSv, wctx)
-       << " = " << rhsVal << ";\n";
+    emitInoutHelperCombDrive(os, indent, wctx.env.inoutHelpers[ioIt->second],
+                             *st.rhs, st.loc, wctx);
     return;
   }
   if (st.isUnpack && !wctx.env.combUnpackTmpSv.empty()) {
@@ -1755,11 +1899,6 @@ void emitMemWordNonBlockingWrite(std::ostringstream &os, unsigned indent,
   const std::string baseId = formatDebugSVIdent(info.svIdent);
   const unsigned depth = std::max(1U, info.depth);
   std::string addrText = formatPureExpr(*tgt.indexExpr, sctx.env.syms);
-  const unsigned maxAw = sctx.env.stats.memMaxAddrWidth.count(info.svIdent)
-                             ? sctx.env.stats.memMaxAddrWidth.at(info.svIdent)
-                             : 1U;
-  const unsigned cmpW = std::max({32U, tgt.indexExpr->width, maxAw});
-  std::string addrCmp = castExprToWidth(addrText, tgt.indexExpr->width, cmpW);
   std::string dataVal =
       castExprToWidth(spec.rhsExpr, spec.rhsWidth, info.width);
 
@@ -1780,20 +1919,24 @@ void emitMemWordNonBlockingWrite(std::ostringstream &os, unsigned indent,
     }
   }
 
-  os << indentSpaces(curInd) << "if (" << addrCmp << " < " << cmpW << "'d"
-     << depth << ") begin" << formatSourceLocComment(spec.loc, sctx.env.opts)
-     << "\n";
-  os << indentSpaces(curInd + 1U) << baseId << "[" << addrText
-     << "] <= " << dataVal << ";\n";
+  os << indentSpaces(curInd) << baseId << "[" << addrText << "] <= " << dataVal
+     << ";" << formatSourceLocComment(spec.loc, sctx.env.opts) << "\n";
   auto hit = sctx.env.memHazardLocals.find(info.svIdent);
   if (hit != sctx.env.memHazardLocals.end()) {
+    const unsigned maxAw = sctx.env.stats.memMaxAddrWidth.count(info.svIdent)
+                               ? sctx.env.stats.memMaxAddrWidth.at(info.svIdent)
+                               : 1U;
+    const unsigned cmpW = std::max({32U, tgt.indexExpr->width, maxAw});
+    std::string addrCmp = castExprToWidth(addrText, tgt.indexExpr->width, cmpW);
     std::string wcnt = formatDebugSVIdent(hit->second.first);
     std::string warr = formatDebugSVIdent(hit->second.second);
-    os << indentSpaces(curInd + 1U) << warr << "[" << wcnt
+    os << indentSpaces(curInd) << "if (" << addrCmp << " < " << cmpW << "'d"
+       << depth << ") begin\n"
+       << indentSpaces(curInd + 1U) << warr << "[" << wcnt
        << "] = " << addrCmp << ";\n"
-       << indentSpaces(curInd + 1U) << wcnt << " = " << wcnt << " + 1;\n";
+       << indentSpaces(curInd + 1U) << wcnt << " = " << wcnt << " + 1;\n"
+       << indentSpaces(curInd) << "end\n";
   }
-  os << indentSpaces(curInd) << "end\n";
   if (closeRstGuard)
     os << indentSpaces(indent) << "end\n";
 }
@@ -2432,11 +2575,7 @@ void emitDomainConflictGuards(std::ostringstream &os, unsigned indent,
         }
       }
     }
-    const bool isWholeStruct =
-        !info.structSvType.empty() && (rk.find('.') == std::string::npos);
-    std::string xVal = isWholeStruct
-                           ? (formatDebugSVIdent(info.structSvType) + "'('x)")
-                           : std::string("'x");
+    std::string xVal = "'x";
     std::string dispLabel = info.logicalName;
     if (rk.size() > baseSv.size())
       dispLabel += rk.substr(baseSv.size());
@@ -2791,16 +2930,20 @@ void writeModuleBehavioral(std::ostringstream &os, const StructuredModule &mod,
   const bool emitVis = opts.emitVisibilityAttrs && !mod.isExternal;
   writeModuleOpenHeader(os, mod, plan, emitVis);
   if (mod.isExternal) {
-    os << "endmodule\n";
+    writeModuleCloseFooter(os, plan);
     return;
   }
 
   std::unordered_set<std::string> usedIdents = plan.usedIdents;
-  BehaviorEmitEnv env{mod, plan, structs, opts, {}, {}, {}, {}, {}, {}, {},
-                      {},  {},   {},      {},   {}, {}};
+  BehaviorEmitEnv env{mod, plan, structs, opts, {}, {}, {}, {}, {},
+                      {},  {},   {},      {},   {}, {}, {}, {}, {}};
   prepareBehaviorEmitEnv(usedIdents, env);
 
   writeFsmDeclarations(os, plan.fsms, opts.emitInitComments, emitVis);
+  if (!env.syms.unconnectedClockWireSv.empty()) {
+    os << "  wire " << formatDebugSVIdent(env.syms.unconnectedClockWireSv)
+       << " = 1'b0;\n";
+  }
   for (const auto &s : plan.signals)
     os << formatSignalDeclLine(s, opts.emitInitComments, emitVis) << "\n";
   for (const auto &es : env.seqBundle.extraSignals)
@@ -2812,7 +2955,7 @@ void writeModuleBehavioral(std::ostringstream &os, const StructuredModule &mod,
   writeInitialBlockIfNeeded(os, env);
   writeContinuousAssignsAndAlwaysComb(os, usedIdents, env);
   writeAlwaysFFAndMonitors(os, env);
-  os << "endmodule\n";
+  writeModuleCloseFooter(os, plan);
 }
 
 } // namespace nsx::fe::debug_sv_detail

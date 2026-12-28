@@ -159,7 +159,7 @@ ModuleDebugBundle buildModuleDebugBundle(const StructuredModule &mod,
 
   std::unordered_set<std::string> usedIdents = bundle.plan.usedIdents;
   BehaviorEmitEnv env{mod, bundle.plan, structs, opts, {}, {}, {}, {}, {},
-                      {},  {},          {},      {},   {}, {}, {}, {}};
+                      {},  {},          {},      {},   {}, {}, {}, {}, {}};
   prepareBehaviorEmitEnv(usedIdents, env);
   populateExtraHelperMeta(mod, env, bundle);
   bundle.seqBundle = std::move(env.seqBundle);

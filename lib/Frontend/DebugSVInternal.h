@@ -163,6 +163,7 @@ struct BehaviorSymTable {
   std::string defaultClockLogical;
   std::string defaultResetLogical;
   bool defaultHasReset = false;
+  std::string unconnectedClockWireSv;
   std::string simTimeRegSv;
   std::string simRandRegSv;
   std::unordered_map<std::string, BehaviorSymInfo> byLogical;
@@ -217,6 +218,8 @@ std::string formatSourceLocComment(const SourceLoc &loc,
 void writeModuleOpenHeader(std::ostringstream &os, const StructuredModule &mod,
                            const ResolvedModulePlan &plan,
                            bool emitVisibilityAttrs = false);
+void writeModuleCloseFooter(std::ostringstream &os,
+                            const ResolvedModulePlan &plan);
 void writeFsmDeclarations(std::ostringstream &os,
                           const std::vector<EmittedFsmSpec> &fsms,
                           bool emitInitComments,
@@ -279,6 +282,7 @@ struct BehaviorEmitEnv {
   WriteStats stats;
   std::vector<InoutHelperDrive> inoutHelpers;
   std::unordered_map<const StructuredStmt *, size_t> stmtToInoutIdx;
+  std::unordered_map<const StructuredExpr *, size_t> callArgExprToInoutIdx;
   std::vector<MonitorTaskSpec> monitors;
   std::unordered_map<const StructuredStmt *, size_t> stmtToMonitorIdx;
   std::string combUnpackTmpSv;

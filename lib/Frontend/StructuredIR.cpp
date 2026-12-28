@@ -108,17 +108,14 @@ void computeDeclareDefaults(
   defStrs = lexEnv.visibleTopParamStrs;
   for (const auto &pr : decl.params) {
     if (pr.isString) {
-      defStrs[pr.name] = pr.hasDefault
-                             ? std::optional<std::string>(pr.defaultStr)
-                             : std::nullopt;
+      if (pr.hasDefault)
+        defStrs[pr.name] = std::optional<std::string>(pr.defaultStr);
     } else if (pr.hasDefault && pr.defaultIntExpr) {
       auto pv = evalPureIntExpr(pr.defaultIntExpr.get(), &defInts);
       if (pv && pv->getSignificantBits() <= 64)
         defInts[pr.name] = static_cast<int32_t>(pv->getSExtValue());
       else
         defInts[pr.name] = std::nullopt;
-    } else {
-      defInts[pr.name] = std::nullopt;
     }
   }
 }
@@ -131,10 +128,6 @@ bool matchesDeclareDefaults(const DeclareAST &decl,
   std::unordered_map<std::string, std::optional<int32_t>> defInts;
   std::unordered_map<std::string, std::optional<std::string>> defStrs;
   computeDeclareDefaults(decl, lexEnv, defInts, defStrs);
-  for (const auto &pr : decl.params) {
-    if (!pr.hasDefault)
-      return false;
-  }
   for (const auto &[nm, iv] : key.intParams) {
     auto it = defInts.find(nm);
     if (it == defInts.end() || !it->second.has_value() || *it->second != iv)
@@ -185,13 +178,16 @@ public:
 
   std::string intern(const DeclareAST &decl, const ModuleAST *mod,
                      const SpecializationKey &key,
-                     const ModuleParamOverrides &overrides) {
+                     const ModuleParamOverrides &overrides,
+                     bool preferBaseName = false) {
     auto it = keyToName_.find(key);
     if (it != keyToName_.end())
       return it->second;
 
     const ModuleLexicalEnv &lexEnv = lookupEnv(mod);
-    std::string cand = buildCandidateSpecName(decl, lexEnv, key);
+    std::string cand = preferBaseName
+                           ? decl.name
+                           : buildCandidateSpecName(decl, lexEnv, key);
     bool isDefault = (cand == decl.name);
     std::string chosen = cand;
     unsigned suffix = 2;
@@ -246,16 +242,22 @@ SpecializationKey makeKeyFromScope(
   for (const auto &pr : decl.params) {
     if (pr.isString) {
       auto it = pStrs.find(pr.name);
-      std::string sv =
-          (it != pStrs.end() && it->second.has_value()) ? *it->second : "";
-      key.strParams.emplace_back(pr.name, sv);
-      overridesOut.strs[pr.name] = sv;
+      if (it != pStrs.end() && it->second.has_value()) {
+        std::string sv = it->second.value_or("");
+        key.strParams.emplace_back(pr.name, sv);
+        overridesOut.strs[pr.name] = std::move(sv);
+      } else {
+        key.strParams.emplace_back(pr.name, "");
+      }
     } else {
       auto it = pInts.find(pr.name);
-      int32_t iv =
-          (it != pInts.end() && it->second.has_value()) ? *it->second : 0;
-      key.intParams.emplace_back(pr.name, iv);
-      overridesOut.ints[pr.name] = iv;
+      if (it != pInts.end() && it->second.has_value()) {
+        int32_t iv = it->second.value_or(0);
+        key.intParams.emplace_back(pr.name, iv);
+        overridesOut.ints[pr.name] = iv;
+      } else {
+        key.intParams.emplace_back(pr.name, 0);
+      }
     }
   }
   return key;
@@ -1101,6 +1103,12 @@ private:
           mit->second.kind == SymbolEntry::Kind::Mem) {
         unsigned minAddrW =
             std::max(1U, log2Ceil32(std::max(2U, mit->second.memDepth)));
+        const ExprEvalInfo idxInfo =
+            elab_.analyzeExpr(e->children[1].get(), false, 0);
+        if (idxInfo.kind == ExprEvalInfo::Kind::UnsizedInt &&
+            !idxInfo.intVal.isNegative()) {
+          minAddrW = std::max(minAddrW, idxInfo.intVal.getActiveBits());
+        }
         auto node = std::make_shared<StructuredExpr>();
         node->kind = StructuredExpr::Kind::MemRead;
         node->name = mit->second.displayName;
@@ -1114,11 +1122,13 @@ private:
     if (rs.valid && rs.layout != nullptr)
       return translateStructElemBase(e, rs);
 
+    const ExprEvalInfo baseInfo =
+        elab_.analyzeExpr(e->children[0].get(), false, 0);
     auto node = std::make_shared<StructuredExpr>();
     node->kind = StructuredExpr::Kind::BitSelect;
     node->width = 1;
     node->loc = e->loc;
-    node->args.push_back(translateExpr(e->children[0].get(), 0));
+    node->args.push_back(translateExpr(e->children[0].get(), baseInfo.w.s));
     auto cIdx = elab_.evalConstIntExpr(e->children[1].get(), 0);
     if (cIdx.has_value() && *cIdx >= 0) {
       node->hasConstIndex = true;
@@ -1127,13 +1137,17 @@ private:
           FeAPInt(256, static_cast<uint64_t>(*cIdx)), 32,
           e->children[1]->loc));
     } else {
-      node->args.push_back(translateExpr(e->children[1].get(), 0));
+      const ExprEvalInfo idxInfo =
+          elab_.analyzeExpr(e->children[1].get(), false, 0);
+      node->args.push_back(translateExpr(e->children[1].get(), idxInfo.w.s));
     }
     return node;
   }
 
   std::shared_ptr<StructuredExpr>
   translateSliceExpr(const ExprAST *e, const ExprEvalInfo &info) {
+    const ExprEvalInfo baseInfo =
+        elab_.analyzeExpr(e->children[0].get(), false, 0);
     auto i1 = elab_.evalConstIntExpr(e->children[1].get(), 0);
     auto i2 = elab_.evalConstIntExpr(e->children[2].get(), 0);
     unsigned b1 = (i1 && *i1 >= 0) ? static_cast<unsigned>(*i1) : 0U;
@@ -1147,7 +1161,7 @@ private:
     node->isReversed = (b1 < b2);
     node->width = info.w.s;
     node->loc = e->loc;
-    node->args.push_back(translateExpr(e->children[0].get(), 0));
+    node->args.push_back(translateExpr(e->children[0].get(), baseInfo.w.s));
     return node;
   }
 
@@ -1188,32 +1202,66 @@ private:
     const ExprAST *rAst = e->children[1].get();
     const ExprEvalInfo lInfo = elab_.analyzeExpr(lAst, false, 0);
     const ExprEvalInfo rInfo = elab_.analyzeExpr(rAst, false, 0);
-    unsigned outW = info.w.s;
-    if (info.kind == ExprEvalInfo::Kind::UnsizedInt) {
-      outW = (hintWidth > 0) ? hintWidth
-                             : std::max(32U, info.intVal.getActiveBits());
-    }
-    unsigned lHint = 0;
-    unsigned rHint = 0;
-    if (e->binaryOp != BinaryOpKind::LogAnd &&
-        e->binaryOp != BinaryOpKind::LogOr &&
-        e->binaryOp != BinaryOpKind::Shl && e->binaryOp != BinaryOpKind::Shr) {
-      if (lInfo.kind == ExprEvalInfo::Kind::SizedSig &&
-          rInfo.kind == ExprEvalInfo::Kind::UnsizedInt) {
-        bool isCmp = (e->binaryOp == BinaryOpKind::Eq ||
-                      e->binaryOp == BinaryOpKind::Ne ||
-                      e->binaryOp == BinaryOpKind::Lt ||
-                      e->binaryOp == BinaryOpKind::Le ||
-                      e->binaryOp == BinaryOpKind::Gt ||
-                      e->binaryOp == BinaryOpKind::Ge);
-        rHint = isCmp ? std::max({lInfo.w.s, 1U, rInfo.intVal.getActiveBits()})
-                      : lInfo.w.s;
-      } else if (lInfo.kind == ExprEvalInfo::Kind::UnsizedInt &&
-                 rInfo.kind == ExprEvalInfo::Kind::UnsizedInt) {
-        lHint = outW;
-        rHint = outW;
+    const bool lInt = (lInfo.kind == ExprEvalInfo::Kind::UnsizedInt);
+    const bool rInt = (rInfo.kind == ExprEvalInfo::Kind::UnsizedInt);
+
+    unsigned outW = 0U;
+    unsigned lHint = 0U;
+    unsigned rHint = 0U;
+    switch (e->binaryOp) {
+    case BinaryOpKind::Add:
+    case BinaryOpKind::Sub:
+    case BinaryOpKind::Mul:
+    case BinaryOpKind::BitAnd:
+    case BinaryOpKind::BitOr:
+    case BinaryOpKind::BitXor:
+      outW = std::max({1U, hintWidth, info.w.s});
+      lHint = outW;
+      rHint = outW;
+      break;
+    case BinaryOpKind::Shl:
+    case BinaryOpKind::Shr:
+      if (rInt && rInfo.intVal.isNegative()) {
+        return makeIntConstExpr(
+            FeAPInt(256, 0), std::max({1U, hintWidth, info.w.s}), e->loc);
       }
+      outW = rInt ? std::max(1U, info.w.s)
+                  : std::max({1U, hintWidth, info.w.s});
+      lHint = outW;
+      rHint = rInt ? std::max({1U, outW, rInfo.intVal.getActiveBits()})
+                   : rInfo.w.s;
+      break;
+    case BinaryOpKind::Eq:
+    case BinaryOpKind::Ne:
+    case BinaryOpKind::Lt:
+    case BinaryOpKind::Le:
+    case BinaryOpKind::Gt:
+    case BinaryOpKind::Ge: {
+      unsigned rawCmpW = std::max(lInfo.w.s, rInfo.w.s);
+      if (rInt)
+        rawCmpW = lInfo.w.s;
+      else if (lInt)
+        rawCmpW = rInfo.w.s;
+      unsigned cmpW = std::max(1U, rawCmpW);
+      lHint = lInt ? cmpW : lInfo.w.s;
+      rHint = rInt ? cmpW : rInfo.w.s;
+      outW = 1U;
+      break;
     }
+    case BinaryOpKind::LogAnd:
+    case BinaryOpKind::LogOr:
+      lHint = lInt ? 1U : lInfo.w.s;
+      rHint = rInt ? 1U : rInfo.w.s;
+      outW = 1U;
+      break;
+    case BinaryOpKind::Div:
+    case BinaryOpKind::Mod:
+      outW = std::max({1U, hintWidth, info.w.s});
+      lHint = outW;
+      rHint = outW;
+      break;
+    }
+
     auto node = std::make_shared<StructuredExpr>();
     node->kind = StructuredExpr::Kind::Binary;
     node->binaryOp = e->binaryOp;
@@ -1236,15 +1284,17 @@ private:
       return translateExpr(chosen, hintWidth);
     }
     unsigned outW = 32U;
-    if (hintWidth > 0)
+    if (info.kind == ExprEvalInfo::Kind::SizedSig)
+      outW = std::max(hintWidth, info.w.s);
+    else if (hintWidth > 0)
       outW = hintWidth;
-    else if (info.kind == ExprEvalInfo::Kind::SizedSig)
-      outW = info.w.s;
+    unsigned cw =
+        (cInfo.kind == ExprEvalInfo::Kind::UnsizedInt) ? 1U : cInfo.w.s;
     auto node = std::make_shared<StructuredExpr>();
     node->kind = StructuredExpr::Kind::Ternary;
     node->width = std::max(1U, outW);
     node->loc = e->loc;
-    node->args.push_back(translateExpr(cAst, 0));
+    node->args.push_back(translateExpr(cAst, cw));
     node->args.push_back(translateExpr(e->children[1].get(), node->width));
     node->args.push_back(translateExpr(e->children[2].get(), node->width));
     return node;
@@ -1254,12 +1304,15 @@ private:
   translateWidthCastExpr(const ExprAST *e, const ExprEvalInfo &info) {
     const ExprAST *valAst =
         (e->children.size() == 2) ? e->children[1].get() : e->children[0].get();
+    const ExprEvalInfo sub = elab_.analyzeExpr(valAst, false, 0);
+    unsigned cw = std::max(1U, info.w.s);
+    unsigned srcW = (sub.kind == ExprEvalInfo::Kind::UnsizedInt) ? cw : sub.w.s;
     auto node = std::make_shared<StructuredExpr>();
     node->kind = StructuredExpr::Kind::WidthCast;
-    node->width = info.w.s;
+    node->width = cw;
     node->isSigned = e->isSignedCast;
     node->loc = e->loc;
-    node->args.push_back(translateExpr(valAst, 0));
+    node->args.push_back(translateExpr(valAst, srcW));
     return node;
   }
 
@@ -1270,32 +1323,45 @@ private:
     node->loc = e->loc;
     if (e->kind == ExprAST::Kind::Concat) {
       node->kind = StructuredExpr::Kind::Concat;
-      for (const auto &ch : e->children)
-        node->args.push_back(translateExpr(ch.get(), 0));
+      for (const auto &ch : e->children) {
+        const ExprEvalInfo ci = elab_.analyzeExpr(ch.get(), false, 0);
+        node->args.push_back(translateExpr(ch.get(), ci.w.s));
+      }
       return node;
     }
     auto cnt = elab_.evalConstIntExpr(e->children[0].get(), 0);
+    const ExprEvalInfo ei =
+        elab_.analyzeExpr(e->children[1].get(), false, 0);
     node->kind = StructuredExpr::Kind::Replicate;
     node->replicateCount =
         (cnt && *cnt > 0) ? static_cast<unsigned>(*cnt) : 1U;
-    node->args.push_back(translateExpr(e->children[1].get(), 0));
+    node->args.push_back(translateExpr(e->children[1].get(), ei.w.s));
     return node;
   }
 
   std::shared_ptr<StructuredExpr>
   translateUnaryExpr(const ExprAST *e, const ExprEvalInfo &info,
                      unsigned hintWidth) {
-    unsigned outW = 32U;
-    if (info.kind == ExprEvalInfo::Kind::SizedSig)
-      outW = info.w.s;
-    else if (hintWidth > 0)
-      outW = hintWidth;
+    const ExprAST *subAst = e->children[0].get();
+    const ExprEvalInfo subInfo = elab_.analyzeExpr(subAst, false, 0);
+    const bool isWidthContextUnary = (e->unaryOp == UnaryOpKind::Negate ||
+                                      e->unaryOp == UnaryOpKind::Plus ||
+                                      e->unaryOp == UnaryOpKind::BitNot);
+    unsigned outW = 1U;
+    unsigned subHint =
+        (subInfo.kind == ExprEvalInfo::Kind::UnsizedInt) ? 1U : subInfo.w.s;
+    if (isWidthContextUnary) {
+      outW = (info.kind == ExprEvalInfo::Kind::SizedSig)
+                 ? std::max({1U, hintWidth, info.w.s})
+                 : std::max(1U, hintWidth > 0 ? hintWidth : 32U);
+      subHint = outW;
+    }
     auto node = std::make_shared<StructuredExpr>();
     node->kind = StructuredExpr::Kind::Unary;
     node->unaryOp = e->unaryOp;
     node->width = std::max(1U, outW);
     node->loc = e->loc;
-    node->args.push_back(translateExpr(e->children[0].get(), outW));
+    node->args.push_back(translateExpr(subAst, subHint));
     return node;
   }
 
@@ -1310,15 +1376,13 @@ private:
     return node;
   }
 
-  bool shouldFoldElabOnlyExpr(const ExprAST *e,
-                              const ExprEvalInfo &info) const {
+  static bool shouldFoldElabOnlyExpr(const ExprAST *e,
+                                     const ExprEvalInfo &info) {
     if (info.kind != ExprEvalInfo::Kind::UnsizedInt)
       return false;
-    if (e->kind == ExprAST::Kind::Ident || e->kind == ExprAST::Kind::UIntLit ||
-        e->kind == ExprAST::Kind::Cond) {
-      return false;
-    }
-    return exprUsesElabOnlyValue(e);
+    return e->kind != ExprAST::Kind::Ident &&
+           e->kind != ExprAST::Kind::UIntLit &&
+           e->kind != ExprAST::Kind::Cond;
   }
 
   std::shared_ptr<StructuredExpr> translateExpr(const ExprAST *e,
@@ -1461,6 +1525,12 @@ private:
     if (sym.kind == SymbolEntry::Kind::Mem) {
       unsigned minAddrW =
           std::max(1U, log2Ceil32(std::max(2U, sym.memDepth)));
+      const ExprEvalInfo idxInfo =
+          elab_.analyzeExpr(lhs->children[1].get(), false, 0);
+      if (idxInfo.kind == ExprEvalInfo::Kind::UnsizedInt &&
+          !idxInfo.intVal.isNegative()) {
+        minAddrW = std::max(minAddrW, idxInfo.intVal.getActiveBits());
+      }
       out.kind = StructuredAssignTarget::Kind::MemWord;
       out.width = sym.width;
       out.indexExpr = translateExpr(lhs->children[1].get(), minAddrW);
@@ -2264,7 +2334,7 @@ std::vector<std::string> seedRootSpecializations(
     const auto &m = unit.modules[modIdx];
     const auto &d = unit.declares[declIdx];
     const auto &lexEnv = registry.lookupEnv(&m);
-    if (hasMissingRequiredParam(d, lexEnv))
+    if (hasMissingRequiredParam(d, lexEnv) && byAny.count(m.name) > 0)
       continue;
     bool isExplicitTop =
         (!summary.requestedTop.empty() && m.name == summary.requestedTop);
@@ -2280,7 +2350,7 @@ std::vector<std::string> seedRootSpecializations(
     computeDeclareDefaults(d, lexEnv, defInts, defStrs);
     ModuleParamOverrides ov;
     SpecializationKey key = makeKeyFromScope(d, defInts, defStrs, ov);
-    rootNames.push_back(registry.intern(d, &m, key, ov));
+    rootNames.push_back(registry.intern(d, &m, key, ov, /*preferBaseName=*/true));
   }
 
   if (rootNames.empty() && !summary.modulesToElaborate.empty()) {
@@ -2288,13 +2358,14 @@ std::vector<std::string> seedRootSpecializations(
     const auto &m = unit.modules[modIdx];
     const auto &d = unit.declares[declIdx];
     const auto &lexEnv = registry.lookupEnv(&m);
-    if (!hasMissingRequiredParam(d, lexEnv)) {
+    if (!hasMissingRequiredParam(d, lexEnv) || byAny.count(m.name) == 0) {
       std::unordered_map<std::string, std::optional<int32_t>> defInts;
       std::unordered_map<std::string, std::optional<std::string>> defStrs;
       computeDeclareDefaults(d, lexEnv, defInts, defStrs);
       ModuleParamOverrides ov;
       SpecializationKey key = makeKeyFromScope(d, defInts, defStrs, ov);
-      rootNames.push_back(registry.intern(d, &m, key, ov));
+      rootNames.push_back(
+          registry.intern(d, &m, key, ov, /*preferBaseName=*/true));
     }
   }
   return rootNames;

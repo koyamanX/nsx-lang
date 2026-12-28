@@ -397,6 +397,40 @@ def resolve (d1 d2 : Vec4) (w : Nat) : Vec4 :=
     (resolve d1 d2 w).length = w := by
   simp [resolve]
 
+def udiv (a b : Vec4) (w : Nat) : Vec4 :=
+  match (resizeUnsigned a w).toNat?, (resizeUnsigned b w).toNat? with
+  | some x, some y => if y == 0 then allX w else ofNat w ((x / y) % (1 <<< w))
+  | _, _ => allX w
+
+def umod (a b : Vec4) (w : Nat) : Vec4 :=
+  match (resizeUnsigned a w).toNat?, (resizeUnsigned b w).toNat? with
+  | some x, some y => if y == 0 then allX w else ofNat w ((x % y) % (1 <<< w))
+  | _, _ => allX w
+
+def toSignedInt? (v : Vec4) : Option Int :=
+  match v.toNat? with
+  | some x =>
+    let w := v.length
+    if w == 0 then some 0
+    else if x >= (1 <<< (w - 1)) then some (Int.ofNat x - Int.ofNat (1 <<< w))
+    else some (Int.ofNat x)
+  | none => none
+
+def cmpSigned (pred : String) (a b : Vec4) : Vec4 :=
+  let w := Nat.max a.length b.length
+  let a' := resizeSigned a w
+  let b' := resizeSigned b w
+  match toSignedInt? a', toSignedInt? b' with
+  | some x, some y =>
+    let res := match pred with
+      | "slt" => x < y
+      | "sle" => x <= y
+      | "sgt" => x > y
+      | "sge" => x >= y
+      | _ => false
+    [Bit4.ofBool res]
+  | _, _ => [Bit4.BX]
+
 end Vec4
 
 end NSX
