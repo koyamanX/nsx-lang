@@ -100,6 +100,16 @@ def verify_workspace_and_legal_compliance(repo_root: Path, repo_ver: str) -> Non
         content = legal_path.read_text(encoding="utf-8").strip()
         assert len(content) > 0, f"Required legal document must be non-empty: {legal_path}"
 
+    sync_self_test = subprocess.run(
+        [sys.executable, str(repo_root / "scripts" / "sync_project.py"), "--self-test"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert sync_self_test.returncode == 0, (
+        f"scripts/sync_project.py --self-test failed:\n{sync_self_test.stderr}\n{sync_self_test.stdout}"
+    )
+
 
 def _extract_indented_block(
     lines: list[str], start_idx: int, indent_prefix: str

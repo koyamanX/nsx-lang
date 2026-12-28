@@ -43,7 +43,11 @@ EPIC_TASK_ITEM_RE = re.compile(
 UNCHECKED_TASK_ITEM_RE = re.compile(
     rf"^{_TASK_MARKER_PREFIX}\[ \]", re.MULTILINE
 )
-_FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}[^`\r\n]*|~{3,}[^\r\n]*)$")
+_FENCE_OPEN_TOKEN_RE = re.compile(r"^(`{3,}[^`]*|~{3,}.*)$")
+_LIST_MARKER_AT_RE = re.compile(r"^([-*+]|\d{1,9}[.)])(?=[ \t]|$)")
+_THEMATIC_BREAK_RE = re.compile(
+    r"^(?:-[ \t]*){3,}$|^(?:\*[ \t]*){3,}$|^(?:_[ \t]*){3,}$"
+)
 
 REQUIRED_STATUSES = ("Todo", "In Progress", "In Review", "Done")
 ACTIVE_BASE_BRANCHES = frozenset({"develop", "master"})
@@ -147,42 +151,123 @@ def run_gh_rest_paginated(endpoint: str) -> list[dict[str, Any]]:
     return results
 
 
-def _is_closing_fence(line: str, fence_char: str, min_len: int) -> bool:
-    stripped = line.rstrip("\r\n")
-    lstripped = stripped.lstrip(" ")
-    if len(stripped) - len(lstripped) > 3:
-        return False
-    run = len(lstripped) - len(lstripped.lstrip(fence_char))
-    return run >= min_len and lstripped[run:].strip(" \t") == ""
+def _measure_indent(
+    raw: str, start_idx: int = 0, start_col: int = 0
+) -> tuple[int, int]:
+    idx = start_idx
+    col = start_col
+    length = len(raw)
+    while idx < length:
+        ch = raw[idx]
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - (col % 4)
+        else:
+            break
+        idx += 1
+    return idx, col
+
+
+def _is_closing_fence_token(text: str, fence_char: str, min_len: int) -> bool:
+    run = len(text) - len(text.lstrip(fence_char))
+    return run >= min_len and text[run:].strip(" \t") == ""
+
+
+def _update_list_containers(
+    raw: str, idx: int, col: int, containers: list[list[int]]
+) -> tuple[int, int, int]:
+    while containers and col < containers[-1][0]:
+        containers.pop()
+    for entry in containers:
+        entry[1] = 1
+    base_col = containers[-1][0] if containers else 0
+    while idx < len(raw) and col - base_col <= 3:
+        tail = raw[idx:]
+        if _THEMATIC_BREAK_RE.match(tail) is not None:
+            break
+        match = _LIST_MARKER_AT_RE.match(tail)
+        if match is None:
+            break
+        marker_len = len(match.group(1))
+        after_idx = idx + marker_len
+        after_col = col + marker_len
+        next_idx, next_col = _measure_indent(raw, after_idx, after_col)
+        if next_idx == len(raw):
+            base_col = after_col + 1
+            containers.append([base_col, 0])
+            return next_idx, base_col, base_col
+        ws_cols = next_col - after_col
+        base_col = after_col + (ws_cols if ws_cols <= 4 else 1)
+        containers.append([base_col, 1])
+        idx, col = next_idx, next_col
+    return idx, col, base_col
+
+
+@dataclass
+class _FenceScanner:
+    segments: list[tuple[bool, str]] = field(default_factory=list)
+    buf: list[str] = field(default_factory=list)
+    containers: list[list[int]] = field(default_factory=list)
+    in_fence: bool = False
+    fence_char: str = ""
+    fence_len: int = 0
+    fence_offset: int = 0
+
+    def flush(self, is_fenced: bool) -> None:
+        if self.buf:
+            self.segments.append((is_fenced, "".join(self.buf)))
+            self.buf = []
+
+    def process_prose_line(self, line: str, raw: str) -> None:
+        idx, col = _measure_indent(raw)
+        if idx == len(raw):
+            while self.containers and self.containers[-1][1] == 0:
+                self.containers.pop()
+            self.buf.append(line)
+            return
+        idx, col, base_col = _update_list_containers(
+            raw, idx, col, self.containers
+        )
+        if idx < len(raw) and col - base_col <= 3:
+            tail = raw[idx:]
+            if _FENCE_OPEN_TOKEN_RE.match(tail) is not None:
+                self.flush(False)
+                self.fence_char = tail[0]
+                self.fence_len = len(tail) - len(tail.lstrip(self.fence_char))
+                self.fence_offset = base_col
+                self.in_fence = True
+        self.buf.append(line)
+
+    def feed_line(self, line: str) -> None:
+        raw = line.rstrip("\r\n")
+        if not self.in_fence:
+            self.process_prose_line(line, raw)
+            return
+        idx, col = _measure_indent(raw)
+        if idx < len(raw) and col < self.fence_offset:
+            self.flush(True)
+            self.in_fence = False
+            self.process_prose_line(line, raw)
+            return
+        self.buf.append(line)
+        if (
+            idx < len(raw)
+            and col - self.fence_offset <= 3
+            and _is_closing_fence_token(
+                raw[idx:], self.fence_char, self.fence_len
+            )
+        ):
+            self.flush(True)
+            self.in_fence = False
 
 
 def _split_markdown_fenced_blocks(markdown_text: str) -> list[tuple[bool, str]]:
-    segments: list[tuple[bool, str]] = []
-    buf: list[str] = []
-    in_fence = False
-    fence_char = ""
-    fence_len = 0
+    scanner = _FenceScanner()
     for line in markdown_text.splitlines(keepends=True):
-        if not in_fence:
-            match = _FENCE_OPEN_RE.match(line.rstrip("\r\n"))
-            if match is not None:
-                if buf:
-                    segments.append((False, "".join(buf)))
-                    buf = []
-                token = match.group(1)
-                fence_char = token[0]
-                fence_len = len(token) - len(token.lstrip(fence_char))
-                in_fence = True
-            buf.append(line)
-        else:
-            buf.append(line)
-            if _is_closing_fence(line, fence_char, fence_len):
-                segments.append((True, "".join(buf)))
-                buf = []
-                in_fence = False
-    if buf:
-        segments.append((in_fence, "".join(buf)))
-    return segments
+        scanner.feed_line(line)
+    scanner.flush(scanner.in_fence)
+    return scanner.segments
 
 
 def strip_fenced_code_blocks(markdown_text: str) -> str:
@@ -826,11 +911,82 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print planned mutations without modifying GitHub issues or Project items.",
     )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run built-in Markdown list-container fence and Epic checklist regression tests.",
+    )
     return parser.parse_args(argv)
+
+
+def _assert_list_container_fence_cases() -> None:
+    c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
+
+    # Form 1: inline list-item fence opener (`- ```text`) with indented closer
+    body_inline = (
+        "- [ ] #2\n"
+        "- ```text\n"
+        "  - [ ] #2\n"
+        "  ```\n"
+        "- [ ] Finish verification\n"
+    )
+    e_inline = IssueRecord(1, "N1", "open", "E1", body_inline, "v1.0.0", sub_issues=[2])
+    assert _tick_closed_epic_children("o/r", e_inline, {1: e_inline, 2: c2}, True)
+    assert "  - [ ] #2\n" in e_inline.body
+    assert not _is_epic_completed(e_inline, {1: e_inline, 2: c2})
+
+    # Form 2: fence indented 4 spaces beneath `- Example:`
+    body_indented = (
+        "- [ ] #2\n"
+        "- Example:\n"
+        "    ```markdown\n"
+        "    - [ ] #2\n"
+        "    ```\n"
+    )
+    e_ind = IssueRecord(3, "N3", "open", "E3", body_indented, "v1.0.0", sub_issues=[2])
+    assert _tick_closed_epic_children("o/r", e_ind, {3: e_ind, 2: c2}, True)
+    assert e_ind.body.startswith("- [x] #2\n")
+    assert "    - [ ] #2\n" in e_ind.body
+    assert _is_epic_completed(e_ind, {3: e_ind, 2: c2})
+
+    # Form 3: unclosed fence indented beneath `- Example:` ended by sibling item
+    body_unclosed = (
+        "- [x] #2\n"
+        "- Example:\n"
+        "  ```\n"
+        "  - [ ] #2\n"
+        "- [ ] Finish verification\n"
+    )
+    e_unc = IssueRecord(4, "N4", "open", "E4", body_unclosed, "v1.0.0", sub_issues=[2])
+    assert not _tick_closed_epic_children("o/r", e_unc, {4: e_unc, 2: c2}, True)
+    assert "  - [ ] #2\n" in e_unc.body
+    assert not _is_epic_completed(e_unc, {4: e_unc, 2: c2})
+
+
+def run_self_tests() -> None:
+    _assert_list_container_fence_cases()
+
+    c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
+    for marker in ("* [ ] Finish", "+ [ ] Docs", "1. [ ] Step", "2) [ ] Step"):
+        ep = IssueRecord(5, "N5", "open", "E5", f"- [x] #2\n{marker}\n", "v1.0.0", sub_issues=[2])
+        assert not _is_epic_completed(ep, {5: ep, 2: c2})
+
+    parent = IssueRecord(10, "N10", "open", "P", "- [ ] #11\n- [ ] #20\n", "v1.0.0", sub_issues=[11, 20])
+    leaf11 = IssueRecord(11, "N11", "closed", "L11", "", "v1.0.0")
+    sub20 = IssueRecord(20, "N20", "open", "S20", "* [ ] #21\n", "v1.0.0", sub_issues=[21])
+    leaf21 = IssueRecord(21, "N21", "closed", "L21", "", "v1.0.0")
+    closed_cnt, updated_cnt = sync_merged_pr_closures_and_epic_checklists(
+        "o/r", {10: parent, 11: leaf11, 20: sub20, 21: leaf21}, {}, True
+    )
+    assert (closed_cnt, updated_cnt) == (2, 2)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.self_test:
+        run_self_tests()
+        print("[project-sync] self-tests OK")
+        return 0
     issues = fetch_repository_issues(args.repo)
     prs = fetch_repository_prs(args.repo)
 
