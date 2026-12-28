@@ -37,12 +37,6 @@ const char *portDirToJson(StructuredPort::Dir dir) {
   return "inout";
 }
 
-bool shouldPreserveDebugSvSignals(const CompileConfig &cfg) {
-  return cfg.debugMode || (cfg.optLevel == OptLevel::O0) ||
-         (cfg.compatMode == CompatMode::Nsl &&
-          cfg.target == CompileTarget::Sim);
-}
-
 std::string fsmLogicalDisplayName(const std::string &rawName) {
   if (rawName.empty() || rawName == "__fsm_0")
     return "FSM";
@@ -334,8 +328,7 @@ void writeTopPortsSection(std::ostringstream &os,
 }
 
 void writeTopWiresSection(std::ostringstream &os, const ModuleDebugBundle &top,
-                          const CoreModule *flatCore,
-                          const CompileConfig &cfg) {
+                          const CoreModule *flatCore) {
   os << "[";
   bool first = true;
   std::unordered_set<std::string> seen;
@@ -347,16 +340,11 @@ void writeTopWiresSection(std::ostringstream &os, const ModuleDebugBundle &top,
     if (top.funcSelfEnables.count(s.logicalName) > 0)
       continue;
     seen.insert(s.logicalName);
-    const bool emitted = isWireSymbolPreservedInSv(cfg, s.logicalName);
     if (!first)
       os << ",";
     first = false;
-    os << "{\"name\":\"" << jsonEscape(s.logicalName) << "\",\"sv_name\":";
-    if (emitted)
-      os << "\"" << jsonEscape(s.svIdent) << "\"";
-    else
-      os << "null";
-    os << ",\"emitted\":" << jsonBool(emitted) << ",\"width\":" << s.width
+    os << "{\"name\":\"" << jsonEscape(s.logicalName) << "\",\"sv_name\":\""
+       << jsonEscape(s.svIdent) << "\",\"emitted\":true,\"width\":" << s.width
        << ",\"loc\":";
     writeJsonLoc(
         os, lookupLocOrFallback(top.locByLogical, s.logicalName, top.mod->loc));
@@ -591,11 +579,9 @@ void emitInstanceFsmSignals(std::ostringstream &os, bool &first,
 void emitSingleDeclaredSignal(std::ostringstream &os, bool &first,
                               const InstanceVisitRecord &instRec,
                               const EmittedSignalSpec &s,
-                              const StructRegistry &structs,
-                              const CompileConfig &cfg) {
+                              const StructRegistry &structs) {
   const auto &b = *instRec.bundle;
   const char *kind = "wire";
-  bool emitted = true;
   if (b.funcSelfEnables.count(s.logicalName) > 0) {
     kind = "func_self";
   } else if (b.procEnables.count(s.logicalName) > 0) {
@@ -607,8 +593,6 @@ void emitSingleDeclaredSignal(std::ostringstream &os, bool &first,
     kind = "mem";
   } else if (s.kind == StructuredSignal::Kind::Reg) {
     kind = "reg";
-  } else {
-    emitted = isWireSymbolPreservedInSv(cfg, s.logicalName);
   }
 
   SignalIdentityJson id{
@@ -616,10 +600,10 @@ void emitSingleDeclaredSignal(std::ostringstream &os, bool &first,
       s.logicalName,
       joinTwoParts(instRec.logicalPath, ".", s.logicalName),
       instRec.logicalPath,
-      emitted ? &s.svIdent : nullptr,
-      emitted ? joinTwoParts(instRec.svPath, ".", s.svIdent) : std::string(),
+      &s.svIdent,
+      joinTwoParts(instRec.svPath, ".", s.svIdent),
       s.width,
-      emitted};
+      true};
   writeSignalCommonPrefix(os, first, id);
   os << ",\"signed\":" << jsonBool(s.isSigned);
   if (s.kind == StructuredSignal::Kind::Mem) {
@@ -655,26 +639,30 @@ SourceLoc resolveInterconnectLoc(const ModuleDebugBundle &b,
 
 void emitInstanceHelperAndInterconnectSignals(
     std::ostringstream &os, bool &first, const InstanceVisitRecord &instRec,
-    const StructRegistry &structs) {
+    const StructRegistry &structs, bool includeBehavioralHelpers) {
   const auto &b = *instRec.bundle;
-  for (const auto &es : b.seqBundle.extraSignals) {
-    const char *kind = "helper";
-    if (b.procControlWireSvs.count(es.svIdent) > 0)
-      kind = "proc_control";
-    else if (b.seqHelperSvs.count(es.svIdent) > 0)
-      kind = "seq_state";
-    SignalIdentityJson id{kind,
-                          es.logicalName,
-                          joinTwoParts(instRec.logicalPath, ".", es.logicalName),
-                          instRec.logicalPath,
-                          &es.svIdent,
-                          joinTwoParts(instRec.svPath, ".", es.svIdent),
-                          es.width,
-                          true};
-    writeSignalCommonPrefix(os, first, id);
-    os << ",\"loc\":";
-    writeJsonLoc(os, lookupLocOrFallback(b.extraLocBySv, es.svIdent, b.mod->loc));
-    os << "}";
+  if (includeBehavioralHelpers) {
+    for (const auto &es : b.seqBundle.extraSignals) {
+      const char *kind = "helper";
+      if (b.procControlWireSvs.count(es.svIdent) > 0)
+        kind = "proc_control";
+      else if (b.seqHelperSvs.count(es.svIdent) > 0)
+        kind = "seq_state";
+      SignalIdentityJson id{
+          kind,
+          es.logicalName,
+          joinTwoParts(instRec.logicalPath, ".", es.logicalName),
+          instRec.logicalPath,
+          &es.svIdent,
+          joinTwoParts(instRec.svPath, ".", es.svIdent),
+          es.width,
+          true};
+      writeSignalCommonPrefix(os, first, id);
+      os << ",\"loc\":";
+      writeJsonLoc(
+          os, lookupLocOrFallback(b.extraLocBySv, es.svIdent, b.mod->loc));
+      os << "}";
+    }
   }
   for (const auto &net : b.plan.interconnectNets) {
     SignalIdentityJson id{"interconnect",
@@ -720,22 +708,21 @@ void writeDebugSignalsSection(std::ostringstream &os,
                               const std::vector<InstanceVisitRecord> &visits,
                               const StructRegistry &structs,
                               const CoreModule *flatCore,
-                              const CompileConfig &cfg,
-                              const std::string &topSvName) {
-  const bool emitHelpers = shouldPreserveDebugSvSignals(cfg);
+                              const std::string &topSvName,
+                              bool includeBehavioralHelpers) {
   os << "[";
   bool first = true;
   for (const auto &instRec : visits) {
-    if (instRec.bundle == nullptr || instRec.bundle->mod == nullptr ||
-        instRec.bundle->mod->isExternal) {
+    if (instRec.bundle == nullptr || instRec.bundle->mod == nullptr)
       continue;
-    }
     emitInstancePortSignals(os, first, instRec, structs);
+    if (instRec.bundle->mod->isExternal)
+      continue;
     emitInstanceFsmSignals(os, first, instRec);
     for (const auto &s : instRec.bundle->plan.signals)
-      emitSingleDeclaredSignal(os, first, instRec, s, structs, cfg);
-    if (emitHelpers)
-      emitInstanceHelperAndInterconnectSignals(os, first, instRec, structs);
+      emitSingleDeclaredSignal(os, first, instRec, s, structs);
+    emitInstanceHelperAndInterconnectSignals(
+        os, first, instRec, structs, includeBehavioralHelpers);
   }
   emitLoweredCoreInternalWires(os, first, topSvName, flatCore);
   os << "]";
@@ -745,7 +732,8 @@ void writeDebugSignalsSection(std::ostringstream &os,
 
 std::string emitDebugSymbolMapJson(const StructuredProgram &prog,
                                    const CoreModule *flatCore,
-                                   const CompileConfig &cfg) {
+                                   const CompileConfig &cfg,
+                                   bool includeBehavioralHelpers) {
   const StructuredModule *topMod = selectTopStructuredModule(prog, flatCore);
   if (topMod == nullptr)
     return (flatCore != nullptr) ? coreModuleToDebugMapJson(*flatCore) : "{}\n";
@@ -792,7 +780,7 @@ std::string emitDebugSymbolMapJson(const StructuredProgram &prog,
   os << ",\"ports\":";
   writeTopPortsSection(os, topIt->second);
   os << ",\"wires\":";
-  writeTopWiresSection(os, topIt->second, flatCore, cfg);
+  writeTopWiresSection(os, topIt->second, flatCore);
   os << ",\"registers\":";
   writeTopRegistersSection(os, topIt->second);
   os << ",\"memories\":";
@@ -800,7 +788,8 @@ std::string emitDebugSymbolMapJson(const StructuredProgram &prog,
   os << ",\"fsm_states\":";
   writeTopFsmStatesSection(os, topIt->second);
   os << ",\"signals\":";
-  writeDebugSignalsSection(os, visits, structs, flatCore, cfg, topSvName);
+  writeDebugSignalsSection(os, visits, structs, flatCore, topSvName,
+                           includeBehavioralHelpers);
   os << "}\n";
   return os.str();
 }

@@ -104,7 +104,8 @@ std::string emitDebugSV(const StructuredProgram &prog,
 /// for the target top module and all descendant instances.
 std::string emitDebugSymbolMapJson(const StructuredProgram &prog,
                                    const CoreModule *flatCore,
-                                   const CompileConfig &cfg);
+                                   const CompileConfig &cfg,
+                                   bool includeBehavioralHelpers = true);
 
 } // namespace nsx::fe
 

@@ -219,8 +219,7 @@ struct CliOptions {
            !emitDebugSVPath.empty();
   }
   bool needsStructuredIR() const {
-    return config.elaborateSpecializations || hasStructuredArtifactFlag() ||
-           !config.emitDebugMapPath.empty();
+    return config.elaborateSpecializations || hasStructuredArtifactFlag();
   }
 };
 
@@ -1329,8 +1328,13 @@ bool emitDebugMapIfRequested(const CliOptions &opts,
   }
   if (!checkNsxcDebugMapNoCollisions(opts, extra))
     return false;
+  const bool hasDebugSvOutput =
+      !opts.emitDebugSVPath.empty() || !opts.emitDebugSVDeclPath.empty();
   std::string payload =
-      emitDebugSymbolMapJson(structuredProg, selectedMod, opts.config);
+      hasDebugSvOutput
+          ? emitDebugSymbolMapJson(structuredProg, selectedMod, opts.config,
+                                   !opts.emitDebugSVPath.empty())
+          : coreModuleToDebugMapJson(*selectedMod);
   if (opts.hasAutoDerivedDebugMap) {
     std::string err;
     if (!writeAutoDerivedDebugMapFile(opts.config.emitDebugMapPath, payload,

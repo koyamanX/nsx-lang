@@ -816,6 +816,95 @@ def _stage_test_sources(root: Path) -> tuple[Path, list[Path], Path]:
     return inc_dir, [sub_nsx, top_nsx], kw_nsx
 
 
+def _verify_external_blackbox_ports(exe: Path, wdir: Path) -> None:
+    ext_src = wdir / "ext_top.nsx"
+    ext_src.write_text(
+        "declare ExtBlackbox { input a[4]; output y[4]; }\n"
+        "declare ExtHost { input x[4]; output z[4]; }\n"
+        "module ExtHost { ExtBlackbox u_ext; u_ext.a = x; z = u_ext.y; }\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    ext_sv = wdir / "ext_top.sv"
+    ext_map = wdir / "ext_top.debug.json"
+    r_ext = run_cmd(
+        [
+            str(exe),
+            "--check",
+            "--debug",
+            "--emit-debug-sv",
+            str(ext_sv),
+            "--emit-debug-map",
+            str(ext_map),
+            str(ext_src),
+        ]
+    )
+    assert r_ext.returncode == 0, r_ext.stderr
+    ext_dmap = json.loads(ext_map.read_text(encoding="utf-8"))
+    ext_ports = {
+        s["logical_path"]: s
+        for s in ext_dmap["signals"]
+        if s["instance"] == "ExtHost.u_ext" and s["kind"] == "port"
+    }
+    assert {"ExtHost.u_ext.a", "ExtHost.u_ext.y"} <= set(ext_ports)
+
+
+def _verify_decl_o2_and_external_debug_map(
+    exe: Path, inc_dir: Path, src_files: list[Path], wdir: Path
+) -> None:
+    attr = "/* verilator public_flat_rd */"
+    decl_sv = wdir / "hier_decl.sv"
+    decl_map = wdir / "hier_decl.debug.json"
+    r_decl = run_cmd(
+        [
+            str(exe),
+            "--check",
+            "-I",
+            str(inc_dir),
+            "--top",
+            "HierDebugTop",
+            "--debug",
+            "--emit-debug-sv-decl",
+            str(decl_sv),
+            "--emit-debug-map",
+            str(decl_map),
+            *[str(f) for f in src_files],
+        ]
+    )
+    assert r_decl.returncode == 0, r_decl.stderr
+    decl_txt = decl_sv.read_text(encoding="utf-8")
+    assert f"input logic feed_en {attr}" in decl_txt
+    assert f"state_t state {attr};" in decl_txt
+    assert f"logic [7:0] top_unused_probe {attr};" in decl_txt
+
+    o2_sv = wdir / "hier_o2_dbg.sv"
+    o2_map = wdir / "hier_o2_dbg.debug.json"
+    r_o2 = run_cmd(
+        [
+            str(exe),
+            "--check",
+            "-O2",
+            "-I",
+            str(inc_dir),
+            "--top",
+            "HierDebugTop",
+            "--emit-debug-sv",
+            str(o2_sv),
+            "--emit-debug-map",
+            str(o2_map),
+            *[str(f) for f in src_files],
+        ]
+    )
+    assert r_o2.returncode == 0, r_o2.stderr
+    o2_dmap = json.loads(o2_map.read_text(encoding="utf-8"))
+    o2_wires = {w["name"]: w for w in o2_dmap["wires"]}
+    assert o2_wires["top_unused_probe"]["emitted"] is True
+    assert o2_wires["top_unused_probe"]["sv_name"] == "top_unused_probe"
+    o2_sigs = {s["logical_path"]: s for s in o2_dmap["signals"] if s["emitted"]}
+    assert o2_sigs["HierDebugTop.lanes[0].scr.scr_probe_unused"]["sv_name"] == "scr_probe_unused"
+    _verify_external_blackbox_ports(exe, wdir)
+
+
 def _verify_auto_derived_debug_map(
     exe: Path, firtool: Path, inc_dir: Path, src_files: list[Path], wdir: Path, dmap: dict
 ) -> None:
@@ -837,7 +926,32 @@ def _verify_auto_derived_debug_map(
     )
     assert r_auto.returncode == 0, r_auto.stderr
     auto_map = wdir / "auto_circt.debug.json"
-    assert auto_map.is_file() and json.loads(auto_map.read_text(encoding="utf-8")) == dmap
+    assert auto_map.is_file()
+    flat_dmap = json.loads(auto_map.read_text(encoding="utf-8"))
+    assert [i["logical_path"] for i in flat_dmap["instances"]] == ["HierDebugTop"]
+
+    auto_sv2 = wdir / "auto_with_dbg_sv.sv"
+    paired_dbg_sv = wdir / "paired_dbg.sv"
+    r_auto2 = run_cmd(
+        [
+            str(exe),
+            "--firtool",
+            str(firtool),
+            "-I",
+            str(inc_dir),
+            "--top",
+            "HierDebugTop",
+            "--debug",
+            "--output",
+            str(auto_sv2),
+            "--emit-debug-sv",
+            str(paired_dbg_sv),
+            *[str(f) for f in src_files],
+        ]
+    )
+    assert r_auto2.returncode == 0, r_auto2.stderr
+    auto_map2 = wdir / "auto_with_dbg_sv.debug.json"
+    assert auto_map2.is_file() and json.loads(auto_map2.read_text(encoding="utf-8")) == dmap
 
 
 def main() -> int:
@@ -865,6 +979,7 @@ def main() -> int:
                 exe, src_files, inc_dir, circt_verilog, wdir
             )
             verify_debug_map_contents(dmap)
+            _verify_decl_o2_and_external_debug_map(exe, inc_dir, src_files, wdir)
             if is_nsxc and firtool is not None:
                 _verify_auto_derived_debug_map(exe, firtool, inc_dir, src_files, wdir, dmap)
             if verilator is not None and not ran_verilator:
