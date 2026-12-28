@@ -26,6 +26,8 @@ nsx_std_io = { path = "../stdlib/io" }
 
 `nsx check` / `nsx build` / `nsx verify` / `nsx test` 実行時、依存パッケージの `build.sources` がトポロジカル順で先に解決されるため（`CLI-1.1-009`）、利用側ソースからそのまま `SyncFifo u(DATA_W = 16, ADDR_W = 4);` のようにインスタンス化できます（単体ファイル単位で `nsxc` にかける場合は対応する `.nsxh` を `#include` します）。
 
+> **配布パッケージ同梱パス**：公式配布アーカイブ（`.tar.gz` / `.zip`）、Linux パッケージ（`.deb` / `.rpm`）、および公式 Docker コンテナには `<prefix>/share/nsx/stdlib/<pkg>`（例：`.deb`/`.rpm` では `/usr/share/nsx/stdlib/fifo`、Docker では `/usr/local/share/nsx/stdlib/fifo`）として `stdlib/` 一式が同梱されています。
+
 ---
 
 ## 2. `nsx_std_fifo`（`stdlib/fifo`）

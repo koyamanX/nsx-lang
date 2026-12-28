@@ -1,0 +1,603 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""E2E verification for multi-OS installed NSX packages, VSIX archive, and Pages site (#181)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import BinaryIO
+import zipfile
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+STDLIB_PACKAGES = ("fifo", "arbiter", "sram", "sync", "io")
+FORBIDDEN_STDLIB_DIRS = {"target", "build", "__pycache__"}
+
+
+def resolve_version(cli_ver: str | None) -> str:
+    """Resolve expected NSX package version from CLI argument or top-level VERSION file."""
+    if cli_ver and cli_ver.strip():
+        return cli_ver.strip()
+    return (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+
+
+def make_isolated_env(work_dir: Path) -> dict[str, str]:
+    """Build a minimal OS environment without build-tree or SDK PATH entries."""
+    if os.name == "nt":
+        sys_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+        env = {
+            "SystemRoot": sys_root,
+            "WINDIR": sys_root,
+            "PATH": f"{sys_root}\\System32;{sys_root}",
+            "PATHEXT": os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD"),
+            "TEMP": str(work_dir),
+            "TMP": str(work_dir),
+            "USERPROFILE": str(work_dir),
+        }
+        if "COMSPEC" in os.environ:
+            env["COMSPEC"] = os.environ["COMSPEC"]
+        return env
+    return {
+        "HOME": str(work_dir),
+        "PATH": "/usr/bin:/bin",
+        "TMPDIR": str(work_dir),
+        "LC_ALL": "C.UTF-8",
+    }
+
+
+def run_cmd(
+    cmd: list[str], cwd: Path, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run a command capturing stdout/stderr and asserting exit code 0."""
+    res = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise AssertionError(
+            f"Command failed (rc={res.returncode}) in {cwd}: {' '.join(cmd)}\n"
+            f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+        )
+    return res
+
+
+def _write_jsonrpc_frame(stream: BinaryIO, message: dict[str, object]) -> None:
+    """Serialize and flush a single LSP Content-Length JSON-RPC 2.0 frame."""
+    payload = json.dumps(message, separators=(",", ":")).encode("utf-8")
+    header = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
+    stream.write(header + payload)
+    stream.flush()
+
+
+def _read_jsonrpc_response(
+    stream: BinaryIO, expected_id: int, stderr_stream: BinaryIO | None
+) -> dict[str, object]:
+    """Read LSP frames until the response matching expected_id arrives."""
+    while True:
+        body_len = -1
+        while True:
+            raw_line = stream.readline()
+            if not raw_line:
+                err_txt = (
+                    stderr_stream.read().decode("utf-8", errors="replace")
+                    if stderr_stream
+                    else ""
+                )
+                raise AssertionError(f"Unexpected EOF waiting for LSP id={expected_id}: {err_txt}")
+            text_line = raw_line.decode("ascii").rstrip("\r\n")
+            if not text_line:
+                break
+            if text_line.lower().startswith("content-length:"):
+                body_len = int(text_line.split(":", 1)[1].strip())
+        if body_len < 0:
+            raise AssertionError("LSP frame missing Content-Length header")
+        body = stream.read(body_len)
+        if len(body) != body_len:
+            raise AssertionError("Truncated LSP frame body")
+        parsed = json.loads(body.decode("utf-8"))
+        if parsed.get("id") == expected_id:
+            return parsed
+
+
+def _assert_lsp_initialize_result(init_msg: dict[str, object], expected_version: str) -> None:
+    """Validate capabilities and serverInfo in the nsxd initialize response."""
+    result = init_msg.get("result")
+    if not isinstance(result, dict):
+        raise AssertionError(f"Missing initialize result: {init_msg!r}")
+    caps = result.get("capabilities")
+    if not isinstance(caps, dict):
+        raise AssertionError(f"Missing server capabilities: {result!r}")
+    required_caps = (
+        "hoverProvider",
+        "definitionProvider",
+        "referencesProvider",
+        "documentSymbolProvider",
+        "documentFormattingProvider",
+        "documentRangeFormattingProvider",
+    )
+    missing = [key for key in required_caps if caps.get(key) is not True]
+    if missing:
+        raise AssertionError(f"Missing true capability flags {missing} in {caps!r}")
+    server_info = result.get("serverInfo")
+    if server_info != {"name": "nsxd", "version": expected_version}:
+        raise AssertionError(f"Unexpected serverInfo: {server_info!r} (expected {expected_version!r})")
+
+
+def _probe_lsp_hover(
+    stdin_stream: BinaryIO,
+    stdout_stream: BinaryIO,
+    stderr_stream: BinaryIO | None,
+    cwd: Path,
+) -> None:
+    """Open an in-memory NSX buffer and assert resolved 8-bit hover feedback."""
+    uri = (cwd / "lsp_probe.nsx").resolve().as_uri()
+    _write_jsonrpc_frame(
+        stdin_stream,
+        {
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "nsx",
+                    "version": 1,
+                    "text": "declare P { input x[8]; output y[8]; }\nmodule P { y = x; }\n",
+                }
+            },
+        },
+    )
+    _write_jsonrpc_frame(
+        stdin_stream,
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": 1, "character": 11},
+            },
+        },
+    )
+    hover_msg = _read_jsonrpc_response(stdout_stream, 2, stderr_stream)
+    hover_res = hover_msg.get("result")
+    contents = hover_res.get("contents") if isinstance(hover_res, dict) else None
+    hover_val = contents.get("value", "") if isinstance(contents, dict) else ""
+    if "`8`-bit `unsigned`" not in hover_val:
+        raise AssertionError(f"Unexpected hover response from installed nsxd: {hover_msg!r}")
+
+
+def verify_lsp_session(
+    nsxd_cmd: list[str],
+    expected_version: str,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    probe_hover: bool = False,
+) -> None:
+    """Verify nsxd over real LSP JSON-RPC initialize -> initialized -> shutdown -> exit."""
+    proc = subprocess.Popen(
+        nsxd_cmd,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    try:
+        _write_jsonrpc_frame(
+            proc.stdin,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"processId": None, "rootUri": None, "capabilities": {}},
+            },
+        )
+        _assert_lsp_initialize_result(
+            _read_jsonrpc_response(proc.stdout, 1, proc.stderr), expected_version
+        )
+        _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
+        if probe_hover:
+            _probe_lsp_hover(proc.stdin, proc.stdout, proc.stderr, cwd)
+
+        _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "id": 99, "method": "shutdown"})
+        shut_msg = _read_jsonrpc_response(proc.stdout, 99, proc.stderr)
+        if "result" not in shut_msg or shut_msg["result"] is not None:
+            raise AssertionError(f"Unexpected shutdown response: {shut_msg!r}")
+
+        _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "method": "exit"})
+        rc = proc.wait(timeout=10.0)
+        if rc != 0:
+            raise AssertionError(f"Expected nsxd exit status 0 after shutdown+exit, got {rc}")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5.0)
+        proc.stdin.close()
+        proc.stdout.close()
+        if proc.stderr:
+            proc.stderr.close()
+
+
+def _verify_installed_stdlib_tree(stdlib_dir: Path) -> None:
+    """Verify share/nsx/stdlib/ contains all 5 packages and zero transient build directories."""
+    if not (stdlib_dir / "README.md").is_file():
+        raise AssertionError(f"Missing installed stdlib README: {stdlib_dir / 'README.md'}")
+    expected_files = [
+        stdlib_dir / pkg / sub_rel
+        for pkg in STDLIB_PACKAGES
+        for sub_rel in ("nsx.toml", f"include/{pkg}.nsxh", f"src/{pkg}.nsx", f"tests/tb_{pkg}.nsx")
+    ]
+    missing = [str(p) for p in expected_files if not p.is_file()]
+    if missing:
+        raise AssertionError(f"Missing installed stdlib files: {missing}")
+    bad_entries = [
+        str(entry)
+        for entry in stdlib_dir.rglob("*")
+        if entry.name in FORBIDDEN_STDLIB_DIRS or entry.name == ".DS_Store" or entry.suffix == ".pyc"
+    ]
+    if bad_entries:
+        raise AssertionError(f"Transient build artifacts leaked into installed stdlib: {bad_entries}")
+
+
+def _verify_installed_files(prefix: Path, exe_sfx: str, require_firtool: bool) -> bool:
+    """Verify installed bin/, share/nsx/stdlib/, and share/doc/nsx-lang/ layout."""
+    missing_bins = [
+        str(prefix / "bin" / f"{tool}{exe_sfx}")
+        for tool in ("nsx", "nsxc", "nsxd", "nsx-opt")
+        if not (prefix / "bin" / f"{tool}{exe_sfx}").is_file()
+    ]
+    if missing_bins:
+        raise AssertionError(f"Missing installed binaries: {missing_bins}")
+    has_bundled_firtool = (prefix / "bin" / f"firtool{exe_sfx}").is_file()
+    if require_firtool and not has_bundled_firtool:
+        raise AssertionError(f"Missing bundled firtool binary: {prefix / 'bin' / f'firtool{exe_sfx}'}")
+
+    _verify_installed_stdlib_tree(prefix / "share" / "nsx" / "stdlib")
+
+    doc_dir = prefix / "share" / "doc" / "nsx-lang"
+    missing_docs = [
+        name
+        for name in ("LICENSE.md", "NOTICE.md", "README.md", "THIRD_PARTY_NOTICES.md")
+        if not (doc_dir / name).is_file()
+    ]
+    if missing_docs:
+        raise AssertionError(f"Missing installed legal/doc files in {doc_dir}: {missing_docs}")
+    notices = (doc_dir / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    if "](../LICENSE.md)" in notices or "](../NOTICE.md)" in notices:
+        raise AssertionError("Installed THIRD_PARTY_NOTICES.md still contains ../ relative links")
+    required_tokens = ("](LICENSE.md)", "](NOTICE.md)", "`nsxd`", "share/nsx/stdlib/", "`vscode-nsx`", "VitePress")
+    missing_tokens = [tok for tok in required_tokens if tok not in notices]
+    if missing_tokens:
+        raise AssertionError(f"Installed THIRD_PARTY_NOTICES.md missing tokens: {missing_tokens}")
+    return has_bundled_firtool
+
+
+def _verify_installed_stdlib_workflows(
+    nsx_exe: Path, stdlib_dir: Path, work_dir: Path, env: dict[str, str]
+) -> None:
+    """Test nsx verify --prove and nsx test both on copied stdlib/sync and via path dependency."""
+    copied_sync = work_dir / "copied_sync"
+    shutil.copytree(stdlib_dir / "sync", copied_sync)
+    run_cmd([str(nsx_exe), "fmt", "--check"], copied_sync, env=env)
+    run_cmd([str(nsx_exe), "lint", "--deny-warnings"], copied_sync, env=env)
+    run_cmd([str(nsx_exe), "verify", "--prove"], copied_sync, env=env)
+    run_cmd([str(nsx_exe), "test"], copied_sync, env=env)
+
+    consumer_dir = work_dir / "stdlib_consumer"
+    (consumer_dir / "src").mkdir(parents=True)
+    (consumer_dir / "tests").mkdir(parents=True)
+    sync_path_toml = (stdlib_dir / "sync").resolve().as_posix()
+    (consumer_dir / "nsx.toml").write_text(
+        '[package]\nname = "sync_consumer"\nversion = "0.1.0"\nedition = "1.0"\n\n'
+        '[build]\nsources = ["src/top.nsx"]\ntop = "SyncWrap"\n\n'
+        '[test]\nsources = ["tests/tb.nsx"]\n\n'
+        f'[dependencies]\nnsx_std_sync = {{ path = "{sync_path_toml}" }}\n',
+        encoding="utf-8",
+    )
+    (consumer_dir / "src" / "top.nsx").write_text(
+        "// SPDX-License-Identifier: Apache-2.0\n"
+        "declare SyncWrap { input din; output dout; }\n"
+        "module SyncWrap {\n"
+        "    Sync2FF cdc;\n"
+        "    cdc.d = din;\n"
+        "    dout = cdc.q;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (consumer_dir / "tests" / "tb.nsx").write_text(
+        "// SPDX-License-Identifier: Apache-2.0\n"
+        "declare TbSyncWrap simulation {}\n"
+        "module TbSyncWrap {\n"
+        "    SyncWrap dut;\n"
+        "    reg cyc[4] = 4'd0;\n"
+        "    dut.din = 1'b1;\n"
+        "    cyc := cyc + 4'd1;\n"
+        "    if (cyc == 4'd4) {\n"
+        "        if (dut.dout != 1'b1) _stop();\n"
+        "        _finish();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    run_cmd([str(nsx_exe), "check"], consumer_dir, env=env)
+    run_cmd([str(nsx_exe), "verify", "--prove"], consumer_dir, env=env)
+    run_cmd([str(nsx_exe), "test"], consumer_dir, env=env)
+    if (stdlib_dir / "sync" / "target").exists():
+        raise AssertionError("Consumer build polluted installed share/nsx/stdlib/sync with target/")
+
+
+def _is_executable_self_contained(exe_path: Path, env: dict[str, str]) -> bool:
+    """Return True if exe_path --version succeeds in the isolated environment."""
+    if not exe_path.is_file():
+        return False
+    probe = subprocess.run(
+        [str(exe_path), "--version"], capture_output=True, text=True, env=env, check=False
+    )
+    return probe.returncode == 0
+
+
+def verify_installed_prefix(
+    prefix: Path,
+    expected_version: str,
+    require_firtool: bool = False,
+    can_build_sv: bool = False,
+) -> None:
+    """Verify an installed NSX prefix end-to-end in an isolated clean environment."""
+    exe_sfx = ".exe" if os.name == "nt" else ""
+    has_bundled_firtool = _verify_installed_files(prefix, exe_sfx, require_firtool)
+
+    nsx_exe = prefix / "bin" / f"nsx{exe_sfx}"
+    nsxc_exe = prefix / "bin" / f"nsxc{exe_sfx}"
+    nsxd_exe = prefix / "bin" / f"nsxd{exe_sfx}"
+    firtool_exe = prefix / "bin" / f"firtool{exe_sfx}"
+    stdlib_dir = prefix / "share" / "nsx" / "stdlib"
+
+    with tempfile.TemporaryDirectory(prefix="nsx_pkg_work_") as td:
+        work_dir = Path(td)
+        env = make_isolated_env(work_dir)
+
+        for tool_name, exe_path in (("nsx", nsx_exe), ("nsxc", nsxc_exe), ("nsxd", nsxd_exe)):
+            ver_out = run_cmd([str(exe_path), "--version"], work_dir, env=env).stdout.strip()
+            if ver_out != f"{tool_name} {expected_version}":
+                raise AssertionError(
+                    f"Unexpected {tool_name} --version: {ver_out!r} != '{tool_name} {expected_version}'"
+                )
+
+        run_cmd([str(nsx_exe), "new", "demo"], work_dir, env=env)
+        demo_dir = work_dir / "demo"
+        run_cmd([str(nsx_exe), "check"], demo_dir, env=env)
+        run_cmd([str(nsx_exe), "fmt", "--check"], demo_dir, env=env)
+        should_test_sv = (
+            require_firtool
+            or (has_bundled_firtool and _is_executable_self_contained(firtool_exe, env))
+            or (not has_bundled_firtool and can_build_sv)
+        )
+        if should_test_sv:
+            run_cmd([str(nsx_exe), "build"], demo_dir, env=env)
+            sv_txt = (demo_dir / "target" / "demo.sv").read_text(encoding="utf-8")
+            if "module main" not in sv_txt:
+                raise AssertionError("Expected 'module main' in generated target/demo.sv")
+
+        _verify_installed_stdlib_workflows(nsx_exe, stdlib_dir, work_dir, env)
+        verify_lsp_session(
+            [str(nsxd_exe), "--stdio"],
+            expected_version=expected_version,
+            cwd=work_dir,
+            env=env,
+            probe_hover=True,
+        )
+
+
+def verify_vsix_archive(vsix_path: Path, expected_version: str) -> None:
+    """Verify a packaged vscode-nsx .vsix OPC archive and its stamped metadata."""
+    if not vsix_path.is_file():
+        raise AssertionError(f"VSIX archive not found: {vsix_path}")
+    m = re.match(r"^(\d+\.\d+\.\d+)", expected_version)
+    if not m:
+        raise AssertionError(f"Expected MAJOR.MINOR.PATCH prefix in {expected_version!r}")
+    expected_manifest_ver = m.group(1)
+
+    required_entries = (
+        "[Content_Types].xml",
+        "extension.vsixmanifest",
+        "extension/package.json",
+        "extension/README.md",
+        "extension/LICENSE.md",
+        "extension/NOTICE.md",
+        "extension/THIRD_PARTY_NOTICES.md",
+        "extension/language-configuration.json",
+        "extension/nsx-toml.language-configuration.json",
+        "extension/syntaxes/nsx.tmLanguage.json",
+        "extension/syntaxes/nsx-toml.tmLanguage.json",
+        "extension/dist/extension.js",
+        "extension/dist/webview.js",
+        "extension/dist/webview.css",
+    )
+    with zipfile.ZipFile(vsix_path, "r") as zf:
+        names = set(zf.namelist())
+        for req in required_entries:
+            if req not in names:
+                raise AssertionError(f"Missing required entry in {vsix_path.name}: {req}")
+        for entry in names:
+            if "node_modules/" in entry:
+                raise AssertionError(f"Unexpected node_modules bloat in VSIX: {entry}")
+        pkg_data = json.loads(zf.read("extension/package.json").decode("utf-8"))
+        if pkg_data.get("name") != "vscode-nsx" or pkg_data.get("version") != expected_manifest_ver:
+            raise AssertionError(
+                f"Unexpected VSIX package.json metadata: name={pkg_data.get('name')!r}, "
+                f"version={pkg_data.get('version')!r} (expected {expected_manifest_ver!r})"
+            )
+        vsix_xml = zf.read("extension.vsixmanifest").decode("utf-8")
+        if f'Version="{expected_manifest_ver}"' not in vsix_xml:
+            raise AssertionError(f"Expected Version=\"{expected_manifest_ver}\" in extension.vsixmanifest")
+        notices = zf.read("extension/THIRD_PARTY_NOTICES.md").decode("utf-8")
+        if "](../LICENSE.md)" in notices or "](LICENSE.md)" not in notices:
+            raise AssertionError("extension/THIRD_PARTY_NOTICES.md links were not rewritten flat")
+
+
+def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
+    """Verify VitePress base/StudioLink settings, Pages workflow, and link verifier self-test."""
+    vp_cfg = (repo_root / "docs" / ".vitepress" / "config.mts").read_text(encoding="utf-8")
+    if "NSX_PAGES_BASE" not in vp_cfg or "'./studio/'" not in vp_cfg:
+        raise AssertionError("docs/.vitepress/config.mts must support NSX_PAGES_BASE and default './studio/'")
+    studio_vue = (
+        repo_root / "docs" / ".vitepress" / "theme" / "components" / "StudioLink.vue"
+    ).read_text(encoding="utf-8")
+    if "'../studio/'" in studio_vue:
+        raise AssertionError("StudioLink.vue must not default to parent-escaping '../studio/'")
+
+    deploy_wf = (repo_root / ".github" / "workflows" / "deploy-pages.yml").read_text(encoding="utf-8")
+    for req_token in (
+        "SPDX-License-Identifier: Apache-2.0",
+        "scripts/build_pages_site.py",
+        "actions/upload-pages-artifact@v4",
+        "actions/deploy-pages@v4",
+        "--verify-playwright",
+    ):
+        if req_token not in deploy_wf:
+            raise AssertionError(f"deploy-pages.yml missing required token: {req_token}")
+
+    sys.path.insert(0, str(repo_root / "scripts"))
+    import build_pages_site  # type: ignore[import-not-found]
+
+    assert build_pages_site.normalize_base_path("") == "/"
+    assert build_pages_site.normalize_base_path("nsx-lang") == "/nsx-lang/"
+    assert build_pages_site.normalize_base_path("/nsx-lang/") == "/nsx-lang/"
+
+    with tempfile.TemporaryDirectory(prefix="nsx_pages_selftest_") as td:
+        site = Path(td) / "_site"
+        for rel in (
+            ".nojekyll",
+            "LICENSE.md",
+            "NOTICE.md",
+            *build_pages_site.EXPECTED_STUDIO_FILES,
+        ):
+            p = site / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("ok\n", encoding="utf-8")
+        flat_notice = "[LICENSE.md](LICENSE.md) and [NOTICE.md](NOTICE.md)\n"
+        (site / "THIRD_PARTY_NOTICES.md").write_text(flat_notice, encoding="utf-8")
+        (site / "studio" / "THIRD_PARTY_NOTICES.md").write_text(flat_notice, encoding="utf-8")
+
+        for doc_rel in build_pages_site.EXPECTED_DOC_HTMLS:
+            html_p = site / doc_rel
+            html_p.parent.mkdir(parents=True, exist_ok=True)
+            prefix = "../" if "/" in doc_rel else "./"
+            html_p.write_text(
+                f'<html><body><a class="nsx-studio-btn" href="{prefix}studio/#project=abc">Open</a>'
+                f'<a href="/nsx-lang/index.html">Home</a></body></html>\n',
+                encoding="utf-8",
+            )
+
+        pages, links = build_pages_site.verify_assembled_site(site, "/nsx-lang/")
+        assert pages == 15 and links == 15
+
+        # Regression guard: '../studio/' on root index.html escapes '/nsx-lang/' and MUST fail!
+        (site / "index.html").write_text(
+            '<html><body><a class="nsx-studio-btn" href="../studio/#project=abc">Bad</a></body></html>\n',
+            encoding="utf-8",
+        )
+        caught = False
+        try:
+            build_pages_site.verify_assembled_site(site, "/nsx-lang/")
+        except AssertionError:
+            caught = True
+        if not caught:
+            raise AssertionError("verify_assembled_site failed to catch root '../studio/' base-escape bug")
+
+
+def _detect_build_sv_capability(build_dir: Path) -> tuple[bool, bool]:
+    """Inspect CMakeCache.txt to determine if firtool is bundled or embedded in dev binaries."""
+    cache_file = build_dir / "CMakeCache.txt"
+    if not cache_file.is_file():
+        return False, False
+    txt = cache_file.read_text(encoding="utf-8", errors="replace")
+    bundled = "NSX_BUNDLE_FIRTOOL:BOOL=ON" in txt
+    embedded = "NSX_EMBED_BUILD_PATHS:BOOL=ON" in txt
+    has_firtool = False
+    for line in txt.splitlines():
+        if line.startswith("NSX_FIRTOOL_EXE:FILEPATH="):
+            val = line.split("=", 1)[1].strip()
+            has_firtool = bool(val and "NOTFOUND" not in val and Path(val).is_file())
+    return bundled, (embedded and has_firtool and os.name != "nt")
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    """Parse CLI arguments."""
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--cmake", default="cmake", help="Path to cmake executable")
+    ap.add_argument("--build-dir", default="", help="CMake build directory to install and verify")
+    ap.add_argument("--installed-prefix", default="", help="Pre-installed NSX package prefix to verify")
+    ap.add_argument("--require-firtool", action="store_true", help="Require bundled bin/firtool")
+    ap.add_argument("--verify-vsix", default="", help="Path to vscode-nsx .vsix archive to verify")
+    ap.add_argument("--expected-version", default="", help="Expected NSX package version string")
+    ap.add_argument(
+        "--lsp-cmd",
+        nargs=argparse.REMAINDER,
+        default=None,
+        help="Command and arguments launching nsxd over stdio (must be the final option)",
+    )
+    return ap.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for multi-OS packaging, VSIX, LSP, and Pages E2E checks."""
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+    expected_ver = resolve_version(args.expected_version)
+    ran_any = False
+
+    if args.lsp_cmd:
+        cmd = [c for c in args.lsp_cmd if c != "--"]
+        if not cmd:
+            raise AssertionError("--lsp-cmd requires a command to execute")
+        with tempfile.TemporaryDirectory(prefix="nsx_lsp_smoke_") as td:
+            verify_lsp_session(cmd, expected_ver, Path(td), probe_hover=False)
+        print(f"[packaging-e2e] OK: verified LSP stdio session ({' '.join(cmd)})")
+        ran_any = True
+
+    if args.verify_vsix:
+        vsix_p = Path(args.verify_vsix).resolve()
+        verify_vsix_archive(vsix_p, expected_ver)
+        print(f"[packaging-e2e] OK: verified VSIX archive {vsix_p.name}")
+        ran_any = True
+
+    if args.installed_prefix:
+        pfx = Path(args.installed_prefix).resolve()
+        verify_installed_prefix(
+            pfx,
+            expected_version=expected_ver,
+            require_firtool=args.require_firtool,
+            can_build_sv=args.require_firtool,
+        )
+        print(f"[packaging-e2e] OK: verified installed package prefix {pfx}")
+        ran_any = True
+
+    if args.build_dir:
+        bdir = Path(args.build_dir).resolve()
+        bundled_firtool, can_build_sv = _detect_build_sv_capability(bdir)
+        with tempfile.TemporaryDirectory(prefix="nsx_cmake_install_") as td:
+            install_pfx = Path(td) / "prefix"
+            run_cmd([args.cmake, "--install", str(bdir), "--prefix", str(install_pfx)], bdir)
+            verify_installed_prefix(
+                install_pfx,
+                expected_version=expected_ver,
+                require_firtool=args.require_firtool or bundled_firtool,
+                can_build_sv=can_build_sv,
+            )
+        verify_repo_pages_and_workflow_configs(REPO_ROOT)
+        print(f"[packaging-e2e] OK: verified cmake --install layout, stdlib, nsxd LSP, and Pages config")
+        ran_any = True
+
+    if not ran_any:
+        raise AssertionError(
+            "Specify at least one of --build-dir, --installed-prefix, --verify-vsix, or --lsp-cmd"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

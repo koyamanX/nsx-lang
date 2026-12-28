@@ -431,6 +431,14 @@ add_test(
 )
 
 add_test(
+  NAME nsx_packaging_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_packaging_and_pages.py"
+          --cmake "${CMAKE_COMMAND}"
+          --build-dir "${CMAKE_BINARY_DIR}"
+          --expected-version "${NSX_PACKAGE_VERSION}"
+)
+
+add_test(
   NAME nsx_opt_datapath_mlir
   COMMAND $<TARGET_FILE:nsx-opt> --lower-nsx-to-circt "${CMAKE_SOURCE_DIR}/test/datapath.mlir"
           -o "${CMAKE_BINARY_DIR}/datapath.hw.mlir"

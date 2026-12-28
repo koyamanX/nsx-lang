@@ -22,12 +22,24 @@ const nsxLanguage: LanguageInput = {
   aliases: ['nsl'],
 } as LanguageInput;
 
+function normalizePagesBase(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed || trimmed === '/') {
+    return '/';
+  }
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+}
+
+const pagesBase = normalizePagesBase(process.env.NSX_PAGES_BASE);
+
 const studioBaseUrl =
   process.env.NSX_STUDIO_URL ??
   process.env.VITE_NSX_STUDIO_URL ??
-  '../studio/';
+  './studio/';
 
 export default defineConfig({
+  base: pagesBase,
   lang: 'ja-JP',
   title: 'NSX 1.0',
   description:

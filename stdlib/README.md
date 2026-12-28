@@ -37,6 +37,8 @@ nsx_std_io = { path = "../stdlib/io" }
 
 Downstream modules can either `#include "<pkg>.nsxh"` (e.g. `#include "fifo.nsxh"`) or directly instantiate the exported modules (`SyncFifo`, `RoundRobinArbiter`, `Sram1R1W`, `Sync2FF`, `UartTx`, `UartRx`, `SpiMaster`) with optional `param_int` overrides such as `SyncFifo rx_q(DATA_W = 8, ADDR_W = 4);`.
 
+> **Installed Toolchain Path**: Prebuilt NSX release archives (`.tar.gz` / `.zip`), Linux system packages (`.deb` / `.rpm`), and the official container image bundle `stdlib/` under `<prefix>/share/nsx/stdlib/<pkg>` (e.g. `/usr/share/nsx/stdlib/fifo` on Debian/Ubuntu/Fedora or `/usr/local/share/nsx/stdlib/fifo` in Docker).
+
 ## Module Reference & Formal Guarantees
 
 ### 1. `nsx_std_fifo` (`stdlib/fifo`)

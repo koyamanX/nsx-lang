@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as esbuild from 'esbuild';
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,6 +21,17 @@ async function buildExtensionBundles() {
 
   for (const legalDoc of ['LICENSE.md', 'NOTICE.md']) {
     copyFileSync(resolve(repoRoot, legalDoc), resolve(extRoot, legalDoc));
+  }
+  const thirdPartySrc = resolve(repoRoot, 'packaging', 'THIRD_PARTY_NOTICES.md');
+  if (existsSync(thirdPartySrc)) {
+    const rewrittenNotices = readFileSync(thirdPartySrc, 'utf8')
+      .replaceAll('](../LICENSE.md)', '](LICENSE.md)')
+      .replaceAll('](../NOTICE.md)', '](NOTICE.md)');
+    writeFileSync(
+      resolve(extRoot, 'THIRD_PARTY_NOTICES.md'),
+      rewrittenNotices,
+      'utf8',
+    );
   }
 
   await esbuild.build({

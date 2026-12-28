@@ -46,6 +46,15 @@ install(FILES
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
 )
 
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/stdlib/"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/stdlib"
+  PATTERN "target" EXCLUDE
+  PATTERN "build" EXCLUDE
+  PATTERN "__pycache__" EXCLUDE
+  PATTERN "*.pyc" EXCLUDE
+  PATTERN ".DS_Store" EXCLUDE
+)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(_nsx_os "linux")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

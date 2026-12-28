@@ -51,11 +51,15 @@ const studioHref = computed(() => {
     envUrl ??
     (typeof __NSX_DEFAULT_STUDIO_URL__ === 'string'
       ? __NSX_DEFAULT_STUDIO_URL__
-      : '../studio/');
+      : './studio/');
   const isRelative =
     configured.startsWith('./') || configured.startsWith('../');
-  const prefixed = isRelative ? `${props.relPrefix}${configured}` : configured;
-  const base = prefixed.split('#')[0] ?? '../studio/';
+  const relTarget =
+    props.relPrefix && configured.startsWith('./')
+      ? configured.slice(2)
+      : configured;
+  const prefixed = isRelative ? `${props.relPrefix}${relTarget}` : configured;
+  const base = prefixed.split('#')[0] ?? './studio/';
   return `${base}#project=${props.payload}`;
 });
 </script>

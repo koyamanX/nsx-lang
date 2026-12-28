@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Third-Party Notices
 
-Binary and static web distributions of **nsx-lang** (`nsx`, `nsxc`, `nsx-opt`, the bundled `firtool` executable, `@nsx/wasm`, and **NSX Web Studio** `web/dist/`) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
+Binary, editor extension, standard library, and static web distributions of **nsx-lang** (`nsx`, `nsxc`, `nsxd`, `nsx-opt`, the bundled `firtool` executable, packaged standard library sources `share/nsx/stdlib/`, `vscode-nsx` `.vsix`, `@nsx/wasm`, `@nsx/ui`, **NSX Web Studio** `web/dist/`, and the static **NSX 1.0 Documentation** site `docs/.vitepress/dist/`) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
+
+> Note: `share/nsx/stdlib/`, `@nsx/ui`, and the `vscode-nsx` (`.vsix`) extension archive consist solely of first-party **nsx-lang** code distributed under [LICENSE.md](../LICENSE.md) (`Apache-2.0`) and [NOTICE.md](../NOTICE.md), with zero bundled third-party runtime libraries.
 
 ---
 
@@ -183,6 +185,72 @@ POSSIBILITY OF SUCH DAMAGE.
 The MIT License (MIT)
 
 Copyright (c) 2016 - present Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## 7. VitePress, Vue.js, and VueUse
+
+- **Components**: [vuejs/vitepress](https://github.com/vuejs/vitepress), [vuejs/core](https://github.com/vuejs/core), and [vueuse/vueuse](https://github.com/vueuse/vueuse) (client runtime bundled into static **NSX 1.0 Documentation** `docs/.vitepress/dist/` distribution)
+- **License**: MIT License
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2018-present, Yuxi (Evan) You and Vue contributors
+Copyright (c) 2019-present, Yuxi (Evan) You
+Copyright (c) 2019-PRESENT Anthony Fu <https://github.com/antfu>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## 8. VitePress Local Search Client Libraries (`MiniSearch`, `mark.js`, `focus-trap`, `tabbable`)
+
+- **Components**: [lucaong/minisearch](https://github.com/lucaong/minisearch), [julmot/mark.js](https://github.com/julmot/mark.js), [focus-trap/focus-trap](https://github.com/focus-trap/focus-trap), and [focus-trap/tabbable](https://github.com/focus-trap/tabbable) (client local-search modal runtime bundled into static **NSX 1.0 Documentation** `docs/.vitepress/dist/` distribution)
+- **License**: MIT License
+
+```text
+MIT License
+
+Copyright (c) 2018 Luca Ongaro
+Copyright (c) 2014–2018 Julian Kühnel
+Copyright (c) 2015-2016 David Clark
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

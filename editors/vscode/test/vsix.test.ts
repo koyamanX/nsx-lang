@@ -70,6 +70,7 @@ test('vscode-nsx-1.0.0.vsix is a valid, lightweight (< 2 MB), node_modules-free 
     'extension/README.md',
     'extension/LICENSE.md',
     'extension/NOTICE.md',
+    'extension/THIRD_PARTY_NOTICES.md',
     'extension/language-configuration.json',
     'extension/syntaxes/nsx.tmLanguage.json',
     'extension/syntaxes/nsx-toml.tmLanguage.json',
