@@ -436,7 +436,11 @@ add_test(
           --cmake "${CMAKE_COMMAND}"
           --build-dir "${CMAKE_BINARY_DIR}"
           --expected-version "${NSX_PACKAGE_VERSION}"
+          --bindir "${CMAKE_INSTALL_BINDIR}"
+          --datadir "${CMAKE_INSTALL_DATADIR}"
+          --docdir "${CMAKE_INSTALL_DOCDIR}"
 )
+set_tests_properties(nsx_packaging_e2e PROPERTIES TIMEOUT 180)
 
 add_test(
   NAME nsx_opt_datapath_mlir

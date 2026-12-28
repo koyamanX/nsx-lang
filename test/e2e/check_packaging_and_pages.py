@@ -4,20 +4,48 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import BinaryIO
+import xml.etree.ElementTree as ET
 import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STDLIB_PACKAGES = ("fifo", "arbiter", "sram", "sync", "io")
 FORBIDDEN_STDLIB_DIRS = {"target", "build", "__pycache__"}
+DEFAULT_LSP_TIMEOUT_SEC = 30.0
+
+
+@dataclass(frozen=True)
+class InstallLayout:
+    """Configured CMake install directories relative to prefix (or absolute overrides)."""
+
+    bindir: str = "bin"
+    datadir: str = "share"
+    docdir: str = "share/doc/nsx-lang"
+    lsp_timeout_sec: float = DEFAULT_LSP_TIMEOUT_SEC
+
+    def bin_dir(self, prefix: Path) -> Path:
+        p = Path(self.bindir)
+        return p if p.is_absolute() else (prefix / p)
+
+    def stdlib_dir(self, prefix: Path) -> Path:
+        p = Path(self.datadir)
+        base = p if p.is_absolute() else (prefix / p)
+        return base / "nsx" / "stdlib"
+
+    def doc_dir(self, prefix: Path) -> Path:
+        p = Path(self.docdir)
+        return p if p.is_absolute() else (prefix / p)
 
 
 def resolve_version(cli_ver: str | None) -> str:
@@ -169,14 +197,69 @@ def _probe_lsp_hover(
         raise AssertionError(f"Unexpected hover response from installed nsxd: {hover_msg!r}")
 
 
+def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    """Kill proc (and its POSIX process group when started in a new session) to unblock pipe reads."""
+    if proc.poll() is not None:
+        return
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def _run_lsp_exchange(
+    proc: subprocess.Popen[bytes],
+    expected_version: str,
+    cwd: Path,
+    probe_hover: bool,
+    timeout_sec: float,
+) -> None:
+    """Execute the initialize -> optional hover -> shutdown -> exit exchange on an active process."""
+    assert proc.stdin is not None and proc.stdout is not None
+    _write_jsonrpc_frame(
+        proc.stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"processId": None, "rootUri": None, "capabilities": {}},
+        },
+    )
+    _assert_lsp_initialize_result(
+        _read_jsonrpc_response(proc.stdout, 1, proc.stderr), expected_version
+    )
+    _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
+    if probe_hover:
+        _probe_lsp_hover(proc.stdin, proc.stdout, proc.stderr, cwd)
+
+    _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "id": 99, "method": "shutdown"})
+    shut_msg = _read_jsonrpc_response(proc.stdout, 99, proc.stderr)
+    if "result" not in shut_msg or shut_msg["result"] is not None:
+        raise AssertionError(f"Unexpected shutdown response: {shut_msg!r}")
+
+    _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "method": "exit"})
+    rc = proc.wait(timeout=min(10.0, max(1.0, timeout_sec)))
+    if rc != 0:
+        raise AssertionError(f"Expected nsxd exit status 0 after shutdown+exit, got {rc}")
+
+
 def verify_lsp_session(
     nsxd_cmd: list[str],
     expected_version: str,
     cwd: Path,
     env: dict[str, str] | None = None,
     probe_hover: bool = False,
+    timeout_sec: float = DEFAULT_LSP_TIMEOUT_SEC,
 ) -> None:
-    """Verify nsxd over real LSP JSON-RPC initialize -> initialized -> shutdown -> exit."""
+    """Verify nsxd over real LSP JSON-RPC with a hard watchdog deadline on stdio reads."""
     proc = subprocess.Popen(
         nsxd_cmd,
         cwd=cwd,
@@ -184,42 +267,39 @@ def verify_lsp_session(
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        start_new_session=(os.name != "nt"),
     )
     assert proc.stdin is not None and proc.stdout is not None
+    timed_out = threading.Event()
+
+    def _on_deadline() -> None:
+        timed_out.set()
+        _terminate_process_tree(proc)
+
+    watchdog = threading.Timer(timeout_sec, _on_deadline)
+    watchdog.daemon = True
+    watchdog.start()
     try:
-        _write_jsonrpc_frame(
-            proc.stdin,
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {"processId": None, "rootUri": None, "capabilities": {}},
-            },
-        )
-        _assert_lsp_initialize_result(
-            _read_jsonrpc_response(proc.stdout, 1, proc.stderr), expected_version
-        )
-        _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
-        if probe_hover:
-            _probe_lsp_hover(proc.stdin, proc.stdout, proc.stderr, cwd)
-
-        _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "id": 99, "method": "shutdown"})
-        shut_msg = _read_jsonrpc_response(proc.stdout, 99, proc.stderr)
-        if "result" not in shut_msg or shut_msg["result"] is not None:
-            raise AssertionError(f"Unexpected shutdown response: {shut_msg!r}")
-
-        _write_jsonrpc_frame(proc.stdin, {"jsonrpc": "2.0", "method": "exit"})
-        rc = proc.wait(timeout=10.0)
-        if rc != 0:
-            raise AssertionError(f"Expected nsxd exit status 0 after shutdown+exit, got {rc}")
+        _run_lsp_exchange(proc, expected_version, cwd, probe_hover, timeout_sec)
+    except Exception as exc:
+        if timed_out.is_set():
+            raise TimeoutError(
+                f"LSP stdio session timed out after {timeout_sec:.1f}s: {' '.join(nsxd_cmd)}"
+            ) from exc
+        raise
     finally:
+        watchdog.cancel()
         if proc.poll() is None:
-            proc.kill()
+            _terminate_process_tree(proc)
             proc.wait(timeout=5.0)
         proc.stdin.close()
         proc.stdout.close()
         if proc.stderr:
             proc.stderr.close()
+    if timed_out.is_set():
+        raise TimeoutError(
+            f"LSP stdio session timed out after {timeout_sec:.1f}s: {' '.join(nsxd_cmd)}"
+        )
 
 
 def _verify_installed_stdlib_tree(stdlib_dir: Path) -> None:
@@ -243,22 +323,28 @@ def _verify_installed_stdlib_tree(stdlib_dir: Path) -> None:
         raise AssertionError(f"Transient build artifacts leaked into installed stdlib: {bad_entries}")
 
 
-def _verify_installed_files(prefix: Path, exe_sfx: str, require_firtool: bool) -> bool:
-    """Verify installed bin/, share/nsx/stdlib/, and share/doc/nsx-lang/ layout."""
+def _verify_installed_files(
+    prefix: Path,
+    exe_sfx: str,
+    require_firtool: bool,
+    layout: InstallLayout,
+) -> bool:
+    """Verify installed bindir, datadir/nsx/stdlib, and docdir layout."""
+    bin_dir = layout.bin_dir(prefix)
     missing_bins = [
-        str(prefix / "bin" / f"{tool}{exe_sfx}")
+        str(bin_dir / f"{tool}{exe_sfx}")
         for tool in ("nsx", "nsxc", "nsxd", "nsx-opt")
-        if not (prefix / "bin" / f"{tool}{exe_sfx}").is_file()
+        if not (bin_dir / f"{tool}{exe_sfx}").is_file()
     ]
     if missing_bins:
         raise AssertionError(f"Missing installed binaries: {missing_bins}")
-    has_bundled_firtool = (prefix / "bin" / f"firtool{exe_sfx}").is_file()
+    has_bundled_firtool = (bin_dir / f"firtool{exe_sfx}").is_file()
     if require_firtool and not has_bundled_firtool:
-        raise AssertionError(f"Missing bundled firtool binary: {prefix / 'bin' / f'firtool{exe_sfx}'}")
+        raise AssertionError(f"Missing bundled firtool binary: {bin_dir / f'firtool{exe_sfx}'}")
 
-    _verify_installed_stdlib_tree(prefix / "share" / "nsx" / "stdlib")
+    _verify_installed_stdlib_tree(layout.stdlib_dir(prefix))
 
-    doc_dir = prefix / "share" / "doc" / "nsx-lang"
+    doc_dir = layout.doc_dir(prefix)
     missing_docs = [
         name
         for name in ("LICENSE.md", "NOTICE.md", "README.md", "THIRD_PARTY_NOTICES.md")
@@ -345,16 +431,18 @@ def verify_installed_prefix(
     expected_version: str,
     require_firtool: bool = False,
     can_build_sv: bool = False,
+    layout: InstallLayout = InstallLayout(),
 ) -> None:
     """Verify an installed NSX prefix end-to-end in an isolated clean environment."""
     exe_sfx = ".exe" if os.name == "nt" else ""
-    has_bundled_firtool = _verify_installed_files(prefix, exe_sfx, require_firtool)
+    has_bundled_firtool = _verify_installed_files(prefix, exe_sfx, require_firtool, layout)
 
-    nsx_exe = prefix / "bin" / f"nsx{exe_sfx}"
-    nsxc_exe = prefix / "bin" / f"nsxc{exe_sfx}"
-    nsxd_exe = prefix / "bin" / f"nsxd{exe_sfx}"
-    firtool_exe = prefix / "bin" / f"firtool{exe_sfx}"
-    stdlib_dir = prefix / "share" / "nsx" / "stdlib"
+    bin_dir = layout.bin_dir(prefix)
+    nsx_exe = bin_dir / f"nsx{exe_sfx}"
+    nsxc_exe = bin_dir / f"nsxc{exe_sfx}"
+    nsxd_exe = bin_dir / f"nsxd{exe_sfx}"
+    firtool_exe = bin_dir / f"firtool{exe_sfx}"
+    stdlib_dir = layout.stdlib_dir(prefix)
 
     with tempfile.TemporaryDirectory(prefix="nsx_pkg_work_") as td:
         work_dir = Path(td)
@@ -389,6 +477,27 @@ def verify_installed_prefix(
             cwd=work_dir,
             env=env,
             probe_hover=True,
+            timeout_sec=layout.lsp_timeout_sec,
+        )
+
+
+def _verify_vsix_manifest_xml(vsix_xml: str, expected_manifest_ver: str) -> None:
+    """Parse extension.vsixmanifest XML and validate Metadata/Identity attributes."""
+    try:
+        root = ET.fromstring(vsix_xml)
+    except ET.ParseError as exc:
+        raise AssertionError(f"Malformed XML in extension.vsixmanifest: {exc}") from exc
+    identity = root.find("./{*}Metadata/{*}Identity")
+    if identity is None:
+        identity = root.find("./Metadata/Identity")
+    if identity is None:
+        raise AssertionError("Missing Metadata/Identity element in extension.vsixmanifest")
+    actual_id = identity.attrib.get("Id")
+    actual_ver = identity.attrib.get("Version")
+    if actual_id != "vscode-nsx" or actual_ver != expected_manifest_ver:
+        raise AssertionError(
+            f"Unexpected VSIX Identity attributes: Id={actual_id!r}, "
+            f"Version={actual_ver!r} (expected Id='vscode-nsx', Version={expected_manifest_ver!r})"
         )
 
 
@@ -431,9 +540,7 @@ def verify_vsix_archive(vsix_path: Path, expected_version: str) -> None:
                 f"Unexpected VSIX package.json metadata: name={pkg_data.get('name')!r}, "
                 f"version={pkg_data.get('version')!r} (expected {expected_manifest_ver!r})"
             )
-        vsix_xml = zf.read("extension.vsixmanifest").decode("utf-8")
-        if f'Version="{expected_manifest_ver}"' not in vsix_xml:
-            raise AssertionError(f"Expected Version=\"{expected_manifest_ver}\" in extension.vsixmanifest")
+        _verify_vsix_manifest_xml(zf.read("extension.vsixmanifest").decode("utf-8"), expected_manifest_ver)
         notices = zf.read("extension/THIRD_PARTY_NOTICES.md").decode("utf-8")
         if "](../LICENSE.md)" in notices or "](LICENSE.md)" not in notices:
             raise AssertionError("extension/THIRD_PARTY_NOTICES.md links were not rewritten flat")
@@ -532,7 +639,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--cmake", default="cmake", help="Path to cmake executable")
     ap.add_argument("--build-dir", default="", help="CMake build directory to install and verify")
     ap.add_argument("--installed-prefix", default="", help="Pre-installed NSX package prefix to verify")
-    ap.add_argument("--require-firtool", action="store_true", help="Require bundled bin/firtool")
+    ap.add_argument("--bindir", default="bin", help="Configured CMAKE_INSTALL_BINDIR")
+    ap.add_argument("--datadir", default="share", help="Configured CMAKE_INSTALL_DATADIR")
+    ap.add_argument("--docdir", default="share/doc/nsx-lang", help="Configured CMAKE_INSTALL_DOCDIR")
+    ap.add_argument("--lsp-timeout", type=float, default=DEFAULT_LSP_TIMEOUT_SEC, help="LSP session timeout in seconds")
+    ap.add_argument("--require-firtool", action="store_true", help="Require bundled firtool in bindir")
     ap.add_argument("--verify-vsix", default="", help="Path to vscode-nsx .vsix archive to verify")
     ap.add_argument("--expected-version", default="", help="Expected NSX package version string")
     ap.add_argument(
@@ -548,6 +659,12 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point for multi-OS packaging, VSIX, LSP, and Pages E2E checks."""
     args = parse_args(argv if argv is not None else sys.argv[1:])
     expected_ver = resolve_version(args.expected_version)
+    layout = InstallLayout(
+        bindir=args.bindir,
+        datadir=args.datadir,
+        docdir=args.docdir,
+        lsp_timeout_sec=args.lsp_timeout,
+    )
     ran_any = False
 
     if args.lsp_cmd:
@@ -555,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
         if not cmd:
             raise AssertionError("--lsp-cmd requires a command to execute")
         with tempfile.TemporaryDirectory(prefix="nsx_lsp_smoke_") as td:
-            verify_lsp_session(cmd, expected_ver, Path(td), probe_hover=False)
+            verify_lsp_session(cmd, expected_ver, Path(td), probe_hover=False, timeout_sec=args.lsp_timeout)
         print(f"[packaging-e2e] OK: verified LSP stdio session ({' '.join(cmd)})")
         ran_any = True
 
@@ -572,6 +689,7 @@ def main(argv: list[str] | None = None) -> int:
             expected_version=expected_ver,
             require_firtool=args.require_firtool,
             can_build_sv=args.require_firtool,
+            layout=layout,
         )
         print(f"[packaging-e2e] OK: verified installed package prefix {pfx}")
         ran_any = True
@@ -587,6 +705,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_version=expected_ver,
                 require_firtool=args.require_firtool or bundled_firtool,
                 can_build_sv=can_build_sv,
+                layout=layout,
             )
         verify_repo_pages_and_workflow_configs(REPO_ROOT)
         print(f"[packaging-e2e] OK: verified cmake --install layout, stdlib, nsxd LSP, and Pages config")
