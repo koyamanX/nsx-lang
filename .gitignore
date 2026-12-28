@@ -1,5 +1,7 @@
 build/
 build-wasm/
+build-pages/
+dist/
 compile_commands.json
 .tools/
 _apalache-out/

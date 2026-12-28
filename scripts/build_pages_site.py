@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Build and verify the unified NSX 1.0 Docs + Web Studio static GitHub Pages bundle."""
+from __future__ import annotations
+
+import argparse
+from html.parser import HTMLParser
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from urllib.parse import urljoin, urlsplit
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+EXPECTED_DOC_HTMLS = (
+    "index.html",
+    "tutorial/01-gates-and-combinational.html",
+    "tutorial/02-registers-and-pipelines.html",
+    "tutorial/03-state-machines.html",
+    "tutorial/04-proc-and-seq.html",
+    "tutorial/05-formal-verification.html",
+    "tutorial/06-stdlib-uart-fifo.html",
+    "patterns/ready-valid-pipelines.html",
+    "patterns/conflict-free-design.html",
+    "patterns/structs-and-hierarchy.html",
+    "reference/language-spec.html",
+    "reference/cli-and-manifest.html",
+    "reference/nsl-migration.html",
+    "reference/stdlib.html",
+    "reference/editors-and-mcp.html",
+)
+
+EXPECTED_STUDIO_FILES = (
+    "studio/index.html",
+    "studio/app.js",
+    "studio/app.css",
+    "studio/editor.worker.js",
+    "studio/nsx.worker.js",
+    "studio/wasm/nsx_frontend.js",
+    "studio/wasm/nsx_frontend.wasm",
+    "studio/LICENSE.md",
+    "studio/NOTICE.md",
+    "studio/THIRD_PARTY_NOTICES.md",
+)
+
+SKIP_SCHEMES = ("http://", "https://", "mailto:", "tel:", "data:", "blob:", "javascript:")
+
+
+class PageReferenceCollector(HTMLParser):
+    """Collect href/src references and #project= Studio links from a built HTML page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refs: list[str] = []
+        self.studio_hrefs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k: (v or "") for k, v in attrs}
+        if tag in ("a", "link") and attr_map.get("href"):
+            href = attr_map["href"]
+            self.refs.append(href)
+            if tag == "a" and "#project=" in href:
+                self.studio_hrefs.append(href)
+        elif tag in ("script", "img") and attr_map.get("src"):
+            self.refs.append(attr_map["src"])
+
+
+def normalize_base_path(raw: str | None) -> str:
+    """Normalize a Pages base URL prefix to '/' or '/<segment>/.../'."""
+    cleaned = (raw or "").strip()
+    if not cleaned or cleaned == "/":
+        return "/"
+    leading = cleaned if cleaned.startswith("/") else f"/{cleaned}"
+    return leading if leading.endswith("/") else f"{leading}/"
+
+
+def run_checked(
+    cmd: list[str], cwd: Path, extra_env: dict[str, str] | None = None
+) -> None:
+    """Execute a build subprocess and fail immediately with context on non-zero exit."""
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+    proc = subprocess.run(cmd, cwd=cwd, env=env, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Command failed (rc={proc.returncode}): {' '.join(cmd)}")
+
+
+def ensure_npm_packages(repo_root: Path, force_ci: bool) -> str:
+    """Ensure npm dependencies are installed in packages/ui, wasm, web, and docs."""
+    npm_bin = shutil.which("npm")
+    if not npm_bin:
+        raise RuntimeError("npm executable not found on PATH")
+    for sub in ("packages/ui", "wasm", "web", "docs"):
+        pkg_dir = repo_root / sub
+        if force_ci or not (pkg_dir / "node_modules").is_dir():
+            run_checked([npm_bin, "--prefix", str(pkg_dir), "ci"], repo_root)
+    return npm_bin
+
+
+def build_wasm_engine(repo_root: Path, skip_wasm_build: bool, jobs: int) -> None:
+    """Compile nsx_frontend.{js,wasm} via Emscripten unless prebuilt artifacts are used."""
+    prebuilt_candidates = (
+        repo_root / "build-wasm" / "nsx_frontend.wasm",
+        repo_root / "wasm" / "dist" / "wasm" / "nsx_frontend.wasm",
+    )
+    if skip_wasm_build:
+        if not any(p.is_file() for p in prebuilt_candidates):
+            raise RuntimeError(
+                "--skip-wasm-build passed, but neither build-wasm/ nor wasm/dist/wasm/ has nsx_frontend.wasm"
+            )
+        return
+    emcmake_bin = shutil.which("emcmake")
+    cmake_bin = shutil.which("cmake")
+    if not emcmake_bin or not cmake_bin:
+        raise RuntimeError(
+            "emcmake and cmake must be on PATH to build @nsx/wasm (or pass --skip-wasm-build)"
+        )
+    build_wasm_dir = repo_root / "build-wasm"
+    run_checked(
+        [
+            emcmake_bin,
+            cmake_bin,
+            "-S",
+            str(repo_root),
+            "-B",
+            str(build_wasm_dir),
+            "-G",
+            "Ninja",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DNSX_STANDALONE_FRONTEND_ONLY=ON",
+        ],
+        repo_root,
+    )
+    run_checked(
+        [cmake_bin, "--build", str(build_wasm_dir), "-j", str(jobs)],
+        repo_root,
+    )
+
+
+def build_web_and_docs(
+    repo_root: Path, npm_bin: str, base_path: str, skip_wasm_build: bool
+) -> tuple[Path, Path]:
+    """Build @nsx/ui, @nsx/wasm, Web Studio (web/dist), and VitePress (docs/.vitepress/dist)."""
+    run_checked([npm_bin, "--prefix", str(repo_root / "packages" / "ui"), "run", "build"], repo_root)
+    has_build_wasm = (repo_root / "build-wasm" / "nsx_frontend.wasm").is_file()
+    has_dist_wasm = (repo_root / "wasm" / "dist" / "wasm" / "nsx_frontend.wasm").is_file()
+    if has_build_wasm or not (skip_wasm_build and has_dist_wasm):
+        run_checked([npm_bin, "--prefix", str(repo_root / "wasm"), "run", "build"], repo_root)
+    run_checked([npm_bin, "--prefix", str(repo_root / "web"), "run", "build"], repo_root)
+    run_checked(
+        [npm_bin, "--prefix", str(repo_root / "docs"), "run", "build"],
+        repo_root,
+        extra_env={"NSX_PAGES_BASE": base_path},
+    )
+    docs_dist = repo_root / "docs" / ".vitepress" / "dist"
+    web_dist = repo_root / "web" / "dist"
+    if not docs_dist.is_dir() or not web_dist.is_dir():
+        raise RuntimeError("Missing docs/.vitepress/dist or web/dist after build")
+    return docs_dist, web_dist
+
+
+def assemble_site_bundle(
+    repo_root: Path, docs_dist: Path, web_dist: Path, out_dir: Path
+) -> None:
+    """Assemble VitePress docs at root, Web Studio at studio/, .nojekyll, and legal notices."""
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(docs_dist, out_dir)
+    shutil.copytree(web_dist, out_dir / "studio")
+    (out_dir / ".nojekyll").write_text("", encoding="utf-8")
+
+    for legal_name in ("LICENSE.md", "NOTICE.md"):
+        shutil.copy2(repo_root / legal_name, out_dir / legal_name)
+    notices_txt = (repo_root / "packaging" / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    flat_notices = notices_txt.replace("](../LICENSE.md)", "](LICENSE.md)").replace(
+        "](../NOTICE.md)", "](NOTICE.md)"
+    )
+    (out_dir / "THIRD_PARTY_NOTICES.md").write_text(flat_notices, encoding="utf-8")
+
+
+def _resolve_site_path(out_dir: Path, base_path: str, url_path: str) -> Path | None:
+    """Map an absolute URL path under base_path to an existing file inside out_dir."""
+    if not url_path.startswith(base_path):
+        return None
+    rel_part = url_path[len(base_path) :]
+    candidate = (out_dir / rel_part).resolve() if rel_part else out_dir.resolve()
+    out_resolved = out_dir.resolve()
+    if candidate != out_resolved and out_resolved not in candidate.parents:
+        return None
+    if candidate.is_dir():
+        idx = candidate / "index.html"
+        return idx if idx.is_file() else None
+    if candidate.is_file():
+        return candidate
+    html_fallback = candidate.with_suffix(".html")
+    return html_fallback if html_fallback.is_file() else None
+
+
+def _verify_page_references(
+    out_dir: Path, base_path: str, html_file: Path
+) -> int:
+    """Verify all internal links and StudioLink #project= anchors on a single built HTML page."""
+    rel_posix = html_file.relative_to(out_dir).as_posix()
+    page_url = f"https://pages.local{base_path}{rel_posix}"
+    collector = PageReferenceCollector()
+    collector.feed(html_file.read_text(encoding="utf-8"))
+
+    for raw_ref in collector.refs:
+        trimmed = raw_ref.strip()
+        if not trimmed or trimmed.startswith(("#", *SKIP_SCHEMES)):
+            continue
+        resolved = urljoin(page_url, trimmed)
+        parsed = urlsplit(resolved)
+        if parsed.netloc and parsed.netloc != "pages.local":
+            continue
+        if _resolve_site_path(out_dir, base_path, parsed.path) is None:
+            raise AssertionError(
+                f"Broken internal link in {rel_posix}: {raw_ref!r} -> {parsed.path!r} (base={base_path!r})"
+            )
+
+    expected_studio_path = f"{base_path}studio/"
+    for studio_href in collector.studio_hrefs:
+        resolved = urljoin(page_url, studio_href)
+        parsed = urlsplit(resolved)
+        if parsed.path != expected_studio_path:
+            raise AssertionError(
+                f"StudioLink in {rel_posix} resolved to {parsed.path!r}, expected {expected_studio_path!r}"
+            )
+        if not parsed.fragment.startswith("project=") or len(parsed.fragment) <= len("project="):
+            raise AssertionError(f"Empty #project= payload in {rel_posix}: {studio_href!r}")
+
+    if (rel_posix == "index.html" or rel_posix.startswith("tutorial/")) and not collector.studio_hrefs:
+        raise AssertionError(f"Expected at least one <StudioLink> #project= anchor in {rel_posix}")
+    return len(collector.studio_hrefs)
+
+
+def verify_assembled_site(out_dir: Path, base_path: str) -> tuple[int, int]:
+    """Verify required files, flat legal links, internal URLs, and all StudioLink hrefs."""
+    norm_base = normalize_base_path(base_path)
+    for req_rel in (".nojekyll", "LICENSE.md", "NOTICE.md", "THIRD_PARTY_NOTICES.md", *EXPECTED_DOC_HTMLS, *EXPECTED_STUDIO_FILES):
+        if not (out_dir / req_rel).is_file():
+            raise AssertionError(f"Missing required Pages bundle file: {out_dir / req_rel}")
+
+    for notice_rel in ("THIRD_PARTY_NOTICES.md", "studio/THIRD_PARTY_NOTICES.md"):
+        notice_txt = (out_dir / notice_rel).read_text(encoding="utf-8")
+        if "](../LICENSE.md)" in notice_txt or "](../NOTICE.md)" in notice_txt:
+            raise AssertionError(f"Unrewritten parent relative link in {notice_rel}")
+        if "](LICENSE.md)" not in notice_txt or "](NOTICE.md)" not in notice_txt:
+            raise AssertionError(f"Missing flat LICENSE.md / NOTICE.md links in {notice_rel}")
+
+    studio_root = (out_dir / "studio").resolve()
+    docs_htmls = sorted(
+        p
+        for p in out_dir.rglob("*.html")
+        if studio_root not in p.resolve().parents
+    )
+    total_studio_links = 0
+    for html_file in docs_htmls:
+        total_studio_links += _verify_page_references(out_dir, norm_base, html_file)
+    if total_studio_links == 0:
+        raise AssertionError("No <StudioLink> #project= links found across assembled docs HTMLs")
+    return len(docs_htmls), total_studio_links
+
+
+def run_playwright_verification(repo_root: Path, out_dir: Path, base_path: str) -> None:
+    """Run headless Chromium E2E verification across Docs -> 1-click Web Studio navigation."""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        raise RuntimeError("node executable not found on PATH for --verify-playwright")
+    verifier = repo_root / "scripts" / "verify_pages_e2e.mjs"
+    run_checked(
+        [node_bin, str(verifier), "--site-dir", str(out_dir), "--base", base_path],
+        repo_root,
+    )
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    """Parse CLI options for building and verifying the unified Pages bundle."""
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base", default="/", help="Deployment URL base prefix (e.g. '/' or '/nsx-lang/')")
+    ap.add_argument(
+        "--out-dir",
+        default=str(REPO_ROOT / "build-pages" / "_site"),
+        help="Output directory for assembled static site",
+    )
+    ap.add_argument(
+        "--skip-wasm-build",
+        action="store_true",
+        help="Reuse prebuilt build-wasm/ or wasm/dist/wasm/ artifacts",
+    )
+    ap.add_argument(
+        "--install-npm",
+        action="store_true",
+        help="Force clean 'npm ci' in packages/ui, wasm, web, and docs",
+    )
+    ap.add_argument(
+        "--verify-only",
+        action="store_true",
+        help="Verify an already-assembled --out-dir without rebuilding",
+    )
+    ap.add_argument(
+        "--verify-playwright",
+        action="store_true",
+        help="Run headless Chromium E2E verification on the assembled bundle",
+    )
+    ap.add_argument("-j", "--jobs", type=int, default=2, help="Parallel build jobs for Emscripten CMake")
+    return ap.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for unified GitHub Pages static site builder."""
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+    base_path = normalize_base_path(args.base)
+    out_dir = Path(args.out_dir).resolve()
+
+    if not args.verify_only:
+        npm_bin = ensure_npm_packages(REPO_ROOT, args.install_npm)
+        build_wasm_engine(REPO_ROOT, args.skip_wasm_build, max(1, args.jobs))
+        docs_dist, web_dist = build_web_and_docs(
+            REPO_ROOT, npm_bin, base_path, args.skip_wasm_build
+        )
+        assemble_site_bundle(REPO_ROOT, docs_dist, web_dist, out_dir)
+
+    page_count, link_count = verify_assembled_site(out_dir, base_path)
+    print(
+        f"[build-pages-site] Verified {page_count} HTML pages and {link_count} StudioLink URLs "
+        f"at base={base_path!r} -> {out_dir}"
+    )
+    if args.verify_playwright:
+        run_playwright_verification(REPO_ROOT, out_dir, base_path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

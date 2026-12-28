@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
@@ -167,12 +167,44 @@ function buildDeterministicZip(entries) {
   return Buffer.concat([...localChunks, centralDirBuf, eocd]);
 }
 
-function collectExtensionFiles(pkg) {
+function parseCliOptions(argv) {
+  let versionOverride = '';
+  let outDir = extRoot;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--version' && i + 1 < argv.length) {
+      versionOverride = argv[i + 1].trim();
+      i += 1;
+    } else if (arg.startsWith('--version=')) {
+      versionOverride = arg.slice('--version='.length).trim();
+    } else if (arg === '--out-dir' && i + 1 < argv.length) {
+      outDir = resolve(argv[i + 1]);
+      i += 1;
+    } else if (arg.startsWith('--out-dir=')) {
+      outDir = resolve(arg.slice('--out-dir='.length));
+    } else {
+      throw new Error(`Unknown package-vsix.mjs argument: ${arg}`);
+    }
+  }
+  return { versionOverride, outDir };
+}
+
+function normalizeVsixManifestVersion(rawVersion) {
+  const match = /^(\d+\.\d+\.\d+)/.exec(rawVersion);
+  if (!match) {
+    throw new Error(
+      `Cannot extract MAJOR.MINOR.PATCH numeric semver for VSIX manifest from '${rawVersion}'`,
+    );
+  }
+  return match[1];
+}
+
+function collectExtensionFiles(pkg, rawPkgBytes) {
   const relativeFiles = [
-    'package.json',
     'README.md',
     'LICENSE.md',
     'NOTICE.md',
+    'THIRD_PARTY_NOTICES.md',
     'language-configuration.json',
     'nsx-toml.language-configuration.json',
     'syntaxes/nsx.tmLanguage.json',
@@ -191,6 +223,10 @@ function collectExtensionFiles(pkg) {
       archivePath: 'extension.vsixmanifest',
       data: Buffer.from(buildVsixManifestXml(pkg), 'utf8'),
     },
+    {
+      archivePath: 'extension/package.json',
+      data: rawPkgBytes,
+    },
   ];
 
   for (const rel of relativeFiles) {
@@ -206,9 +242,25 @@ function collectExtensionFiles(pkg) {
   return entries;
 }
 
-const pkgJson = JSON.parse(readFileSync(resolve(extRoot, 'package.json'), 'utf8'));
-const vsixFileName = `${pkgJson.name}-${pkgJson.version}.vsix`;
-const vsixOutPath = resolve(extRoot, vsixFileName);
-const zipBuffer = buildDeterministicZip(collectExtensionFiles(pkgJson));
+const { versionOverride, outDir } = parseCliOptions(process.argv.slice(2));
+const diskPkgBytes = readFileSync(resolve(extRoot, 'package.json'));
+const diskPkgJson = JSON.parse(diskPkgBytes.toString('utf8'));
+const artifactVersion = versionOverride || String(diskPkgJson.version);
+const manifestVersion = normalizeVsixManifestVersion(artifactVersion);
+const effectivePkg =
+  manifestVersion === diskPkgJson.version
+    ? diskPkgJson
+    : { ...diskPkgJson, version: manifestVersion };
+const archivePkgBytes =
+  manifestVersion === diskPkgJson.version && !versionOverride
+    ? diskPkgBytes
+    : Buffer.from(`${JSON.stringify(effectivePkg, null, 2)}\n`, 'utf8');
+
+mkdirSync(outDir, { recursive: true });
+const vsixFileName = `${effectivePkg.name}-${artifactVersion}.vsix`;
+const vsixOutPath = resolve(outDir, vsixFileName);
+const zipBuffer = buildDeterministicZip(
+  collectExtensionFiles(effectivePkg, archivePkgBytes),
+);
 writeFileSync(vsixOutPath, zipBuffer);
 process.stdout.write(`Packaged ${vsixFileName} (${zipBuffer.length} bytes)\n`);
