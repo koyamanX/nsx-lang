@@ -185,7 +185,7 @@ download_and_verify_sha256() {
 }
 
 ensure_rv32_musl_source() {
-  if [[ -f /tmp/rv32-musl/lib/libc.a && -f /tmp/rv32-musl/lib/musl-gcc.specs ]]; then
+  if [[ -f /tmp/rv32-musl/lib/libc.a && -f /tmp/rv32-musl/lib/musl-gcc.specs && -f /tmp/rv32-musl/include/linux/version.h ]]; then
     return 0
   fi
   if [[ -f /tmp/linux_build/musl/configure ]]; then
@@ -212,6 +212,79 @@ ensure_rv32_musl_source() {
   mv "/tmp/linux_build/musl-${musl_ver}" /tmp/linux_build/musl
 }
 
+ensure_rv32_musl_complete() {
+  if [[ -f /tmp/rv32-musl/lib/libc.a ]]; then
+    mkdir -p /tmp/rv32-musl/lib
+    cat > /tmp/rv32-musl/lib/musl-gcc.specs <<'EOF'
+%rename cpp_options old_cpp_options
+
+*cpp_options:
+-nostdinc -isystem /tmp/rv32-musl/include -isystem include%s %(old_cpp_options)
+
+*cc1:
+%(cc1_cpu) -nostdinc -isystem /tmp/rv32-musl/include -isystem include%s
+
+*link_libgcc:
+-L/tmp/rv32-musl/lib -L .%s
+
+*libgcc:
+libgcc.a%s %:if-exists(libgcc_eh.a%s)
+
+*lib:
+-lc
+
+*startfile:
+%{!shared: /tmp/rv32-musl/lib/crt1.o} /tmp/rv32-musl/lib/crti.o crtbegin.o%s
+
+*endfile:
+crtend.o%s /tmp/rv32-musl/lib/crtn.o
+
+*link:
+-melf32lriscv -dynamic-linker /tmp/rv32-musl/lib/ld-musl-riscv32.so.1 -nostdlib %{shared:-shared} %{static:-static} %{rdynamic:-export-dynamic}
+
+*esp_link:
+
+
+*esp_options:
+
+
+*esp_cpp_options:
+
+
+EOF
+  fi
+
+  if [[ $WITH_LINUX -eq 1 && -d /tmp/rv32-musl/include && ! -f /tmp/rv32-musl/include/linux/version.h ]]; then
+    local uapi_inc=""
+    if [[ -f /usr/riscv64-linux-gnu/include/linux/version.h ]]; then
+      uapi_inc="/usr/riscv64-linux-gnu/include"
+    else
+      if [[ ! -f /tmp/host-tools/root/usr/riscv64-linux-gnu/include/linux/version.h ]]; then
+        mkdir -p /tmp/host-tools/debs /tmp/host-tools/root
+        (
+          cd /tmp/host-tools/debs
+          rm -f linux-libc-dev-riscv64-cross_*.deb
+          apt download linux-libc-dev-riscv64-cross
+          for deb in ./linux-libc-dev-riscv64-cross_*.deb; do
+            dpkg-deb -x "$deb" /tmp/host-tools/root
+          done
+        )
+      fi
+      if [[ -f /tmp/host-tools/root/usr/riscv64-linux-gnu/include/linux/version.h ]]; then
+        uapi_inc="/tmp/host-tools/root/usr/riscv64-linux-gnu/include"
+      fi
+    fi
+    if [[ -n "$uapi_inc" ]]; then
+      local hdr_dir
+      for hdr_dir in asm asm-generic linux mtd; do
+        if [[ -d "$uapi_inc/$hdr_dir" ]]; then
+          cp -a "$uapi_inc/$hdr_dir" /tmp/rv32-musl/include/
+        fi
+      done
+    fi
+  fi
+}
+
 ensure_busybox_source() {
   if [[ -f /tmp/linux_build/busybox/_install/bin/busybox || -f /tmp/linux_build/busybox/Makefile ]]; then
     return 0
@@ -223,9 +296,8 @@ ensure_busybox_source() {
       "busybox-${bb_ver}" \
       "$tarball" \
       "$bb_sha256" \
-      "https://deb.debian.org/debian/pool/main/b/busybox/busybox_${bb_ver}.orig.tar.bz2" \
-      "https://archive.ubuntu.com/ubuntu/pool/main/b/busybox/busybox_${bb_ver}.orig.tar.bz2" \
-      "https://busybox.net/downloads/busybox-${bb_ver}.tar.bz2"; then
+      "https://busybox.net/downloads/busybox-${bb_ver}.tar.bz2" \
+      "https://mirrors.kernel.org/gentoo/distfiles/4f/busybox-${bb_ver}.tar.bz2"; then
     rm -rf /tmp/linux_build/busybox "/tmp/linux_build/busybox-${bb_ver}"
     mkdir -p /tmp/linux_build
     tar -xjf "$tarball" -C /tmp/linux_build
@@ -321,7 +393,24 @@ for p in staged.rglob("*"):
     txt = txt.replace("/usr/lib/picolibc/riscv64-unknown-elf", pico_root)
     txt = txt.replace("/usr/include/bfd.h", bfd_h)
     txt = txt.replace("! -d /tmp/linux_build/musl/.git", "! -f /tmp/linux_build/musl/configure")
+    txt = txt.replace(
+        "if [[ ! -f /tmp/rv32-musl/lib/libc.a || ! -f /tmp/rv32-musl/lib/musl-gcc.specs ]]; then",
+        "if [[ ! -f /tmp/rv32-musl/lib/libc.a ]]; then",
+    )
     txt = txt.replace('! -d "$BUILD_ROOT/busybox/.git"', '! -f "$BUILD_ROOT/busybox/Makefile"')
+    txt = txt.replace('! -d "$BUILD_ROOT/linux/.git"', '! -f "$BUILD_ROOT/linux/Makefile"')
+    txt = txt.replace(
+        '--elf "$FW_PAYLOAD" --log "$BUILD_ROOT/boot.log"',
+        '--elf "$FW_PAYLOAD" --timeout "${NSX_LINUX_BOOT_TIMEOUT:-900}" --log "$BUILD_ROOT/boot.log"',
+    )
+    txt = txt.replace(
+        "-e 's/^CONFIG_HWCLOCK=y$/# CONFIG_HWCLOCK is not set/' .config",
+        "-e 's/^CONFIG_HWCLOCK=y$/# CONFIG_HWCLOCK is not set/' "
+        "-e 's/^CONFIG_TC=y$/# CONFIG_TC is not set/' "
+        "-e 's/^CONFIG_SHA1_HWACCEL=y$/# CONFIG_SHA1_HWACCEL is not set/' "
+        "-e 's/^CONFIG_SHA256_HWACCEL=y$/# CONFIG_SHA256_HWACCEL is not set/' .config",
+    )
+    txt = txt.replace('yes "" | PATH=', '(yes "" || true) | PATH=')
     if extra_root and p.as_posix().endswith("tools/disasm/CMakeLists.txt"):
         txt = txt.replace(
             'include_directories("/usr/include")',
@@ -416,6 +505,7 @@ if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
   echo "[rv32x_dev] checking host tools (-${OPT_LEVEL})..."
   run_with_shared_lock ensure_rv32_musl_source
   run_with_shared_lock "$STAGED_RV32X/scripts/nsx/install_host_tools.sh" ${APT_ARGS[@]+"${APT_ARGS[@]}"}
+  run_with_shared_lock ensure_rv32_musl_complete
 
   echo "[rv32x_dev] building SystemVerilog (-${OPT_LEVEL}) and running riscv-tests..."
   "$STAGED_RV32X/scripts/nsx/run_riscv_tests.sh"
@@ -434,6 +524,11 @@ if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
 
   if [[ $WITH_LINUX -eq 1 ]]; then
     echo "[rv32x_dev] verifying Linux + OpenSBI + BusyBox (-${OPT_LEVEL})..."
+    LINUX_BOOT_TIMEOUT=900
+    if [[ "$OPT_LEVEL" == "O0" ]]; then
+      LINUX_BOOT_TIMEOUT=2700
+    fi
+    export NSX_LINUX_BOOT_TIMEOUT="$LINUX_BOOT_TIMEOUT"
     rm -f "$STAGED_RV32X/simulation/rv32x_simulation" "$STAGED_RV32X/simulation/obj_dir/rv32x_simulation.o"
     FW_PAYLOAD="/tmp/linux_build/opensbi/build/platform/rv32xsoc/firmware/fw_payload.elf"
     if [[ -f "$FW_PAYLOAD" ]]; then
@@ -441,6 +536,7 @@ if [[ "$ONLY" == "all" || "$ONLY" == "rv32x" ]]; then
       make -C "$STAGED_RV32X/simulation" rv32x_simulation SIMOPT=-DKERNEL_START_ADDR=0x80400000 -j"$JOBS"
       python3 "$STAGED_RV32X/scripts/nsx/run_linux_busybox_test.py" \
         --elf "$FW_PAYLOAD" \
+        --timeout "$LINUX_BOOT_TIMEOUT" \
         --log "$WORK_DIR/linux-boot-${OPT_LEVEL}.log"
     else
       run_with_shared_lock ensure_busybox_source
