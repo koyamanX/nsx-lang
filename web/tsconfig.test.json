@@ -18,6 +18,10 @@
   "include": [
     "src/urlCodec.ts",
     "src/samples.ts",
+    "src/workspaceModels.ts",
+    "src/engineCoordinator.ts",
+    "src/studioApp.ts",
+    "src/ui/**/*.ts",
     "src/languages/**/*.ts",
     "src/intelligence/**/*.ts",
     "test/**/*.ts",

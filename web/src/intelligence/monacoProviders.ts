@@ -3,16 +3,21 @@ import type { AnalyzeResult, FixItHint } from '@nsx/wasm';
 import type * as Monaco from 'monaco-editor';
 import {
   buildCompletionCandidates,
+  exactPathsMatch,
   formatHoverMarkdown,
   normalizeStudioPath,
-  pathsMatch,
   type FormattedMarkerDescriptor,
 } from './formatters.js';
+import {
+  monacoColToNsxCol,
+  nsxSpanToMonacoRange,
+} from './textPosition.js';
 
 export interface IntelligenceProviderBridge {
   getLatestAnalysis(): AnalyzeResult | null;
   getPathForModel(model: Monaco.editor.ITextModel): string;
   getOrCreateModelForPath(filePath: string): Monaco.editor.ITextModel | null;
+  getExactModelForPath?(filePath: string): Monaco.editor.ITextModel | null;
   getMarkersForFile(filePath: string): FormattedMarkerDescriptor[];
   queryCursor(
     filePath: string,
@@ -48,27 +53,57 @@ function rangesIntersect(
   return true;
 }
 
-function toFixItWorkspaceEdit(
+function resolveExpectedFixVersion(
+  marker: FormattedMarkerDescriptor,
+  targetPath: string,
+): { tracked: boolean; expectedVersion: number | undefined } {
+  const tracked =
+    marker.targetModelVersions !== undefined ||
+    marker.modelVersionId !== undefined;
+  const expectedVersion =
+    marker.targetModelVersions?.get(targetPath) ??
+    (exactPathsMatch(targetPath, marker.file)
+      ? marker.modelVersionId
+      : undefined);
+  return { tracked, expectedVersion };
+}
+
+export function toFixItWorkspaceEdit(
   fixit: FixItHint,
-  fallbackFile: string,
+  marker: FormattedMarkerDescriptor,
   bridge: IntelligenceProviderBridge,
 ): Monaco.languages.IWorkspaceTextEdit | null {
-  const targetPath = normalizeStudioPath(fixit.file || fallbackFile);
-  const targetModel = bridge.getOrCreateModelForPath(targetPath);
-  if (!targetModel) {
+  const targetPath = normalizeStudioPath(fixit.file || marker.file);
+  const targetModel = bridge.getExactModelForPath
+    ? bridge.getExactModelForPath(targetPath)
+    : bridge.getOrCreateModelForPath(targetPath);
+  if (!targetModel || targetModel.isDisposed()) {
+    return null;
+  }
+  const { tracked, expectedVersion } = resolveExpectedFixVersion(
+    marker,
+    targetPath,
+  );
+  if (
+    tracked &&
+    (expectedVersion === undefined ||
+      targetModel.getVersionId() !== expectedVersion)
+  ) {
     return null;
   }
   const r = fixit.range ?? fixit;
+  const range = nsxSpanToMonacoRange(
+    targetModel,
+    r.line,
+    r.column,
+    r.end_line,
+    r.end_column,
+  );
   return {
     resource: targetModel.uri,
-    versionId: targetModel.getVersionId(),
+    versionId: expectedVersion,
     textEdit: {
-      range: {
-        startLineNumber: Math.max(1, r.line),
-        startColumn: Math.max(1, r.column),
-        endLineNumber: Math.max(1, r.end_line),
-        endColumn: Math.max(1, r.end_column),
-      },
+      range,
       text: fixit.replacement,
     },
   };
@@ -101,13 +136,18 @@ function registerHoverAndDefinition(
     monacoApi.languages.registerHoverProvider('nsx', {
       provideHover: async (model, position) => {
         const filePath = bridge.getPathForModel(model);
-        const res = await bridge.queryCursor(
-          filePath,
+        const nsxCol = monacoColToNsxCol(
+          model,
           position.lineNumber,
           position.column,
         );
+        const res = await bridge.queryCursor(
+          filePath,
+          position.lineNumber,
+          nsxCol,
+        );
         const hover = res?.hover;
-        if (!hover) {
+        if (!hover || model.isDisposed()) {
           return null;
         }
         const md = formatHoverMarkdown(
@@ -119,12 +159,13 @@ function registerHoverAndDefinition(
           contents: [{ value: md }],
           ...(span
             ? {
-                range: {
-                  startLineNumber: Math.max(1, span.line),
-                  startColumn: Math.max(1, span.column),
-                  endLineNumber: Math.max(1, span.end_line || span.line),
-                  endColumn: Math.max(1, span.end_column || span.column + 1),
-                },
+                range: nsxSpanToMonacoRange(
+                  model,
+                  span.line,
+                  span.column,
+                  span.end_line || span.line,
+                  span.end_column || span.column + 1,
+                ),
               }
             : {}),
         };
@@ -136,10 +177,15 @@ function registerHoverAndDefinition(
     monacoApi.languages.registerDefinitionProvider('nsx', {
       provideDefinition: async (model, position) => {
         const filePath = bridge.getPathForModel(model);
+        const nsxCol = monacoColToNsxCol(
+          model,
+          position.lineNumber,
+          position.column,
+        );
         const res = await bridge.queryCursor(
           filePath,
           position.lineNumber,
-          position.column,
+          nsxCol,
         );
         const def = res?.definition;
         if (!def) {
@@ -147,21 +193,61 @@ function registerHoverAndDefinition(
         }
         const targetFile = def.file || filePath;
         const targetModel = bridge.getOrCreateModelForPath(targetFile);
-        if (!targetModel) {
+        if (!targetModel || targetModel.isDisposed()) {
           return null;
         }
         return {
           uri: targetModel.uri,
-          range: {
-            startLineNumber: Math.max(1, def.line),
-            startColumn: Math.max(1, def.column),
-            endLineNumber: Math.max(1, def.end_line || def.line),
-            endColumn: Math.max(1, def.end_column || def.column + 1),
-          },
+          range: nsxSpanToMonacoRange(
+            targetModel,
+            def.line,
+            def.column,
+            def.end_line || def.line,
+            def.end_column || def.column + 1,
+          ),
         };
       },
     }),
   );
+}
+
+function buildQuickFixesForRange(
+  markers: readonly FormattedMarkerDescriptor[],
+  range: Monaco.IRange,
+  bridge: IntelligenceProviderBridge,
+): Monaco.languages.CodeAction[] {
+  const actions: Monaco.languages.CodeAction[] = [];
+  for (const marker of markers) {
+    if (
+      marker.fixits.length === 0 ||
+      !rangesIntersect(
+        range,
+        marker.startLineNumber,
+        marker.startColumn,
+        marker.endLineNumber,
+        marker.endColumn,
+      )
+    ) {
+      continue;
+    }
+    const edits = marker.fixits
+      .map((fx) => toFixItWorkspaceEdit(fx, marker, bridge))
+      .filter((e): e is Monaco.languages.IWorkspaceTextEdit => e !== null);
+    if (edits.length !== marker.fixits.length) {
+      continue;
+    }
+    const label =
+      marker.fixits[0]?.message ||
+      marker.fixits[0]?.description ||
+      `Apply NSX fix${marker.code ? ` (${marker.code})` : ''}`;
+    actions.push({
+      title: label,
+      kind: 'quickfix',
+      isPreferred: true,
+      edit: { edits },
+    });
+  }
+  return actions;
 }
 
 function registerQuickFixAndFormatting(
@@ -174,36 +260,10 @@ function registerQuickFixAndFormatting(
       provideCodeActions: (model, range) => {
         const filePath = bridge.getPathForModel(model);
         const markers = bridge.getMarkersForFile(filePath);
-        const actions: Monaco.languages.CodeAction[] = [];
-        for (const marker of markers) {
-          if (
-            marker.fixits.length === 0 ||
-            !rangesIntersect(
-              range,
-              marker.startLineNumber,
-              marker.startColumn,
-              marker.endLineNumber,
-              marker.endColumn,
-            )
-          ) {
-            continue;
-          }
-          const edits = marker.fixits
-            .map((fx) => toFixItWorkspaceEdit(fx, filePath, bridge))
-            .filter((e): e is Monaco.languages.IWorkspaceTextEdit => e !== null);
-          if (edits.length === 0) continue;
-          const label =
-            marker.fixits[0]?.message ||
-            marker.fixits[0]?.description ||
-            `Apply NSX fix${marker.code ? ` (${marker.code})` : ''}`;
-          actions.push({
-            title: label,
-            kind: 'quickfix',
-            isPreferred: true,
-            edit: { edits },
-          });
-        }
-        return { actions, dispose: () => {} };
+        return {
+          actions: buildQuickFixesForRange(markers, range, bridge),
+          dispose: () => {},
+        };
       },
     }),
   );
@@ -211,9 +271,18 @@ function registerQuickFixAndFormatting(
   disposables.push(
     monacoApi.languages.registerDocumentFormattingEditProvider('nsx', {
       provideDocumentFormattingEdits: async (model) => {
+        if (model.isDisposed()) {
+          return [];
+        }
+        const versionBefore = model.getVersionId();
         const original = model.getValue();
         const formatted = await bridge.formatSource(original);
-        if (!formatted || formatted === original) {
+        if (
+          model.isDisposed() ||
+          model.getVersionId() !== versionBefore ||
+          !formatted ||
+          formatted === original
+        ) {
           return [];
         }
         return [
@@ -326,7 +395,7 @@ export function applyMarkersToModels(
 ): void {
   for (const [path, model] of modelsByPath.entries()) {
     const fileMarkers = markers
-      .filter((m) => pathsMatch(m.file, path))
+      .filter((m) => exactPathsMatch(m.file, path))
       .map((m) => ({
         severity: toMonacoMarkerSeverity(monacoApi, m.severity),
         startLineNumber: m.startLineNumber,

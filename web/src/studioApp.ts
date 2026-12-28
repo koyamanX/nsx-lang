@@ -6,15 +6,26 @@ import {
   type DiagramGraphJson as UiDiagramGraphJson,
   type MountedNsxWorkspace,
 } from '@nsx/ui';
-import type { AnalyzeResult, FixItHint } from '@nsx/wasm';
+import {
+  NsxCancelledError,
+  type AnalyzeResult,
+  type DebugSvResult,
+  type FixItHint,
+  type NsxVirtualFile,
+  type SemanticModuleInfo,
+  type SimulateResult,
+  type VerifyResult,
+} from '@nsx/wasm';
+import type * as Monaco from 'monaco-editor';
 import {
   StudioEngineCoordinator,
   isAbortError,
   pickSimulationTopModule,
+  type LiveWorkspaceBundle,
 } from './engineCoordinator.js';
 import {
+  exactPathsMatch,
   normalizeStudioPath,
-  pathsMatch,
   toMarkerDescriptor,
   type FormattedMarkerDescriptor,
 } from './intelligence/formatters.js';
@@ -22,8 +33,12 @@ import {
   applyMarkersToModels,
   registerNsxIntelligenceProviders,
 } from './intelligence/monacoProviders.js';
+import {
+  monacoColToNsxCol,
+  nsxColToMonacoCol,
+  nsxSpanToMonacoRange,
+} from './intelligence/textPosition.js';
 import { registerStudioLanguages } from './languages/registerLanguages.js';
-import { configureMonacoWorkers, monaco } from './monacoCore.js';
 import {
   DEFAULT_SAMPLE_ID,
   STUDIO_SAMPLES,
@@ -47,6 +62,7 @@ import {
 import {
   formatProjectHash,
   parseStudioLocationHash,
+  type ParsedStudioHash,
   type SharedStudioProject,
   type StudioAutorunAction,
 } from './urlCodec.js';
@@ -54,18 +70,98 @@ import { WorkspaceModelManager } from './workspaceModels.js';
 
 const CUSTOM_PROJECT_OPTION = '__custom__';
 
+export interface StudioCoordinatorLike {
+  initEngine(): Promise<string>;
+  getVersion(): string;
+  cancelLiveRefresh(): void;
+  cancelActiveAction(): void;
+  analyzeModules(
+    files: readonly NsxVirtualFile[],
+    top: string,
+    signal?: AbortSignal,
+  ): Promise<AnalyzeResult>;
+  runLiveWorkspaceRefresh(
+    files: readonly NsxVirtualFile[],
+    requestedTop: string,
+  ): Promise<LiveWorkspaceBundle>;
+  runVerify(
+    files: readonly NsxVirtualFile[],
+    top: string,
+    bound: number,
+    prove: boolean,
+    signal?: AbortSignal,
+  ): Promise<VerifyResult>;
+  runSimulate(
+    files: readonly NsxVirtualFile[],
+    simTop: string,
+    maxCycles: number,
+    signal?: AbortSignal,
+  ): Promise<{ simResult: SimulateResult; simDebugSv: DebugSvResult }>;
+  queryCursor(
+    files: readonly NsxVirtualFile[],
+    top: string,
+    file: string,
+    line: number,
+    column: number,
+  ): Promise<AnalyzeResult | null>;
+  formatSource(source: string): Promise<string>;
+}
+
+export interface StudioWindowLike {
+  location: { hash: string; href: string };
+  addEventListener(type: 'hashchange', listener: () => void): void;
+  navigator?: { clipboard?: { writeText?: (text: string) => Promise<void> } };
+}
+
+export interface NsxStudioAppOptions {
+  coordinator?: StudioCoordinatorLike;
+  windowTarget?: StudioWindowLike;
+  parseLocationHash?: (hash: string) => Promise<ParsedStudioHash>;
+  mountVisual?: typeof mountNsxWorkspace;
+}
+
+interface ActiveActionToken {
+  id: number;
+  kind: 'verify' | 'sim';
+  controller: AbortController;
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(new NsxCancelledError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(new NsxCancelledError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export class NsxStudioApp {
+  private readonly monacoApi: typeof Monaco;
+  private readonly win: StudioWindowLike;
+  private readonly parseHashFn: (hash: string) => Promise<ParsedStudioHash>;
   private readonly refs: StudioDomRefs;
-  private readonly coordinator = new StudioEngineCoordinator();
-  private readonly editor: monaco.editor.IStandaloneCodeEditor;
-  private readonly svEditor: monaco.editor.IStandaloneCodeEditor;
-  private readonly svModel: monaco.editor.ITextModel;
+  private readonly coordinator: StudioCoordinatorLike;
+  private readonly editor: Monaco.editor.IStandaloneCodeEditor;
+  private readonly svEditor: Monaco.editor.IStandaloneCodeEditor;
+  private readonly svModel: Monaco.editor.ITextModel;
   private readonly workspaceModels: WorkspaceModelManager;
   private readonly crossProbeStore: CrossProbeController;
   private readonly mountedVisual: MountedNsxWorkspace;
-  private readonly probeDecorations: monaco.editor.IEditorDecorationsCollection;
+  private readonly probeDecorations: Monaco.editor.IEditorDecorationsCollection;
 
   private latestAnalysis: AnalyzeResult | null = null;
+  private analysisRevision = -1;
   private latestMarkers: FormattedMarkerDescriptor[] = [];
   private selectedTop = '';
   private projectTitle = 'NSX Web Studio Project';
@@ -73,13 +169,62 @@ export class NsxStudioApp {
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private suppressCursorSync = false;
   private lastSelfWrittenHash = '';
+  private navigationEpoch = 0;
+  private workspaceRevision = 0;
+  private nextActionId = 0;
+  private currentAction: ActiveActionToken | null = null;
+  private inFlightRefresh: { rev: number; promise: Promise<boolean> } | null =
+    null;
+  private engineReady = false;
 
-  constructor(doc: Document) {
-    configureMonacoWorkers();
-    registerStudioLanguages(monaco);
+  constructor(
+    doc: Document,
+    monacoApi: typeof Monaco,
+    options?: NsxStudioAppOptions,
+  ) {
+    this.monacoApi = monacoApi;
+    this.win = options?.windowTarget ?? globalThis.window;
+    this.parseHashFn = options?.parseLocationHash ?? parseStudioLocationHash;
+    this.coordinator = options?.coordinator ?? new StudioEngineCoordinator();
+    registerStudioLanguages(monacoApi);
     this.refs = resolveStudioDomRefs(doc);
 
-    this.editor = monaco.editor.create(this.refs.editorHost, {
+    this.editor = this.createMainEditor();
+    this.probeDecorations = this.editor.createDecorationsCollection();
+    const sv = this.createSvPreviewEditor();
+    this.svModel = sv.model;
+    this.svEditor = sv.editor;
+
+    this.workspaceModels = new WorkspaceModelManager(
+      monacoApi,
+      this.editor,
+      this.refs.fileTabs,
+      {
+        onContentChanged: () => this.onWorkspaceSourceEdited(),
+        onActiveFileChanged: () => this.updateCursorReadout(),
+      },
+    );
+
+    this.crossProbeStore = new CrossProbeController({
+      onRevealSource: (ev) => {
+        this.revealNsxLocationInEditor(ev.file, ev.line, ev.column, true);
+      },
+      onSelectionChange: (snap) => {
+        updateCrossProbeStatus(this.refs, snap);
+      },
+    });
+    const mountFn = options?.mountVisual ?? mountNsxWorkspace;
+    this.mountedVisual = mountFn(this.refs.visualHost, {
+      store: this.crossProbeStore,
+    });
+
+    this.populateSampleSelector();
+    this.registerEditorAndLanguageHooks();
+    this.bindToolbarEvents();
+  }
+
+  private createMainEditor(): Monaco.editor.IStandaloneCodeEditor {
+    return this.monacoApi.editor.create(this.refs.editorHost, {
       theme: 'vs-dark',
       automaticLayout: true,
       minimap: { enabled: false },
@@ -89,18 +234,22 @@ export class NsxStudioApp {
       scrollBeyondLastLine: false,
       glyphMargin: true,
       lightbulb: {
-        enabled: monaco.editor.ShowLightbulbIconMode.On,
+        enabled: this.monacoApi.editor.ShowLightbulbIconMode.On,
       },
     });
-    this.probeDecorations = this.editor.createDecorationsCollection();
+  }
 
-    this.svModel = monaco.editor.createModel(
+  private createSvPreviewEditor(): {
+    model: Monaco.editor.ITextModel;
+    editor: Monaco.editor.IStandaloneCodeEditor;
+  } {
+    const model = this.monacoApi.editor.createModel(
       '// Waiting for NSX Wasm compiler...\n',
       'systemverilog',
-      monaco.Uri.parse('inmemory://preview/debug_preview.sv'),
+      this.monacoApi.Uri.parse('inmemory://preview/debug_preview.sv'),
     );
-    this.svEditor = monaco.editor.create(this.refs.svEditorHost, {
-      model: this.svModel,
+    const editor = this.monacoApi.editor.create(this.refs.svEditorHost, {
+      model,
       theme: 'vs-dark',
       readOnly: true,
       automaticLayout: true,
@@ -108,64 +257,66 @@ export class NsxStudioApp {
       fontSize: 12,
       scrollBeyondLastLine: false,
     });
-
-    this.workspaceModels = new WorkspaceModelManager(
-      monaco,
-      this.editor,
-      this.refs.fileTabs,
-      {
-        onContentChanged: () => this.scheduleLiveRefresh(),
-        onActiveFileChanged: () => this.updateCursorReadout(),
-      },
-    );
-
-    this.crossProbeStore = new CrossProbeController({
-      onRevealSource: (ev) => {
-        this.revealLocationInEditor(ev.file, ev.line, ev.column, true);
-      },
-      onSelectionChange: (snap) => {
-        updateCrossProbeStatus(this.refs, snap);
-      },
-    });
-    this.mountedVisual = mountNsxWorkspace(this.refs.visualHost, {
-      store: this.crossProbeStore,
-    });
-
-    this.populateSampleSelector();
-    this.registerEditorAndLanguageHooks();
-    this.bindToolbarEvents();
+    return { model, editor };
   }
 
   async start(): Promise<void> {
-    const initialAutorun = await this.hydrateFromLocationHash(
-      window.location.hash,
-    );
-    window.addEventListener('hashchange', () => {
-      if (window.location.hash === this.lastSelfWrittenHash) {
+    const navEpoch = ++this.navigationEpoch;
+    this.win.addEventListener('hashchange', () => {
+      if (
+        this.lastSelfWrittenHash !== '' &&
+        this.win.location.hash === this.lastSelfWrittenHash
+      ) {
+        this.lastSelfWrittenHash = '';
         return;
       }
+      this.lastSelfWrittenHash = '';
       void this.onExternalHashChange();
     });
 
+    const initialAutorun = await this.hydrateFromLocationHash(
+      this.win.location.hash,
+      navEpoch,
+    );
+
     try {
       const ver = await this.coordinator.initEngine();
+      this.engineReady = true;
       this.refs.versionPill.textContent = `v${ver}`;
-      updateEngineStatusPill(this.refs, 'ready', `Ready (NSX ${ver})`);
+      if (!this.currentAction) {
+        updateEngineStatusPill(this.refs, 'ready', `Ready (NSX ${ver})`);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       updateEngineStatusPill(this.refs, 'error', `Wasm Error: ${msg}`);
       return;
     }
 
-    await this.refreshLiveWorkspace();
+    if (navEpoch !== this.navigationEpoch) {
+      return;
+    }
+    const refreshed = await this.refreshLiveWorkspace();
+    if (!refreshed || navEpoch !== this.navigationEpoch) {
+      return;
+    }
     if (initialAutorun) {
       await this.executeAutorun(initialAutorun);
     }
   }
 
   private async onExternalHashChange(): Promise<void> {
-    const autorun = await this.hydrateFromLocationHash(window.location.hash);
-    await this.refreshLiveWorkspace();
+    const navEpoch = ++this.navigationEpoch;
+    const autorun = await this.hydrateFromLocationHash(
+      this.win.location.hash,
+      navEpoch,
+    );
+    if (navEpoch !== this.navigationEpoch) {
+      return;
+    }
+    const refreshed = await this.refreshLiveWorkspace();
+    if (!refreshed || navEpoch !== this.navigationEpoch) {
+      return;
+    }
     if (autorun) {
       await this.executeAutorun(autorun);
     }
@@ -201,27 +352,51 @@ export class NsxStudioApp {
     project: SharedStudioProject,
     markCustom: boolean,
   ): void {
+    this.workspaceModels.loadFiles(project.files, project.activeFile);
+    this.clearPendingLiveRefresh();
+    this.workspaceRevision += 1;
+    this.abortActiveActionForWorkspaceChange();
+    this.latestAnalysis = null;
+    this.analysisRevision = -1;
+    this.latestMarkers = [];
+
     this.projectTitle = project.title ?? 'NSX Web Studio Project';
     this.selectedTop = project.top ?? '';
     if (markCustom) {
       this.refs.sampleSelect.value = CUSTOM_PROJECT_OPTION;
     }
-    this.workspaceModels.loadFiles(project.files, project.activeFile);
     this.crossProbeStore.setWaveform(null);
     this.probeDecorations.clear();
     renderVerifyDrawer(this.refs, null, (f, l, c) =>
-      this.revealLocationInEditor(f, l, c, false),
+      this.revealNsxLocationInEditor(f, l, c, false),
     );
     renderSimDrawer(this.refs, null);
   }
 
+  private handleInvalidHashRecovery(message: string): undefined {
+    this.showToast(`Invalid shared URL payload: ${message}`);
+    if (this.workspaceModels.getVirtualFiles().length === 0) {
+      this.loadSample(DEFAULT_SAMPLE_ID);
+    }
+    return undefined;
+  }
+
   private async hydrateFromLocationHash(
     hash: string,
+    navEpoch: number,
   ): Promise<StudioAutorunAction | undefined> {
-    const parsed = await parseStudioLocationHash(hash);
+    const parsed = await this.parseHashFn(hash);
+    if (navEpoch !== this.navigationEpoch) {
+      return undefined;
+    }
     if (parsed.kind === 'project') {
-      this.applyProjectToWorkspace(parsed.project, true);
-      return parsed.autorun;
+      try {
+        this.applyProjectToWorkspace(parsed.project, true);
+        return parsed.autorun;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return this.handleInvalidHashRecovery(msg);
+      }
     }
     if (parsed.kind === 'sample') {
       const hit = getSampleById(parsed.sampleId);
@@ -232,7 +407,7 @@ export class NsxStudioApp {
       return parsed.autorun;
     }
     if (parsed.kind === 'error') {
-      this.showToast(`Invalid shared URL payload: ${parsed.message}`);
+      return this.handleInvalidHashRecovery(parsed.message);
     }
     this.loadSample(DEFAULT_SAMPLE_ID);
     return undefined;
@@ -252,13 +427,14 @@ export class NsxStudioApp {
   }
 
   private registerEditorAndLanguageHooks(): void {
-    registerNsxIntelligenceProviders(monaco, {
+    registerNsxIntelligenceProviders(this.monacoApi, {
       getLatestAnalysis: () => this.latestAnalysis,
       getPathForModel: (m) => this.workspaceModels.getPathForModel(m),
       getOrCreateModelForPath: (p) =>
         this.workspaceModels.findModelByPath(p)?.model ?? null,
+      getExactModelForPath: (p) => this.workspaceModels.getExactModel(p),
       getMarkersForFile: (filePath) =>
-        this.latestMarkers.filter((m) => pathsMatch(m.file, filePath)),
+        this.latestMarkers.filter((m) => exactPathsMatch(m.file, filePath)),
       queryCursor: (file, line, col) =>
         this.coordinator.queryCursor(
           this.workspaceModels.getVirtualFiles(),
@@ -269,7 +445,7 @@ export class NsxStudioApp {
         ),
       formatSource: (src) => this.coordinator.formatSource(src),
       openFileAtRange: (file, line, col) => {
-        this.revealLocationInEditor(file, line, col, false);
+        this.revealMonacoLocationInEditor(file, line, col, false);
       },
     });
 
@@ -280,10 +456,16 @@ export class NsxStudioApp {
       }
       const activeFile = this.workspaceModels.getActiveFilePath();
       if (activeFile) {
+        const model = this.editor.getModel();
+        const nsxCol = monacoColToNsxCol(
+          model,
+          ev.position.lineNumber,
+          ev.position.column,
+        );
         this.crossProbeStore.selectSourceLocation(
           activeFile,
           ev.position.lineNumber,
-          ev.position.column,
+          nsxCol,
         );
       }
     });
@@ -293,6 +475,7 @@ export class NsxStudioApp {
     this.refs.sampleSelect.addEventListener('change', () => {
       const val = this.refs.sampleSelect.value;
       if (val && val !== CUSTOM_PROJECT_OPTION) {
+        this.navigationEpoch += 1;
         this.loadSample(val);
         void this.refreshLiveWorkspace();
       }
@@ -300,6 +483,8 @@ export class NsxStudioApp {
 
     this.refs.topSelect.addEventListener('change', () => {
       this.selectedTop = this.refs.topSelect.value;
+      this.workspaceRevision += 1;
+      this.abortActiveActionForWorkspaceChange();
       void this.refreshLiveWorkspace();
     });
 
@@ -313,8 +498,7 @@ export class NsxStudioApp {
       void this.handleSimulateClick();
     });
     this.refs.btnCancel.addEventListener('click', () => {
-      this.coordinator.cancelActiveAction();
-      updateEngineStatusPill(this.refs, 'ready', 'Cancelled');
+      this.cancelActiveActionByUser();
     });
     this.refs.btnShare.addEventListener('click', () => {
       void this.handleShareClick();
@@ -369,58 +553,103 @@ export class NsxStudioApp {
     this.svEditor.layout();
   }
 
-  private scheduleLiveRefresh(): void {
+  private clearPendingLiveRefresh(): void {
     if (this.debounceTimer !== null) {
       clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
     }
     this.coordinator.cancelLiveRefresh();
+  }
+
+  private onWorkspaceSourceEdited(): void {
+    this.workspaceRevision += 1;
+    this.scheduleLiveRefresh();
+  }
+
+  private scheduleLiveRefresh(): void {
+    this.clearPendingLiveRefresh();
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       void this.refreshLiveWorkspace();
     }, 160);
   }
 
-  async refreshLiveWorkspace(): Promise<void> {
-    const files = this.workspaceModels.getVirtualFiles();
-    if (files.length === 0) {
-      return;
+  refreshLiveWorkspace(): Promise<boolean> {
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    const rev = this.workspaceRevision;
+    const promise = this.executeLiveWorkspaceRefresh(rev);
+    const tracker = { rev, promise };
+    this.inFlightRefresh = tracker;
+    void promise.finally(() => {
+      if (this.inFlightRefresh === tracker) {
+        this.inFlightRefresh = null;
+      }
+    });
+    return promise;
+  }
+
+  private async executeLiveWorkspaceRefresh(rev: number): Promise<boolean> {
+    const snapshot = this.workspaceModels.getWorkspaceSnapshot();
+    if (snapshot.files.length === 0) {
+      return false;
     }
     try {
       const bundle = await this.coordinator.runLiveWorkspaceRefresh(
-        files,
+        snapshot.files,
         this.selectedTop,
       );
+      if (rev !== this.workspaceRevision) {
+        return false;
+      }
       this.latestAnalysis = bundle.analysis;
+      this.analysisRevision = rev;
       this.selectedTop = bundle.resolvedTop;
       this.syncTopSelectorOptions(bundle.analysis, bundle.resolvedTop);
 
       const fallbackFile = this.workspaceModels.getActiveFilePath();
+      const workspacePaths = snapshot.files.map((f) => f.path);
       this.latestMarkers = bundle.analysis.diagnostics.map((d) =>
-        toMarkerDescriptor(d, fallbackFile),
+        toMarkerDescriptor(d, fallbackFile, {
+          workspacePaths,
+          getLineAccessor: (p) => snapshot.lineAccessors.get(p) ?? null,
+          modelVersions: snapshot.modelVersions,
+        }),
       );
       applyMarkersToModels(
-        monaco,
+        this.monacoApi,
         this.workspaceModels.getModelsMap(),
         this.latestMarkers,
       );
       renderDiagnosticsDrawer(this.refs, this.latestMarkers, {
         onJumpToLocation: (f, l, c) =>
-          this.revealLocationInEditor(f, l, c, false),
-        onApplyFixIt: (fixits, file) => this.applyFixIts(fixits, file),
+          this.revealMonacoLocationInEditor(f, l, c, false),
+        onApplyFixIt: (fixits, file, versions) =>
+          this.applyFixIts(fixits, file, versions),
       });
 
       this.updateDiagramsAndSvPreview(bundle.diagrams, bundle.svPreview);
+      return true;
     } catch (err) {
-      if (!isAbortError(err)) {
+      if (!isAbortError(err) && rev === this.workspaceRevision) {
         const msg = err instanceof Error ? err.message : String(err);
         updateEngineStatusPill(this.refs, 'error', `Analyze failed: ${msg}`);
       }
+      return false;
     }
   }
 
   private updateDiagramsAndSvPreview(
     diagrams: Partial<Record<'block' | 'fsm' | 'flow', unknown>>,
-    svPreview: { ok: boolean; topModule: string; sv: string; debugMap: unknown; errorMessage: string },
+    svPreview: {
+      ok: boolean;
+      topModule: string;
+      sv: string;
+      debugMap: unknown;
+      errorMessage: string;
+    },
   ): void {
     const currentKind = this.crossProbeStore.getSnapshot().activeDiagramKind;
     const preferredKind = diagrams[currentKind]
@@ -472,12 +701,75 @@ export class NsxStudioApp {
     }
   }
 
-  private async handleFormatClick(): Promise<void> {
+  private beginAction(kind: 'verify' | 'sim'): ActiveActionToken {
+    this.currentAction?.controller.abort();
+    this.coordinator.cancelActiveAction();
+    const token: ActiveActionToken = {
+      id: ++this.nextActionId,
+      kind,
+      controller: new AbortController(),
+    };
+    this.currentAction = token;
+    return token;
+  }
+
+  private cancelActiveActionByUser(): void {
+    if (!this.currentAction) {
+      this.coordinator.cancelActiveAction();
+      return;
+    }
+    const label =
+      this.currentAction.kind === 'verify'
+        ? 'Verification cancelled'
+        : 'Simulation cancelled';
+    this.currentAction.controller.abort();
+    this.currentAction = null;
+    this.coordinator.cancelActiveAction();
+    updateEngineStatusPill(this.refs, 'ready', label);
+  }
+
+  private abortActiveActionForWorkspaceChange(): void {
+    if (!this.currentAction) {
+      return;
+    }
+    this.currentAction.controller.abort();
+    this.currentAction = null;
+    this.coordinator.cancelActiveAction();
+    if (this.engineReady) {
+      updateEngineStatusPill(
+        this.refs,
+        'ready',
+        `Ready (NSX ${this.coordinator.getVersion()})`,
+      );
+    }
+  }
+
+  private handleActionFailure(action: ActiveActionToken, err: unknown): void {
+    if (this.currentAction?.id !== action.id) {
+      return;
+    }
+    this.currentAction = null;
+    const cancelled = isAbortError(err);
+    const label = cancelled
+      ? action.kind === 'verify'
+        ? 'Verification cancelled'
+        : 'Simulation cancelled'
+      : action.kind === 'verify'
+        ? 'Verify error'
+        : 'Simulation error';
+    updateEngineStatusPill(this.refs, cancelled ? 'ready' : 'error', label);
+  }
+
+  async handleFormatClick(): Promise<void> {
     const model = this.editor.getModel();
-    if (!model) return;
+    if (!model || model.isDisposed()) return;
     try {
+      const versionBefore = model.getVersionId();
       const original = model.getValue();
       const formatted = await this.coordinator.formatSource(original);
+      if (model.isDisposed() || model.getVersionId() !== versionBefore) {
+        return;
+      }
       if (formatted && formatted !== original) {
         model.pushEditOperations(
           [],
@@ -493,25 +785,45 @@ export class NsxStudioApp {
   }
 
   async handleVerifyClick(): Promise<void> {
+    const rev = this.workspaceRevision;
     const files = this.workspaceModels.getVirtualFiles();
+    const top = this.selectedTop;
     const bound = Math.max(
       1,
       Number.parseInt(this.refs.verifyBoundInput.value, 10) || 10,
     );
     const prove = this.refs.verifyProveInput.checked;
-    updateEngineStatusPill(this.refs, 'running', 'Verifying (Bitwuzla SMT)...');
+    const action = this.beginAction('verify');
+    updateEngineStatusPill(
+      this.refs,
+      'running',
+      'Verifying (Bitwuzla SMT)...',
+    );
     try {
       const res = await this.coordinator.runVerify(
         files,
-        this.selectedTop,
+        top,
         bound,
         prove,
+        action.controller.signal,
       );
+      if (this.currentAction?.id !== action.id) {
+        return;
+      }
+      this.currentAction = null;
+      updateEngineStatusPill(
+        this.refs,
+        'ready',
+        `Ready (NSX ${this.coordinator.getVersion()})`,
+      );
+      if (rev !== this.workspaceRevision) {
+        return;
+      }
       renderVerifyDrawer(this.refs, res, (f, l, c) =>
-        this.revealLocationInEditor(f, l, c, false),
+        this.revealNsxLocationInEditor(f, l, c, false),
       );
       setActiveDrawerTab(this.refs, 'verify');
-      if (res.waveform) {
+      if (res.ok && res.waveform) {
         this.crossProbeStore.setWaveform(res.waveform);
         if (typeof res.violationCycle === 'number') {
           this.crossProbeStore.setSelectedCycle(res.violationCycle);
@@ -519,34 +831,79 @@ export class NsxStudioApp {
       } else {
         this.crossProbeStore.setWaveform(null);
       }
+    } catch (err) {
+      this.handleActionFailure(action, err);
+    }
+  }
+
+  private async resolveModulesForSimulation(
+    rev: number,
+    files: readonly NsxVirtualFile[],
+    top: string,
+    signal: AbortSignal,
+  ): Promise<readonly SemanticModuleInfo[]> {
+    if (this.latestAnalysis && this.analysisRevision === rev) {
+      return this.latestAnalysis.modules;
+    }
+    if (this.inFlightRefresh && this.inFlightRefresh.rev === rev) {
+      await raceWithAbort(this.inFlightRefresh.promise, signal);
+    }
+    if (this.latestAnalysis && this.analysisRevision === rev) {
+      return this.latestAnalysis.modules;
+    }
+    const fresh = await this.coordinator.analyzeModules(files, top, signal);
+    return fresh.modules;
+  }
+
+  async handleSimulateClick(): Promise<void> {
+    const rev = this.workspaceRevision;
+    const files = this.workspaceModels.getVirtualFiles();
+    const top = this.selectedTop;
+    const maxCycles = Math.max(
+      1,
+      Number.parseInt(this.refs.simCyclesInput.value, 10) || 30,
+    );
+    const action = this.beginAction('sim');
+    updateEngineStatusPill(this.refs, 'running', 'Preparing simulation...');
+    try {
+      const modules = await this.resolveModulesForSimulation(
+        rev,
+        files,
+        top,
+        action.controller.signal,
+      );
+      if (this.currentAction?.id !== action.id) {
+        return;
+      }
+      if (rev !== this.workspaceRevision) {
+        this.currentAction = null;
+        updateEngineStatusPill(
+          this.refs,
+          'ready',
+          `Ready (NSX ${this.coordinator.getVersion()})`,
+        );
+        return;
+      }
+      const simTop = pickSimulationTopModule(modules, this.selectedTop || top);
+      updateEngineStatusPill(this.refs, 'running', `Simulating ${simTop}...`);
+      const { simResult, simDebugSv } = await this.coordinator.runSimulate(
+        files,
+        simTop,
+        maxCycles,
+        action.controller.signal,
+      );
+      if (this.currentAction?.id !== action.id) {
+        return;
+      }
+      this.currentAction = null;
       updateEngineStatusPill(
         this.refs,
         'ready',
         `Ready (NSX ${this.coordinator.getVersion()})`,
       );
-    } catch (err) {
-      const label = isAbortError(err) ? 'Verification cancelled' : 'Verify error';
-      updateEngineStatusPill(this.refs, isAbortError(err) ? 'ready' : 'error', label);
-    }
-  }
-
-  async handleSimulateClick(): Promise<void> {
-    const files = this.workspaceModels.getVirtualFiles();
-    const maxCycles = Math.max(
-      1,
-      Number.parseInt(this.refs.simCyclesInput.value, 10) || 30,
-    );
-    const simTop = pickSimulationTopModule(
-      this.latestAnalysis?.modules ?? [],
-      this.selectedTop,
-    );
-    updateEngineStatusPill(this.refs, 'running', `Simulating ${simTop}...`);
-    try {
-      const { simResult, simDebugSv } = await this.coordinator.runSimulate(
-        files,
-        simTop,
-        maxCycles,
-      );
+      if (rev !== this.workspaceRevision) {
+        return;
+      }
       renderSimDrawer(this.refs, simResult);
       setActiveDrawerTab(this.refs, 'sim');
       if (simDebugSv.ok && simDebugSv.debugMap) {
@@ -555,18 +912,12 @@ export class NsxStudioApp {
         );
       }
       this.crossProbeStore.setWaveform(simResult.waveform);
-      updateEngineStatusPill(
-        this.refs,
-        'ready',
-        `Ready (NSX ${this.coordinator.getVersion()})`,
-      );
     } catch (err) {
-      const label = isAbortError(err) ? 'Simulation cancelled' : 'Simulation error';
-      updateEngineStatusPill(this.refs, isAbortError(err) ? 'ready' : 'error', label);
+      this.handleActionFailure(action, err);
     }
   }
 
-  private async handleShareClick(): Promise<void> {
+  async handleShareClick(): Promise<void> {
     const project: SharedStudioProject = {
       v: 1,
       title: this.projectTitle,
@@ -575,12 +926,20 @@ export class NsxStudioApp {
       files: this.workspaceModels.getVirtualFiles(),
     };
     const hash = await formatProjectHash(project);
-    this.lastSelfWrittenHash = hash;
-    window.location.hash = hash;
+    if (this.win.location.hash !== hash) {
+      this.lastSelfWrittenHash = hash;
+      this.win.location.hash = hash;
+    }
     let copied = false;
-    if (navigator.clipboard?.writeText) {
+    const writeClipboard =
+      this.win.navigator?.clipboard?.writeText ??
+      globalThis.navigator?.clipboard?.writeText;
+    if (writeClipboard) {
       try {
-        await navigator.clipboard.writeText(window.location.href);
+        await writeClipboard.call(
+          this.win.navigator?.clipboard ?? globalThis.navigator.clipboard,
+          this.win.location.href,
+        );
         copied = true;
       } catch {
         copied = false;
@@ -593,40 +952,87 @@ export class NsxStudioApp {
     );
   }
 
-  private applyFixIts(fixits: FixItHint[], fallbackFile: string): void {
+  private applyFixIts(
+    fixits: FixItHint[],
+    fallbackFile: string,
+    targetModelVersions?: ReadonlyMap<string, number>,
+  ): void {
+    const editsByModel = new Map<
+      Monaco.editor.ITextModel,
+      Monaco.editor.IIdentifiedSingleEditOperation[]
+    >();
+
     for (const fx of fixits) {
-      const hit = this.workspaceModels.findModelByPath(fx.file || fallbackFile);
-      if (!hit) continue;
+      const targetPath = normalizeStudioPath(fx.file || fallbackFile);
+      const model = this.workspaceModels.getExactModel(targetPath);
+      const expectedVer = targetModelVersions?.get(targetPath);
+      if (
+        !model ||
+        model.isDisposed() ||
+        (targetModelVersions !== undefined &&
+          (expectedVer === undefined || model.getVersionId() !== expectedVer))
+      ) {
+        this.showToast(
+          'Quick Fix is out of date; wait for live analysis to refresh.',
+        );
+        return;
+      }
       const r = fx.range ?? fx;
-      hit.model.pushEditOperations(
-        [],
-        [
-          {
-            range: new monaco.Range(
-              Math.max(1, r.line),
-              Math.max(1, r.column),
-              Math.max(1, r.end_line),
-              Math.max(1, r.end_column),
-            ),
-            text: fx.replacement,
-          },
-        ],
-        () => null,
+      const converted = nsxSpanToMonacoRange(
+        model,
+        r.line,
+        r.column,
+        r.end_line,
+        r.end_column,
       );
+      const list = editsByModel.get(model) ?? [];
+      list.push({
+        range: new this.monacoApi.Range(
+          converted.startLineNumber,
+          converted.startColumn,
+          converted.endLineNumber,
+          converted.endColumn,
+        ),
+        text: fx.replacement,
+      });
+      editsByModel.set(model, list);
+    }
+
+    for (const [model, edits] of editsByModel.entries()) {
+      model.pushEditOperations([], edits, () => null);
     }
   }
 
-  private revealLocationInEditor(
+  private revealNsxLocationInEditor(
+    rawFile: string,
+    nsxLine: number,
+    nsxColumn: number,
+    fromCrossProbe: boolean,
+  ): void {
+    const target = this.workspaceModels.findModelByPath(
+      normalizeStudioPath(rawFile),
+    );
+    const safeLine = Math.max(1, nsxLine || 1);
+    const monacoCol = nsxColToMonacoCol(target?.model, safeLine, nsxColumn);
+    this.revealMonacoLocationInEditor(
+      target?.path ?? rawFile,
+      safeLine,
+      monacoCol,
+      fromCrossProbe,
+    );
+  }
+
+  private revealMonacoLocationInEditor(
     rawFile: string,
     line: number,
-    column: number,
+    monacoColumn: number,
     fromCrossProbe: boolean,
   ): void {
     const target = this.workspaceModels.findModelByPath(
       normalizeStudioPath(rawFile),
     );
     const safeLine = Math.max(1, line || 1);
-    const safeCol = Math.max(1, column || 1);
+    const safeCol = Math.max(1, monacoColumn || 1);
     this.suppressCursorSync = fromCrossProbe;
     try {
       if (target) {
@@ -636,7 +1042,7 @@ export class NsxStudioApp {
       this.editor.revealLineInCenter(safeLine);
       this.probeDecorations.set([
         {
-          range: new monaco.Range(safeLine, 1, safeLine, 1),
+          range: new this.monacoApi.Range(safeLine, 1, safeLine, 1),
           options: {
             isWholeLine: true,
             className: 'nsx-crossprobe-line-highlight',

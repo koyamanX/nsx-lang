@@ -290,7 +290,15 @@ describe('NSX Web Studio 1.0 Serverless Playwright E2E', () => {
     }
   });
 
-  it('applies live compiler QuickFix (fixits) and formats source via Wasm worker', async () => {
+  it('applies live compiler QuickFix (fixits) on emoji lines, renders compile ERROR in Verify drawer, and serves flat THIRD_PARTY_NOTICES.md links', async () => {
+    const noticeResp = await fetch(`${baseUrl}/nsx-lang/studio/THIRD_PARTY_NOTICES.md`);
+    assert.equal(noticeResp.status, 200);
+    const noticeBody = await noticeResp.text();
+    assert.ok(noticeBody.includes('](LICENSE.md)'));
+    assert.ok(noticeBody.includes('](NOTICE.md)'));
+    assert.ok(!noticeBody.includes('](../LICENSE.md)'));
+    assert.ok(!noticeBody.includes('](../NOTICE.md)'));
+
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     const telemetry = attachOfflineAndErrorGuards(page, baseUrl);
@@ -304,7 +312,7 @@ describe('NSX Web Studio 1.0 Serverless Playwright E2E', () => {
         files: [
           {
             path: 'src/FixDemo.nsx',
-            content: 'declare FixDemo{input a[8];output y[8];}\nmodule FixDemo{y=a}\n',
+            content: 'declare FixDemo{input a[8];output y[8];}\nmodule FixDemo{/*😀*/ y=a}\n',
           },
         ],
       });
@@ -313,6 +321,15 @@ describe('NSX Web Studio 1.0 Serverless Playwright E2E', () => {
         timeout: 30000,
       });
 
+      // Clicking Verify on syntax-broken code must report ERROR (not VIOLATED)
+      await page.click('[data-testid="btn-verify"]');
+      await page.waitForFunction(() => {
+        const badge = document.querySelector('[data-testid="verify-verdict-badge"]');
+        return badge?.textContent?.trim() === 'ERROR';
+      });
+
+      // Switch back to Diagnostics drawer and apply QuickFix after non-BMP emoji comment
+      await page.click('[data-testid="drawer-tab-diagnostics"]');
       await page.locator('[data-testid="btn-apply-fixit"]').first().waitFor();
       await page.locator('[data-testid="btn-apply-fixit"]').first().click();
       await page.waitForFunction(() => {

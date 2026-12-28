@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { normalizeStudioPath } from './intelligence/formatters.js';
 
 export type StudioAutorunAction = 'verify' | 'sim' | 'diagram' | 'analyze';
 
@@ -40,7 +41,10 @@ const VALID_AUTORUNS = new Set<StudioAutorunAction>([
 export function parseAutorunAction(
   raw: unknown,
 ): StudioAutorunAction | undefined {
-  if (typeof raw === 'string' && VALID_AUTORUNS.has(raw as StudioAutorunAction)) {
+  if (
+    typeof raw === 'string' &&
+    VALID_AUTORUNS.has(raw as StudioAutorunAction)
+  ) {
     return raw as StudioAutorunAction;
   }
   return undefined;
@@ -70,7 +74,10 @@ export function base64UrlToBytes(encoded: string): Uint8Array {
   if (!/^[A-Za-z0-9\-_+/=]+$/.test(trimmed)) {
     throw new Error('Invalid characters in Base64URL payload');
   }
-  const std = trimmed.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/g, '');
+  const std = trimmed
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+    .replace(/=+$/g, '');
   if (std.length % 4 === 1) {
     throw new Error('Invalid Base64URL length');
   }
@@ -122,19 +129,10 @@ export async function inflateRawBytes(input: Uint8Array): Promise<Uint8Array> {
   return runDeflateTransform(input, new DecompressionStream('deflate-raw'));
 }
 
-function validateSharedProject(raw: unknown): SharedStudioProject {
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('Shared project payload must be a JSON object');
-  }
-  const rec = raw as Record<string, unknown>;
-  if (rec['v'] !== 1) {
-    throw new Error(`Unsupported shared project schema version: ${String(rec['v'])}`);
-  }
-  if (!Array.isArray(rec['files']) || rec['files'].length === 0) {
-    throw new Error('Shared project must include at least one file');
-  }
+function validateSharedFiles(rawFiles: unknown[]): SharedStudioFile[] {
   const files: SharedStudioFile[] = [];
-  for (const entry of rec['files']) {
+  const seenNormalized = new Set<string>();
+  for (const entry of rawFiles) {
     if (!entry || typeof entry !== 'object') {
       throw new Error('Invalid file entry in shared project');
     }
@@ -142,14 +140,45 @@ function validateSharedProject(raw: unknown): SharedStudioProject {
     const path = typeof fRec['path'] === 'string' ? fRec['path'].trim() : '';
     const content = fRec['content'];
     if (!path || typeof content !== 'string') {
-      throw new Error('Each shared project file requires non-empty path and string content');
+      throw new Error(
+        'Each shared project file requires non-empty path and string content',
+      );
     }
+    const normalized = normalizeStudioPath(path);
+    if (!normalized || normalized === '..' || normalized.startsWith('../')) {
+      throw new Error(`Invalid file path in shared project: '${path}'`);
+    }
+    if (seenNormalized.has(normalized)) {
+      throw new Error(
+        `Duplicate file path in shared project: '${normalized}'`,
+      );
+    }
+    seenNormalized.add(normalized);
     files.push({ path, content });
   }
+  return files;
+}
+
+function validateSharedProject(raw: unknown): SharedStudioProject {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Shared project payload must be a JSON object');
+  }
+  const rec = raw as Record<string, unknown>;
+  if (rec['v'] !== 1) {
+    throw new Error(
+      `Unsupported shared project schema version: ${String(rec['v'])}`,
+    );
+  }
+  if (!Array.isArray(rec['files']) || rec['files'].length === 0) {
+    throw new Error('Shared project must include at least one file');
+  }
+  const files = validateSharedFiles(rec['files']);
   const autorun = parseAutorunAction(rec['autorun']);
   return {
     v: 1,
-    ...(typeof rec['title'] === 'string' && rec['title'] ? { title: rec['title'] } : {}),
+    ...(typeof rec['title'] === 'string' && rec['title']
+      ? { title: rec['title'] }
+      : {}),
     ...(typeof rec['top'] === 'string' && rec['top'] ? { top: rec['top'] } : {}),
     ...(typeof rec['activeFile'] === 'string' && rec['activeFile']
       ? { activeFile: rec['activeFile'] }
@@ -196,7 +225,10 @@ function parseHashParams(hash: string): Map<string, string> {
     if (eqIdx < 0) continue;
     const key = decodeURIComponent(part.slice(0, eqIdx).trim());
     const rawVal = part.slice(eqIdx + 1);
-    const val = key === 'project' ? decodeURIComponent(rawVal) : decodeURIComponent(rawVal.trim());
+    const val =
+      key === 'project'
+        ? decodeURIComponent(rawVal)
+        : decodeURIComponent(rawVal.trim());
     params.set(key, val);
   }
   return params;
@@ -205,14 +237,14 @@ function parseHashParams(hash: string): Map<string, string> {
 export async function parseStudioLocationHash(
   hash: string,
 ): Promise<ParsedStudioHash> {
-  const params = parseHashParams(hash);
-  if (params.size === 0) {
-    return { kind: 'none' };
-  }
-  const explicitAutorun = parseAutorunAction(params.get('autorun'));
-  const projectPayload = params.get('project');
-  if (projectPayload !== undefined) {
-    try {
+  try {
+    const params = parseHashParams(hash);
+    if (params.size === 0) {
+      return { kind: 'none' };
+    }
+    const explicitAutorun = parseAutorunAction(params.get('autorun'));
+    const projectPayload = params.get('project');
+    if (projectPayload !== undefined) {
       const project = await decodeProjectPayload(projectPayload);
       const autorun = explicitAutorun ?? project.autorun;
       return {
@@ -220,20 +252,20 @@ export async function parseStudioLocationHash(
         project: autorun ? { ...project, autorun } : project,
         ...(autorun ? { autorun } : {}),
       };
-    } catch (err) {
+    }
+    const sampleId = params.get('sample');
+    if (sampleId) {
       return {
-        kind: 'error',
-        message: err instanceof Error ? err.message : String(err),
+        kind: 'sample',
+        sampleId,
+        ...(explicitAutorun ? { autorun: explicitAutorun } : {}),
       };
     }
-  }
-  const sampleId = params.get('sample');
-  if (sampleId) {
+    return { kind: 'none' };
+  } catch (err) {
     return {
-      kind: 'sample',
-      sampleId,
-      ...(explicitAutorun ? { autorun: explicitAutorun } : {}),
+      kind: 'error',
+      message: err instanceof Error ? err.message : String(err),
     };
   }
-  return { kind: 'none' };
 }

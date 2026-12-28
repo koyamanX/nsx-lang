@@ -33,7 +33,9 @@ export function pickResolvedTopModule(
   if (requestedTop && modules.some((m) => m.name === requestedTop)) {
     return requestedTop;
   }
-  const firstHardware = modules.find((m) => !m.is_simulation && !m.is_interface);
+  const firstHardware = modules.find(
+    (m) => !m.is_simulation && !m.is_interface,
+  );
   if (firstHardware) {
     return firstHardware.name;
   }
@@ -49,13 +51,31 @@ export function pickSimulationTopModule(
     return currentMod.name;
   }
   const matchingTb = modules.find(
-    (m) => m.is_simulation && m.name.toLowerCase() === `tb${selectedTop.toLowerCase()}`,
+    (m) =>
+      m.is_simulation &&
+      m.name.toLowerCase() === `tb${selectedTop.toLowerCase()}`,
   );
   if (matchingTb) {
     return matchingTb.name;
   }
   const anySim = modules.find((m) => m.is_simulation);
   return anySim?.name ?? selectedTop;
+}
+
+function linkExternalSignal(
+  controller: AbortController,
+  externalSignal?: AbortSignal,
+): void {
+  if (!externalSignal) {
+    return;
+  }
+  if (externalSignal.aborted) {
+    controller.abort();
+    return;
+  }
+  externalSignal.addEventListener('abort', () => controller.abort(), {
+    once: true,
+  });
 }
 
 export class StudioEngineCoordinator {
@@ -67,7 +87,8 @@ export class StudioEngineCoordinator {
   constructor() {
     this.client = new NsxWasmWorkerClient({
       workerScriptUrl: new URL('./nsx.worker.js', import.meta.url),
-      moduleJsPathOrUrl: new URL('./wasm/nsx_frontend.js', import.meta.url).href,
+      moduleJsPathOrUrl: new URL('./wasm/nsx_frontend.js', import.meta.url)
+        .href,
       wasmPathOrUrl: new URL('./wasm/nsx_frontend.wasm', import.meta.url).href,
     });
   }
@@ -95,6 +116,18 @@ export class StudioEngineCoordinator {
     }
   }
 
+  async analyzeModules(
+    files: readonly NsxVirtualFile[],
+    top: string,
+    signal?: AbortSignal,
+  ): Promise<AnalyzeResult> {
+    return this.client.analyze(
+      files,
+      { ...(top ? { top } : {}), lint: false },
+      signal ? { signal } : undefined,
+    );
+  }
+
   async runLiveWorkspaceRefresh(
     files: readonly NsxVirtualFile[],
     requestedTop: string,
@@ -114,14 +147,27 @@ export class StudioEngineCoordinator {
 
     const [svPreview, blockRes, fsmRes, flowRes] = await Promise.all([
       this.client.emitDebugSv(files, topOpt, reqOpts),
-      this.client.diagram(files, { ...topOpt, kind: 'block', format: 'json' }, reqOpts),
-      this.client.diagram(files, { ...topOpt, kind: 'fsm', format: 'json' }, reqOpts),
-      this.client.diagram(files, { ...topOpt, kind: 'flow', format: 'json' }, reqOpts),
+      this.client.diagram(
+        files,
+        { ...topOpt, kind: 'block', format: 'json' },
+        reqOpts,
+      ),
+      this.client.diagram(
+        files,
+        { ...topOpt, kind: 'fsm', format: 'json' },
+        reqOpts,
+      ),
+      this.client.diagram(
+        files,
+        { ...topOpt, kind: 'flow', format: 'json' },
+        reqOpts,
+      ),
     ]);
 
     const diagrams: Partial<Record<DiagramKind, DiagramGraphJson>> = {};
     for (const res of [blockRes, fsmRes, flowRes]) {
-      const nodeCount = (res.graph?.children?.length ?? 0) + (res.graph?.nodes?.length ?? 0);
+      const nodeCount =
+        (res.graph?.children?.length ?? 0) + (res.graph?.nodes?.length ?? 0);
       if (res.ok && res.graph && nodeCount > 0) {
         diagrams[res.kind] = res.graph;
       }
@@ -135,10 +181,12 @@ export class StudioEngineCoordinator {
     top: string,
     bound: number,
     prove: boolean,
+    signal?: AbortSignal,
   ): Promise<VerifyResult> {
     this.cancelActiveAction();
     const controller = new AbortController();
     this.actionAbort = controller;
+    linkExternalSignal(controller, signal);
     return this.client.verify(
       files,
       { ...(top ? { top } : {}), bound, prove },
@@ -150,10 +198,12 @@ export class StudioEngineCoordinator {
     files: readonly NsxVirtualFile[],
     simTop: string,
     maxCycles: number,
+    signal?: AbortSignal,
   ): Promise<{ simResult: SimulateResult; simDebugSv: DebugSvResult }> {
     this.cancelActiveAction();
     const controller = new AbortController();
     this.actionAbort = controller;
+    linkExternalSignal(controller, signal);
     const reqOpts = { signal: controller.signal };
     const topOpt = simTop ? { top: simTop } : {};
     const [simResult, simDebugSv] = await Promise.all([

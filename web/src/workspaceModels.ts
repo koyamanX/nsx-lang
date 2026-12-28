@@ -5,11 +5,45 @@ import {
   normalizeStudioPath,
   pathsMatch,
 } from './intelligence/formatters.js';
+import {
+  createTextLineAccessor,
+  type LineContentAccessor,
+} from './intelligence/textPosition.js';
 import { detectLanguageForPath } from './languages/registerLanguages.js';
 
 export interface WorkspaceModelEvents {
   onContentChanged: () => void;
   onActiveFileChanged: (activePath: string) => void;
+}
+
+export interface WorkspaceSnapshot {
+  files: NsxVirtualFile[];
+  modelVersions: Map<string, number>;
+  lineAccessors: Map<string, LineContentAccessor>;
+}
+
+function validateAndNormalizeWorkspaceFiles(
+  files: readonly NsxVirtualFile[],
+): NsxVirtualFile[] {
+  if (files.length === 0) {
+    throw new Error('Workspace requires at least one file');
+  }
+  const normalized: NsxVirtualFile[] = [];
+  const seen = new Set<string>();
+  for (const file of files) {
+    const clean = normalizeStudioPath(file.path);
+    if (!clean || clean === '..' || clean.startsWith('../')) {
+      throw new Error(`Invalid workspace file path '${file.path}'`);
+    }
+    if (seen.has(clean)) {
+      throw new Error(
+        `Duplicate workspace file path after normalization: '${clean}'`,
+      );
+    }
+    seen.add(clean);
+    normalized.push({ path: clean, content: file.content });
+  }
+  return normalized;
 }
 
 export class WorkspaceModelManager {
@@ -43,11 +77,32 @@ export class WorkspaceModelManager {
     return this.models;
   }
 
+  getExactModel(rawPath: string): Monaco.editor.ITextModel | null {
+    const clean = normalizeStudioPath(rawPath);
+    return clean ? (this.models.get(clean) ?? null) : null;
+  }
+
   getVirtualFiles(): NsxVirtualFile[] {
     return this.fileOrder.map((path) => ({
       path,
       content: this.models.get(path)?.getValue() ?? '',
     }));
+  }
+
+  getWorkspaceSnapshot(): WorkspaceSnapshot {
+    const files: NsxVirtualFile[] = [];
+    const modelVersions = new Map<string, number>();
+    const lineAccessors = new Map<string, LineContentAccessor>();
+    for (const path of this.fileOrder) {
+      const model = this.models.get(path);
+      const content = model?.getValue() ?? '';
+      files.push({ path, content });
+      if (model) {
+        modelVersions.set(path, model.getVersionId());
+      }
+      lineAccessors.set(path, createTextLineAccessor(content));
+    }
+    return { files, modelVersions, lineAccessors };
   }
 
   getPathForModel(model: Monaco.editor.ITextModel): string {
@@ -64,6 +119,9 @@ export class WorkspaceModelManager {
     model: Monaco.editor.ITextModel;
   } | null {
     const clean = normalizeStudioPath(rawPath);
+    if (!clean) {
+      return null;
+    }
     const exact = this.models.get(clean);
     if (exact) {
       return { path: clean, model: exact };
@@ -77,10 +135,11 @@ export class WorkspaceModelManager {
   }
 
   loadFiles(files: readonly NsxVirtualFile[], preferredActive?: string): void {
+    const validated = validateAndNormalizeWorkspaceFiles(files);
     this.suppressChangeNotify = true;
     try {
       this.clearAllModels();
-      for (const file of files) {
+      for (const file of validated) {
         this.createFileModel(file.path, file.content);
       }
       const nextActive =
@@ -96,14 +155,13 @@ export class WorkspaceModelManager {
   }
 
   addFile(rawPath: string, initialContent?: string): string | null {
-    const clean = normalizeStudioPath(rawPath.trim());
-    if (!clean) {
+    const clean = normalizeStudioPath(rawPath);
+    if (!clean || clean === '..' || clean.startsWith('../')) {
       return null;
     }
-    const existing = this.findModelByPath(clean);
-    if (existing) {
-      this.setActiveFile(existing.path);
-      return existing.path;
+    if (this.models.has(clean)) {
+      this.setActiveFile(clean);
+      return clean;
     }
     const defaultBody =
       initialContent ??
@@ -131,7 +189,8 @@ export class WorkspaceModelManager {
     this.models.delete(hit.path);
 
     if (this.activeFilePath === hit.path) {
-      const nextPath = this.fileOrder[Math.max(0, idx - 1)] ?? this.fileOrder[0]!;
+      const nextPath =
+        this.fileOrder[Math.max(0, idx - 1)] ?? this.fileOrder[0]!;
       this.setActiveFile(nextPath);
     } else {
       this.renderTabs();

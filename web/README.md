@@ -31,6 +31,8 @@ npm --prefix web ci
 npm --prefix web run typecheck
 npm --prefix web run test:unit
 npm --prefix web run build
+# Install Chromium before running Playwright E2E tests (on Linux, --with-deps may require elevated privileges)
+(cd web && npx playwright install --with-deps chromium)
 npm --prefix web run test:e2e
 ```
 

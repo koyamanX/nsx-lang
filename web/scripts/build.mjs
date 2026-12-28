@@ -4,9 +4,11 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +53,14 @@ async function buildWebStudio() {
   }
   const thirdPartySrc = resolve(repoRoot, 'packaging', 'THIRD_PARTY_NOTICES.md');
   if (existsSync(thirdPartySrc)) {
-    copyFileSync(thirdPartySrc, resolve(distDir, 'THIRD_PARTY_NOTICES.md'));
+    const rewrittenNotices = readFileSync(thirdPartySrc, 'utf8')
+      .replaceAll('](../LICENSE.md)', '](LICENSE.md)')
+      .replaceAll('](../NOTICE.md)', '](NOTICE.md)');
+    writeFileSync(
+      resolve(distDir, 'THIRD_PARTY_NOTICES.md'),
+      rewrittenNotices,
+      'utf8',
+    );
   }
 
   await esbuild.build({

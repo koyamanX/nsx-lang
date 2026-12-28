@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import './styles.css';
+import { configureMonacoWorkers, monaco } from './monacoCore.js';
 import { NsxStudioApp } from './studioApp.js';
 
 function boot(): void {
-  const app = new NsxStudioApp(document);
+  configureMonacoWorkers();
+  const app = new NsxStudioApp(document, monaco);
   void app.start();
 }
 

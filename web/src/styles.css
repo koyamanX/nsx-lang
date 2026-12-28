@@ -340,8 +340,15 @@ body {
   color: #34d399;
 }
 
+.nsx-verdict-badge[data-verdict='INCONCLUSIVE'],
+.nsx-verdict-badge[data-verdict='UNKNOWN'] {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}
+
 .nsx-verdict-badge[data-verdict='VIOLATED'],
-.nsx-verdict-badge[data-verdict='FAILED'] {
+.nsx-verdict-badge[data-verdict='FAILED'],
+.nsx-verdict-badge[data-verdict='ERROR'] {
   background: rgba(239, 68, 68, 0.22);
   color: #f87171;
 }

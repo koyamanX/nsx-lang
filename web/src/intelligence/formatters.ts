@@ -15,6 +15,10 @@ import {
   NSX_TYPE_ALIASES,
   NSX_TYPE_KEYWORDS,
 } from '../languages/nsxMonarch.js';
+import {
+  nsxColToMonacoCol,
+  type LineContentAccessor,
+} from './textPosition.js';
 
 export interface FormattedMarkerDescriptor {
   file: string;
@@ -27,6 +31,14 @@ export interface FormattedMarkerDescriptor {
   endColumn: number;
   message: string;
   fixits: FixItHint[];
+  modelVersionId?: number;
+  targetModelVersions?: ReadonlyMap<string, number>;
+}
+
+export interface MarkerConversionContext {
+  workspacePaths?: Iterable<string>;
+  getLineAccessor?: (canonicalPath: string) => LineContentAccessor | null;
+  modelVersions?: ReadonlyMap<string, number>;
 }
 
 export interface CompletionCandidate {
@@ -38,9 +50,43 @@ export interface CompletionCandidate {
 }
 
 export function normalizeStudioPath(rawPath: string): string {
-  return rawPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+  const slashed = rawPath
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/?tmp\/nsx_wasm_ws_\d+\//, '')
+    .replace(/^\/+/, '');
+  if (!slashed) {
+    return '';
+  }
+  const segments: string[] = [];
+  for (const seg of slashed.split('/')) {
+    if (!seg || seg === '.') {
+      continue;
+    }
+    if (
+      seg === '..' &&
+      segments.length > 0 &&
+      segments[segments.length - 1] !== '..'
+    ) {
+      segments.pop();
+      continue;
+    }
+    segments.push(seg);
+  }
+  return segments.join('/');
 }
 
+export function exactPathsMatch(a: string, b: string): boolean {
+  const na = normalizeStudioPath(a);
+  const nb = normalizeStudioPath(b);
+  return Boolean(na && nb && na === nb);
+}
+
+/**
+ * Suffix-tolerant path matcher reserved strictly for navigation lookup
+ * (after exact canonical lookup fails). Never use for diagnostic scoping or
+ * file creation identity, because `Foo.nsx` and `src/Foo.nsx` can coexist.
+ */
 export function pathsMatch(a: string, b: string): boolean {
   const na = normalizeStudioPath(a);
   const nb = normalizeStudioPath(b);
@@ -48,6 +94,24 @@ export function pathsMatch(a: string, b: string): boolean {
     return false;
   }
   return na === nb || na.endsWith(`/${nb}`) || nb.endsWith(`/${na}`);
+}
+
+export function resolveCanonicalDiagnosticPath(
+  rawFile: string,
+  fallbackFile: string,
+  workspacePaths?: Iterable<string>,
+): string {
+  const candidate = normalizeStudioPath(rawFile || fallbackFile);
+  if (!workspacePaths || !candidate) {
+    return candidate;
+  }
+  for (const rawKnown of workspacePaths) {
+    const known = normalizeStudioPath(rawKnown);
+    if (known === candidate) {
+      return known;
+    }
+  }
+  return candidate;
 }
 
 export function formatDiagnosticMessage(diag: NsxDiagnostic): string {
@@ -66,16 +130,30 @@ export function formatDiagnosticMessage(diag: NsxDiagnostic): string {
 export function toMarkerDescriptor(
   diag: NsxDiagnostic,
   fallbackFile: string,
+  context?: MarkerConversionContext,
 ): FormattedMarkerDescriptor {
+  const canonicalFile = resolveCanonicalDiagnosticPath(
+    diag.file,
+    fallbackFile,
+    context?.workspacePaths,
+  );
+  const accessor = context?.getLineAccessor?.(canonicalFile) ?? null;
   const startLine = Math.max(1, diag.line || 1);
-  const startCol = Math.max(1, diag.column || 1);
+  const rawStartNsxCol = Math.max(1, diag.column || 1);
+  const startCol = nsxColToMonacoCol(accessor, startLine, rawStartNsxCol);
   const rawEndLine = Math.max(startLine, diag.end_line || startLine);
+  const rawEndNsxCol =
+    rawEndLine === startLine
+      ? Math.max(rawStartNsxCol + 1, diag.end_column || rawStartNsxCol + 1)
+      : Math.max(1, diag.end_column || 1);
+  const convertedEndCol = nsxColToMonacoCol(accessor, rawEndLine, rawEndNsxCol);
   const rawEndCol =
     rawEndLine === startLine
-      ? Math.max(startCol + 1, diag.end_column || startCol + 1)
-      : Math.max(1, diag.end_column || 1);
+      ? Math.max(startCol + 1, convertedEndCol)
+      : convertedEndCol;
+  const modelVersionId = context?.modelVersions?.get(canonicalFile);
   return {
-    file: normalizeStudioPath(diag.file || fallbackFile),
+    file: canonicalFile,
     severity: diag.severity,
     code: diag.code,
     specId: diag.spec_id || diag.req_id,
@@ -85,6 +163,10 @@ export function toMarkerDescriptor(
     endColumn: rawEndCol,
     message: formatDiagnosticMessage(diag),
     fixits: diag.fixits ?? [],
+    ...(modelVersionId !== undefined ? { modelVersionId } : {}),
+    ...(context?.modelVersions
+      ? { targetModelVersions: context.modelVersions }
+      : {}),
   };
 }
 
@@ -125,7 +207,8 @@ export function formatHoverMarkdown(
   analysis: AnalyzeResult | null,
 ): string {
   const lines: string[] = [];
-  const headline = hover.signature || hover.contents || `${hover.kind} ${hover.symbol_name}`;
+  const headline =
+    hover.signature || hover.contents || `${hover.kind} ${hover.symbol_name}`;
   lines.push('```nsx', headline.trim(), '```');
 
   const metaItems: string[] = [];
@@ -150,7 +233,10 @@ export function formatHoverMarkdown(
     hover.kind === 'module' || hover.kind === 'declare'
       ? hover.symbol_name
       : hover.module;
-  const { funcIns, funcOuts } = collectControlTerminals(targetModName, analysis);
+  const { funcIns, funcOuts } = collectControlTerminals(
+    targetModName,
+    analysis,
+  );
   if (funcIns.length > 0) {
     lines.push(`**func_in**: \`${funcIns.join('`, `')}\``);
   }
@@ -207,7 +293,9 @@ export function buildCompletionCandidates(
       label: sym.name,
       category: 'symbol',
       detail: formatSymbolDetail(sym),
-      documentation: sym.module ? `Declared in module ${sym.module}` : undefined,
+      documentation: sym.module
+        ? `Declared in module ${sym.module}`
+        : undefined,
       insertText: sym.name,
     });
   }
@@ -234,7 +322,9 @@ export function buildCompletionCandidates(
     pushUnique({
       label: fn,
       category: 'builtin',
-      detail: fn.startsWith('_') ? 'NSX system task/function' : 'Implicit clock/reset net',
+      detail: fn.startsWith('_')
+        ? 'NSX system task/function'
+        : 'Implicit clock/reset net',
       insertText: fn,
     });
   }
