@@ -960,10 +960,53 @@ def discover_real_nsx_tv(nsx_bin: Path) -> Path | None:
     return Path(on_path) if on_path else None
 
 
-def verify_lean_codegen_modes(ctx: LecCtx, cg_dir: Path) -> None:
+def verify_mixed_blocking_nba_mem_sv_detection(ctx: LecCtx, cg_dir: Path) -> None:
+    mem_nsx = cg_dir / "mixed_mem.nsx"
+    mem_nsx.write_text(
+        "declare MixedMem { input we; output q0[8]; }\n"
+        "module MixedMem {\n"
+        "    mem m[2][8];\n"
+        "    if (we) { m[1'b0] := 8'h11; m[1'b1] := 8'h22; }\n"
+        "    q0 = m[1'b0] ^ m[1'b1];\n"
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    sv_tpl = (
+        "module MixedMem(input we, output [7:0] q0, input m_clock, input p_reset);\n"
+        "  reg [7:0] m[0:1];\n"
+        "  always_ff @(posedge m_clock) begin\n"
+        "    if (we & ~p_reset) begin m[1'h0] <= {M0}; m[1'h1] = 8'h22; end\n"
+        "  end\n"
+        "  assign q0 = m[1'h0] ^ m[1'h1];\n"
+        "endmodule\n"
+    )
+    for tag, m0_lit, exp_rc, exp_status in (
+        ("mixed_ok", "8'h11", 0, "PROVED"),
+        ("mixed_bad", "8'h99", 1, "NOT_EQUIVALENT"),
+    ):
+        sv_body = sv_tpl.replace("{M0}", m0_lit)
+        wrap_body = (
+            "from pathlib import Path\nimport sys\n"
+            "out_idx = sys.argv.index('--output')\n"
+            f"Path(sys.argv[out_idx + 1]).write_text({sv_body!r}, encoding='utf-8')\n"
+        )
+        wrap = make_python_tool_wrapper(cg_dir, ctx.nsxc_bin.parent, tag, wrap_body)
+        res = run_lec(
+            ctx.nsx_bin,
+            ["--codegen", "--backend", "smt", "--json", str(mem_nsx)],
+            cwd=cg_dir,
+            env={**ctx.env, "NSXC": str(wrap)},
+        )
+        assert res.returncode == exp_rc, f"{tag}: {res.stderr}\n{res.stdout}"
+        assert json.loads(res.stdout)["status"] == exp_status
+
+
+def verify_lean_codegen_modes(ctx: LecCtx, cg_dir: Path) -> list[str]:
     tv_exe = discover_real_nsx_tv(ctx.nsx_bin)
     if tv_exe is None:
-        return
+        print("[check_nsx_lec_refactoring] SKIP: category_c_lean_backend (nsx-tv/lake unavailable)")
+        return ["category_c_lean_backend"]
     lean_file = cg_dir / "lean_mode_target.nsx"
     lean_file.write_text(
         "declare LeanModeTarget {\n"
@@ -1003,11 +1046,13 @@ def verify_lean_codegen_modes(ctx: LecCtx, cg_dir: Path) -> None:
             f"lean codegen {mode_flag} failed:\n{p_lean.stderr}\n{p_lean.stdout}"
         )
         assert json.loads(p_lean.stdout)["status"] == "PROVED"
+    return []
 
 
-def check_category_c_codegen_modes(ctx: LecCtx) -> None:
+def check_category_c_codegen_modes(ctx: LecCtx) -> list[str]:
     if not ctx.has_firtool:
-        return
+        print("[check_nsx_lec_refactoring] SKIP: category_c_codegen_modes (firtool unavailable)")
+        return ["category_c_codegen_modes"]
     cg_dir = ctx.work_dir / "codegen_modes"
     (cg_dir / "src").mkdir(parents=True, exist_ok=True)
     src_file = cg_dir / "src" / "full_target.nsx"
@@ -1057,7 +1102,8 @@ def check_category_c_codegen_modes(ctx: LecCtx) -> None:
         assert p_pair.returncode == 0, f"pair {label} failed:\n{p_pair.stderr}\n{p_pair.stdout}"
         assert json.loads(p_pair.stdout)["status"] == "PROVED"
 
-    verify_lean_codegen_modes(ctx, cg_dir)
+    verify_mixed_blocking_nba_mem_sv_detection(ctx, cg_dir)
+    return verify_lean_codegen_modes(ctx, cg_dir)
 
 
 def build_cli_context(argv: list[str], temp_root: Path) -> LecCtx:
@@ -1085,8 +1131,14 @@ def main() -> int:
         ctx = build_cli_context(sys.argv[1:], Path(tmp))
         check_category_a_equivalent_refactorings(ctx)
         check_category_b_refactoring_bugs(ctx)
-        check_category_c_codegen_modes(ctx)
-    print("[check_nsx_lec_refactoring] ALL REFACTORING & CROSS-MODE LEC TESTS PASSED")
+        skipped = check_category_c_codegen_modes(ctx)
+    if skipped:
+        print(
+            "[check_nsx_lec_refactoring] REFACTORING LEC TESTS PASSED "
+            f"(skipped: {', '.join(skipped)})"
+        )
+    else:
+        print("[check_nsx_lec_refactoring] ALL REFACTORING & CROSS-MODE LEC TESTS PASSED")
     return 0
 
 

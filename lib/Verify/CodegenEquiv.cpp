@@ -2435,18 +2435,19 @@ private:
     BvVal data =
         ops_.resize(evalExpr(*st.rhs, info.width, &env), info.width, false);
     const bool isBlocking = (st.kind == SVStmt::Kind::MemBlocking);
-    bitwuzla::Term curArr = isBlocking ? lookupMemActiveArray(st.target, &env)
-                                       : lookupMemNextArray(st.target, &env);
     bitwuzla::Term inB =
         ops_.makeInBoundsBool(addr, info.memDepth, info.memAddrW);
     BvVal idx = ops_.resize(addr, info.memAddrW, false);
-    bitwuzla::Term stored = ops_.tm.mk_term(bitwuzla::Kind::ARRAY_STORE,
-                                            {curArr, idx.term, data.term});
-    bitwuzla::Term updated =
-        ops_.tm.mk_term(bitwuzla::Kind::ITE, {inB, stored, curArr});
+    auto applyBoundedStore = [&](const bitwuzla::Term &baseArr) {
+      bitwuzla::Term stored = ops_.tm.mk_term(bitwuzla::Kind::ARRAY_STORE,
+                                              {baseArr, idx.term, data.term});
+      return ops_.tm.mk_term(bitwuzla::Kind::ITE, {inB, stored, baseArr});
+    };
     if (isBlocking)
-      env.memVars[st.target] = updated;
-    env.memNext[st.target] = updated;
+      env.memVars[st.target] =
+          applyBoundedStore(lookupMemActiveArray(st.target, &env));
+    env.memNext[st.target] =
+        applyBoundedStore(lookupMemNextArray(st.target, &env));
   }
 
   void mergeMemEnvMaps(const bitwuzla::Term &cBool, const SVExecEnv &thenEnv,
