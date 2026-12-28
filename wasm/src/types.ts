@@ -319,6 +319,7 @@ export interface VerifyPropertyEntryJson {
 export interface VerifyReportJson {
   schema_version?: string;
   module: string;
+  mode?: 'bmc' | 'k-induction' | string;
   bound: number;
   prove: boolean;
   overall_status: VerifyOverallStatus;

@@ -19,6 +19,7 @@ execFileSync(process.execPath, [tscBin, '-p', resolve(pkgRoot, 'tsconfig.json')]
 
 const wasmJsSrc = resolve(buildWasmDir, 'nsx_frontend.js');
 const wasmBinSrc = resolve(buildWasmDir, 'nsx_frontend.wasm');
+const allowMissingWasm = process.argv.includes('--allow-missing-wasm');
 if (existsSync(wasmJsSrc) && existsSync(wasmBinSrc)) {
   mkdirSync(wasmOutDir, { recursive: true });
   copyFileSync(wasmJsSrc, resolve(wasmOutDir, 'nsx_frontend.js'));
@@ -28,11 +29,16 @@ if (existsSync(wasmJsSrc) && existsSync(wasmBinSrc)) {
     '{\n  "type": "commonjs"\n}\n',
     'utf8',
   );
+} else if (!allowMissingWasm) {
+  throw new Error(
+    `Missing Emscripten Wasm artifacts (${wasmJsSrc}, ${wasmBinSrc}). Build 'build-wasm' first or pass --allow-missing-wasm.`,
+  );
 }
 
 for (const legalDoc of ['LICENSE.md', 'NOTICE.md']) {
   const srcPath = resolve(repoRoot, legalDoc);
   if (existsSync(srcPath)) {
     copyFileSync(srcPath, resolve(pkgRoot, legalDoc));
+    copyFileSync(srcPath, resolve(distDir, legalDoc));
   }
 }

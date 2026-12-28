@@ -355,6 +355,9 @@ function mapVerifyResult(raw: NsxRawVerifyBindingResult): VerifyResult {
   const report = raw.reportJson
     ? (JSON.parse(raw.reportJson) as VerifyReportJson)
     : null;
+  if (report && typeof report.prove !== 'boolean') {
+    report.prove = report.mode === 'k-induction';
+  }
   const waveform = raw.waveformJson
     ? (JSON.parse(raw.waveformJson) as VerifyWaveformJson)
     : null;

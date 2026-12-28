@@ -227,6 +227,8 @@ jobs:
         with:
           name: nsx-frontend-wasm
           path: |
+            LICENSE.md
+            NOTICE.md
             build-wasm/nsx_frontend.js
             build-wasm/nsx_frontend.wasm
             wasm/dist/**

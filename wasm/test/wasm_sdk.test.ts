@@ -496,10 +496,86 @@ describe('@nsx/wasm NsxWasmWorkerClient asynchronous & mid-flight cancellation',
       assert.equal(survivingVerify.ok, true);
       assert.equal(survivingVerify.passed, true);
       assert.equal(survivingVerify.overallStatus, 'PROVED');
+      assert.equal(survivingVerify.report?.mode, 'k-induction');
+      assert.equal(survivingVerify.report?.prove, true);
       assert.equal(client.workerRespawnCount, 2);
     } finally {
       client.dispose();
     }
+  });
+
+  it('handles startup URL errors, exit(0) workers, bounded crash retries, and host init recovery', async () => {
+    // 1) Synchronous invalid workerScriptUrl cleans up inFlight and rejects every queued request cleanly
+    const badUrlClient = new NsxWasmWorkerClient({
+      workerScriptUrl: 'http://[',
+    });
+    try {
+      await assert.rejects(badUrlClient.version());
+      assert.equal(badUrlClient.pendingCount, 0);
+      await assert.rejects(badUrlClient.version());
+      assert.equal(badUrlClient.pendingCount, 0);
+    } finally {
+      badUrlClient.dispose();
+    }
+
+    // 2) Missing worker script rejects without spinning in an idle eager-respawn loop
+    const missingClient = new NsxWasmWorkerClient({
+      workerScriptUrl: new URL('./no_such_worker_script.js', import.meta.url),
+    });
+    try {
+      await assert.rejects(missingClient.version());
+      const respawnsAfterOneFailure = missingClient.workerRespawnCount;
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(missingClient.workerRespawnCount, respawnsAfterOneFailure);
+      assert.equal(missingClient.pendingCount, 0);
+    } finally {
+      missingClient.dispose();
+    }
+
+    // 3) Unexpected exit(0) from a custom worker rejects the active request instead of hanging
+    const exitZeroUrl = new URL(
+      'data:text/javascript,process.exit(0);',
+    );
+    const exitZeroClient = new NsxWasmWorkerClient({
+      workerScriptUrl: exitZeroUrl,
+    });
+    try {
+      await assert.rejects(exitZeroClient.version(), /exited unexpectedly/);
+      assert.equal(exitZeroClient.pendingCount, 0);
+    } finally {
+      exitZeroClient.dispose();
+    }
+
+    // 4) NsxWasmWorkerHost clears rejected enginePromise and recovers on retry
+    const { NsxWasmWorkerHost } = await import('../src/worker-host.js');
+    const host = new NsxWasmWorkerHost({
+      moduleJsPathOrUrl: '/nonexistent/nsx_frontend.js',
+    });
+    const responses: Array<{ ok: boolean }> = [];
+    await host.handleMessage(
+      { type: 'nsx-wasm-request', requestId: 1, method: 'version', params: {} },
+      { post: (msg) => responses.push(msg) },
+    );
+    assert.equal(responses[0]?.ok, false);
+
+    await host.handleMessage(
+      {
+        type: 'nsx-wasm-request',
+        requestId: 2,
+        method: 'version',
+        params: {},
+        loaderConfig: {
+          moduleJsPathOrUrl: resolve(
+            pkgRoot,
+            'dist',
+            'wasm',
+            'nsx_frontend.js',
+          ),
+        },
+      },
+      { post: (msg) => responses.push(msg) },
+    );
+    assert.equal(responses[1]?.ok, true);
   });
 
   it('supports pre-loaded wasmBinary and cancelAll() via compiled dist bundle', async () => {

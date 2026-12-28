@@ -15,17 +15,20 @@ interface HostChannel {
 
 export class NsxWasmWorkerHost {
   private enginePromise: Promise<NsxWasmEngine> | null = null;
-  private readonly defaultConfig: SerializableWorkerLoaderConfig | undefined;
+  private latestConfig: SerializableWorkerLoaderConfig | undefined;
 
   constructor(defaultConfig?: SerializableWorkerLoaderConfig) {
-    this.defaultConfig = defaultConfig;
+    this.latestConfig = defaultConfig;
   }
 
   private getEngine(
     cfg?: SerializableWorkerLoaderConfig,
   ): Promise<NsxWasmEngine> {
+    if (cfg !== undefined) {
+      this.latestConfig = cfg;
+    }
     if (!this.enginePromise) {
-      const merged = cfg ?? this.defaultConfig;
+      const merged = this.latestConfig;
       const loaderOpts: NsxWasmLoaderOptions = {};
       if (merged?.moduleJsPathOrUrl !== undefined) {
         loaderOpts.moduleJsPathOrUrl = merged.moduleJsPathOrUrl;
@@ -36,7 +39,13 @@ export class NsxWasmWorkerHost {
       if (merged?.wasmBinary !== undefined) {
         loaderOpts.wasmBinary = merged.wasmBinary;
       }
-      this.enginePromise = NsxWasmEngine.create(loaderOpts);
+      const pending = NsxWasmEngine.create(loaderOpts).catch((err: unknown) => {
+        if (this.enginePromise === pending) {
+          this.enginePromise = null;
+        }
+        throw err;
+      });
+      this.enginePromise = pending;
     }
     return this.enginePromise;
   }

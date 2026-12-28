@@ -107,7 +107,7 @@ async function spawnNodeWorkerTransport(
     }
   };
   const exitHandler = (code: number) => {
-    if (!detached && code !== 0) {
+    if (!detached) {
       onFatalError(
         new Error(`NSX Wasm worker exited unexpectedly with code ${code}`),
       );
@@ -210,28 +210,39 @@ export class NsxWasmWorkerClient {
       return this.transportPromise;
     }
     this.sentInitialConfig = false;
-    const scriptUrl = this.resolveScriptUrl();
-    const loaderCfg = toSerializableConfig(this.options);
     const onMsg = (msg: WorkerResponseMessage) => this.handleWorkerMessage(msg);
     const onErr = (err: Error) => this.handleWorkerCrash(err);
 
-    const promise = (
-      isNodeRuntime()
-        ? spawnNodeWorkerTransport(scriptUrl, loaderCfg, onMsg, onErr)
-        : Promise.resolve(spawnBrowserWorkerTransport(scriptUrl, onMsg, onErr))
-    ).then((transport) => {
-      if (this.transportPromise === promise) {
-        this.activeTransport = transport;
-      } else {
-        transport.terminate();
-      }
-      return transport;
-    });
+    const promise = Promise.resolve()
+      .then(() => {
+        const scriptUrl = this.resolveScriptUrl();
+        const loaderCfg = toSerializableConfig(this.options);
+        return isNodeRuntime()
+          ? spawnNodeWorkerTransport(scriptUrl, loaderCfg, onMsg, onErr)
+          : spawnBrowserWorkerTransport(scriptUrl, onMsg, onErr);
+      })
+      .then((transport) => {
+        if (this.transportPromise === promise) {
+          this.activeTransport = transport;
+        } else {
+          transport.terminate();
+        }
+        return transport;
+      })
+      .catch((err: unknown) => {
+        if (this.transportPromise === promise) {
+          this.transportPromise = null;
+        }
+        throw err;
+      });
     this.transportPromise = promise;
     return promise;
   }
 
-  private teardownActiveWorker(countAsRespawn: boolean): void {
+  private teardownActiveWorker(
+    countAsRespawn: boolean,
+    allowEagerRespawn: boolean,
+  ): void {
     const currentTransport = this.activeTransport;
     const pendingTransport = this.transportPromise;
     this.activeTransport = null;
@@ -244,8 +255,11 @@ export class NsxWasmWorkerClient {
     }
     if (countAsRespawn && !this.disposed) {
       this.respawnCount += 1;
-      if (this.options.eagerRespawn !== false || this.queue.length > 0) {
-        void this.ensureTransport();
+      if (
+        (allowEagerRespawn && this.options.eagerRespawn !== false) ||
+        this.queue.length > 0
+      ) {
+        void this.ensureTransport().catch(() => {});
       }
     }
   }
@@ -277,7 +291,7 @@ export class NsxWasmWorkerClient {
   private handleWorkerCrash(err: Error): void {
     const active = this.inFlight;
     this.inFlight = null;
-    this.teardownActiveWorker(true);
+    this.teardownActiveWorker(true, false);
     if (active) {
       active.cleanupAbort?.();
       active.reject(err);
@@ -333,7 +347,7 @@ export class NsxWasmWorkerClient {
       const task = this.inFlight;
       this.inFlight = null;
       task.cleanupAbort?.();
-      this.teardownActiveWorker(true);
+      this.teardownActiveWorker(true, true);
       task.reject(new NsxCancelledError(requestId));
       this.pumpQueue();
       return true;
@@ -366,7 +380,7 @@ export class NsxWasmWorkerClient {
       const active = this.inFlight;
       this.inFlight = null;
       active.cleanupAbort?.();
-      this.teardownActiveWorker(true);
+      this.teardownActiveWorker(true, true);
       active.reject(new NsxCancelledError(active.requestId));
       cancelled += 1;
     }
@@ -382,7 +396,7 @@ export class NsxWasmWorkerClient {
     const queued = this.queue.splice(0, this.queue.length);
     const active = this.inFlight;
     this.inFlight = null;
-    this.teardownActiveWorker(false);
+    this.teardownActiveWorker(false, false);
     if (active) {
       active.cleanupAbort?.();
       active.reject(new NsxCancelledError(active.requestId));
