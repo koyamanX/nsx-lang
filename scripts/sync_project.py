@@ -15,6 +15,7 @@ Capabilities:
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import json
 import os
@@ -45,41 +46,20 @@ _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:[ \t]|$)")
 _SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)[ \t]*$")
 _TASK_BOX_PREFIX_RE = re.compile(r"^\[([ xX])\](?=[ \t]|$)")
 _LEADING_ISSUE_REF_RE = re.compile(r"^#(\d+)\b")
-_HTML_BLOCK_RULES: tuple[
-    tuple[re.Pattern[str], re.Pattern[str] | None, bool], ...
-] = (
-    (
-        re.compile(
-            r"^<(?:pre|script|style|textarea)(?:[ \t>]|$)", re.IGNORECASE
-        ),
-        re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE),
-        True,
-    ),
-    (re.compile(r"^<!--"), re.compile(r"-->"), True),
-    (re.compile(r"^<\?"), re.compile(r"\?>"), True),
-    (re.compile(r"^<![A-Za-z]"), re.compile(r">"), True),
-    (re.compile(r"^<!\[CDATA\["), re.compile(r"\]\]>"), True),
-    (
-        re.compile(
-            r"^</?(?:address|article|aside|base|basefont|blockquote|body|caption|"
-            r"center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|"
-            r"figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|"
-            r"html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|"
-            r"optgroup|option|p|param|search|section|summary|table|tbody|td|"
-            r"tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|/>|$)",
-            re.IGNORECASE,
-        ),
-        None,
-        True,
-    ),
-    (
-        re.compile(
-            r"^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[^>\r\n]*)?/?>|"
-            r"</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$"
-        ),
-        None,
-        False,
-    ),
+_HTML_TYPE1_OPENERS = ("<pre", "<script", "<style", "<textarea")
+_HTML_TYPE1_CLOSERS = ("</pre>", "</script>", "</style>", "</textarea>")
+_HTML_TYPE6_TAGS = frozenset(
+    {
+        "address", "article", "aside", "base", "basefont", "blockquote",
+        "body", "caption", "center", "col", "colgroup", "dd", "details",
+        "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption",
+        "figure", "footer", "form", "frame", "frameset", "h1", "h2", "h3",
+        "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend",
+        "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol",
+        "optgroup", "option", "p", "param", "search", "section", "summary",
+        "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr",
+        "track", "ul",
+    }
 )
 
 REQUIRED_STATUSES = ("Todo", "In Progress", "In Review", "Done")
@@ -225,6 +205,139 @@ def _step_blockquote_marker(
     return next_idx, next_col, after_col
 
 
+def _is_html_type1_start(tail: str) -> bool:
+    low = tail.lower()
+    for prefix in _HTML_TYPE1_OPENERS:
+        if low.startswith(prefix):
+            end_pos = len(prefix)
+            if end_pos == len(low) or low[end_pos] in (" ", "\t", ">"):
+                return True
+    return False
+
+
+def _has_html_type1_end(text: str) -> bool:
+    low = text.lower()
+    return any(closer in low for closer in _HTML_TYPE1_CLOSERS)
+
+
+def _is_html_type4_start(tail: str) -> bool:
+    return (
+        len(tail) >= 3
+        and tail.startswith("<!")
+        and tail[2].isascii()
+        and tail[2].isalpha()
+    )
+
+
+def _is_html_type6_start(tail: str) -> bool:
+    if not tail.startswith("<"):
+        return False
+    pos = 2 if tail.startswith("</") else 1
+    start = pos
+    while pos < len(tail) and tail[pos].isascii() and tail[pos].isalnum():
+        pos += 1
+    if pos == start or tail[start:pos].lower() not in _HTML_TYPE6_TAGS:
+        return False
+    if pos == len(tail) or tail[pos] in (" ", "\t", ">"):
+        return True
+    return tail.startswith("/>", pos)
+
+
+def _scan_html_tag_name(s: str, pos: int) -> int:
+    if pos >= len(s) or not (s[pos].isascii() and s[pos].isalpha()):
+        return -1
+    pos += 1
+    while pos < len(s) and (
+        (s[pos].isascii() and s[pos].isalnum()) or s[pos] == "-"
+    ):
+        pos += 1
+    return pos
+
+
+def _scan_html_attr_value(s: str, pos: int) -> int:
+    if pos >= len(s):
+        return -1
+    if s[pos] in ("'", '"'):
+        end_q = s.find(s[pos], pos + 1)
+        return end_q + 1 if end_q != -1 else -1
+    start = pos
+    while pos < len(s) and s[pos] not in " \t\"'=<>`":
+        pos += 1
+    return pos if pos > start else -1
+
+
+def _is_attr_name_start(ch: str) -> bool:
+    return (ch.isascii() and ch.isalpha()) or ch in "_:"
+
+
+def _is_attr_name_cont(ch: str) -> bool:
+    return (ch.isascii() and ch.isalnum()) or ch in "_.:-"
+
+
+def _scan_single_html_attr(body: str, pos: int) -> int:
+    if not _is_attr_name_start(body[pos]):
+        return -1
+    pos += 1
+    while pos < len(body) and _is_attr_name_cont(body[pos]):
+        pos += 1
+    ws_eq = pos
+    while pos < len(body) and body[pos] in (" ", "\t"):
+        pos += 1
+    if pos < len(body) and body[pos] == "=":
+        pos += 1
+        while pos < len(body) and body[pos] in (" ", "\t"):
+            pos += 1
+        return _scan_html_attr_value(body, pos)
+    return ws_eq
+
+
+def _scan_html_open_tag_tail(s: str, pos: int) -> bool:
+    body = s[:-1]  # strip trailing '>'
+    end_limit = len(body)
+    while pos < end_limit:
+        ws_start = pos
+        while pos < end_limit and body[pos] in (" ", "\t"):
+            pos += 1
+        if pos == end_limit:
+            return True
+        if pos == end_limit - 1 and body[pos] == "/":
+            return True
+        if pos == ws_start:
+            return False
+        pos = _scan_single_html_attr(body, pos)
+        if pos == -1:
+            return False
+    return True
+
+
+def _is_html_type7_start(tail: str) -> bool:
+    s = tail.rstrip(" \t")
+    if len(s) < 3 or s[0] != "<" or s[-1] != ">":
+        return False
+    if s.startswith("</"):
+        end_name = _scan_html_tag_name(s, 2)
+        return end_name != -1 and s[end_name:-1].strip(" \t") == ""
+    end_name = _scan_html_tag_name(s, 1)
+    if end_name == -1:
+        return False
+    if end_name == len(s) - 2 and s[end_name] == "/":
+        return True
+    return _scan_html_open_tag_tail(s, end_name)
+
+
+_HTML_BLOCK_DETECTORS: tuple[
+    tuple[Callable[[str], bool], Callable[[str], bool] | None, bool], ...
+] = (
+    (_is_html_type1_start, _has_html_type1_end, True),
+    (lambda s: s.startswith("<!--"), lambda s: "-->" in s, True),
+    (lambda s: s.startswith("<?"), lambda s: "?>" in s, True),
+    (_is_html_type4_start, lambda s: ">" in s, True),
+    (lambda s: s.startswith("<![CDATA["), lambda s: "]]>" in s, True),
+    (_is_html_type6_start, None, True),
+    (_is_html_type7_start, None, False),
+)
+
+
 @dataclass
 class _TaskCheckbox:
     start: int
@@ -242,7 +355,7 @@ class _MdBlock:
     can_start_task: bool = False
     fence_char: str = ""
     fence_len: int = 0
-    html_end_re: re.Pattern[str] | None = None
+    html_end_pred: Callable[[str], bool] | None = None
     pending_task: _TaskCheckbox | None = None
 
 
@@ -290,7 +403,7 @@ class _MarkdownScanner:
         if blk.kind == "indented_code":
             return idx == len(raw) or col - base_col >= 4
         if blk.kind == "html":
-            return blk.html_end_re is not None or idx < len(raw)
+            return blk.html_end_pred is not None or idx < len(raw)
         return False
 
     def _match_open_blocks(self, raw: str) -> tuple[int, int, int, int]:
@@ -343,10 +456,7 @@ class _MarkdownScanner:
             return True
         if blk.kind == "html":
             self.append_line(line, is_fenced=False)
-            if (
-                blk.html_end_re is not None
-                and blk.html_end_re.search(raw[idx:]) is not None
-            ):
+            if blk.html_end_pred is not None and blk.html_end_pred(raw[idx:]):
                 self.blocks.pop()
             return True
         return False
@@ -410,15 +520,15 @@ class _MarkdownScanner:
     def _try_open_html_block(
         self, line: str, tail: str, cur: _LineCursor
     ) -> bool:
-        for start_re, end_re, can_interrupt in _HTML_BLOCK_RULES:
+        for start_pred, end_pred, can_interrupt in _HTML_BLOCK_DETECTORS:
             if cur.tip_is_paragraph and not can_interrupt:
                 continue
-            if start_re.match(tail) is None:
+            if not start_pred(tail):
                 continue
             self._close_unmatched(cur)
             self._disable_container_task(cur.container_depth)
-            if end_re is None or end_re.search(tail) is None:
-                self.blocks.append(_MdBlock("html", html_end_re=end_re))
+            if end_pred is None or not end_pred(tail):
+                self.blocks.append(_MdBlock("html", html_end_pred=end_pred))
             self.append_line(line, is_fenced=False)
             return True
         return False
