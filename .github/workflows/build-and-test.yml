@@ -15,6 +15,7 @@ on:
       - 'stdlib/**'
       - 'packages/ui/**'
       - 'editors/**'
+      - 'docs/**'
       - 'wasm/**'
       - 'third_party/**'
       - '.clang-tidy'
@@ -44,6 +45,7 @@ jobs:
       submodules: ${{ steps.filter.outputs.submodules }}
       ui: ${{ steps.filter.outputs.ui }}
       editors: ${{ steps.filter.outputs.editors }}
+      docs: ${{ steps.filter.outputs.docs }}
     steps:
       - name: Detect changed components
         id: filter
@@ -83,6 +85,17 @@ jobs:
               "include/nsx/LSP/",
           )
 
+          DOCS_EXACT = {
+              ".github/workflows/build-and-test.yml",
+              "editors/vscode/syntaxes/nsx.tmLanguage.json",
+              "test/e2e/check_docs.py",
+          }
+          DOCS_PREFIXES = (
+              "docs/",
+              "stdlib/",
+              "specs/",
+          )
+
           def is_core(path):
               return path in CORE_EXACT or path.startswith(CORE_PREFIXES)
 
@@ -98,11 +111,15 @@ jobs:
           def is_editors(path):
               return path in EDITORS_EXACT or path.startswith(EDITORS_PREFIXES)
 
+          def is_docs(path):
+              return path in DOCS_EXACT or path.startswith(DOCS_PREFIXES)
+
           run_core = True
           run_cpp = True
           run_submodules = True
           run_ui = True
           run_editors = True
+          run_docs = True
           if os.environ.get("EVENT_NAME") == "pull_request":
               repo = os.environ["GITHUB_REPOSITORY"]
               pr = os.environ["PR_NUMBER"]
@@ -125,6 +142,7 @@ jobs:
                       run_submodules = any(is_submodule(p) for p in changed)
                       run_ui = any(is_ui(p) for p in changed)
                       run_editors = any(is_editors(p) for p in changed)
+                      run_docs = any(is_docs(p) for p in changed)
               except Exception as exc:
                   print(f"::warning::Failed to detect PR changed files ({exc}); running full checks.")
                   run_core = True
@@ -132,6 +150,7 @@ jobs:
                   run_submodules = True
                   run_ui = True
                   run_editors = True
+                  run_docs = True
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"core={'true' if run_core else 'false'}\n")
@@ -139,6 +158,7 @@ jobs:
               fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
               fh.write(f"ui={'true' if run_ui else 'false'}\n")
               fh.write(f"editors={'true' if run_editors else 'false'}\n")
+              fh.write(f"docs={'true' if run_docs else 'false'}\n")
 
   clang-tidy:
     name: Static analysis (clang-tidy, cppcheck, lizard, jscpd, include-cleaner, iwyu)
@@ -542,9 +562,67 @@ jobs:
           path: editors/vscode/vscode-nsx-1.0.0.vsix
           if-no-files-found: error
 
+  docs-site:
+    name: VitePress documentation & Web Studio tutorial links (docs/)
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: docs/package-lock.json
+      - name: Install build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld
+      - name: Cache CIRCT SDK
+        id: circt-cache
+        uses: actions/cache@v5
+        with:
+          path: .tools/circt/firtool-1.164.0
+          key: circt-sdk-linux-x64-1.164.0
+      - name: Install CIRCT SDK
+        if: steps.circt-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
+          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
+          mkdir -p .tools/circt
+          tar -xzf /tmp/circt.tar.gz -C .tools/circt
+          rm -f /tmp/circt.tar.gz
+      - name: Build nsx and nsxc for documentation code-block & Studio link verification
+        run: |
+          source scripts/env.sh
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target nsx nsxc
+      - name: Install dependencies and build VitePress documentation site
+        run: |
+          npm --prefix docs ci
+          npm --prefix docs run build
+      - name: Verify all .nsx code blocks and #project= Web Studio links
+        run: |
+          source scripts/env.sh
+          python3 test/e2e/check_docs.py --nsx build/nsx --nsxc build/nsxc --dist docs/.vitepress/dist
+      - name: Upload nsx-docs-site artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nsx-docs-site
+          path: |
+            LICENSE.md
+            NOTICE.md
+            docs/.vitepress/dist/**
+          if-no-files-found: error
+          retention-days: 14
+
   build-and-tests:
     name: NSX build and tests
-    needs: [changes, clang-tidy, standalone-and-wasm, compiler-and-compliance, submodule-regression, ui-package, vscode-extension]
+    needs: [changes, clang-tidy, standalone-and-wasm, compiler-and-compliance, submodule-regression, ui-package, vscode-extension, docs-site]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -558,7 +636,8 @@ jobs:
           sub_result="${{ needs.submodule-regression.result }}"
           ui_result="${{ needs.ui-package.result }}"
           vscode_result="${{ needs.vscode-extension.result }}"
-          echo "changes=$changes_result clang-tidy=$tidy_result standalone-and-wasm=$standalone_result compiler-and-compliance=$core_result submodule-regression=$sub_result ui-package=$ui_result vscode-extension=$vscode_result"
+          docs_result="${{ needs.docs-site.result }}"
+          echo "changes=$changes_result clang-tidy=$tidy_result standalone-and-wasm=$standalone_result compiler-and-compliance=$core_result submodule-regression=$sub_result ui-package=$ui_result vscode-extension=$vscode_result docs-site=$docs_result"
           if [[ "$changes_result" != "success" ]]; then
             exit 1
           fi
@@ -578,5 +657,8 @@ jobs:
             exit 1
           fi
           if [[ "$vscode_result" != "success" && "$vscode_result" != "skipped" ]]; then
+            exit 1
+          fi
+          if [[ "$docs_result" != "success" && "$docs_result" != "skipped" ]]; then
             exit 1
           fi
