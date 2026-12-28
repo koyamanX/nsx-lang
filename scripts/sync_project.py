@@ -43,7 +43,44 @@ _THEMATIC_BREAK_RE = re.compile(
 )
 _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:[ \t]|$)")
 _SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)[ \t]*$")
-_TASK_CHECKBOX_AT_RE = re.compile(r"^\[([ xX])\](?:[ \t]+#(\d+)\b|(?=[ \t]|$))")
+_TASK_BOX_PREFIX_RE = re.compile(r"^\[([ xX])\](?=[ \t]|$)")
+_LEADING_ISSUE_REF_RE = re.compile(r"^#(\d+)\b")
+_HTML_BLOCK_RULES: tuple[
+    tuple[re.Pattern[str], re.Pattern[str] | None, bool], ...
+] = (
+    (
+        re.compile(
+            r"^<(?:pre|script|style|textarea)(?:[ \t>]|$)", re.IGNORECASE
+        ),
+        re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE),
+        True,
+    ),
+    (re.compile(r"^<!--"), re.compile(r"-->"), True),
+    (re.compile(r"^<\?"), re.compile(r"\?>"), True),
+    (re.compile(r"^<![A-Za-z]"), re.compile(r">"), True),
+    (re.compile(r"^<!\[CDATA\["), re.compile(r"\]\]>"), True),
+    (
+        re.compile(
+            r"^</?(?:address|article|aside|base|basefont|blockquote|body|caption|"
+            r"center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|"
+            r"figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|"
+            r"html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|"
+            r"optgroup|option|p|param|search|section|summary|table|tbody|td|"
+            r"tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|/>|$)",
+            re.IGNORECASE,
+        ),
+        None,
+        True,
+    ),
+    (
+        re.compile(
+            r"^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[^>\r\n]*)?/?>|"
+            r"</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$"
+        ),
+        None,
+        False,
+    ),
+)
 
 REQUIRED_STATUSES = ("Todo", "In Progress", "In Review", "Done")
 ACTIVE_BASE_BRANCHES = frozenset({"develop", "master"})
@@ -198,13 +235,15 @@ class _TaskCheckbox:
 
 @dataclass
 class _MdBlock:
-    kind: str  # "doc" | "blockquote" | "list_item" | "fence" | "indented_code" | "paragraph"
+    kind: str  # "doc" | "blockquote" | "list_item" | "fence" | "indented_code" | "html" | "paragraph"
     offset: int = 0
     marker_type: str = ""
     empty_first_line: bool = False
     can_start_task: bool = False
     fence_char: str = ""
     fence_len: int = 0
+    html_end_re: re.Pattern[str] | None = None
+    pending_task: _TaskCheckbox | None = None
 
 
 @dataclass
@@ -242,6 +281,18 @@ class _MarkdownScanner:
         self.buf_fenced = is_fenced
         self.buf.append(line)
 
+    @staticmethod
+    def _matches_leaf_continuation(
+        blk: _MdBlock, raw: str, idx: int, col: int, base_col: int
+    ) -> bool:
+        if blk.kind == "fence":
+            return True
+        if blk.kind == "indented_code":
+            return idx == len(raw) or col - base_col >= 4
+        if blk.kind == "html":
+            return blk.html_end_re is not None or idx < len(raw)
+        return False
+
     def _match_open_blocks(self, raw: str) -> tuple[int, int, int, int]:
         idx, col = _measure_indent(raw)
         base_col = 0
@@ -266,14 +317,9 @@ class _MarkdownScanner:
                     matched = depth
                 else:
                     break
-            elif blk.kind == "fence":
-                matched = depth
-                break
-            elif blk.kind == "indented_code":
-                if idx == len(raw) or col - base_col >= 4:
-                    matched = depth
-                break
             else:
+                if self._matches_leaf_continuation(blk, raw, idx, col, base_col):
+                    matched = depth
                 break
         return matched, idx, col, base_col
 
@@ -294,6 +340,14 @@ class _MarkdownScanner:
             return True
         if blk.kind == "indented_code":
             self.append_line(line, is_fenced=False)
+            return True
+        if blk.kind == "html":
+            self.append_line(line, is_fenced=False)
+            if (
+                blk.html_end_re is not None
+                and blk.html_end_re.search(raw[idx:]) is not None
+            ):
+                self.blocks.pop()
             return True
         return False
 
@@ -353,6 +407,22 @@ class _MarkdownScanner:
         cur.container_depth = len(self.blocks) - 1
         return True
 
+    def _try_open_html_block(
+        self, line: str, tail: str, cur: _LineCursor
+    ) -> bool:
+        for start_re, end_re, can_interrupt in _HTML_BLOCK_RULES:
+            if cur.tip_is_paragraph and not can_interrupt:
+                continue
+            if start_re.match(tail) is None:
+                continue
+            self._close_unmatched(cur)
+            self._disable_container_task(cur.container_depth)
+            if end_re is None or end_re.search(tail) is None:
+                self.blocks.append(_MdBlock("html", html_end_re=end_re))
+            self.append_line(line, is_fenced=False)
+            return True
+        return False
+
     def _try_consume_leaf_opener(
         self, line: str, raw: str, cur: _LineCursor
     ) -> bool:
@@ -374,6 +444,8 @@ class _MarkdownScanner:
             self._disable_container_task(cur.container_depth)
             self.append_line(line, is_fenced=False)
             return True
+        if self._try_open_html_block(line, tail, cur):
+            return True
         if _FENCE_OPEN_TOKEN_RE.match(tail) is not None:
             self._close_unmatched(cur)
             self._disable_container_task(cur.container_depth)
@@ -388,24 +460,42 @@ class _MarkdownScanner:
 
     def _record_paragraph_task(
         self, raw: str, idx: int, line_start: int
-    ) -> None:
+    ) -> _TaskCheckbox | None:
         parent = self.blocks[-1]
         if parent.kind != "list_item" or not parent.can_start_task:
-            return
+            return None
         parent.can_start_task = False
-        match = _TASK_CHECKBOX_AT_RE.match(raw[idx:])
+        tail = raw[idx:]
+        match = _TASK_BOX_PREFIX_RE.match(tail)
         if match is None:
-            return
+            return None
         box_start = line_start + idx
-        iss_num = int(match.group(2)) if match.group(2) is not None else None
-        self.tasks.append(
-            _TaskCheckbox(
-                start=box_start,
-                end=box_start + 3,
-                checked=(match.group(1) != " "),
-                issue_number=iss_num,
-            )
+        rest = tail[3:].lstrip(" \t")
+        iss_num: int | None = None
+        awaiting_wrapped_ref = False
+        if rest == "":
+            awaiting_wrapped_ref = True
+        else:
+            ref_match = _LEADING_ISSUE_REF_RE.match(rest)
+            if ref_match is not None:
+                iss_num = int(ref_match.group(1))
+        task = _TaskCheckbox(
+            start=box_start,
+            end=box_start + 3,
+            checked=(match.group(1) != " "),
+            issue_number=iss_num,
         )
+        self.tasks.append(task)
+        return task if awaiting_wrapped_ref else None
+
+    def _resolve_pending_paragraph_task(self, cont_tail: str) -> None:
+        tip = self.blocks[-1]
+        if tip.kind != "paragraph" or tip.pending_task is None:
+            return
+        ref_match = _LEADING_ISSUE_REF_RE.match(cont_tail)
+        if ref_match is not None:
+            tip.pending_task.issue_number = int(ref_match.group(1))
+        tip.pending_task = None
 
     def _open_new_blocks(
         self, line: str, raw: str, line_start: int, cur: _LineCursor
@@ -438,10 +528,12 @@ class _MarkdownScanner:
             self._close_unmatched(cur)
             self.append_line(line, is_fenced=False)
             return
-        if not cur.tip_is_paragraph:
+        if cur.tip_is_paragraph:
+            self._resolve_pending_paragraph_task(raw[cur.idx :])
+        else:
             self._close_unmatched(cur)
-            self._record_paragraph_task(raw, cur.idx, line_start)
-            self.blocks.append(_MdBlock("paragraph"))
+            pending = self._record_paragraph_task(raw, cur.idx, line_start)
+            self.blocks.append(_MdBlock("paragraph", pending_task=pending))
         self.append_line(line, is_fenced=False)
 
     def feed_line(self, line: str, line_start: int) -> None:
@@ -496,42 +588,51 @@ def extract_pr_issue_links(
     return closing, linked
 
 
+def _extract_sub_issue_numbers(epic_num: int, body: str) -> list[int]:
+    sub_nums: list[int] = []
+    seen_subs: set[int] = set()
+    for task in _scan_markdown(body).tasks:
+        child_num = task.issue_number
+        if (
+            child_num is not None
+            and child_num != epic_num
+            and child_num not in seen_subs
+        ):
+            seen_subs.add(child_num)
+            sub_nums.append(child_num)
+    return sub_nums
+
+
+def _parse_issue_record(obj: dict[str, Any]) -> IssueRecord:
+    num = int(obj["number"])
+    body = obj.get("body") or ""
+    ms_obj = obj.get("milestone")
+    ms_title = ms_obj.get("title") if isinstance(ms_obj, dict) else None
+    labels = {
+        str(lbl.get("name", "")).strip().casefold()
+        for lbl in (obj.get("labels") or [])
+        if isinstance(lbl, dict) and lbl.get("name")
+    }
+    return IssueRecord(
+        number=num,
+        node_id=str(obj.get("node_id") or ""),
+        state=str(obj.get("state") or "open").lower(),
+        title=str(obj.get("title") or ""),
+        body=body,
+        milestone=ms_title,
+        labels=labels,
+        sub_issues=_extract_sub_issue_numbers(num, body),
+    )
+
+
 def fetch_repository_issues(repo: str) -> dict[int, IssueRecord]:
     raw_items = run_gh_rest_paginated(f"repos/{repo}/issues?state=all&per_page=100")
     issues: dict[int, IssueRecord] = {}
     for obj in raw_items:
         if "pull_request" in obj:
             continue
-        num = int(obj["number"])
-        body = obj.get("body") or ""
-        ms_obj = obj.get("milestone")
-        ms_title = ms_obj.get("title") if isinstance(ms_obj, dict) else None
-        labels = {
-            str(lbl.get("name", "")).strip().casefold()
-            for lbl in (obj.get("labels") or [])
-            if isinstance(lbl, dict) and lbl.get("name")
-        }
-        sub_nums: list[int] = []
-        seen_subs: set[int] = set()
-        for task in _scan_markdown(body).tasks:
-            child_num = task.issue_number
-            if (
-                child_num is not None
-                and child_num != num
-                and child_num not in seen_subs
-            ):
-                seen_subs.add(child_num)
-                sub_nums.append(child_num)
-        issues[num] = IssueRecord(
-            number=num,
-            node_id=str(obj["node_id"]),
-            state=str(obj["state"]).lower(),
-            title=str(obj.get("title") or ""),
-            body=body,
-            milestone=ms_title,
-            labels=labels,
-            sub_issues=sub_nums,
-        )
+        rec = _parse_issue_record(obj)
+        issues[rec.number] = rec
     return issues
 
 
@@ -819,6 +920,47 @@ def _is_epic_completed(epic: IssueRecord, issues: dict[int, IssueRecord]) -> boo
     return all(task.checked for task in _scan_markdown(epic.body).tasks)
 
 
+def _refresh_issue_from_api(
+    repo: str, issue_num: int, issues: dict[int, IssueRecord]
+) -> IssueRecord | None:
+    try:
+        raw = run_gh(["api", f"repos/{repo}/issues/{issue_num}"])
+    except RuntimeError as err:
+        msg = str(err)
+        if "404" in msg or "Not Found" in msg:
+            issues.pop(issue_num, None)
+            return None
+        raise
+    obj = json.loads(raw)
+    if not isinstance(obj, dict) or "pull_request" in obj:
+        issues.pop(issue_num, None)
+        return None
+    rec = _parse_issue_record(obj)
+    existing = issues.get(issue_num)
+    if existing is not None:
+        existing.node_id = rec.node_id or existing.node_id
+        existing.state = rec.state
+        existing.title = rec.title
+        existing.body = rec.body
+        existing.milestone = rec.milestone
+        existing.labels = rec.labels
+        existing.sub_issues = rec.sub_issues
+        return existing
+    issues[issue_num] = rec
+    return rec
+
+
+def _refresh_epic_and_children(
+    repo: str, epic_num: int, issues: dict[int, IssueRecord]
+) -> IssueRecord | None:
+    refreshed = _refresh_issue_from_api(repo, epic_num, issues)
+    if refreshed is None or refreshed.state != "open" or not refreshed.sub_issues:
+        return refreshed
+    for child_num in refreshed.sub_issues:
+        _refresh_issue_from_api(repo, child_num, issues)
+    return refreshed
+
+
 def sync_merged_pr_closures_and_epic_checklists(
     repo: str,
     issues: dict[int, IssueRecord],
@@ -828,15 +970,24 @@ def sync_merged_pr_closures_and_epic_checklists(
     closed_count = _close_merged_pr_issues(repo, issues, prs, dry_run)
     updated_epics: set[int] = set()
 
-    progressed = True
-    while progressed:
-        progressed = False
-        for epic in sorted(issues.values(), key=lambda i: i.number):
-            if epic.state != "open" or not epic.sub_issues:
+    closed_in_pass = True
+    while closed_in_pass:
+        closed_in_pass = False
+        candidate_nums = [
+            iss.number
+            for iss in sorted(issues.values(), key=lambda i: i.number)
+            if iss.state == "open" and iss.sub_issues
+        ]
+        for epic_num in candidate_nums:
+            epic = (
+                issues.get(epic_num)
+                if dry_run
+                else _refresh_epic_and_children(repo, epic_num, issues)
+            )
+            if epic is None or epic.state != "open" or not epic.sub_issues:
                 continue
             if _tick_closed_epic_children(repo, epic, issues, dry_run):
                 updated_epics.add(epic.number)
-                progressed = True
             if _is_epic_completed(epic, issues):
                 print(
                     f"[epic-sync] Closing completed Epic #{epic.number} "
@@ -857,7 +1008,7 @@ def sync_merged_pr_closures_and_epic_checklists(
                     )
                 epic.state = "closed"
                 closed_count += 1
-                progressed = True
+                closed_in_pass = True
 
     return closed_count, len(updated_epics)
 
@@ -1207,9 +1358,61 @@ def _assert_paragraph_and_blockquote_cases() -> None:
     assert _is_epic_completed(e_bq2, {9: e_bq2, 2: c2})
 
 
+def _assert_html_wrap_and_refresh_cases() -> None:
+    c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
+    c3_open = IssueRecord(3, "N3", "open", "Child 3", "", "v1.0.0")
+
+    # HTML comment containing ``` must not open a fence hiding tasks after `-->`
+    body_html = "- [x] #2\n\n<!--\n```\n-->\n- [ ] Finish verification\n"
+    e_html = IssueRecord(12, "N12", "open", "E12", body_html, "v1.0.0", sub_issues=[2])
+    assert not _is_epic_completed(e_html, {12: e_html, 2: c2})
+
+    # Wrapped child reference (`- [x]\n  #3` and `- [ ]\n  #2`) retains ref & span
+    body_wrap = "- [ ]\n  #2\n- [x]\n  #3\n"
+    subs_wrap = _extract_sub_issue_numbers(13, body_wrap)
+    assert subs_wrap == [2, 3], f"Expected [2, 3], got {subs_wrap}"
+    e_wrap = IssueRecord(13, "N13", "open", "E13", body_wrap, "v1.0.0", sub_issues=subs_wrap)
+    assert _tick_closed_epic_children("o/r", e_wrap, {13: e_wrap, 2: c2, 3: c3_open}, True)
+    assert e_wrap.body.startswith("- [x]\n  #2\n")
+    assert not _is_epic_completed(e_wrap, {13: e_wrap, 2: c2, 3: c3_open})
+
+    # Live refresh (`dry_run=False`) catches reopened child and intervened Epic edit
+    global run_gh
+    orig_run_gh = run_gh
+    calls: list[tuple[list[str], str | None]] = []
+
+    def fake_gh(args: list[str], input_text: str | None = None) -> str:
+        calls.append((args, input_text))
+        if args == ["api", "repos/o/r/issues/1"]:
+            return json.dumps(
+                {"number": 1, "node_id": "N1", "state": "open", "body": "- [ ] #2\n- [ ] New task\n"}
+            )
+        if args == ["api", "repos/o/r/issues/2"]:
+            return json.dumps({"number": 2, "node_id": "N2", "state": "closed", "body": ""})
+        if args == ["api", "repos/o/r/issues/4"]:
+            return json.dumps({"number": 4, "node_id": "N4", "state": "open", "body": "- [x] #5\n"})
+        if args == ["api", "repos/o/r/issues/5"]:
+            return json.dumps({"number": 5, "node_id": "N5", "state": "open", "body": ""})
+        return "{}"
+
+    try:
+        run_gh = fake_gh
+        stale_e1 = IssueRecord(1, "N1", "open", "E1", "- [ ] #2\n", "v1.0.0", sub_issues=[2])
+        stale_e4 = IssueRecord(4, "N4", "open", "E4", "- [x] #5\n", "v1.0.0", sub_issues=[5])
+        stale_c5 = IssueRecord(5, "N5", "closed", "C5", "", "v1.0.0")
+        closed_n, updated_n = sync_merged_pr_closures_and_epic_checklists(
+            "o/r", {1: stale_e1, 2: c2, 4: stale_e4, 5: stale_c5}, {}, False
+        )
+        assert (closed_n, updated_n) == (0, 1)
+        assert "- [ ] New task\n" in stale_e1.body
+    finally:
+        run_gh = orig_run_gh
+
+
 def run_self_tests() -> None:
     _assert_list_container_fence_cases()
     _assert_paragraph_and_blockquote_cases()
+    _assert_html_wrap_and_refresh_cases()
 
     c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
     for marker in ("* [ ] Finish", "+ [ ] Docs", "1. [ ] Step", "2) [ ] Step"):
