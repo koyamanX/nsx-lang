@@ -36,18 +36,14 @@ BRANCH_ISSUE_RE = re.compile(
     r"^(?:refs/heads/)?(?:feature|fix|chore|docs|refactor|test)/(\d+)(?:-|$)"
 )
 TITLE_ISSUE_RE = re.compile(r"\(#(\d+)\)")
-_TASK_MARKER_PREFIX = r"\s*(?:[-*+]|\d{1,9}[.)])\s+"
-EPIC_TASK_ITEM_RE = re.compile(
-    rf"^{_TASK_MARKER_PREFIX}\[([ xX])\]\s+#(\d+)\b", re.MULTILINE
-)
-UNCHECKED_TASK_ITEM_RE = re.compile(
-    rf"^{_TASK_MARKER_PREFIX}\[ \]", re.MULTILINE
-)
 _FENCE_OPEN_TOKEN_RE = re.compile(r"^(`{3,}[^`]*|~{3,}.*)$")
 _LIST_MARKER_AT_RE = re.compile(r"^([-*+]|\d{1,9}[.)])(?=[ \t]|$)")
 _THEMATIC_BREAK_RE = re.compile(
     r"^(?:-[ \t]*){3,}$|^(?:\*[ \t]*){3,}$|^(?:_[ \t]*){3,}$"
 )
+_ATX_HEADING_RE = re.compile(r"^#{1,6}(?:[ \t]|$)")
+_SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)[ \t]*$")
+_TASK_CHECKBOX_AT_RE = re.compile(r"^\[([ xX])\](?:[ \t]+#(\d+)\b|(?=[ \t]|$))")
 
 REQUIRED_STATUSES = ("Todo", "In Progress", "In Review", "Done")
 ACTIVE_BASE_BRANCHES = frozenset({"develop", "master"})
@@ -174,123 +170,315 @@ def _is_closing_fence_token(text: str, fence_char: str, min_len: int) -> bool:
     return run >= min_len and text[run:].strip(" \t") == ""
 
 
-def _update_list_containers(
-    raw: str, idx: int, col: int, containers: list[list[int]]
+def _step_blockquote_marker(
+    raw: str, idx: int, col: int
 ) -> tuple[int, int, int]:
-    while containers and col < containers[-1][0]:
-        containers.pop()
-    for entry in containers:
-        entry[1] = 1
-    base_col = containers[-1][0] if containers else 0
-    while idx < len(raw) and col - base_col <= 3:
-        tail = raw[idx:]
-        if _THEMATIC_BREAK_RE.match(tail) is not None:
-            break
-        match = _LIST_MARKER_AT_RE.match(tail)
-        if match is None:
-            break
-        marker_len = len(match.group(1))
-        after_idx = idx + marker_len
-        after_col = col + marker_len
-        next_idx, next_col = _measure_indent(raw, after_idx, after_col)
-        if next_idx == len(raw):
-            base_col = after_col + 1
-            containers.append([base_col, 0])
-            return next_idx, base_col, base_col
-        ws_cols = next_col - after_col
-        base_col = after_col + (ws_cols if ws_cols <= 4 else 1)
-        containers.append([base_col, 1])
-        idx, col = next_idx, next_col
-    return idx, col, base_col
+    after_idx = idx + 1
+    after_col = col + 1
+    if after_idx < len(raw) and raw[after_idx] == " ":
+        base_col = after_col + 1
+        next_idx, next_col = _measure_indent(raw, after_idx + 1, base_col)
+        return next_idx, next_col, base_col
+    if after_idx < len(raw) and raw[after_idx] == "\t":
+        base_col = after_col + 1
+        tab_col = after_col + (4 - (after_col % 4))
+        next_idx, next_col = _measure_indent(raw, after_idx + 1, tab_col)
+        return next_idx, next_col, base_col
+    next_idx, next_col = _measure_indent(raw, after_idx, after_col)
+    return next_idx, next_col, after_col
 
 
 @dataclass
-class _FenceScanner:
-    segments: list[tuple[bool, str]] = field(default_factory=list)
-    buf: list[str] = field(default_factory=list)
-    containers: list[list[int]] = field(default_factory=list)
-    in_fence: bool = False
+class _TaskCheckbox:
+    start: int
+    end: int
+    checked: bool
+    issue_number: int | None
+
+
+@dataclass
+class _MdBlock:
+    kind: str  # "doc" | "blockquote" | "list_item" | "fence" | "indented_code" | "paragraph"
+    offset: int = 0
+    marker_type: str = ""
+    empty_first_line: bool = False
+    can_start_task: bool = False
     fence_char: str = ""
     fence_len: int = 0
-    fence_offset: int = 0
 
-    def flush(self, is_fenced: bool) -> None:
+
+@dataclass
+class _LineCursor:
+    idx: int
+    col: int
+    base_col: int
+    container_depth: int
+    tip_is_paragraph: bool
+    unmatched_closed: bool = False
+
+
+@dataclass
+class _MdScanResult:
+    segments: list[tuple[bool, str]]
+    tasks: list[_TaskCheckbox]
+
+
+class _MarkdownScanner:
+    def __init__(self) -> None:
+        self.blocks: list[_MdBlock] = [_MdBlock("doc")]
+        self.segments: list[tuple[bool, str]] = []
+        self.tasks: list[_TaskCheckbox] = []
+        self.buf: list[str] = []
+        self.buf_fenced: bool = False
+
+    def flush(self) -> None:
         if self.buf:
-            self.segments.append((is_fenced, "".join(self.buf)))
+            self.segments.append((self.buf_fenced, "".join(self.buf)))
             self.buf = []
 
-    def process_prose_line(self, line: str, raw: str) -> None:
+    def append_line(self, line: str, *, is_fenced: bool) -> None:
+        if self.buf and self.buf_fenced != is_fenced:
+            self.flush()
+        self.buf_fenced = is_fenced
+        self.buf.append(line)
+
+    def _match_open_blocks(self, raw: str) -> tuple[int, int, int, int]:
         idx, col = _measure_indent(raw)
-        if idx == len(raw):
-            while self.containers and self.containers[-1][1] == 0:
-                self.containers.pop()
-            self.buf.append(line)
-            return
-        idx, col, base_col = _update_list_containers(
-            raw, idx, col, self.containers
+        base_col = 0
+        matched = 0
+        for depth in range(1, len(self.blocks)):
+            blk = self.blocks[depth]
+            if blk.kind == "blockquote":
+                if idx >= len(raw) or col - base_col > 3 or raw[idx] != ">":
+                    break
+                idx, col, base_col = _step_blockquote_marker(raw, idx, col)
+                matched = depth
+            elif blk.kind == "list_item":
+                if idx == len(raw):
+                    if blk.empty_first_line:
+                        break
+                    base_col = blk.offset
+                    col = max(col, base_col)
+                    matched = depth
+                elif col >= blk.offset:
+                    blk.empty_first_line = False
+                    base_col = blk.offset
+                    matched = depth
+                else:
+                    break
+            elif blk.kind == "fence":
+                matched = depth
+                break
+            elif blk.kind == "indented_code":
+                if idx == len(raw) or col - base_col >= 4:
+                    matched = depth
+                break
+            else:
+                break
+        return matched, idx, col, base_col
+
+    def _handle_matched_code_leaf(
+        self, line: str, raw: str, matched: int, idx: int, col: int
+    ) -> bool:
+        blk = self.blocks[matched]
+        if blk.kind == "fence":
+            self.append_line(line, is_fenced=True)
+            if (
+                idx < len(raw)
+                and col - blk.offset <= 3
+                and _is_closing_fence_token(
+                    raw[idx:], blk.fence_char, blk.fence_len
+                )
+            ):
+                self.blocks.pop()
+            return True
+        if blk.kind == "indented_code":
+            self.append_line(line, is_fenced=False)
+            return True
+        return False
+
+    def _close_unmatched(self, cur: _LineCursor) -> None:
+        if not cur.unmatched_closed:
+            del self.blocks[cur.container_depth + 1 :]
+            cur.unmatched_closed = True
+            cur.tip_is_paragraph = False
+
+    def _disable_container_task(self, depth: int) -> None:
+        if self.blocks[depth].kind == "list_item":
+            self.blocks[depth].can_start_task = False
+
+    def _try_enter_list_item(self, raw: str, cur: _LineCursor) -> bool:
+        match = _LIST_MARKER_AT_RE.match(raw[cur.idx :])
+        if match is None:
+            return False
+        marker_str = match.group(1)
+        marker_type = marker_str[-1]
+        is_ordered = marker_type in (".", ")")
+        after_idx = cur.idx + len(marker_str)
+        after_col = cur.col + len(marker_str)
+        next_idx, next_col = _measure_indent(raw, after_idx, after_col)
+        is_empty = next_idx == len(raw)
+
+        has_sibling_list = (
+            not cur.unmatched_closed
+            and cur.container_depth + 1 < len(self.blocks)
+            and self.blocks[cur.container_depth + 1].kind == "list_item"
+            and self.blocks[cur.container_depth + 1].marker_type == marker_type
         )
-        if idx < len(raw) and col - base_col <= 3:
-            tail = raw[idx:]
-            if _FENCE_OPEN_TOKEN_RE.match(tail) is not None:
-                self.flush(False)
-                self.fence_char = tail[0]
-                self.fence_len = len(tail) - len(tail.lstrip(self.fence_char))
-                self.fence_offset = base_col
-                self.in_fence = True
-        self.buf.append(line)
+        if not has_sibling_list and cur.tip_is_paragraph:
+            if is_empty or (is_ordered and int(marker_str[:-1]) != 1):
+                return False
 
-    def feed_line(self, line: str) -> None:
-        raw = line.rstrip("\r\n")
-        if not self.in_fence:
-            self.process_prose_line(line, raw)
-            return
-        idx, col = _measure_indent(raw)
-        if idx < len(raw) and col < self.fence_offset:
-            self.flush(True)
-            self.in_fence = False
-            self.process_prose_line(line, raw)
-            return
-        self.buf.append(line)
-        if (
-            idx < len(raw)
-            and col - self.fence_offset <= 3
-            and _is_closing_fence_token(
-                raw[idx:], self.fence_char, self.fence_len
+        self._close_unmatched(cur)
+        self._disable_container_task(cur.container_depth)
+        if is_empty:
+            item_offset = after_col + 1
+            next_col = item_offset
+        else:
+            ws_cols = next_col - after_col
+            item_offset = after_col + (ws_cols if ws_cols <= 4 else 1)
+
+        self.blocks.append(
+            _MdBlock(
+                "list_item",
+                offset=item_offset,
+                marker_type=marker_type,
+                empty_first_line=is_empty,
+                can_start_task=True,
             )
+        )
+        cur.idx = next_idx
+        cur.col = next_col
+        cur.base_col = item_offset
+        cur.container_depth = len(self.blocks) - 1
+        return True
+
+    def _try_consume_leaf_opener(
+        self, line: str, raw: str, cur: _LineCursor
+    ) -> bool:
+        tail = raw[cur.idx :]
+        if (
+            not cur.unmatched_closed
+            and cur.container_depth == len(self.blocks) - 2
+            and self.blocks[-1].kind == "paragraph"
+            and _SETEXT_UNDERLINE_RE.match(tail) is not None
         ):
-            self.flush(True)
-            self.in_fence = False
+            self.blocks.pop()
+            self.append_line(line, is_fenced=False)
+            return True
+        if (
+            _THEMATIC_BREAK_RE.match(tail) is not None
+            or _ATX_HEADING_RE.match(tail) is not None
+        ):
+            self._close_unmatched(cur)
+            self._disable_container_task(cur.container_depth)
+            self.append_line(line, is_fenced=False)
+            return True
+        if _FENCE_OPEN_TOKEN_RE.match(tail) is not None:
+            self._close_unmatched(cur)
+            self._disable_container_task(cur.container_depth)
+            fch = tail[0]
+            flen = len(tail) - len(tail.lstrip(fch))
+            self.blocks.append(
+                _MdBlock("fence", offset=cur.base_col, fence_char=fch, fence_len=flen)
+            )
+            self.append_line(line, is_fenced=True)
+            return True
+        return False
+
+    def _record_paragraph_task(
+        self, raw: str, idx: int, line_start: int
+    ) -> None:
+        parent = self.blocks[-1]
+        if parent.kind != "list_item" or not parent.can_start_task:
+            return
+        parent.can_start_task = False
+        match = _TASK_CHECKBOX_AT_RE.match(raw[idx:])
+        if match is None:
+            return
+        box_start = line_start + idx
+        iss_num = int(match.group(2)) if match.group(2) is not None else None
+        self.tasks.append(
+            _TaskCheckbox(
+                start=box_start,
+                end=box_start + 3,
+                checked=(match.group(1) != " "),
+                issue_number=iss_num,
+            )
+        )
+
+    def _open_new_blocks(
+        self, line: str, raw: str, line_start: int, cur: _LineCursor
+    ) -> None:
+        while cur.idx < len(raw):
+            rel = cur.col - cur.base_col
+            if rel <= 3 and raw[cur.idx] == ">":
+                self._close_unmatched(cur)
+                self._disable_container_task(cur.container_depth)
+                cur.idx, cur.col, cur.base_col = _step_blockquote_marker(
+                    raw, cur.idx, cur.col
+                )
+                self.blocks.append(_MdBlock("blockquote"))
+                cur.container_depth = len(self.blocks) - 1
+                continue
+            if rel <= 3:
+                if self._try_consume_leaf_opener(line, raw, cur):
+                    return
+                if self._try_enter_list_item(raw, cur):
+                    continue
+            elif not cur.tip_is_paragraph:
+                self._close_unmatched(cur)
+                self._disable_container_task(cur.container_depth)
+                self.blocks.append(_MdBlock("indented_code"))
+                self.append_line(line, is_fenced=False)
+                return
+            break
+
+        if cur.idx == len(raw):
+            self._close_unmatched(cur)
+            self.append_line(line, is_fenced=False)
+            return
+        if not cur.tip_is_paragraph:
+            self._close_unmatched(cur)
+            self._record_paragraph_task(raw, cur.idx, line_start)
+            self.blocks.append(_MdBlock("paragraph"))
+        self.append_line(line, is_fenced=False)
+
+    def feed_line(self, line: str, line_start: int) -> None:
+        raw = line.rstrip("\r\n")
+        matched, idx, col, base_col = self._match_open_blocks(raw)
+        if self._handle_matched_code_leaf(line, raw, matched, idx, col):
+            return
+        if idx == len(raw):
+            del self.blocks[matched + 1 :]
+            self.append_line(line, is_fenced=False)
+            return
+        cur = _LineCursor(
+            idx=idx,
+            col=col,
+            base_col=base_col,
+            container_depth=matched,
+            tip_is_paragraph=(self.blocks[-1].kind == "paragraph"),
+        )
+        self._open_new_blocks(line, raw, line_start, cur)
 
 
-def _split_markdown_fenced_blocks(markdown_text: str) -> list[tuple[bool, str]]:
-    scanner = _FenceScanner()
+def _scan_markdown(markdown_text: str) -> _MdScanResult:
+    scanner = _MarkdownScanner()
+    offset = 0
     for line in markdown_text.splitlines(keepends=True):
-        scanner.feed_line(line)
-    scanner.flush(scanner.in_fence)
-    return scanner.segments
+        scanner.feed_line(line, offset)
+        offset += len(line)
+    scanner.flush()
+    return _MdScanResult(segments=scanner.segments, tasks=scanner.tasks)
 
 
 def strip_fenced_code_blocks(markdown_text: str) -> str:
     return "".join(
         chunk
-        for is_fenced, chunk in _split_markdown_fenced_blocks(markdown_text)
+        for is_fenced, chunk in _scan_markdown(markdown_text).segments
         if not is_fenced
     )
-
-
-def _subn_outside_fenced_blocks(
-    pattern: re.Pattern[str], repl: str, markdown_text: str
-) -> tuple[str, int]:
-    out: list[str] = []
-    total = 0
-    for is_fenced, chunk in _split_markdown_fenced_blocks(markdown_text):
-        if is_fenced:
-            out.append(chunk)
-        else:
-            updated, count = pattern.subn(repl, chunk)
-            out.append(updated)
-            total += count
-    return "".join(out), total
 
 
 def extract_pr_issue_links(
@@ -325,9 +513,13 @@ def fetch_repository_issues(repo: str) -> dict[int, IssueRecord]:
         }
         sub_nums: list[int] = []
         seen_subs: set[int] = set()
-        for match in EPIC_TASK_ITEM_RE.finditer(strip_fenced_code_blocks(body)):
-            child_num = int(match.group(2))
-            if child_num != num and child_num not in seen_subs:
+        for task in _scan_markdown(body).tasks:
+            child_num = task.issue_number
+            if (
+                child_num is not None
+                and child_num != num
+                and child_num not in seen_subs
+            ):
                 seen_subs.add(child_num)
                 sub_nums.append(child_num)
         issues[num] = IssueRecord(
@@ -568,23 +760,35 @@ def _tick_closed_epic_children(
     issues: dict[int, IssueRecord],
     dry_run: bool,
 ) -> bool:
-    new_body = epic.body
-    ticked_children: list[int] = []
-    for child_num in epic.sub_issues:
-        child = issues.get(child_num)
-        if child is None or child.state != "closed":
-            continue
-        item_re = re.compile(
-            rf"^({_TASK_MARKER_PREFIX})\[ \](\s+#{child_num}\b)", re.MULTILINE
-        )
-        updated, n_subs = _subn_outside_fenced_blocks(item_re, r"\1[x]\2", new_body)
-        if n_subs > 0:
-            new_body = updated
-            ticked_children.append(child_num)
-
-    if not ticked_children or new_body == epic.body:
+    closed_children = {
+        child_num
+        for child_num in epic.sub_issues
+        if (child := issues.get(child_num)) is not None and child.state == "closed"
+    }
+    if not closed_children:
         return False
 
+    spans: list[tuple[int, int]] = []
+    ticked_set: set[int] = set()
+    for task in _scan_markdown(epic.body).tasks:
+        if not task.checked and task.issue_number in closed_children:
+            spans.append((task.start, task.end))
+            ticked_set.add(task.issue_number)
+    if not spans:
+        return False
+
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(epic.body[cursor:start])
+        parts.append("[x]")
+        cursor = end
+    parts.append(epic.body[cursor:])
+    new_body = "".join(parts)
+    if new_body == epic.body:
+        return False
+
+    ticked_children = [c for c in epic.sub_issues if c in ticked_set]
     kids = ", ".join(f"#{n}" for n in ticked_children)
     print(f"[epic-sync] Checking off {kids} in Epic #{epic.number}")
     if not dry_run:
@@ -612,7 +816,7 @@ def _is_epic_completed(epic: IssueRecord, issues: dict[int, IssueRecord]) -> boo
     )
     if not all_children_closed:
         return False
-    return UNCHECKED_TASK_ITEM_RE.search(strip_fenced_code_blocks(epic.body)) is None
+    return all(task.checked for task in _scan_markdown(epic.body).tasks)
 
 
 def sync_merged_pr_closures_and_epic_checklists(
@@ -963,12 +1167,53 @@ def _assert_list_container_fence_cases() -> None:
     assert not _is_epic_completed(e_unc, {4: e_unc, 2: c2})
 
 
+def _assert_paragraph_and_blockquote_cases() -> None:
+    c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
+
+    # Ordered list marker != 1 cannot interrupt an open paragraph (no fence opened)
+    body_para_ord = "- [x] #2\n\nParagraph\n2. ~~~\n   - [ ] Finish verification\n"
+    e_para = IssueRecord(6, "N6", "open", "E6", body_para_ord, "v1.0.0", sub_issues=[2])
+    assert not _is_epic_completed(e_para, {6: e_para, 2: c2})
+
+    # Sibling `2.` in an existing ordered list still opens container and fence
+    body_sib_ord = (
+        "1. [ ] #2\n"
+        "2. ~~~\n"
+        "   - [ ] #2\n"
+        "   ~~~\n"
+        "3. [ ] Finish verification\n"
+    )
+    e_sib = IssueRecord(7, "N7", "open", "E7", body_sib_ord, "v1.0.0", sub_issues=[2])
+    assert _tick_closed_epic_children("o/r", e_sib, {7: e_sib, 2: c2}, True)
+    assert e_sib.body.startswith("1. [x] #2\n")
+    assert "   - [ ] #2\n" in e_sib.body
+    assert not _is_epic_completed(e_sib, {7: e_sib, 2: c2})
+
+    # Blockquoted unchecked task blocks closure; quoted fenced example is excluded
+    body_bq_block = "- [x] #2\n\n> - [ ] Finish verification\n"
+    e_bq1 = IssueRecord(8, "N8", "open", "E8", body_bq_block, "v1.0.0", sub_issues=[2])
+    assert not _is_epic_completed(e_bq1, {8: e_bq1, 2: c2})
+
+    body_bq_fenced = (
+        "> - [ ] #2\n"
+        "> ```markdown\n"
+        "> - [ ] #2\n"
+        "> ```\n"
+    )
+    e_bq2 = IssueRecord(9, "N9", "open", "E9", body_bq_fenced, "v1.0.0", sub_issues=[2])
+    assert _tick_closed_epic_children("o/r", e_bq2, {9: e_bq2, 2: c2}, True)
+    assert e_bq2.body.startswith("> - [x] #2\n")
+    assert "> ```markdown\n> - [ ] #2\n> ```\n" in e_bq2.body
+    assert _is_epic_completed(e_bq2, {9: e_bq2, 2: c2})
+
+
 def run_self_tests() -> None:
     _assert_list_container_fence_cases()
+    _assert_paragraph_and_blockquote_cases()
 
     c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
     for marker in ("* [ ] Finish", "+ [ ] Docs", "1. [ ] Step", "2) [ ] Step"):
-        ep = IssueRecord(5, "N5", "open", "E5", f"- [x] #2\n{marker}\n", "v1.0.0", sub_issues=[2])
+        ep = IssueRecord(5, "N5", "open", "E5", f"- [x] #2\n\n{marker}\n", "v1.0.0", sub_issues=[2])
         assert not _is_epic_completed(ep, {5: ep, 2: c2})
 
     parent = IssueRecord(10, "N10", "open", "P", "- [ ] #11\n- [ ] #20\n", "v1.0.0", sub_issues=[11, 20])
