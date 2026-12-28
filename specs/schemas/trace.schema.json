@@ -1,0 +1,369 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/trace.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Traceability JSON Schema",
+  "description": "Requirement-to-SystemVerilog element traceability output emitted by nsxc --emit-trace.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "module",
+    "sv_file",
+    "source_files",
+    "applied_requirements",
+    "sv_elements"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "module": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sv_file": {
+      "type": "string"
+    },
+    "source_files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "applied_requirements": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?:NSX|CLI|EBNF)-"
+      }
+    },
+    "sv_elements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/svElement"
+      }
+    }
+  },
+  "$defs": {
+    "sourceLoc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "reqList": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "portOrAssignElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "width",
+        "present_in_sv",
+        "sv_line",
+        "loc",
+        "requirements"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "port",
+            "assign"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "present_in_sv": {
+          "type": "boolean"
+        },
+        "sv_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        },
+        "requirements": {
+          "$ref": "#/$defs/reqList"
+        }
+      }
+    },
+    "memElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "sv_name",
+        "width",
+        "depth",
+        "present_in_sv",
+        "sv_line",
+        "loc",
+        "requirements"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "mem"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "present_in_sv": {
+          "type": "boolean"
+        },
+        "sv_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        },
+        "requirements": {
+          "$ref": "#/$defs/reqList"
+        }
+      }
+    },
+    "regElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "sv_name",
+        "width",
+        "present_in_sv",
+        "sv_line",
+        "always_sv_line",
+        "loc",
+        "requirements"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "reg"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "present_in_sv": {
+          "type": "boolean"
+        },
+        "sv_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "always_sv_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        },
+        "requirements": {
+          "$ref": "#/$defs/reqList"
+        }
+      }
+    },
+    "wireElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "sv_name",
+        "width",
+        "present_in_sv",
+        "sv_line",
+        "loc",
+        "requirements"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "wire"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "present_in_sv": {
+          "type": "boolean"
+        },
+        "sv_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        },
+        "requirements": {
+          "$ref": "#/$defs/reqList"
+        }
+      }
+    },
+    "alwaysElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "present_in_sv",
+        "sv_line",
+        "sv_end_line",
+        "targets",
+        "requirements"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "always"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "present_in_sv": {
+          "type": "boolean"
+        },
+        "sv_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sv_end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requirements": {
+          "$ref": "#/$defs/reqList"
+        }
+      }
+    },
+    "instanceElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "module_name",
+        "present_in_sv",
+        "sv_line",
+        "loc",
+        "requirements"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "instance"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "module_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "present_in_sv": {
+          "type": "boolean"
+        },
+        "sv_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        },
+        "requirements": {
+          "$ref": "#/$defs/reqList"
+        }
+      }
+    },
+    "svElement": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/portOrAssignElement"
+        },
+        {
+          "$ref": "#/$defs/memElement"
+        },
+        {
+          "$ref": "#/$defs/regElement"
+        },
+        {
+          "$ref": "#/$defs/wireElement"
+        },
+        {
+          "$ref": "#/$defs/alwaysElement"
+        },
+        {
+          "$ref": "#/$defs/instanceElement"
+        }
+      ]
+    }
+  }
+}

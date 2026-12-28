@@ -1,0 +1,305 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/sim-waveform.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Simulation Waveform Schema",
+  "description": "4-state cycle simulation waveform JSON emitted by nsx sim --wave FILE.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "module",
+    "passed",
+    "stop_reason",
+    "cycles_executed",
+    "num_samples",
+    "clock",
+    "reset",
+    "stdout",
+    "warnings",
+    "errors",
+    "signals",
+    "control_activity",
+    "events"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "module": {
+      "type": "string",
+      "minLength": 1
+    },
+    "passed": {
+      "type": "boolean"
+    },
+    "stop_reason": {
+      "type": "string",
+      "enum": [
+        "running",
+        "max_cycles",
+        "finish",
+        "stop",
+        "mem_hazard",
+        "stimulus_done",
+        "runtime_error"
+      ]
+    },
+    "cycles_executed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "num_samples": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "clock": {
+      "$ref": "#/$defs/clockSpec"
+    },
+    "reset": {
+      "$ref": "#/$defs/resetSpec"
+    },
+    "stdout": {
+      "type": "string"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/simSignalTrace"
+      }
+    },
+    "control_activity": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/cycleControlActivity"
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/simEvent"
+      }
+    }
+  },
+  "$defs": {
+    "clockSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "edge"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "rising",
+            "falling"
+          ]
+        }
+      }
+    },
+    "resetSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "polarity"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "polarity": {
+          "type": "string",
+          "enum": [
+            "active-high",
+            "active-low"
+          ]
+        }
+      }
+    },
+    "simSignalTrace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "display_name",
+        "local_name",
+        "scope",
+        "kind",
+        "width",
+        "is_control",
+        "values_bin",
+        "values_hex"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "local_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "clock",
+            "reset",
+            "input",
+            "output",
+            "inout",
+            "wire",
+            "reg",
+            "fsm",
+            "control"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "is_control": {
+          "type": "boolean"
+        },
+        "control_kind": {
+          "type": "string",
+          "enum": [
+            "port_1bit",
+            "seq_proc_ctrl",
+            "func_activation",
+            "proc_state"
+          ]
+        },
+        "fsm_enum": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "values_bin": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[01xXzZ]+$"
+          }
+        },
+        "values_hex": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-FxXzZ]+$"
+          }
+        },
+        "state_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fired_cycles": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "cycleControlActivity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cycle",
+        "active_guards",
+        "total_guards",
+        "fired_controls"
+      ],
+      "properties": {
+        "cycle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "active_guards": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_guards": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fired_controls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "simEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cycle",
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "cycle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "display",
+            "write",
+            "monitor",
+            "finish",
+            "stop",
+            "warning",
+            "error"
+          ]
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

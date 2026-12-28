@@ -1,0 +1,667 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/test-report.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Package Test Suite Report Schema",
+  "description": "Simulation test runner JSON report emitted by nsx test --json.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/testSuiteReport"
+    },
+    {
+      "$ref": "#/$defs/testCompileErrorReport"
+    }
+  ],
+  "$defs": {
+    "sourceLoc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "fixItEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "replacement",
+        "description"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "severity",
+        "code",
+        "stage",
+        "req_id",
+        "file",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "reason",
+        "fixits"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fixits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fixItEdit"
+          }
+        }
+      }
+    },
+    "testOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "module",
+        "passed",
+        "status",
+        "stop_reason",
+        "cycles_executed",
+        "duration_ms",
+        "stdout",
+        "warnings",
+        "errors"
+      ],
+      "properties": {
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "FAIL"
+          ]
+        },
+        "stop_reason": {
+          "type": "string",
+          "enum": [
+            "running",
+            "max_cycles",
+            "finish",
+            "stop",
+            "mem_hazard",
+            "stimulus_done",
+            "runtime_error"
+          ]
+        },
+        "cycles_executed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "metricSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "covered",
+        "total",
+        "percent"
+      ],
+      "properties": {
+        "covered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "guardCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "line",
+        "column",
+        "kind",
+        "target",
+        "hits"
+      ],
+      "properties": {
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "wire",
+            "output",
+            "inout",
+            "reg",
+            "mem",
+            "fsm_transition"
+          ]
+        },
+        "target": {
+          "type": "string"
+        },
+        "hits": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "fileCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "guards_covered",
+        "guards_total",
+        "guard_percent",
+        "lines_covered",
+        "lines_total",
+        "line_percent",
+        "covered_lines",
+        "uncovered_lines",
+        "guards"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guards_covered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "guards_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "guard_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "lines_covered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "covered_lines": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "uncovered_lines": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "guards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/guardCoverage"
+          }
+        }
+      }
+    },
+    "fsmStateHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "hits"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hits": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "fsmTransitionHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_state",
+        "to_state",
+        "line",
+        "column",
+        "hits",
+        "loc"
+      ],
+      "properties": {
+        "from_state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to_state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "fsmCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "file",
+        "line",
+        "column",
+        "states_covered",
+        "states_total",
+        "state_percent",
+        "visited_states",
+        "unvisited_states",
+        "states",
+        "transitions_covered",
+        "transitions_total",
+        "transition_percent",
+        "transitions"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "states_covered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "states_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "visited_states": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unvisited_states": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fsmStateHit"
+          }
+        },
+        "transitions_covered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "transitions_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "transition_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fsmTransitionHit"
+          }
+        }
+      }
+    },
+    "embeddedCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "summary",
+        "files",
+        "fsms"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "guards",
+            "lines",
+            "fsm_states",
+            "fsm_transitions"
+          ],
+          "properties": {
+            "guards": {
+              "$ref": "#/$defs/metricSummary"
+            },
+            "lines": {
+              "$ref": "#/$defs/metricSummary"
+            },
+            "fsm_states": {
+              "$ref": "#/$defs/metricSummary"
+            },
+            "fsm_transitions": {
+              "$ref": "#/$defs/metricSummary"
+            }
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fileCoverage"
+          }
+        },
+        "fsms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fsmCoverage"
+          }
+        }
+      }
+    },
+    "testSuiteReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "passed",
+        "total",
+        "passed_count",
+        "failed_count",
+        "max_cycles",
+        "reset_cycles",
+        "jobs",
+        "duration_ms",
+        "tests"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_cycles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset_cycles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "jobs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/testOutcome"
+          }
+        },
+        "coverage": {
+          "$ref": "#/$defs/embeddedCoverage"
+        }
+      }
+    },
+    "testCompileErrorReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "passed",
+        "status",
+        "total",
+        "passed_count",
+        "failed_count",
+        "max_cycles",
+        "reset_cycles",
+        "tests",
+        "diagnostics"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "passed": {
+          "type": "boolean",
+          "const": false
+        },
+        "status": {
+          "type": "string",
+          "const": "COMPILE_ERROR"
+        },
+        "total": {
+          "type": "integer",
+          "const": 0
+        },
+        "passed_count": {
+          "type": "integer",
+          "const": 0
+        },
+        "failed_count": {
+          "type": "integer",
+          "const": 0
+        },
+        "max_cycles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset_cycles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/testOutcome"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    }
+  }
+}

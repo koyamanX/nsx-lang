@@ -1,0 +1,437 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/diagram.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Diagram ELK Graph Schema",
+  "description": "ELK-compatible structural diagram JSON emitted by nsx diagram --format json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "kind",
+    "module",
+    "base_module",
+    "loc",
+    "width",
+    "height",
+    "layoutOptions",
+    "children",
+    "nodes",
+    "edges"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string",
+      "const": "root"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "block",
+        "fsm",
+        "flow"
+      ]
+    },
+    "module": {
+      "type": "string",
+      "minLength": 1
+    },
+    "base_module": {
+      "type": "string",
+      "minLength": 1
+    },
+    "loc": {
+      "$ref": "#/$defs/sourceLoc"
+    },
+    "width": {
+      "type": "number",
+      "minimum": 0
+    },
+    "height": {
+      "type": "number",
+      "minimum": 0
+    },
+    "layoutOptions": {
+      "type": "object",
+      "required": [
+        "elk.algorithm",
+        "elk.direction"
+      ],
+      "properties": {
+        "elk.algorithm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "elk.direction": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "children": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagramNode"
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagramNode"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagramEdge"
+      }
+    }
+  },
+  "$defs": {
+    "sourceLoc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "elkLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "diagramPort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "label",
+        "labels",
+        "port_kind",
+        "control_kind",
+        "direction",
+        "side",
+        "bit_width",
+        "signed",
+        "x",
+        "y",
+        "width",
+        "height",
+        "properties",
+        "loc"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/elkLabel"
+          }
+        },
+        "port_kind": {
+          "type": "string",
+          "enum": [
+            "data",
+            "control"
+          ]
+        },
+        "control_kind": {
+          "type": "string",
+          "enum": [
+            "",
+            "func_in",
+            "func_out"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "input",
+            "output",
+            "inout"
+          ]
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "WEST",
+            "EAST"
+          ]
+        },
+        "bit_width": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "properties": {
+          "type": "object",
+          "required": [
+            "elk.port.side"
+          ],
+          "properties": {
+            "elk.port.side": {
+              "type": "string",
+              "enum": [
+                "WEST",
+                "EAST"
+              ]
+            }
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "diagramNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "labels",
+        "kind",
+        "is_initial",
+        "x",
+        "y",
+        "width",
+        "height",
+        "ports",
+        "properties",
+        "loc"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/elkLabel"
+          }
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "boundary_input",
+            "boundary_output",
+            "boundary_inout",
+            "boundary_control_in",
+            "boundary_control_out",
+            "instance",
+            "control_logic",
+            "fsm_initial",
+            "fsm_state",
+            "fsm_trigger",
+            "proc",
+            "proc_trigger",
+            "proc_finish",
+            "seq_entry",
+            "seq_stage"
+          ]
+        },
+        "is_initial": {
+          "type": "boolean"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagramPort"
+          }
+        },
+        "properties": {
+          "type": "object",
+          "required": [
+            "elk.portConstraints"
+          ],
+          "properties": {
+            "elk.portConstraints": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "diagramEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sources",
+        "targets",
+        "source_node",
+        "source_port",
+        "target_node",
+        "target_port",
+        "edge_kind",
+        "control_kind",
+        "style",
+        "label",
+        "labels",
+        "bit_width",
+        "loc"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "source_node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_port": {
+          "type": "string"
+        },
+        "target_node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_port": {
+          "type": "string"
+        },
+        "edge_kind": {
+          "type": "string",
+          "enum": [
+            "data",
+            "control",
+            "transition",
+            "flow"
+          ]
+        },
+        "control_kind": {
+          "type": "string",
+          "enum": [
+            "",
+            "func_in",
+            "func_out"
+          ]
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "solid",
+            "dashed"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/elkLabel"
+          }
+        },
+        "bit_width": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    }
+  }
+}

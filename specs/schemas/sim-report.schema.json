@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/sim-report.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Simulation Report Schema",
+  "description": "4-state cycle simulation JSON report emitted by nsx sim --json.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/simExecutionReport"
+    },
+    {
+      "$ref": "#/$defs/simCompileErrorReport"
+    }
+  ],
+  "$defs": {
+    "fixItEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "replacement",
+        "description"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "severity",
+        "code",
+        "stage",
+        "req_id",
+        "file",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "reason",
+        "fixits"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fixits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fixItEdit"
+          }
+        }
+      }
+    },
+    "sampleValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "bin",
+        "hex"
+      ],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bin": {
+          "type": "string",
+          "pattern": "^[01xXzZ]+$"
+        },
+        "hex": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-FxXzZ]+$"
+        },
+        "uint": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "sampleMap": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/sampleValue"
+      }
+    },
+    "simEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cycle",
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "cycle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "display",
+            "write",
+            "monitor",
+            "finish",
+            "stop",
+            "warning",
+            "error"
+          ]
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "simExecutionReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "module",
+        "passed",
+        "stop_reason",
+        "cycles_executed",
+        "stdout",
+        "warnings",
+        "errors",
+        "final_samples",
+        "scripted_samples",
+        "events"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "stop_reason": {
+          "type": "string",
+          "enum": [
+            "running",
+            "max_cycles",
+            "finish",
+            "stop",
+            "mem_hazard",
+            "stimulus_done",
+            "runtime_error"
+          ]
+        },
+        "cycles_executed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "final_samples": {
+          "$ref": "#/$defs/sampleMap"
+        },
+        "scripted_samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sampleMap"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/simEvent"
+          }
+        }
+      }
+    },
+    "simCompileErrorReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "module",
+        "passed",
+        "stop_reason",
+        "cycles_executed",
+        "stdout",
+        "warnings",
+        "errors",
+        "diagnostics"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "module": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean",
+          "const": false
+        },
+        "stop_reason": {
+          "type": "string",
+          "const": "COMPILE_ERROR"
+        },
+        "cycles_executed": {
+          "type": "integer",
+          "const": 0
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    }
+  }
+}

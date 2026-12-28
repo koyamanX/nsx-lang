@@ -1,0 +1,637 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/core-ir.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 CoreIR Schema",
+  "description": "Resolved CoreIR JSON output emitted by nsxc --emit-core-ir.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/coreModule"
+    },
+    {
+      "$ref": "#/$defs/coreProgram"
+    }
+  ],
+  "$defs": {
+    "sourceLoc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "compileConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "clock_edge",
+        "reset_polarity",
+        "reset_mode",
+        "target",
+        "opt_level",
+        "debug",
+        "clock_name",
+        "reset_name"
+      ],
+      "properties": {
+        "clock_edge": {
+          "type": "string",
+          "enum": [
+            "rising",
+            "falling"
+          ]
+        },
+        "reset_polarity": {
+          "type": "string",
+          "enum": [
+            "active-high",
+            "active-low"
+          ]
+        },
+        "reset_mode": {
+          "type": "string",
+          "enum": [
+            "async",
+            "sync"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "enum": [
+            "synth",
+            "sim"
+          ]
+        },
+        "opt_level": {
+          "type": "string",
+          "enum": [
+            "O0",
+            "O1",
+            "O2"
+          ]
+        },
+        "debug": {
+          "type": "boolean"
+        },
+        "clock_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reset_name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "port": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "dir",
+        "width",
+        "implicit",
+        "role"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dir": {
+          "type": "string",
+          "enum": [
+            "input",
+            "output",
+            "inout"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "implicit": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        }
+      }
+    },
+    "expr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "width",
+        "loc",
+        "req_ids"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "const",
+            "input",
+            "wire",
+            "reg",
+            "resize",
+            "slice",
+            "bit_sel",
+            "concat",
+            "add",
+            "sub",
+            "mul",
+            "and",
+            "or",
+            "xor",
+            "not",
+            "shl",
+            "shr",
+            "cmp",
+            "reduce",
+            "mux",
+            "mem_read",
+            "resolve"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        },
+        "req_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hex_val": {
+          "type": "string"
+        },
+        "z_mask_hex": {
+          "type": "string"
+        },
+        "has_z": {
+          "type": "boolean"
+        },
+        "x_mask_hex": {
+          "type": "string"
+        },
+        "has_x": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "msb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lsb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pred": {
+          "type": "string",
+          "enum": [
+            "eq",
+            "ne",
+            "ult",
+            "ule",
+            "ugt",
+            "uge",
+            "slt",
+            "sle",
+            "sgt",
+            "sge"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "and",
+            "nand",
+            "or",
+            "nor",
+            "xor",
+            "xnor"
+          ]
+        },
+        "cond": {
+          "$ref": "#/$defs/expr"
+        },
+        "true_val": {
+          "$ref": "#/$defs/expr"
+        },
+        "false_val": {
+          "$ref": "#/$defs/expr"
+        },
+        "addr": {
+          "$ref": "#/$defs/expr"
+        },
+        "arg": {
+          "$ref": "#/$defs/expr"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expr"
+          }
+        }
+      }
+    },
+    "guardedValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "guard",
+        "value",
+        "loc"
+      ],
+      "properties": {
+        "guard": {
+          "$ref": "#/$defs/expr"
+        },
+        "value": {
+          "$ref": "#/$defs/expr"
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "drivenSignal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "width",
+        "drives",
+        "req_ids"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "drives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/guardedValue"
+          }
+        },
+        "req_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "register": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "width",
+        "has_init",
+        "init_hex",
+        "init_z_mask_hex",
+        "init_has_z",
+        "clock_signal",
+        "reset_signal",
+        "has_reset",
+        "writes",
+        "req_ids"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "has_init": {
+          "type": "boolean"
+        },
+        "init_hex": {
+          "type": "string"
+        },
+        "init_z_mask_hex": {
+          "type": "string"
+        },
+        "init_has_z": {
+          "type": "boolean"
+        },
+        "clock_signal": {
+          "type": "string"
+        },
+        "reset_signal": {
+          "type": "string"
+        },
+        "has_reset": {
+          "type": "boolean"
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/guardedValue"
+          }
+        },
+        "req_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "memWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "guard",
+        "addr",
+        "data",
+        "loc"
+      ],
+      "properties": {
+        "guard": {
+          "$ref": "#/$defs/expr"
+        },
+        "addr": {
+          "$ref": "#/$defs/expr"
+        },
+        "data": {
+          "$ref": "#/$defs/expr"
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "depth",
+        "width",
+        "has_init",
+        "clock_signal",
+        "reset_signal",
+        "has_reset",
+        "init_hex",
+        "init_z_mask_hex",
+        "init_has_z",
+        "writes",
+        "req_ids"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "has_init": {
+          "type": "boolean"
+        },
+        "clock_signal": {
+          "type": "string"
+        },
+        "reset_signal": {
+          "type": "string"
+        },
+        "has_reset": {
+          "type": "boolean"
+        },
+        "init_hex": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "init_z_mask_hex": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "init_has_z": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          }
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/memWrite"
+          }
+        },
+        "req_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "simTask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "has_format",
+        "format",
+        "clock_signal",
+        "guard",
+        "args",
+        "loc",
+        "req_ids"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "display",
+            "write",
+            "monitor",
+            "finish",
+            "stop"
+          ]
+        },
+        "has_format": {
+          "type": "boolean"
+        },
+        "format": {
+          "type": "string"
+        },
+        "clock_signal": {
+          "type": "string"
+        },
+        "guard": {
+          "$ref": "#/$defs/expr"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expr"
+          }
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        },
+        "req_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "coreModule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "module",
+        "interface",
+        "is_simulation",
+        "config",
+        "ports",
+        "wires",
+        "registers",
+        "memories",
+        "outputs",
+        "inouts",
+        "has_external_instances",
+        "requirements"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "interface": {
+          "type": "boolean"
+        },
+        "is_simulation": {
+          "type": "boolean"
+        },
+        "config": {
+          "$ref": "#/$defs/compileConfig"
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/port"
+          }
+        },
+        "wires": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/drivenSignal"
+          }
+        },
+        "registers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/register"
+          }
+        },
+        "memories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/memory"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/drivenSignal"
+          }
+        },
+        "inouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/drivenSignal"
+          }
+        },
+        "has_external_instances": {
+          "type": "boolean"
+        },
+        "sim_tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/simTask"
+          }
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "coreProgram": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "modules"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/coreModule"
+          }
+        }
+      }
+    }
+  }
+}
