@@ -1,15 +1,21 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # nsx-lang
 
-nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）** とそのコンパイラツールチェーンを独立に開発するプロジェクトです。NSXはNSLとの後方互換性を目指しています。[NSX言語仕様](specs/nsx-language-specification.md)・[互換性ガイド](specs/COMPATIBILITY_GUIDE.md)・[検証アーキテクチャ](specs/verification-architecture.md)
+nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）** とそのコンパイラ・形式検証・シミュレーション・統合開発環境ツールチェーン（現行リリース: **NSX 1.0.0**）を独立に開発するプロジェクトです。NSXはNSLとの後方互換性を目指しています。[公式ドキュメント・チュートリアル (docs/)](docs/)・[NSX Web Studio 1.0 (web/)](web/)・[標準コアIPライブラリ nsx-std 1.0 (stdlib/)](stdlib/README.md)・[NSX言語仕様](specs/nsx-language-specification.md)・[JSON出力スキーマ仕様](specs/json-schemas.md)・[互換性ガイド](specs/COMPATIBILITY_GUIDE.md)・[検証アーキテクチャ](specs/verification-architecture.md)
 
 ## リポジトリ構成
 
 | 場所 | 内容 |
 | --- | --- |
-| [include/](include/)・[lib/](lib/)・[tools/](tools/) | 純フロントエンド（`NSXFrontend`）・CIRCTコード生成/トレース（`NSXCodeGen`）・整形（`NSXFormat`）・静的品質検査（`NSXLint`）・Bitwuzla内蔵形式検証（`NSXVerify`）・共通ドライバ/マニフェスト（`NSXDriver`）・方言/変換パス（`NSXDialect` / `NSXToCIRCT`）、およびツール（`nsx`・`nsxc`・`nsx-opt`・`nsx-frontend-standalone`・`nsx-wasm`） |
+| [include/](include/)・[lib/](lib/)・[tools/](tools/) | 純フロントエンド（`NSXFrontend`）・CIRCT/構造保持デバッグコード生成/トレース（`NSXCodeGen`）・整形（`NSXFormat`）・静的品質検査（`NSXLint`）・Bitwuzla内蔵形式検証/等価検証（`NSXVerify`）・4値サイクルシミュレータ（`NSXSim`）・回路図/状態遷移図/フロー図生成（`NSXDiagram`）・Language Server（`NSXLSP`）・共通ドライバ/マニフェスト（`NSXDriver`）・方言/変換パス（`NSXDialect` / `NSXToCIRCT`）、およびツール（`nsx`・`nsxc`・`nsxd`・`nsx-opt`・`nsx-frontend-standalone`・`nsx-wasm`） |
+| [stdlib/](stdlib/README.md) | 標準コアIPライブラリ `nsx-std 1.0`（`fifo`・`arbiter`・`sram`・`sync`・`io`、形式検証・4値シミュレーション試験済み） |
+| [packages/ui/](packages/ui/README.md) | VS Code 拡張・Web Studio 共通の対話型ブロック図/FSM/フロー図レンダラ・4値波形ビューア・3方向クロスプローブ UI コンポーネント（`@nsx/ui`） |
+| [wasm/](wasm/README.md) | 単一バンドル Emscripten WebAssembly エンジンおよび非ブロッキング WebWorker TypeScript SDK（`@nsx/wasm`） |
+| [web/](web/README.md) | サーバレス統合開発環境 **NSX Web Studio 1.0**（`@nsx/web-studio`：Monaco Editor・`@nsx/wasm`・`@nsx/ui`・`-O0` SystemVerilog プレビュー・サンプルギャラリー・URL共有） |
+| [docs/](docs/) | VitePress による公式ドキュメントおよび 1 クリック Web Studio 連携インタラクティブチュートリアル（`@nsx/docs`） |
+| [editors/](editors/) | エディタ統合（VS Code 拡張 [`vscode-nsx`](editors/vscode/README.md)、[Vim / Neovim](editors/vim/README.md)、[Emacs `nsx-mode`](editors/emacs/README.md)） |
 | [cmake/](cmake/)・[packaging/](packaging/)・[Dockerfile](Dockerfile) | `install` / CPack パッケージング設定、Bitwuzla 静的ビルド設定（[Bitwuzla.cmake](cmake/Bitwuzla.cmake)）、第三者ライセンス表記（[THIRD_PARTY_NOTICES.md](packaging/THIRD_PARTY_NOTICES.md)）、OCI コンテナ定義 |
-| [specs/](specs/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[要求タグの表記](specs/RFC_2119.md)、[CLI仕様（nsx・nsxc）](specs/cli.md) |
+| [specs/](specs/)・[specs/schemas/](specs/schemas/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[要求タグの表記](specs/RFC_2119.md)、[CLI仕様（nsx・nsxc）](specs/cli.md)、[JSON出力スキーマ仕様](specs/json-schemas.md) および JSON Schema Draft 2020-12 定義（13種） |
 | [specs/quint/](specs/quint/) | Quint ゴールデンモデルと仕様不変条件・ITFトレース検証（`specs/quint/items.txt`） |
 | [specs/lean/](specs/lean/) | Lean 4 ライブラリ（`NSX.*`）・仕様項目普遍証明（`Items.*`）・`nsx-itf-check`・翻訳検証器 `nsx-tv` |
 | [specs/traceability/](specs/traceability/) | 仕様・EBNF・CLI 全898項目（`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 81件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)） |
@@ -30,7 +36,7 @@ nsx-lang は、ハードウェア記述言語 **NSX（Next Synthesis eXtended）
 
 > **SMT ソルバ依存について**: 形式検証エンジン（`nsx verify`）が使用する **Bitwuzla 0.8.2**・**CaDiCaL 2.1.2**・**SymFPU** は、CMake の `FetchContent`（[cmake/Bitwuzla.cmake](cmake/Bitwuzla.cmake)）と内蔵の多倍長整数互換層（`nsx_bigint_gmp`）により初回 `cmake` 実行時に自動取得・静的リンクされます。外部の GMP や SMT ソルバを別途インストールする必要はありません（初回構成時のみネットワーク接続が必要です）。
 
-### 1. フルツールチェーンのビルド（`nsx`・`nsxc`・`nsx-opt`）
+### 1. フルツールチェーンのビルド（`nsx`・`nsxc`・`nsxd`・`nsx-opt`）
 
 SystemVerilog 生成（CIRCT / `firtool`）および Verilator シミュレーション検証を含む全ツールをビルドする手順です。
 
@@ -136,7 +142,7 @@ cmake -S . -B build -G Ninja `
   -DCMAKE_C_COMPILER=cl `
   -DCMAKE_CXX_COMPILER=cl `
   -DCMAKE_PREFIX_PATH="$PWD/.tools/circt/firtool-1.164.0"
-cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
+cmake --build build --target nsx nsxc nsxd nsx-opt nsx-unit-tests
 ctest --test-dir build --output-on-failure
 ```
 
@@ -266,7 +272,7 @@ rm -f /tmp/quint_evaluator.tar.gz
 
 ## コンパイラとSystemVerilog生成
 
-`build/nsx` はプロジェクトの作成・ビルド・整形・静的品質検査・形式検証・シミュレーション・並列テスト・等価検証（`new` / `build` / `check` / `fmt` / `lint` / `verify` / `sim` / `test` / `lec`）を提供する統合 CLI です。`build/nsxc` は `.nsx` / `.nsl` を入力として構文解析・意味解析・ビット幅推論を行い、`NSX.CoreIR`（`.core.json`）、適用仕様IDトレース（`.trace.json`）、および `nsx` MLIR方言を経由して CIRCT（`hw` / `comb` / `seq` / `sv`）と `firtool` 連携により SystemVerilog（`.sv`）を生成します。`build/nsx-opt` は展開とビット幅決定を終えた `nsx` 方言の `.mlir` を `--lower-nsx-to-circt` で CIRCT 方言へ変換します。
+`build/nsx` はプロジェクトの作成・ビルド・構文/意味検査・整形・静的品質検査・形式検証・4値シミュレーション・並列テスト（カバレッジ計測付き）・論理等価検証・回路図生成・PPA見積もり・MCPサーバ（全12サブコマンド：`new` / `build` / `check` / `fmt` / `lint` / `verify` / `sim` / `test` / `lec` / `diagram` / `ppa` / `mcp`）を提供する統合 CLI です。`build/nsxd` はエラー回復付きフロントエンドと意味インデックスを備えた LSP 3.17 Language Server です。`build/nsxc` は `.nsx` / `.nsl` を入力として構文解析・意味解析・ビット幅推論を行い、`NSX.CoreIR`（`.core.json`）や適用仕様IDトレース（`.trace.json`）を出力するとともに、最適化レベルに応じて `-O0`（`--debug` 同等：信号名・階層を 1:1 保持する構造保持デバッグ SystemVerilog および `.debug.json` マップ生成）または `-O1` / `-O2`（`nsx` MLIR方言から CIRCT `hw` / `comb` / `seq` / `sv` および `firtool` 最適化パイプラインを経由した合成向け SystemVerilog 生成）を切り替えます。`build/nsx-opt` は展開とビット幅決定を終えた `nsx` 方言の `.mlir` を `--lower-nsx-to-circt` で CIRCT 方言へ変換します。
 
 開発ツールチェーン環境（`source scripts/env.sh`）を有効にしたうえで、リポジトリのルートでビルドと試験、`nsxc` / `nsx-opt` の実行を行います。
 
@@ -341,7 +347,7 @@ git submodule update --init --recursive
 # 配布用パッケージ生成（ビルド環境のRPATHを埋め込まず firtool を同梱）
 cmake -S . -B build-pkg -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNSX_EMBED_BUILD_PATHS=OFF -DNSX_BUNDLE_FIRTOOL=ON
-cmake --build build-pkg --target nsx nsxc nsx-opt
+cmake --build build-pkg --target nsx nsxc nsxd nsx-opt
 cpack --config build-pkg/CPackConfig.cmake -G "TGZ;DEB" -B dist
 
 # 生成したパッケージをインストール環境に展開し、ip-arch/NSLSamples 全11スイートをビルド＆シミュレーション検証

@@ -4,8 +4,9 @@
 
 Capabilities:
 1. Close Sync: Closes open issues referenced with Closing keywords ('Closes #N',
-   'Fixes #N', 'Resolves #N') by PRs merged into 'develop' or 'master', and ticks
-   '- [x] #N' in open parent Epic task lists.
+   'Fixes #N', 'Resolves #N') by PRs merged into 'develop' or 'master', ticks
+   '- [x] #N' in open parent Epic task lists, and auto-closes completed Epics
+   once all sub-issues are closed and no unchecked task items remain.
 2. Membership Sync: Adds missing milestone ('v1.0.0') issues and issues linked to
    active PRs or feature/fix branches onto the Project V2 board.
 3. Status Sync: Updates Project V2 'Status' ('Todo', 'In Progress', 'In Review',
@@ -308,20 +309,38 @@ def _resolve_project_owner_kind(owner: str, number: int) -> tuple[str, dict[str,
     )
 
 
+def _extract_status_field(proj: dict[str, Any]) -> tuple[str, dict[str, str]]:
+    for f_node in (proj.get("fields") or {}).get("nodes") or []:
+        if not isinstance(f_node, dict) or f_node.get("name") != "Status":
+            continue
+        field_id = str(f_node.get("id") or "")
+        options = {
+            str(opt["name"]): str(opt["id"])
+            for opt in (f_node.get("options") or [])
+            if isinstance(opt, dict) and opt.get("name") and opt.get("id")
+        }
+        return field_id, options
+    return "", {}
+
+
+def _parse_project_item_node(node: dict[str, Any]) -> ProjectBoardItem:
+    content = node.get("content") or {}
+    fv = node.get("fieldValueByName") or {}
+    cur_status = str(fv["name"]) if isinstance(fv, dict) and fv.get("name") else None
+    return ProjectBoardItem(
+        item_id=str(node["id"]),
+        content_type=str(content.get("__typename") or "DraftIssue"),
+        number=int(content["number"]) if "number" in content else None,
+        content_node_id=str(content["id"]) if "id" in content else None,
+        status=cur_status,
+    )
+
+
 def fetch_project_board(owner: str, number: int) -> ProjectMeta:
     owner_kind, proj = _resolve_project_owner_kind(owner, number)
     project_id = str(proj["id"])
     title = str(proj.get("title") or "")
-
-    status_field_id = ""
-    status_options: dict[str, str] = {}
-    for f_node in (proj.get("fields") or {}).get("nodes") or []:
-        if isinstance(f_node, dict) and f_node.get("name") == "Status":
-            status_field_id = str(f_node.get("id") or "")
-            for opt in f_node.get("options") or []:
-                if isinstance(opt, dict) and opt.get("name") and opt.get("id"):
-                    status_options[str(opt["name"])] = str(opt["id"])
-            break
+    status_field_id, status_options = _extract_status_field(proj)
 
     missing_opts = [name for name in REQUIRED_STATUSES if name not in status_options]
     if not status_field_id or missing_opts:
@@ -334,28 +353,14 @@ def fetch_project_board(owner: str, number: int) -> ProjectMeta:
     items_query = _PROJECT_ITEMS_QUERY_TMPL.format(owner_kind=owner_kind)
     while True:
         data = run_gh_graphql(
-            items_query,
-            {"owner": owner, "number": number, "cursor": cursor},
+            items_query, {"owner": owner, "number": number, "cursor": cursor}
         )
         conn = data[owner_kind]["projectV2"]["items"]
-        for node in conn.get("nodes") or []:
-            if not isinstance(node, dict):
-                continue
-            content = node.get("content") or {}
-            c_type = str(content.get("__typename") or "DraftIssue")
-            c_num = int(content["number"]) if "number" in content else None
-            c_id = str(content["id"]) if "id" in content else None
-            fv = node.get("fieldValueByName") or {}
-            cur_status = str(fv["name"]) if isinstance(fv, dict) and fv.get("name") else None
-            items.append(
-                ProjectBoardItem(
-                    item_id=str(node["id"]),
-                    content_type=c_type,
-                    number=c_num,
-                    content_node_id=c_id,
-                    status=cur_status,
-                )
-            )
+        items.extend(
+            _parse_project_item_node(n)
+            for n in (conn.get("nodes") or [])
+            if isinstance(n, dict)
+        )
         page_info = conn.get("pageInfo") or {}
         if not page_info.get("hasNextPage"):
             break
@@ -370,15 +375,12 @@ def fetch_project_board(owner: str, number: int) -> ProjectMeta:
     )
 
 
-def sync_merged_pr_closures_and_epic_checklists(
+def _close_merged_pr_issues(
     repo: str,
     issues: dict[int, IssueRecord],
     prs: dict[int, PullRequestRecord],
     dry_run: bool,
-) -> tuple[int, int]:
-    closed_count = 0
-    epic_updated_count = 0
-
+) -> int:
     merged_closing_prs: dict[int, list[int]] = {}
     for pr in sorted(prs.values(), key=lambda p: p.number):
         if not pr.merged or pr.base_ref not in ACTIVE_BASE_BRANCHES:
@@ -386,6 +388,7 @@ def sync_merged_pr_closures_and_epic_checklists(
         for iss_num in sorted(pr.closing_issues):
             merged_closing_prs.setdefault(iss_num, []).append(pr.number)
 
+    closed_count = 0
     for iss_num, pr_nums in sorted(merged_closing_prs.items()):
         iss = issues.get(iss_num)
         if iss is None or iss.state == "closed":
@@ -407,42 +410,102 @@ def sync_merged_pr_closures_and_epic_checklists(
             )
         iss.state = "closed"
         closed_count += 1
+    return closed_count
 
-    for epic in sorted(issues.values(), key=lambda i: i.number):
-        if epic.state != "open" or not epic.sub_issues:
+
+def _tick_closed_epic_children(
+    repo: str,
+    epic: IssueRecord,
+    issues: dict[int, IssueRecord],
+    dry_run: bool,
+) -> bool:
+    new_body = epic.body
+    ticked_children: list[int] = []
+    for child_num in epic.sub_issues:
+        child = issues.get(child_num)
+        if child is None or child.state != "closed":
             continue
-        new_body = epic.body
-        ticked_children: list[int] = []
-        for child_num in epic.sub_issues:
-            child = issues.get(child_num)
-            if child is None or child.state != "closed":
+        item_re = re.compile(rf"^(\s*-\s*)\[ \](\s+#{child_num}\b)", re.MULTILINE)
+        updated, n_subs = item_re.subn(r"\1[x]\2", new_body)
+        if n_subs > 0:
+            new_body = updated
+            ticked_children.append(child_num)
+
+    if not ticked_children or new_body == epic.body:
+        return False
+
+    kids = ", ".join(f"#{n}" for n in ticked_children)
+    print(f"[epic-sync] Checking off {kids} in Epic #{epic.number}")
+    if not dry_run:
+        run_gh(
+            [
+                "api",
+                "-X",
+                "PATCH",
+                f"repos/{repo}/issues/{epic.number}",
+                "--input",
+                "-",
+            ],
+            input_text=json.dumps({"body": new_body}),
+        )
+    epic.body = new_body
+    return True
+
+
+def _is_epic_completed(epic: IssueRecord, issues: dict[int, IssueRecord]) -> bool:
+    if not epic.sub_issues:
+        return False
+    all_children_closed = all(
+        child_num in issues and issues[child_num].state == "closed"
+        for child_num in epic.sub_issues
+    )
+    if not all_children_closed:
+        return False
+    return (
+        re.search(r"^\s*-\s*\[ \]", strip_fenced_code_blocks(epic.body), re.MULTILINE)
+        is None
+    )
+
+
+def sync_merged_pr_closures_and_epic_checklists(
+    repo: str,
+    issues: dict[int, IssueRecord],
+    prs: dict[int, PullRequestRecord],
+    dry_run: bool,
+) -> tuple[int, int]:
+    closed_count = _close_merged_pr_issues(repo, issues, prs, dry_run)
+    epic_updated_count = 0
+
+    progressed = True
+    while progressed:
+        progressed = False
+        for epic in sorted(issues.values(), key=lambda i: i.number):
+            if epic.state != "open" or not epic.sub_issues:
                 continue
-            item_re = re.compile(
-                rf"^(\s*-\s*)\[ \](\s+#{child_num}\b)",
-                re.MULTILINE,
-            )
-            updated, n_subs = item_re.subn(r"\1[x]\2", new_body)
-            if n_subs > 0:
-                new_body = updated
-                ticked_children.append(child_num)
-        if ticked_children and new_body != epic.body:
-            kids = ", ".join(f"#{n}" for n in ticked_children)
-            print(f"[epic-sync] Checking off {kids} in Epic #{epic.number}")
-            if not dry_run:
-                payload = json.dumps({"body": new_body})
-                run_gh(
-                    [
-                        "api",
-                        "-X",
-                        "PATCH",
-                        f"repos/{repo}/issues/{epic.number}",
-                        "--input",
-                        "-",
-                    ],
-                    input_text=payload,
+            if _tick_closed_epic_children(repo, epic, issues, dry_run):
+                epic_updated_count += 1
+                progressed = True
+            if _is_epic_completed(epic, issues):
+                print(
+                    f"[epic-sync] Closing completed Epic #{epic.number} "
+                    "(all sub-issues closed)"
                 )
-            epic.body = new_body
-            epic_updated_count += 1
+                if not dry_run:
+                    run_gh(
+                        [
+                            "api",
+                            "-X",
+                            "PATCH",
+                            f"repos/{repo}/issues/{epic.number}",
+                            "-f",
+                            "state=closed",
+                            "-f",
+                            "state_reason=completed",
+                        ]
+                    )
+                epic.state = "closed"
+                closed_count += 1
+                progressed = True
 
     return closed_count, epic_updated_count
 
@@ -493,6 +556,19 @@ def update_project_item_status(
     )
 
 
+def _should_enroll_issue(
+    iss: IssueRecord,
+    milestone_title: str,
+    open_pr_linked_issues: set[int],
+    active_branch_issues: set[int],
+) -> bool:
+    if milestone_title and iss.milestone == milestone_title:
+        return True
+    if iss.number in open_pr_linked_issues:
+        return True
+    return iss.state == "open" and iss.number in active_branch_issues
+
+
 def ensure_board_membership(
     board: ProjectMeta,
     issues: dict[int, IssueRecord],
@@ -509,23 +585,23 @@ def ensure_board_membership(
         if pr.state == "open" and pr.base_ref in ACTIVE_BASE_BRANCHES:
             open_pr_linked_issues.update(pr.linked_issues)
 
-    candidates: list[IssueRecord] = []
-    for iss in sorted(issues.values(), key=lambda i: i.number):
-        if iss.number in on_board_issues:
-            continue
-        in_target_milestone = bool(milestone_title) and iss.milestone == milestone_title
-        has_open_pr = iss.number in open_pr_linked_issues
-        has_active_branch = iss.state == "open" and iss.number in active_branch_issues
-        if in_target_milestone or has_open_pr or has_active_branch:
-            candidates.append(iss)
+    candidates = [
+        iss
+        for iss in sorted(issues.values(), key=lambda i: i.number)
+        if iss.number not in on_board_issues
+        and _should_enroll_issue(
+            iss, milestone_title, open_pr_linked_issues, active_branch_issues
+        )
+    ]
 
     added = 0
     for iss in candidates:
         print(f"[board-add] Adding issue #{iss.number} ('{iss.title[:55]}') to '{board.title}'")
-        if dry_run:
-            item_id = f"DRY_RUN_ITEM_{iss.number}"
-        else:
-            item_id = add_item_to_project(board.project_id, iss.node_id)
+        item_id = (
+            f"DRY_RUN_ITEM_{iss.number}"
+            if dry_run
+            else add_item_to_project(board.project_id, iss.node_id)
+        )
         board.items.append(
             ProjectBoardItem(
                 item_id=item_id,
@@ -539,54 +615,64 @@ def ensure_board_membership(
     return added
 
 
-def compute_desired_issue_statuses(
-    issues: dict[int, IssueRecord],
-    prs: dict[int, PullRequestRecord],
-    active_branch_issues: set[int],
-) -> dict[int, str]:
-    open_ready_prs_by_issue: dict[int, list[int]] = {}
-    open_draft_prs_by_issue: dict[int, list[int]] = {}
+def _index_open_prs_by_issue(
+    issues: dict[int, IssueRecord], prs: dict[int, PullRequestRecord]
+) -> tuple[dict[int, list[int]], dict[int, list[int]]]:
+    ready_by_issue: dict[int, list[int]] = {}
+    draft_by_issue: dict[int, list[int]] = {}
     for pr in prs.values():
         if pr.state != "open" or pr.base_ref not in ACTIVE_BASE_BRANCHES:
             continue
-        target_map = open_draft_prs_by_issue if pr.is_draft else open_ready_prs_by_issue
+        target_map = draft_by_issue if pr.is_draft else ready_by_issue
         for iss_num in pr.linked_issues:
             iss_obj = issues.get(iss_num)
             if iss_obj is not None and iss_obj.sub_issues and iss_num not in pr.closing_issues:
                 continue
             target_map.setdefault(iss_num, []).append(pr.number)
+    return ready_by_issue, draft_by_issue
 
+
+def _rollup_open_epic_progress(
+    issues: dict[int, IssueRecord], desired: dict[int, str]
+) -> None:
+    active_child_states = ("In Progress", "In Review", "Done")
+    changed = True
+    while changed:
+        changed = False
+        for num, iss in issues.items():
+            if iss.state != "open" or not iss.sub_issues or desired[num] != "Todo":
+                continue
+            has_started_child = any(
+                desired.get(c, "Todo") in active_child_states
+                for c in iss.sub_issues
+                if c in issues
+            )
+            if has_started_child:
+                desired[num] = "In Progress"
+                changed = True
+
+
+def compute_desired_issue_statuses(
+    issues: dict[int, IssueRecord],
+    prs: dict[int, PullRequestRecord],
+    active_branch_issues: set[int],
+) -> dict[int, str]:
+    open_ready, open_draft = _index_open_prs_by_issue(issues, prs)
     desired: dict[int, str] = {}
     for num, iss in issues.items():
         if iss.state == "closed":
             desired[num] = "Done"
-        elif num in open_ready_prs_by_issue:
+        elif num in open_ready:
             desired[num] = "In Review"
         elif (
-            num in open_draft_prs_by_issue
+            num in open_draft
             or num in active_branch_issues
             or bool(iss.labels & IN_PROGRESS_LABELS)
         ):
             desired[num] = "In Progress"
         else:
             desired[num] = "Todo"
-
-    changed = True
-    while changed:
-        changed = False
-        for num, iss in issues.items():
-            if iss.state != "open" or not iss.sub_issues:
-                continue
-            if desired[num] != "Todo":
-                continue
-            if any(
-                desired.get(child_num, "Todo") in ("In Progress", "In Review", "Done")
-                for child_num in iss.sub_issues
-                if child_num in issues
-            ):
-                desired[num] = "In Progress"
-                changed = True
-
+    _rollup_open_epic_progress(issues, desired)
     return desired
 
 

@@ -35,6 +35,10 @@ add_test(
 )
 
 if(NSX_STANDALONE_FRONTEND_ONLY)
+  set(_nsx_ver_sync_nsxd_args)
+  if(TARGET nsxd)
+    list(APPEND _nsx_ver_sync_nsxd_args --nsxd $<TARGET_FILE:nsxd>)
+  endif()
   add_test(
     NAME nsx_version_sync_e2e
     COMMAND "${Python3_EXECUTABLE}"
@@ -43,6 +47,7 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
             --build-dir "${CMAKE_BINARY_DIR}"
             --standalone $<TARGET_FILE:nsx-frontend-standalone>
             --require-standalone
+            ${_nsx_ver_sync_nsxd_args}
   )
   add_test(
     NAME nsx_standalone_e2e
@@ -157,6 +162,10 @@ if(NSX_STANDALONE_FRONTEND_ONLY)
   return()
 endif()
 
+set(_nsx_ver_sync_nsxd_args)
+if(TARGET nsxd)
+  list(APPEND _nsx_ver_sync_nsxd_args --nsxd $<TARGET_FILE:nsxd>)
+endif()
 add_test(
   NAME nsx_version_sync_e2e
   COMMAND "${Python3_EXECUTABLE}"
@@ -166,6 +175,7 @@ add_test(
           --nsx $<TARGET_FILE:nsx>
           --nsxc $<TARGET_FILE:nsxc>
           --standalone "$<TARGET_FILE_DIR:nsx>/nsx-frontend-standalone${CMAKE_EXECUTABLE_SUFFIX}"
+          ${_nsx_ver_sync_nsxd_args}
 )
 
 add_test(

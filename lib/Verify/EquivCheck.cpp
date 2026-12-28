@@ -7,6 +7,7 @@
 #include "nsx/Verify/SMTEncoder.h"
 #include "nsx/Verify/Verifier.h"
 #include "nsx/Verify/Waveform.h"
+#include "nsx/Version.h"
 
 #include <bitwuzla/cpp/bitwuzla.h>
 
@@ -1489,7 +1490,7 @@ std::string renderEquivCounterexampleVcd(const EquivCheckResult &res) {
 
   std::ostringstream os;
   os << "$date\n   NSX Equivalence Miter Counterexample\n$end\n"
-     << "$version\n   NSX Verify 0.1.0\n$end\n"
+     << "$version\n   NSX Verify " << nsx::getNsxVersionString() << "\n$end\n"
      << "$comment\n   Miter: " << res.lhsModuleName << " (lhs) vs "
      << res.rhsModuleName << " (rhs) | Diverged at cycle "
      << res.violationCycle;
