@@ -46,6 +46,8 @@ _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:[ \t]|$)")
 _SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)[ \t]*$")
 _TASK_BOX_PREFIX_RE = re.compile(r"^\[([ xX])\](?=[ \t]|$)")
 _LEADING_ISSUE_REF_RE = re.compile(r"^#(\d+)\b")
+_MD_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
+_HTTP_404_STATUS_RE = re.compile(r"\bHTTP 404\b")
 _HTML_TYPE1_OPENERS = ("<pre", "<script", "<style", "<textarea")
 _HTML_TYPE1_CLOSERS = ("</pre>", "</script>", "</style>", "</textarea>")
 _HTML_TYPE6_TAGS = frozenset(
@@ -667,10 +669,8 @@ class _MarkdownScanner:
 
 def _scan_markdown(markdown_text: str) -> _MdScanResult:
     scanner = _MarkdownScanner()
-    offset = 0
-    for line in markdown_text.splitlines(keepends=True):
-        scanner.feed_line(line, offset)
-        offset += len(line)
+    for match in _MD_LINE_RE.finditer(markdown_text):
+        scanner.feed_line(match.group(0), match.start())
     scanner.flush()
     return _MdScanResult(segments=scanner.segments, tasks=scanner.tasks)
 
@@ -1037,7 +1037,8 @@ def _refresh_issue_from_api(
         raw = run_gh(["api", f"repos/{repo}/issues/{issue_num}"])
     except RuntimeError as err:
         msg = str(err)
-        if "404" in msg or "Not Found" in msg:
+        stderr_part = msg.split("): ", 1)[1] if "): " in msg else msg
+        if _HTTP_404_STATUS_RE.search(stderr_part) is not None:
             issues.pop(issue_num, None)
             return None
         raise
@@ -1519,10 +1520,46 @@ def _assert_html_wrap_and_refresh_cases() -> None:
         run_gh = orig_run_gh
 
 
+def _assert_line_ending_and_404_cases() -> None:
+    c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
+    for non_cm_nl in ("\x0c", "\u2028"):
+        body_nl = f"- [x] #2\n\nPrefix{non_cm_nl}```\n- [ ] Finish verification\n"
+        e_nl = IssueRecord(14, "N14", "open", "E14", body_nl, "v1.0.0", sub_issues=[2])
+        assert not _is_epic_completed(e_nl, {14: e_nl, 2: c2})
+
+    global run_gh
+    orig_run_gh = run_gh
+
+    def fake_gh_errors(args: list[str], input_text: str | None = None) -> str:
+        if args == ["api", "repos/o/r/issues/1404"]:
+            raise RuntimeError(
+                "gh api repos/o/r/issues/1404 failed (exit 1): gh: rate limit (HTTP 403)"
+            )
+        raise RuntimeError(
+            "gh api repos/o/r/issues/999 failed (exit 1): gh: Not Found (HTTP 404)"
+        )
+
+    try:
+        run_gh = fake_gh_errors
+        rec_1404 = IssueRecord(1404, "N1404", "open", "I1404", "", "v1.0.0")
+        issues_map = {1404: rec_1404, 999: IssueRecord(999, "N999", "open", "I999", "", "v1.0.0")}
+        raised = False
+        try:
+            _refresh_issue_from_api("o/r", 1404, issues_map)
+        except RuntimeError:
+            raised = True
+        assert raised and 1404 in issues_map
+        assert _refresh_issue_from_api("o/r", 999, issues_map) is None
+        assert 999 not in issues_map
+    finally:
+        run_gh = orig_run_gh
+
+
 def run_self_tests() -> None:
     _assert_list_container_fence_cases()
     _assert_paragraph_and_blockquote_cases()
     _assert_html_wrap_and_refresh_cases()
+    _assert_line_ending_and_404_cases()
 
     c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
     for marker in ("* [ ] Finish", "+ [ ] Docs", "1. [ ] Step", "2) [ ] Step"):
