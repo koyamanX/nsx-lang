@@ -90,7 +90,7 @@
     "use" "uwire" "var" "vectored" "virtual" "void" "wait" "wait_order"
     "wand" "weak" "weak0" "weak1" "wildcard" "with" "within" "wor" "xnor"
     "xor")
-  "Verilog-2005 and SystemVerilog-2023 reserved words prohibited as NSX identifiers.")
+  "Verilog/SystemVerilog reserved words prohibited as NSX identifiers.")
 
 (defconst nsx-mode-builtins
   '("_delay" "_display" "_finish" "_init" "_int" "_log10" "_monitor" "_pow"

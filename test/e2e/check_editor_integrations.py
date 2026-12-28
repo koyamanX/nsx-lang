@@ -229,6 +229,7 @@ def run_batch_emacs_checks(emacs_bin: str, el_path: Path, nsx_bin: Path | None) 
         bc = subprocess.run(
             [
                 emacs_bin,
+                "-Q",
                 "--batch",
                 "--eval",
                 "(setq byte-compile-error-on-warn t)",
@@ -272,7 +273,7 @@ def run_batch_emacs_checks(emacs_bin: str, el_path: Path, nsx_bin: Path | None) 
                 b"declare M { input a; output y; }\nmodule M { y=a; }\n"
             )
         ind_res = subprocess.run(
-            [emacs_bin, "--batch", "-l", str(tmp_el), "-l", str(indent_el)],
+            [emacs_bin, "-Q", "--batch", "-l", str(tmp_el), "-l", str(indent_el)],
             cwd=str(work),
             capture_output=True,
             text=True,
