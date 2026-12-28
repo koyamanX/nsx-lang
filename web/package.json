@@ -1,0 +1,35 @@
+{
+  "name": "@nsx/web-studio",
+  "version": "1.0.0",
+  "description": "Serverless NSX Web Studio 1.0 IDE with Monaco Editor, @nsx/wasm WebWorker, @nsx/ui 3-way cross-probed diagrams & waveforms, -O0 SystemVerilog preview, Sample Gallery, and Deflate+Base64URL sharing",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE.md",
+    "NOTICE.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "build": "node ./scripts/build.mjs",
+    "test:unit": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
+    "test:e2e": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/e2e/*.test.js",
+    "test": "npm run typecheck && npm run test:unit && npm run test:e2e"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@nsx/ui": "file:../packages/ui",
+    "@nsx/wasm": "file:../wasm",
+    "monaco-editor": "^0.52.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "esbuild": "^0.25.0",
+    "playwright": "^1.51.1",
+    "typescript": "^5.8.2"
+  }
+}
