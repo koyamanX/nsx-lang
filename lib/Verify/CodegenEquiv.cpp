@@ -1752,6 +1752,7 @@ struct SVNetInfo {
 struct SVExecEnv {
   std::unordered_map<std::string, BvVal> vars;
   std::unordered_map<std::string, BvVal> regNext;
+  std::unordered_map<std::string, bitwuzla::Term> memVars;
   std::unordered_map<std::string, bitwuzla::Term> memNext;
 };
 
@@ -2018,12 +2019,25 @@ public:
     }
   }
 
-  bitwuzla::Term lookupMemArray(const std::string &name,
-                                const SVExecEnv *localEnv) const {
+  bitwuzla::Term lookupMemActiveArray(const std::string &name,
+                                      const SVExecEnv *localEnv) const {
+    if (localEnv != nullptr) {
+      auto it = localEnv->memVars.find(name);
+      if (it != localEnv->memVars.end())
+        return it->second;
+    }
+    return memEnv_.at(name);
+  }
+
+  bitwuzla::Term lookupMemNextArray(const std::string &name,
+                                    const SVExecEnv *localEnv) const {
     if (localEnv != nullptr) {
       auto it = localEnv->memNext.find(name);
       if (it != localEnv->memNext.end())
         return it->second;
+      auto vIt = localEnv->memVars.find(name);
+      if (vIt != localEnv->memVars.end())
+        return vIt->second;
     }
     return memEnv_.at(name);
   }
@@ -2195,7 +2209,7 @@ private:
   BvVal evalMemRead(const std::string &memName, const BvVal &addrVal,
                     unsigned ctxW, const SVExecEnv *localEnv) {
     const auto &info = infoMap_.at(memName);
-    bitwuzla::Term arr = lookupMemArray(memName, localEnv);
+    bitwuzla::Term arr = lookupMemActiveArray(memName, localEnv);
     BvVal idx = ops_.resize(addrVal, info.memAddrW, false);
     BvVal word{ops_.tm.mk_term(bitwuzla::Kind::ARRAY_SELECT, {arr, idx.term}),
                info.width, info.isSigned};
@@ -2417,17 +2431,48 @@ private:
       return;
     }
     const auto &info = it->second;
-    bitwuzla::Term curArr = lookupMemArray(st.target, &env);
     BvVal addr = evalExpr(*st.addr, selfWidth(*st.addr), &env);
     BvVal data =
         ops_.resize(evalExpr(*st.rhs, info.width, &env), info.width, false);
+    const bool isBlocking = (st.kind == SVStmt::Kind::MemBlocking);
     bitwuzla::Term inB =
         ops_.makeInBoundsBool(addr, info.memDepth, info.memAddrW);
     BvVal idx = ops_.resize(addr, info.memAddrW, false);
-    bitwuzla::Term stored = ops_.tm.mk_term(bitwuzla::Kind::ARRAY_STORE,
-                                            {curArr, idx.term, data.term});
+    auto applyBoundedStore = [&](const bitwuzla::Term &baseArr) {
+      bitwuzla::Term stored = ops_.tm.mk_term(bitwuzla::Kind::ARRAY_STORE,
+                                              {baseArr, idx.term, data.term});
+      return ops_.tm.mk_term(bitwuzla::Kind::ITE, {inB, stored, baseArr});
+    };
+    if (isBlocking)
+      env.memVars[st.target] =
+          applyBoundedStore(lookupMemActiveArray(st.target, &env));
     env.memNext[st.target] =
-        ops_.tm.mk_term(bitwuzla::Kind::ITE, {inB, stored, curArr});
+        applyBoundedStore(lookupMemNextArray(st.target, &env));
+  }
+
+  void mergeMemEnvMaps(const bitwuzla::Term &cBool, const SVExecEnv &thenEnv,
+                       const SVExecEnv &elseEnv, SVExecEnv &dest) {
+    std::unordered_set<std::string> varKeys;
+    for (const auto &kv : thenEnv.memVars)
+      varKeys.insert(kv.first);
+    for (const auto &kv : elseEnv.memVars)
+      varKeys.insert(kv.first);
+    for (const auto &k : varKeys) {
+      bitwuzla::Term ta = lookupMemActiveArray(k, &thenEnv);
+      bitwuzla::Term fa = lookupMemActiveArray(k, &elseEnv);
+      dest.memVars[k] = ops_.tm.mk_term(bitwuzla::Kind::ITE, {cBool, ta, fa});
+    }
+
+    std::unordered_set<std::string> nextKeys;
+    for (const auto &kv : thenEnv.memNext)
+      nextKeys.insert(kv.first);
+    for (const auto &kv : elseEnv.memNext)
+      nextKeys.insert(kv.first);
+    for (const auto &k : nextKeys) {
+      bitwuzla::Term ta = lookupMemNextArray(k, &thenEnv);
+      bitwuzla::Term fa = lookupMemNextArray(k, &elseEnv);
+      dest.memNext[k] = ops_.tm.mk_term(bitwuzla::Kind::ITE, {cBool, ta, fa});
+    }
   }
 
   void mergeExecEnvs(const bitwuzla::Term &cBool, const SVExecEnv &thenEnv,
@@ -2457,17 +2502,7 @@ private:
                                                : resolveNet(k);
       dest.regNext[k] = ops_.iteBv(cBool, tv, fv);
     }
-
-    std::unordered_set<std::string> memKeys;
-    for (const auto &kv : thenEnv.memNext)
-      memKeys.insert(kv.first);
-    for (const auto &kv : elseEnv.memNext)
-      memKeys.insert(kv.first);
-    for (const auto &k : memKeys) {
-      bitwuzla::Term ta = lookupMemArray(k, &thenEnv);
-      bitwuzla::Term fa = lookupMemArray(k, &elseEnv);
-      dest.memNext[k] = ops_.tm.mk_term(bitwuzla::Kind::ITE, {cBool, ta, fa});
-    }
+    mergeMemEnvMaps(cBool, thenEnv, elseEnv, dest);
   }
 
   const SVModuleAst &mod_;
@@ -3718,6 +3753,7 @@ bool checkRegistersAndMemories(const RegMatchPlan &plan,
             ctx.ops.mkFreshArray("init_base_" + cm.name, addrW, cm.width);
         bitwuzla::Term cInit = ctx.core.computeMemInitArray(cm, initBase);
         SVExecEnv initEnv;
+        initEnv.memVars[mm.svName] = initBase;
         initEnv.memNext[mm.svName] = initBase;
         for (const auto &ist : ctx.svMod.initialBlocks)
           ctx.sv.execStmt(*ist, initEnv);
