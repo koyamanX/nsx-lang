@@ -2,6 +2,10 @@
 find_package(Threads REQUIRED)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+file(GLOB_RECURSE _nsx_spec_compliance_cases CONFIGURE_DEPENDS
+  "${CMAKE_SOURCE_DIR}/specs/compliance/cases/*.nsx"
+  "${CMAKE_SOURCE_DIR}/specs/compliance/cases/*.nsl"
+)
 set(_nsx_generated_spec_db "${CMAKE_CURRENT_BINARY_DIR}/GeneratedSpecDb.inc")
 set(_nsx_spec_db_inputs
   "${CMAKE_CURRENT_SOURCE_DIR}/gen_spec_db.py"
@@ -9,6 +13,7 @@ set(_nsx_spec_db_inputs
   "${CMAKE_SOURCE_DIR}/specs/COMPATIBILITY_GUIDE.md"
   "${CMAKE_SOURCE_DIR}/specs/cli.md"
   "${CMAKE_SOURCE_DIR}/specs/compliance/coverage.csv"
+  ${_nsx_spec_compliance_cases}
 )
 
 # Generate GeneratedSpecDb.inc at configure time as well so static analysis

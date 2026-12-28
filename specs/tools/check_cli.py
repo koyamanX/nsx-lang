@@ -2466,6 +2466,7 @@ def test_nsx_mcp_server_and_tools(nsx: Path, nsxc: Path) -> None:
             cwd=isolated,
             env=mcp_env,
             capture_output=True,
+            timeout=30,
         )
         assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
 

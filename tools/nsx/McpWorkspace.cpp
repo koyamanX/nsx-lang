@@ -174,8 +174,8 @@ bool parseCompatAndTopArgs(const llvm::json::Object &args, McpCommonInputs &out,
 
 bool materializeVirtualWorkspace(
     const std::vector<std::pair<std::string, std::string>> &vFiles,
-    McpTempDir &tempDir, std::vector<std::string> &sourcesOut,
-    std::string &errOut) {
+    bool alwaysIncludeAll, McpTempDir &tempDir,
+    std::vector<std::string> &sourcesOut, std::string &errOut) {
   if (!tempDir.init(errOut))
     return false;
   for (const auto &[rel, content] : vFiles) {
@@ -185,7 +185,7 @@ bool materializeVirtualWorkspace(
       fs::create_directories(dest.parent_path(), ec);
     if (!writeTextFile(dest, content, errOut))
       return false;
-    if (hasNsxOrNslExt(rel))
+    if (alwaysIncludeAll || hasNsxOrNslExt(rel))
       sourcesOut.push_back(rel);
   }
   return true;
@@ -239,7 +239,7 @@ void applyCompatOverrides(const McpCommonInputs &inputs,
     feOpts.usedCompatFlag = true;
     return;
   }
-  if (!sources.empty() && allFilesHaveNslExt(sources)) {
+  if (!feOpts.usedCompatFlag && !sources.empty() && allFilesHaveNslExt(sources)) {
     feOpts.config.compatMode = CompatMode::Nsl;
     feOpts.ppOpts.compatMode = CompatMode::Nsl;
   }
@@ -527,6 +527,8 @@ bool prepareAndCompileMcpUnit(const McpCommonInputs &inputs,
   if (inputs.hasInlineSingle && !compileCfg.materializeOnDisk) {
     prepOut.feOpts.ppOpts.includeDirs.push_back(callerCwd.string());
     applyCompatOverrides(inputs, {inputs.inlineFilename}, prepOut.feOpts);
+    if (compileCfg.forceSimTarget)
+      prepOut.feOpts.config.target = CompileTarget::Sim;
     feResOut = compileSourceToCoreIR(inputs.inlineFilename, inputs.inlineSource,
                                      prepOut.feOpts);
     if (feResOut.hadPreprocessIoError)
@@ -538,8 +540,8 @@ bool prepareAndCompileMcpUnit(const McpCommonInputs &inputs,
     auto vList = inputs.virtualFiles;
     if (inputs.hasInlineSingle)
       vList.emplace_back(inputs.inlineFilename, inputs.inlineSource);
-    if (!materializeVirtualWorkspace(vList, tempDir, prepOut.compileSources,
-                                     runtimeErrOut)) {
+    if (!materializeVirtualWorkspace(vList, inputs.hasInlineSingle, tempDir,
+                                     prepOut.compileSources, runtimeErrOut)) {
       return false;
     }
     prepOut.baseDir = tempDir.path;
@@ -548,6 +550,11 @@ bool prepareAndCompileMcpUnit(const McpCommonInputs &inputs,
                                         compileCfg.includeTestSources, prepOut,
                                         runtimeErrOut)) {
     return false;
+  }
+  if (compileCfg.forceSimTarget) {
+    prepOut.feOpts.config.target = CompileTarget::Sim;
+    if (inputs.topOverride.empty())
+      prepOut.feOpts.topName.clear();
   }
 
   ScopedWorkDir compileGuard;

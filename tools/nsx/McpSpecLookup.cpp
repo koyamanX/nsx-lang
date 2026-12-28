@@ -24,9 +24,20 @@ namespace {
 struct SpecLookupQuery {
   std::string id;
   std::string query;
+  std::vector<std::string> queryTokens;
   std::string category;
   std::string section;
   int64_t limit = 20;
+};
+
+struct NormalizedSpecEntry {
+  const EmbeddedSpecEntry *raw = nullptr;
+  std::string idLower;
+  std::string sectionLower;
+  std::string tagLower;
+  std::string textLower;
+  std::string exampleCaseLower;
+  std::string exampleSnippetLower;
 };
 
 struct ScoredEntry {
@@ -114,6 +125,26 @@ bool validateCategoryAndLimit(const llvm::json::Object &args,
   return true;
 }
 
+const std::vector<NormalizedSpecEntry> &getNormalizedCatalog() {
+  static const std::vector<NormalizedSpecEntry> kNormalized = [] {
+    std::vector<NormalizedSpecEntry> vec;
+    vec.reserve(kEmbeddedSpecEntryCount);
+    for (const EmbeddedSpecEntry &e : kEmbeddedSpecEntries) {
+      vec.push_back(NormalizedSpecEntry{
+          &e,
+          toAsciiLower(e.id),
+          toAsciiLower(e.section),
+          toAsciiLower(e.tag),
+          toAsciiLower(e.text),
+          toAsciiLower(e.exampleCase),
+          toAsciiLower(e.exampleSnippet),
+      });
+    }
+    return vec;
+  }();
+  return kNormalized;
+}
+
 bool parseSpecLookupArgs(const llvm::json::Object &args, SpecLookupQuery &out,
                          std::string &errOut) {
   for (const auto &kv : args) {
@@ -127,6 +158,17 @@ bool parseSpecLookupArgs(const llvm::json::Object &args, SpecLookupQuery &out,
       !readOptionalStringField(args, "query", out.query, errOut) ||
       !readOptionalStringField(args, "category", out.category, errOut) ||
       !readOptionalStringField(args, "section", out.section, errOut)) {
+    return false;
+  }
+  static constexpr size_t kMaxQueryBytes = 1024;
+  static constexpr size_t kMaxQueryTokens = 32;
+  if (out.query.size() > kMaxQueryBytes) {
+    errOut = "parameter 'query' exceeds maximum length of 1024 bytes";
+    return false;
+  }
+  out.queryTokens = splitQueryTokens(out.query);
+  if (out.queryTokens.size() > kMaxQueryTokens) {
+    errOut = "parameter 'query' exceeds maximum of 32 search tokens";
     return false;
   }
   return validateCategoryAndLimit(args, out, errOut);
@@ -143,54 +185,52 @@ bool matchesIdFilter(const EmbeddedSpecEntry &e, std::string_view wantUpper) {
          ("EBNF-" + std::string(wantUpper)) == entryId;
 }
 
-bool matchesSectionFilter(const EmbeddedSpecEntry &e,
+bool matchesSectionFilter(const NormalizedSpecEntry &ne,
                           std::string_view secLower) {
   if (secLower.empty())
     return true;
-  std::string entrySec = toAsciiLower(e.section);
-  if (entrySec.find(secLower) != std::string::npos)
+  if (ne.sectionLower.find(secLower) != std::string::npos)
     return true;
-  std::string idLower = toAsciiLower(e.id);
   std::string prefixNsx = "nsx-" + std::string(secLower) + "-";
   std::string prefixCli = "cli-" + std::string(secLower) + "-";
-  return idLower.rfind(prefixNsx, 0) == 0 || idLower.rfind(prefixCli, 0) == 0;
+  return ne.idLower.rfind(prefixNsx, 0) == 0 ||
+         ne.idLower.rfind(prefixCli, 0) == 0;
 }
 
-int scoreSingleToken(const EmbeddedSpecEntry &e, std::string_view tok) {
+int scoreSingleToken(const NormalizedSpecEntry &ne, std::string_view tok) {
   int pts = 0;
-  std::string idLower = toAsciiLower(e.id);
-  if (idLower == tok)
+  if (ne.idLower == tok)
     pts += 1000;
-  else if (idLower.find(tok) != std::string::npos)
+  else if (ne.idLower.find(tok) != std::string::npos)
     pts += 200;
 
-  if (toAsciiLower(e.section).find(tok) != std::string::npos)
+  if (ne.sectionLower.find(tok) != std::string::npos)
     pts += 60;
-  if (toAsciiLower(e.tag).find(tok) != std::string::npos)
+  if (ne.tagLower.find(tok) != std::string::npos)
     pts += 25;
-  if (toAsciiLower(e.text).find(tok) != std::string::npos)
+  if (ne.textLower.find(tok) != std::string::npos)
     pts += 40;
-  if (toAsciiLower(e.exampleCase).find(tok) != std::string::npos ||
-      toAsciiLower(e.exampleSnippet).find(tok) != std::string::npos) {
+  if (ne.exampleCaseLower.find(tok) != std::string::npos ||
+      ne.exampleSnippetLower.find(tok) != std::string::npos) {
     pts += 15;
   }
   return pts;
 }
 
-ScoredEntry scoreEntryAgainstTokens(const EmbeddedSpecEntry &e,
+ScoredEntry scoreEntryAgainstTokens(const NormalizedSpecEntry &ne,
                                     const std::vector<std::string> &tokens) {
   if (tokens.empty())
-    return {&e, 0, 1};
+    return {ne.raw, 0, 1};
   int matched = 0;
   int totalScore = 0;
   for (const auto &tok : tokens) {
-    int s = scoreSingleToken(e, tok);
+    int s = scoreSingleToken(ne, tok);
     if (s > 0) {
       ++matched;
       totalScore += s;
     }
   }
-  return {&e, matched, totalScore};
+  return {ne.raw, matched, totalScore};
 }
 
 void sortScoredEntries(std::vector<ScoredEntry> &entries) {
@@ -206,16 +246,17 @@ std::vector<const EmbeddedSpecEntry *>
 collectMatchingEntries(const SpecLookupQuery &q) {
   std::string idUpper = toAsciiUpper(q.id);
   std::string secLower = toAsciiLower(q.section);
-  std::vector<std::string> tokens = splitQueryTokens(q.query);
+  const std::vector<std::string> &tokens = q.queryTokens;
 
   std::vector<ScoredEntry> allMatches;
   bool anyFullMatch = false;
-  for (const EmbeddedSpecEntry &e : kEmbeddedSpecEntries) {
+  for (const NormalizedSpecEntry &ne : getNormalizedCatalog()) {
+    const EmbeddedSpecEntry &e = *ne.raw;
     if (!q.category.empty() && q.category != e.category)
       continue;
-    if (!matchesIdFilter(e, idUpper) || !matchesSectionFilter(e, secLower))
+    if (!matchesIdFilter(e, idUpper) || !matchesSectionFilter(ne, secLower))
       continue;
-    ScoredEntry scored = scoreEntryAgainstTokens(e, tokens);
+    ScoredEntry scored = scoreEntryAgainstTokens(ne, tokens);
     if (tokens.empty() || scored.matchedTokens > 0) {
       if (static_cast<size_t>(scored.matchedTokens) == tokens.size())
         anyFullMatch = true;

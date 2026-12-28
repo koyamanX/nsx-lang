@@ -8,6 +8,7 @@
 #include "SimTestCmd.h"
 #include "nsx/Diagram/Diagram.h"
 #include "nsx/Driver/SourceDriver.h"
+#include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
 #include "nsx/Lint/Lint.h"
@@ -32,6 +33,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map> // IWYU pragma: keep
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -469,6 +471,24 @@ struct McpTestToolOptions {
 llvm::json::Object
 executeSingleSimModule(const CoreModule &mod, const McpTestToolOptions &opts,
                        nsx::sim::SimCoverageAggregator &agg, bool &passedOut) {
+  if (!mod.externalInstances.empty()) {
+    passedOut = false;
+    std::string extErr = "cannot simulate module '" + mod.name +
+                         "' containing external interface instance '" +
+                         mod.externalInstances.front().instName +
+                         "' without simulation model";
+    return llvm::json::Object{
+        {"module", mod.name},
+        {"is_simulation", mod.isSimulation},
+        {"passed", false},
+        {"stop_reason", "runtime_error"},
+        {"cycles_executed", int64_t{0}},
+        {"stdout", ""},
+        {"assertion_failure_count", int64_t{1}},
+        {"assertion_failures", llvm::json::Array{std::move(extErr)}},
+    };
+  }
+
   nsx::sim::SimConfig simCfg;
   simCfg.maxCycles = static_cast<uint64_t>(opts.maxCycles);
   simCfg.resetCycles = static_cast<uint64_t>(opts.resetCycles);
@@ -517,17 +537,38 @@ executeSingleSimModule(const CoreModule &mod, const McpTestToolOptions &opts,
 }
 
 std::vector<const CoreModule *>
-selectModulesForTest(const CoreProgram &prog, const std::string &topOverride,
+selectModulesForTest(const PreparedMcpUnit &prep,
+                     const FrontendCompileResult &feRes,
+                     const std::string &topOverride,
                      const std::string &filterSubstr) {
+  const CoreProgram &prog = feRes.program;
   std::vector<const CoreModule *> targets;
   if (!topOverride.empty()) {
     if (const CoreModule *m = selectTargetCoreModule(prog, topOverride))
       targets.push_back(m);
     return targets;
   }
+
+  std::unordered_map<std::string, bool> isOwnModule;
+  if (prep.usedManifest) {
+    std::vector<std::string> candidateFiles;
+    candidateFiles.reserve(feRes.ast.modules.size());
+    for (const auto &astMod : feRes.ast.modules)
+      candidateFiles.push_back(astMod.loc.file);
+    std::vector<bool> ownFlags = classifyOwnPackageFiles(
+        prep.manifest, prep.plan, candidateFiles, /*includeTestSources=*/true);
+    for (size_t i = 0; i < feRes.ast.modules.size(); ++i)
+      isOwnModule[feRes.ast.modules[i].name] = ownFlags[i];
+  }
+
   for (const auto &m : prog.modules) {
     if (!m.isSimulation)
       continue;
+    if (prep.usedManifest) {
+      auto it = isOwnModule.find(m.name);
+      if (it != isOwnModule.end() && !it->second)
+        continue;
+    }
     if (!filterSubstr.empty() &&
         m.name.find(filterSubstr) == std::string::npos) {
       continue;
@@ -622,9 +663,10 @@ McpToolOutcome runTestTool(const llvm::json::Object &args) {
   McpTempDir tempDir;
   PreparedMcpUnit prep;
   prep.feOpts.checkOnly = true;
+  prep.feOpts.buildSemanticIndex = true;
   prep.feOpts.config.target = CompileTarget::Sim;
   FrontendCompileResult feRes;
-  if (!prepareAndCompileMcpUnit(opts.inputs, {true, false}, tempDir, prep,
+  if (!prepareAndCompileMcpUnit(opts.inputs, {true, false, true}, tempDir, prep,
                                 feRes, err)) {
     return makeToolRuntimeError(std::move(err));
   }
@@ -650,7 +692,7 @@ McpToolOutcome runTestTool(const llvm::json::Object &args) {
   }
 
   std::vector<const CoreModule *> targets = selectModulesForTest(
-      feRes.program, opts.inputs.topOverride, opts.filterStr);
+      prep, feRes, opts.inputs.topOverride, opts.filterStr);
   McpToolOutcome out;
   out.structuredContent =
       runSelectedSimModules(feRes.program, targets, opts, std::move(diagArr));

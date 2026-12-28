@@ -64,6 +64,7 @@ bool parseCommonMcpInputs(const llvm::json::Object &args, McpCommonInputs &out,
 struct McpCompileConfig {
   bool includeTestSources = false;
   bool materializeOnDisk = false;
+  bool forceSimTarget = false;
 };
 
 bool prepareAndCompileMcpUnit(const McpCommonInputs &inputs,
