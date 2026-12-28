@@ -89,6 +89,9 @@ jobs:
       - name: Check requirement traceability matrix (RTM)
         if: steps.changes.outputs.run == 'true'
         run: python3 specs/tools/rtm.py --check --require-phase 5
+      - name: Check NSX 1.0 JSON schemas
+        if: steps.changes.outputs.run == 'true'
+        run: python3 specs/tools/check_json_schemas.py
       - name: Lint compliance case directives
         if: steps.changes.outputs.run == 'true'
         run: python3 specs/tools/check.py --lint specs/compliance/cases
