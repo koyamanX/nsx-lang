@@ -685,7 +685,16 @@ def _build_lec_goldens() -> dict[str, list[Any]]:
         "mismatches": [],
         "diagnostics": [],
     }
-    return {"lec-report.schema.json": [lec_clean, lec_div, lec_cg]}
+    lec_cg_port_mismatch = {
+        **lec_cg,
+        "passed": False,
+        "status": "NOT_EQUIVALENT",
+        "mismatches": [
+            {"kind": "port", "name": "out_y", "width": 8, "core_bin": "", "core_hex": "", "sv_bin": "", "sv_hex": "", "witness": {}},
+            {"kind": "output", "name": "out_z", "width": 4, "core_bin": "0001", "core_hex": "1", "sv_bin": "0010", "sv_hex": "2", "witness": {"in_a": "3"}},
+        ],
+    }
+    return {"lec-report.schema.json": [lec_clean, lec_div, lec_cg, lec_cg_port_mismatch]}
 
 
 def _build_sim_and_test_goldens() -> dict[str, list[Any]]:
@@ -850,15 +859,16 @@ def check_markdown_examples(validators: dict[str, Draft202012Validator]) -> int:
     checked = 0
 
     for line in text.splitlines():
+        stripped = line.strip()
         if not in_json:
-            m = heading_re.match(line.strip())
-            if m:
-                active_schema = m.group(1)
-            elif line.strip() == "```json":
+            if stripped.startswith("#"):
+                m = heading_re.match(stripped)
+                active_schema = m.group(1) if m else None
+            elif stripped == "```json":
                 in_json = True
                 buf = []
             continue
-        if line.strip() == "```":
+        if stripped == "```":
             in_json = False
             if active_schema:
                 payload = json.loads("\n".join(buf))
@@ -866,6 +876,8 @@ def check_markdown_examples(validators: dict[str, Draft202012Validator]) -> int:
                 checked += 1
         else:
             buf.append(line)
+    if in_json:
+        raise SchemaValidationError(f"{DOC_PATH}: 未終了の JSON コードフェンスがあります")
     if checked == 0:
         raise SchemaValidationError(f"{DOC_PATH}: 検証対象の JSON コード例が見つかりません")
     return checked

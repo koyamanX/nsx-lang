@@ -514,7 +514,7 @@
         }
       }
     },
-    "codegenMismatch": {
+    "codegenStructuralMismatch": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -530,7 +530,60 @@
       "properties": {
         "kind": {
           "type": "string",
+          "enum": [
+            "port",
+            "register",
+            "memory"
+          ]
+        },
+        "name": {
+          "type": "string",
           "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "core_bin": {
+          "type": "string",
+          "const": ""
+        },
+        "core_hex": {
+          "type": "string",
+          "const": ""
+        },
+        "sv_bin": {
+          "type": "string",
+          "const": ""
+        },
+        "sv_hex": {
+          "type": "string",
+          "const": ""
+        },
+        "witness": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      }
+    },
+    "codegenValueMismatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "width",
+        "core_bin",
+        "core_hex",
+        "sv_bin",
+        "sv_hex",
+        "witness"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!port$).+$"
         },
         "name": {
           "type": "string",
@@ -563,6 +616,16 @@
           }
         }
       }
+    },
+    "codegenMismatch": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/codegenStructuralMismatch"
+        },
+        {
+          "$ref": "#/$defs/codegenValueMismatch"
+        }
+      ]
     },
     "codegenEquivReport": {
       "type": "object",
