@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/ppa-report.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Early PPA Report Schema",
+  "description": "Early PPA (area and critical-path logic depth) JSON report emitted by nsx ppa --json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "top_module",
+    "yosys_version",
+    "summary",
+    "critical_path",
+    "modules"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "top_module": {
+      "type": "string",
+      "minLength": 1
+    },
+    "yosys_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "$ref": "#/$defs/ppaMetrics"
+    },
+    "critical_path": {
+      "$ref": "#/$defs/criticalPath"
+    },
+    "modules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/moduleMetrics"
+      }
+    }
+  },
+  "$defs": {
+    "ppaMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gate_cells",
+        "comb_cells",
+        "ff_bits",
+        "memory_bits",
+        "max_logic_depth"
+      ],
+      "properties": {
+        "gate_cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "comb_cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ff_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_logic_depth": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "endpointInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nsx_name",
+        "sv_name",
+        "bit",
+        "kind",
+        "file",
+        "line"
+      ],
+      "properties": {
+        "nsx_name": {
+          "type": "string"
+        },
+        "sv_name": {
+          "type": "string"
+        },
+        "bit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "none",
+            "const",
+            "input",
+            "output",
+            "inout",
+            "wire",
+            "reg",
+            "fsm_state",
+            "mem"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "criticalPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logic_depth",
+        "startpoint",
+        "endpoint"
+      ],
+      "properties": {
+        "logic_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "startpoint": {
+          "$ref": "#/$defs/endpointInfo"
+        },
+        "endpoint": {
+          "$ref": "#/$defs/endpointInfo"
+        }
+      }
+    },
+    "moduleMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "module",
+        "gate_cells",
+        "comb_cells",
+        "ff_bits",
+        "memory_bits",
+        "max_logic_depth"
+      ],
+      "properties": {
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gate_cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "comb_cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ff_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_logic_depth": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

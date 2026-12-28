@@ -390,6 +390,14 @@ add_test(
 )
 
 add_test(
+  NAME nsx_json_schemas_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/specs/tools/check_json_schemas.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          ${_nsx_opt_dbg_firtool_args}
+)
+
+add_test(
   NAME nsx_mcp_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_mcp.py"
           --nsx $<TARGET_FILE:nsx>
