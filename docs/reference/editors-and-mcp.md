@@ -123,7 +123,7 @@ LSP 接続中は `:lua vim.lsp.buf.format()` でバッファ全体または選�
 | **`nsx_check`** | `source` / `files` / `path` / `manifest_dir`, `top`, `compat` | 構文・意味検査の合否、仕様番号 `spec_id` と自動修正案 `fixits` 付きの診断一覧 |
 | **`nsx_lint`** | `source` / `files` / `path` / `manifest_dir`, `deny_warnings` | `W5001`〜`W5005` 静的品質警告と明示幅変換等の `fixits` 編集案 |
 | **`nsx_verify`** | `source` / `files` / `path` / `manifest_dir`, `top`, `bound`, `prove`, `include_wave` | `SAFE` / `PROVED` / `VIOLATED` 判定、違反時の `V6001`〜`V6005` 反例サイクル・信号値トレース・波形 JSON |
-| **`nsx_test`** | `source` / `files` / `path` / `manifest_dir`, `filter`, `max_cycles`, `coverage`, `include_wave` | `simulation` テストの合否・`_display` 出力・行/ガード/FSM カバレッジ集計・波形 JSON |
+| **`nsx_test`** | `source` / `files` / `path` / `manifest_dir`, `filter`, `max_cycles`, `include_coverage`（既定 `true`）, `include_wave` | `simulation` テストの合否・`_display` 出力・行/ガード/FSM カバレッジ集計・波形 JSON |
 | **`nsx_diagram`** | `source` / `files` / `path` / `manifest_dir`, `top`, `kind`（`block`/`fsm`/`flow`）, `format`（`json`/`mermaid`/`svg`） | 指定形式の回路構造図データとノード・辺のソース位置マップ |
 | **`nsx_ppa`** | `source` / `files` / `path` / `manifest_dir`, `top` | Yosys 合成によるゲートセル数・FF/メモリビット数・NSX 信号名逆対応付け付き最大組み合わせ論理段数 |
 
@@ -133,7 +133,7 @@ LSP 接続中は `:lua vim.lsp.buf.format()` でバッファ全体または選�
 flowchart LR
     Spec["1. nsx_spec_lookup (構文・仕様確認)"] --> Check["2. nsx_check & nsx_lint (Fix-it で警告ゼロ化)"]
     Check --> Verify["3. nsx_verify prove=true (V6001〜V6005 非有界証明)"]
-    Verify --> Test["4. nsx_test coverage=true (機能シミュレーション & カバレッジ)"]
+    Verify --> Test["4. nsx_test include_coverage=true (機能シミュレーション & カバレッジ)"]
     Test --> PPA["5. nsx_ppa & nsx_diagram (論理段数・構造確認)"]
 ```
 

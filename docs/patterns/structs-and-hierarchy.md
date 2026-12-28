@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# 構造体・階層設計と `-O0 --debug` 観測性
+# 構造体・階層設計とデバッグ出力・RTL 観測性
 
-大規模な SoC やプロセッサパイプラインを可読性高く設計するには、関連する信号をひとまとまりにする **構造体（`struct`）**、再利用可能な **パラメータ化モジュール（`param_int`）と `generate` 展開**、クロックドメイン境界を明示する **`interface` モジュール**、そして生成 SystemVerilog 上での波形デバッグを容易にする **`-O0 --debug` 1対1出力モード**を組み合わせます。
+大規模な SoC やプロセッサパイプラインを可読性高く設計するには、関連する信号をひとまとまりにする **構造体（`struct`）**、再利用可能な **パラメータ化モジュール（`param_int`）と `generate` 展開**、クロックドメイン境界を明示する **`interface` モジュール**、そして生成 SystemVerilog 上での波形デバッグを容易にする **`--debug` シンボルマップ出力および `nsxc --emit-debug-sv` 1対1ビヘイビア出力**を組み合わせます。
 
 ## 1. MSB 先頭パック構造体（`struct`）の規則
 
@@ -120,20 +120,27 @@ module ByteBitReverser {
 > [!NOTE]
 > `BitCell` に付けた **`interface` 修飾子**（`NSX-1.2-019`〜`NSX-1.2-021`）は、暗黙の `m_clock` と `p_reset` の自動生成を抑制します。純粋な組み合わせセルや、異なるクロックドメイン（CDC）・外部 SystemVerilog IP の明示クロック結線ラッパには `interface` を使用します。
 
-## 3. `-O0 --debug` とデバッグシンボルマップによる RTL 観測性
+## 3. `--debug` シンボルマップと `--emit-debug-sv` 1対1出力による RTL 観測性
 
-通常のリリースビルド（既定の `-O2`）では CIRCT 最適化によって中間 `wire` の畳み込みが行われますが、外部 SystemVerilog シミュレータ（Verilator / VCS / Xcelium 等）や波形ビューア（GTKWave / Surfer）で NSX の内部信号・構造体メンバ・FSM 状態をそのまま観測したい場合は **`--debug`**（または `-O0`）を指定します（`CLI-1.0-006`、`CLI-2.0-012`）：
+通常のリリースビルド（既定の `-O2`）では CIRCT 最適化によって中間式の簡約化が行われます。外部 SystemVerilog シミュレータ（Verilator / VCS / Xcelium 等）や波形ビューア（GTKWave / Surfer）で NSX のシンボルとソース行の対応を追跡したい場合は、`-O0` とデバッグシンボルマップ出力を有効化する **`--debug`** を指定します。さらに、CIRCT パイプラインを経由せず StructuredIR から1対1のビヘイビア SystemVerilog を出力したい場合は、単体コンパイラ `nsxc` の **`--emit-debug-sv FILE`** を使用します（`nsx build` は `--emit-debug-sv` を受け付けません：`CLI-1.0-006`、`CLI-2.0-012`）：
 
 ```sh
-# -O0 1:1 デバッグ SystemVerilog とシンボル対応表 (.debug.json) を同時出力
+# -O0 の CIRCT SystemVerilog とデバッグシンボルマップ (.debug.json) を同時出力
 nsx build --debug --emit-debug-map target/quad_switch.debug.json
 
-# 単体ファイルで nsxc を直接呼ぶ場合（quad_switch.sv と quad_switch.debug.json を出力）
+# 単体ファイルで nsxc を直接呼ぶ場合（出力先ディレクトリを作成してから実行）
+# build/quad_switch.sv と build/quad_switch.debug.json を出力
+mkdir -p build
 nsxc --debug --output build/quad_switch.sv src/main.nsx
+
+# StructuredIR から 1:1 ビヘイビアデバッグ SystemVerilog を別途出力する場合（nsxc 専用）
+nsxc --check --emit-debug-sv build/quad_switch.debug.sv src/main.nsx
 ```
 
-| 最適化フラグ | 主な用途 | 生成 SystemVerilog の特徴 |
+| オプション | 主な用途 | 生成出力とデバッグマップの挙動 |
 | --- | --- | --- |
-| `-O2`（既定） | FPGA / ASIC 論理合成リリース出力 | CIRCT 最適化パスをフル適用したコンパクトな合成向け RTL |
-| `-O1` | 軽量最適化ビルド | 階層と主要構造を保ちつつ冗長な中間式を簡約化 |
-| `-O0` / `--debug` | RTL 波形デバッグ・カバレッジ照合・LEC 対照 | NSX の `wire`・`reg`・`struct` メンバ・FSM 状態名を1対1で保持し、`.debug.json` にソース行番号との双方向マップを出力 |
+| `-O2`（既定） | FPGA / ASIC 論理合成リリース出力 | CIRCT 最適化パスを適用した合成向け RTL（自動 `.debug.json` 出力なし） |
+| `-O1` | 軽量最適化ビルド | 階層と主要構造を保ちつつ冗長な中間式を簡約化（自動 `.debug.json` 出力なし） |
+| `-O0` | 非最適化 CIRCT コード生成 | CIRCT パイプラインを `-O0` で実行。`-O0` 単体では `.debug.json` を自動出力しない（必要な場合は `--emit-debug-map FILE` を明示指定） |
+| `--debug` | RTL 波形照合・デバッグマップ自動生成 | 最適化レベルを `-O0` に設定して CIRCT SystemVerilog を出力し、`--emit-debug-map` 省略時も出力 `.sv` に対応する `.debug.json`（ソース行番号・シンボル対応表）を自動出力 |
+| `nsxc --emit-debug-sv FILE` | 1対1ビヘイビア RTL 波形デバッグ | StructuredIR から NSX の `wire`・`reg`・`struct` メンバ・FSM 状態名を1対1で保持したビヘイビア SystemVerilog を `FILE` に出力（`nsxc` 専用） |

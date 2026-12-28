@@ -89,12 +89,13 @@ NSX 1.0 の厳格仕様では、ハードウェア上の信号責務を明確に
 
 ## 5. `nsx lec --prove` によるリファクタリング前後の数学的等価検証
 
-外部端子名を保ったまま内部記述を `--compat=nsl` から NSX 1.0（`--compat=strict`）へリファクタリングした際は、`nsx lec` を使うことで**全入力パターン・無限サイクルにわたって外部出力と状態遷移が1ビットの狂いもなく完全一致すること**を証明できます（`CLI-1.6-001`、`CLI-1.6-002`）：
+外部端子名を保ったまま内部記述を `--compat=nsl` から NSX 1.0（`--compat=strict`）へリファクタリングした際は、`nsx lec --prove` を使うことで、k-帰納法が成立（`PROVED`、終了コード `0`）した場合に**全入力パターン・非有界サイクルにわたってすべての外部出力（`output`）および双方向端子（`inout`）が完全一致すること**を証明できます（内部レジスタ対は帰納法の候補不変条件としてのみ利用されます。なお、帰納ステップが未確定 `INCONCLUSIVE` となった場合は等価性は証明されず終了コード `1` を返します：`CLI-1.6-001`、`CLI-1.6-002`、`CLI-1.6-006`）：
 
 ```sh
 # 左辺 legacy.nsl (--compat=nsl 自動適用) と 右辺 refactored.nsx (--compat=strict) の非有界等価証明
 nsx lec legacy.nsl refactored.nsx --top MyCore --rhs-top MyCore --prove
 
-# もしリファクタリングで1サイクルでも挙動が変わっていれば、最短差分反例波形を VCD/JSON に出力
-nsx lec legacy.nsl refactored.nsx --top MyCore --rhs-top MyCore --wave diff_cex.vcd
+# --prove を省略した場合は有界等価検査（既定 --bound 20 サイクルまで探索、それ以降のサイクルで初めて生じる差分は未検出）を実行し、
+# 境界内で出力不一致が見つかれば最短差分反例波形を VCD/JSON に出力（必要に応じて --bound K を増やすか --prove を併用）
+nsx lec legacy.nsl refactored.nsx --top MyCore --rhs-top MyCore --bound 50 --wave diff_cex.vcd
 ```

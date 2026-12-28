@@ -26,7 +26,7 @@
 
 ## 3. バースト読出し＆監査ロガー手続きの実装例
 
-以下の `BurstFetcher` は、制御入力 `start_burst(base_addr)` を受けると手続き `FetchSeq` を起動して内蔵 ROM から4語を連続加算し、最終ステップで `AuditLog.invoke(acc_sum)` を並行起動して完了通知パルスを出力する回路です。
+以下の `BurstFetcher` は、制御入力 `start_burst(base_addr)` を受けると手続き `FetchSeq` を起動して内蔵4語 ROM から連続する2語を順に加算し、第2ステップで `AuditLog.invoke(acc + lut[ptr])` を並行起動したのち、最終（第3）ステップで完了通知パルスを出力して終了する回路です。
 
 <!-- nsx-doc-test: id=ch04-proc-seq path=src/main.nsx top=BurstFetcher verify-prove -->
 ```nsx

@@ -5,7 +5,19 @@ NSX 1.0 には、すべて `nsx lint --deny-warnings` と `nsx verify --prove`�
 
 ## 1. `nsx.toml` での標準パッケージ参照
 
-ローカルプロジェクトから `stdlib/` を利用する場合は、`nsx.toml` の `[dependencies]` テーブルに使用するパッケージを追加します（`CLI-1.1-008`、`CLI-1.1-009`）。
+ローカルプロジェクトから `stdlib/` を利用する場合は、プロジェクト直下に `stdlib/`（使用するパッケージ群、またはシンボリックリンク）を配置した以下のディレクトリ構成を前提として、`nsx.toml` の `[dependencies]` テーブルと `#include` パスを揃えます（`CLI-1.1-008`、`CLI-1.1-009`）。
+
+```text
+buffered_uart/
+├── nsx.toml
+├── stdlib/
+│   ├── fifo/
+│   └── io/
+├── src/
+│   └── BufferedUartTx.nsx
+└── tests/
+    └── tb_buffered_uart.nsx
+```
 
 ```toml
 [package]
@@ -21,8 +33,8 @@ top = "BufferedUartTx"
 sources = ["tests/tb_buffered_uart.nsx"]
 
 [dependencies]
-nsx_std_fifo = { path = "../../stdlib/fifo" }
-nsx_std_io = { path = "../../stdlib/io" }
+nsx_std_fifo = { path = "stdlib/fifo" }
+nsx_std_io = { path = "stdlib/io" }
 ```
 
 ## 2. `SyncFifo` と `UartTx` の接続設計
@@ -108,7 +120,11 @@ module TbBufferedUartTx {
                 dut.fifo_empty,
                 dut.tx
             );
-            _finish;
+            if ((done_frames == 2'd2) & dut.fifo_empty) {
+                _finish;
+            } else {
+                _stop;
+            }
         }
     }
 }

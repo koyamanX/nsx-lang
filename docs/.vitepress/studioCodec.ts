@@ -130,7 +130,7 @@ function collectPageTargets(
     if (tok.type !== 'fence') {
       continue;
     }
-    const lang = tok.info.trim().split(/\s+/)[0] ?? '';
+    const lang = tok.info.trim().split(/[\s{[:]/)[0] ?? '';
     if (lang !== 'nsx' && lang !== 'nsl') {
       pendingDirective = null;
       continue;

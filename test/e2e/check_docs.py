@@ -45,7 +45,8 @@ STDLIB_PKG_MAP = {
 }
 
 DIRECTIVE_RE = re.compile(r"<!--\s*nsx-doc-test:\s*(.*?)-->")
-FENCE_OPEN_RE = re.compile(r"^(`{3,}|~{3,})\s*([A-Za-z0-9_-]+)(?:\s+.*)?$")
+FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+FENCE_LANG_RE = re.compile(r"^([A-Za-z0-9_-]+)(?=$|[\s{\[:])")
 SIM_DECL_RE = re.compile(r"\bdeclare\s+([A-Za-z][A-Za-z0-9_]*)\s+simulation\b")
 B64URL_UNPADDED_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 VALID_AUTORUNS = {"verify", "sim", "diagram", "analyze"}
@@ -76,6 +77,15 @@ class DocCompilationUnit:
     expect_compile_error: str = ""
     expect_verify_fail: str = ""
     verify_prove: bool = False
+
+
+@dataclass(frozen=True)
+class MaterializedWorkspace:
+    ws_dir: Path
+    synth_rel: list[str]
+    test_rel: list[str]
+    synth_abs: list[str]
+    all_abs: list[str]
 
 
 @dataclass(frozen=True)
@@ -155,6 +165,30 @@ def _apply_meta_to_unit(unit: DocCompilationUnit, meta: dict[str, str]) -> None:
         unit.verify_prove = True
 
 
+def _parse_opening_fence(line: str) -> tuple[str, str] | None:
+    """CommonMark 開始フェンス行を解析し (marker, lang) を返す。非フェンス行は None。"""
+    match = FENCE_LINE_RE.match(line)
+    if not match:
+        return None
+    marker, rest = match.group(1), match.group(2)
+    if marker[0] == "`" and "`" in rest:
+        return None
+    info = rest.strip()
+    lang_match = FENCE_LANG_RE.match(info)
+    lang = lang_match.group(1) if lang_match else ""
+    return marker, lang
+
+
+def _is_closing_fence(line: str, marker: str) -> bool:
+    """CommonMark 閉じフェンス行（同一文字・開始以上の長さ・末尾空白のみ）か判定する。"""
+    clean = line.rstrip("\r\n")
+    lstripped = clean.lstrip(" ")
+    if len(clean) - len(lstripped) > 3:
+        return False
+    core = lstripped.rstrip(" \t")
+    return len(core) >= len(marker) and core == marker[0] * len(core)
+
+
 def extract_units_from_markdown(md_path: Path) -> tuple[list[DocCompilationUnit], int]:
     """1つの Markdown ファイルから全 nsx/nsl コードブロックを漏れなく抽出する。"""
     lines = md_path.read_text(encoding="utf-8").splitlines()
@@ -170,17 +204,17 @@ def extract_units_from_markdown(md_path: Path) -> tuple[list[DocCompilationUnit]
             pending_meta = parse_directive_map(dir_match.group(1))
             idx += 1
             continue
-        fence_match = FENCE_OPEN_RE.match(lines[idx].strip())
-        if not fence_match:
+        parsed_fence = _parse_opening_fence(lines[idx])
+        if parsed_fence is None:
             if lines[idx].strip():
                 pending_meta = {}
             idx += 1
             continue
-        marker, lang = fence_match.group(1), fence_match.group(2)
+        marker, lang = parsed_fence
         start_line = idx + 1
         idx += 1
         body_lines: list[str] = []
-        while idx < len(lines) and not lines[idx].strip().startswith(marker):
+        while idx < len(lines) and not _is_closing_fence(lines[idx], marker):
             body_lines.append(lines[idx])
             idx += 1
         idx += 1
@@ -215,9 +249,44 @@ def extract_units_from_markdown(md_path: Path) -> tuple[list[DocCompilationUnit]
     return units, block_count
 
 
+def _build_manifest_toml(
+    synth_files: list[str],
+    test_files: list[str],
+    unit: DocCompilationUnit,
+    sim_target: bool = False,
+) -> str:
+    """コンパイル単位用の nsx.toml マニフェスト文字列を構築する。"""
+    manifest_lines = [
+        "[package]",
+        'name = "doc_snippet"',
+        'version = "0.1.0"',
+        'edition = "1.0"',
+        "",
+        "[build]",
+        f"sources = {json.dumps(synth_files)}",
+    ]
+    if unit.top and not sim_target:
+        manifest_lines.append(f'top = "{unit.top}"')
+    opts: list[str] = []
+    if unit.compat == "nsl":
+        opts.extend(["--compat", "nsl"])
+    if sim_target:
+        opts.extend(["--target", "sim"])
+    if opts:
+        manifest_lines.append(f"options = {json.dumps(opts)}")
+    if test_files:
+        manifest_lines.extend(["", "[test]", f"sources = {json.dumps(test_files)}"])
+    if unit.stdlib:
+        manifest_lines.extend(["", "[dependencies]"])
+        for pkg in unit.stdlib:
+            dep_key, rel_pkg_dir = STDLIB_PKG_MAP[pkg]
+            manifest_lines.append(f'{dep_key} = {{ path = "{rel_pkg_dir}" }}')
+    return "\n".join(manifest_lines) + "\n"
+
+
 def _materialize_unit_workspace(
     ws_dir: Path, unit: DocCompilationUnit, repo_root: Path
-) -> tuple[list[str], list[str], list[str]]:
+) -> MaterializedWorkspace:
     """一時ディレクトリへスニペット群・stdlib コピー・nsx.toml を展開する。"""
     synth_files: list[str] = []
     test_files: list[str] = []
@@ -242,29 +311,18 @@ def _materialize_unit_workspace(
         else:
             synth_files.append(snip.rel_path)
 
-    manifest_lines = [
-        "[package]",
-        'name = "doc_snippet"',
-        'version = "0.1.0"',
-        'edition = "1.0"',
-        "",
-        "[build]",
-        f"sources = {json.dumps(synth_files)}",
-    ]
-    if unit.top:
-        manifest_lines.append(f'top = "{unit.top}"')
-    if unit.compat == "nsl":
-        manifest_lines.append('options = ["--compat", "nsl"]')
-    if test_files:
-        manifest_lines.extend(["", "[test]", f"sources = {json.dumps(test_files)}"])
-    if unit.stdlib:
-        manifest_lines.extend(["", "[dependencies]"])
-        for pkg in unit.stdlib:
-            dep_key, rel_pkg_dir = STDLIB_PKG_MAP[pkg]
-            manifest_lines.append(f'{dep_key} = {{ path = "{rel_pkg_dir}" }}')
-
-    (ws_dir / "nsx.toml").write_text("\n".join(manifest_lines) + "\n", encoding="utf-8")
-    return stdlib_nsx_files, synth_files, test_files
+    (ws_dir / "nsx.toml").write_text(
+        _build_manifest_toml(synth_files, test_files, unit), encoding="utf-8"
+    )
+    synth_abs = [*stdlib_nsx_files, *(str(ws_dir / r) for r in synth_files)]
+    all_abs = [*synth_abs, *(str(ws_dir / r) for r in test_files)]
+    return MaterializedWorkspace(
+        ws_dir=ws_dir,
+        synth_rel=synth_files,
+        test_rel=test_files,
+        synth_abs=synth_abs,
+        all_abs=all_abs,
+    )
 
 
 def _verify_expected_compile_error(
@@ -283,48 +341,77 @@ def _verify_expected_compile_error(
         )
 
 
+def _lint_unit_sources(
+    bins: ToolBins, mws: MaterializedWorkspace, unit: DocCompilationUnit
+) -> None:
+    """build.sources に加え、test.sources 内の専用ブロックにも nsx lint --deny-warnings を実行する。"""
+    if mws.synth_rel:
+        lint = run_tool([str(bins.nsx), "lint", "--deny-warnings"], mws.ws_dir)
+        if lint.returncode != 0:
+            raise AssertionError(
+                f"nsx lint --deny-warnings 失敗 ({unit.md_file}:{unit.label}):\n{lint.stderr}"
+            )
+    if not mws.test_rel:
+        return
+    toml_path = mws.ws_dir / "nsx.toml"
+    orig_toml = toml_path.read_text(encoding="utf-8")
+    test_lint_toml = _build_manifest_toml(
+        [*mws.synth_rel, *mws.test_rel], [], unit, sim_target=True
+    )
+    try:
+        toml_path.write_text(test_lint_toml, encoding="utf-8")
+        t_lint = run_tool([str(bins.nsx), "lint", "--deny-warnings"], mws.ws_dir)
+        if t_lint.returncode != 0:
+            raise AssertionError(
+                f"test.sources の nsx lint --deny-warnings 失敗 "
+                f"({unit.md_file}:{unit.label}):\n{t_lint.stderr}"
+            )
+    finally:
+        toml_path.write_text(orig_toml, encoding="utf-8")
+
+
 def _verify_positive_unit(
-    bins: ToolBins,
-    ws_dir: Path,
-    unit: DocCompilationUnit,
-    compile_inputs: list[str],
-    all_inputs: list[str],
+    bins: ToolBins, mws: MaterializedWorkspace, unit: DocCompilationUnit
 ) -> None:
     """通常コードブロックに対して nsxc --check・nsx lint --deny-warnings・sim・verify を検証する。"""
     top_args = ["--top", unit.top] if unit.top else []
-    chk = run_tool(
-        [str(bins.nsxc), "--check", f"--compat={unit.compat}", *top_args, *compile_inputs],
-        ws_dir,
-    )
-    if chk.returncode != 0:
-        raise AssertionError(
-            f"nsxc --check 失敗 ({unit.md_file}:{unit.label}):\n{chk.stderr}"
+    if mws.synth_rel:
+        chk = run_tool(
+            [str(bins.nsxc), "--check", f"--compat={unit.compat}", *top_args, *mws.synth_abs],
+            mws.ws_dir,
         )
+        if chk.returncode != 0:
+            raise AssertionError(
+                f"nsxc --check 失敗 ({unit.md_file}:{unit.label}):\n{chk.stderr}"
+            )
 
-    lint = run_tool([str(bins.nsx), "lint", "--deny-warnings"], ws_dir)
-    if lint.returncode != 0:
-        raise AssertionError(
-            f"nsx lint --deny-warnings 失敗 ({unit.md_file}:{unit.label}):\n{lint.stderr}"
-        )
+    _lint_unit_sources(bins, mws, unit)
 
     has_sim_mod = any(SIM_DECL_RE.search(s.content) for s in unit.snippets)
     if has_sim_mod:
         sim_chk = run_tool(
-            [str(bins.nsxc), "--target", "sim", "--check", f"--compat={unit.compat}", *all_inputs],
-            ws_dir,
+            [
+                str(bins.nsxc),
+                "--target",
+                "sim",
+                "--check",
+                f"--compat={unit.compat}",
+                *mws.all_abs,
+            ],
+            mws.ws_dir,
         )
         if sim_chk.returncode != 0:
             raise AssertionError(
                 f"nsxc --target sim --check 失敗 ({unit.md_file}:{unit.label}):\n{sim_chk.stderr}"
             )
-        test_res = run_tool([str(bins.nsx), "test", "--max-cycles", "5000"], ws_dir)
+        test_res = run_tool([str(bins.nsx), "test", "--max-cycles", "5000"], mws.ws_dir)
         if test_res.returncode != 0:
             raise AssertionError(
                 f"nsx test 失敗 ({unit.md_file}:{unit.label}):\n{test_res.stdout}\n{test_res.stderr}"
             )
 
     if unit.expect_verify_fail:
-        ver_bad = run_tool([str(bins.nsx), "verify", "--json", *top_args], ws_dir)
+        ver_bad = run_tool([str(bins.nsx), "verify", "--json", *top_args], mws.ws_dir)
         if ver_bad.returncode == 0:
             raise AssertionError(
                 f"nsx verify 違反が期待されましたが SAFE となりました ({unit.md_file}:{unit.label})"
@@ -335,7 +422,7 @@ def _verify_positive_unit(
                 f"期待した違反コード {unit.expect_verify_fail} が報告されませんでした:\n{combined}"
             )
     elif unit.verify_prove:
-        ver_ok = run_tool([str(bins.nsx), "verify", "--prove", *top_args], ws_dir)
+        ver_ok = run_tool([str(bins.nsx), "verify", "--prove", *top_args], mws.ws_dir)
         if ver_ok.returncode != 0:
             raise AssertionError(
                 f"nsx verify --prove 失敗 ({unit.md_file}:{unit.label}):\n{ver_ok.stdout}\n{ver_ok.stderr}"
@@ -352,16 +439,11 @@ def verify_all_markdown_blocks(bins: ToolBins, md_files: list[Path]) -> tuple[in
         for unit in units:
             total_units += 1
             with tempfile.TemporaryDirectory(prefix="nsx_doc_unit_") as td:
-                ws_dir = Path(td)
-                stdlib_files, synth_rel, test_rel = _materialize_unit_workspace(
-                    ws_dir, unit, bins.repo_root
-                )
-                synth_abs = [*stdlib_files, *(str(ws_dir / r) for r in synth_rel)]
-                all_abs = [*synth_abs, *(str(ws_dir / r) for r in test_rel)]
+                mws = _materialize_unit_workspace(Path(td), unit, bins.repo_root)
                 if unit.expect_compile_error:
-                    _verify_expected_compile_error(bins, ws_dir, unit, synth_abs)
+                    _verify_expected_compile_error(bins, mws.ws_dir, unit, mws.synth_abs)
                 else:
-                    _verify_positive_unit(bins, ws_dir, unit, synth_abs, all_abs)
+                    _verify_positive_unit(bins, mws, unit)
     if total_blocks == 0:
         raise AssertionError("検証対象の .nsx コードブロックが1件も見つかりませんでした")
     return total_blocks, total_units
@@ -569,6 +651,75 @@ def parse_cli_args(argv: list[str]) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
+def run_fence_parser_self_tests(bins: ToolBins) -> None:
+    """VitePress フェンス注釈・非閉じフェンス行・test.sources Lint の自己テストを実行する。"""
+    sample_md = "\n".join(
+        [
+            "```nsx{1,3-5}",
+            "/* block comment:",
+            "```not-a-closing-fence",
+            "~~~",
+            "*/",
+            "declare A { input x; output y; }",
+            "module A { y = x; }",
+            "```   ",
+            "",
+            "````nsx [src/main.nsx]",
+            "// inner shorter fence must stay in body: ```",
+            "```",
+            "declare B { input a; output b; }",
+            "module B { b = a; }",
+            "````\t",
+            "",
+            "~~~nsx:line-numbers {2}",
+            "declare C { input p; output q; }",
+            "module C { q = p; }",
+            "~~~~",
+            "",
+            "```nsx_other",
+            "ignored",
+            "```",
+        ]
+    )
+    with tempfile.TemporaryDirectory(prefix="nsx_doc_selftest_") as td:
+        tmp_dir = Path(td)
+        md_file = tmp_dir / "fence_test.md"
+        md_file.write_text(sample_md + "\n", encoding="utf-8")
+        units, count = extract_units_from_markdown(md_file)
+        if count != 3 or len(units) != 3:
+            raise AssertionError(f"フェンス自己テスト抽出数不一致: count={count}, units={len(units)}")
+        if "```not-a-closing-fence" not in units[0].snippets[0].content:
+            raise AssertionError("コメント内の非閉じフェンス行でコードブロックが途中切断されました")
+        if "module B" not in units[1].snippets[0].content:
+            raise AssertionError("4バッククォートブロックが内部の3バッククォート行で切断されました")
+
+        # test.sources 専用ブロックに対する nsx lint --deny-warnings 検出を確認
+        bad_unit = DocCompilationUnit(
+            md_file=md_file,
+            label="selftest-test-lint",
+            snippets=[
+                VirtualSnippet(
+                    rel_path="src/dut.nsx",
+                    content="declare D { input a; output b; }\nmodule D { b = a; }\n",
+                    line_no=1,
+                ),
+                VirtualSnippet(
+                    rel_path="tests/tb_d.nsx",
+                    content="declare TbD simulation {}\nmodule TbD { wire unused_w; }\n",
+                    line_no=10,
+                ),
+            ],
+        )
+        mws = _materialize_unit_workspace(tmp_dir / "ws", bad_unit, bins.repo_root)
+        caught = False
+        try:
+            _lint_unit_sources(bins, mws, bad_unit)
+        except AssertionError as exc:
+            caught = "W5001" in str(exc)
+        if not caught:
+            raise AssertionError("test.sources 専用ブロックの Lint 警告 (W5001) が検出されませんでした")
+
+
 def main(argv: list[str] | None = None) -> int:
     """ドキュメント検証のエントリポイント。"""
     args = parse_cli_args(argv if argv is not None else sys.argv[1:])
@@ -581,6 +732,7 @@ def main(argv: list[str] | None = None) -> int:
         raise AssertionError(f"nsxc 実行ファイルが見つかりません: {nsxc_bin}")
 
     bins = ToolBins(nsx=nsx_bin, nsxc=nsxc_bin, repo_root=REPO_ROOT)
+    run_fence_parser_self_tests(bins)
     md_files = verify_required_pages(docs_dir)
     block_count, unit_count = verify_all_markdown_blocks(bins, md_files)
 

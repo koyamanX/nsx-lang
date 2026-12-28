@@ -38,7 +38,7 @@
 | `--target` | `synth`, `sim` | `synth` | 合成向け（`simulation` 除外） / シミュレーション向け出力 |
 | `--compat` | `strict`, `nsl` | `strict` | 厳格な NSX 1.0 仕様 / NSL 後方互換モード |
 | `-O0`, `-O1`, `-O2` | 単一フラグ | `-O2` | コード生成の最適化レベル（複数指定時は後勝ち） |
-| `--debug` | 単一フラグ | 無効 | `-O0` 1対1デバッグ SystemVerilog + `.debug.json` 出力を有効化 |
+| `--debug` | 単一フラグ | 無効 | デバッグ出力モードを有効化（最適化レベルを `-O0` に設定し、HDL 出力時に `.debug.json` デバッグシンボルマップを自動出力） |
 
 ### 入出力・前処理・IR 補助オプション
 
@@ -50,6 +50,9 @@
 | `-I DIR`, `-D NAME[=VAL]`, `-U NAME` | `#include` 探索パス追加、マクロ定義（値省略時は `1`）、マクロ解除 |
 | `--top NAME` | 対象トップモジュール名（省略時は最終モジュール） |
 | `--emit-debug-map FILE` | デバッグシンボルマップ JSON の出力先を指定 |
+| `--emit-debug-sv FILE` | StructuredIR から 1対1 ビヘイビアデバッグ SystemVerilog を出力（`-` で標準出力、`nsxc` 専用） |
+| `--emit-debug-sv-decl FILE` | 1対1 デバッグ SystemVerilog の宣言部のみを出力（`-` で標準出力、`nsxc` 専用） |
+| `--emit-structured-ir FILE` | 平坦化前の StructuredIR JSON を出力（`-` で標準出力、`nsxc` 専用） |
 | `--emit-core-ir FILE` | 確定済み CoreIR JSON を出力 |
 | `--emit-mlir FILE` / `--emit-hw-mlir FILE` | 下位変換前の NSX MLIR / CIRCT HW・Comb・Seq MLIR を出力 |
 | `--emit-trace FILE` | 適用された要件番号のトレーサビリティ JSON を出力 |
