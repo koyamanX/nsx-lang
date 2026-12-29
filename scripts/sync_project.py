@@ -15,6 +15,7 @@ Capabilities:
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import json
@@ -47,7 +48,6 @@ _SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)[ \t]*$")
 _TASK_BOX_PREFIX_RE = re.compile(r"^\[([ xX])\](?=[ \t]|$)")
 _LEADING_ISSUE_REF_RE = re.compile(r"^#(\d+)\b")
 _MD_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
-_BLANK_LINE_RE = re.compile(r"(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)")
 _HTTP_404_STATUS_RE = re.compile(r"\bHTTP 404\b")
 _HTML_TYPE1_OPENERS = ("<pre", "<script", "<style", "<textarea")
 _HTML_TYPE1_CLOSERS = ("</pre>", "</script>", "</style>", "</textarea>")
@@ -454,6 +454,7 @@ class _MarkdownScanner:
                 )
             ):
                 self.blocks.pop()
+                self.flush()
             return True
         if blk.kind == "indented_code":
             self.append_line(line, is_fenced=False)
@@ -462,6 +463,7 @@ class _MarkdownScanner:
             self.append_line(line, is_fenced=False)
             if blk.html_end_pred is not None and blk.html_end_pred(raw[idx:]):
                 self.blocks.pop()
+                self.flush()
             return True
         return False
 
@@ -531,9 +533,12 @@ class _MarkdownScanner:
                 continue
             self._close_unmatched(cur)
             self._disable_container_task(cur.container_depth)
-            if end_pred is None or not end_pred(tail):
-                self.blocks.append(_MdBlock("html", html_end_pred=end_pred))
+            self.flush()
             self.append_line(line, is_fenced=False)
+            if end_pred is not None and end_pred(tail):
+                self.flush()
+            else:
+                self.blocks.append(_MdBlock("html", html_end_pred=end_pred))
             return True
         return False
 
@@ -551,6 +556,7 @@ class _MarkdownScanner:
             if popped.task_record is not None:
                 self.tasks.remove(popped.task_record)
             self.append_line(line, is_fenced=False)
+            self.flush()
             return True
         if (
             _THEMATIC_BREAK_RE.match(tail) is not None
@@ -558,7 +564,9 @@ class _MarkdownScanner:
         ):
             self._close_unmatched(cur)
             self._disable_container_task(cur.container_depth)
+            self.flush()
             self.append_line(line, is_fenced=False)
+            self.flush()
             return True
         if self._try_open_html_block(line, tail, cur):
             return True
@@ -635,6 +643,7 @@ class _MarkdownScanner:
             elif not cur.tip_is_paragraph:
                 self._close_unmatched(cur)
                 self._disable_container_task(cur.container_depth)
+                self.flush()
                 self.blocks.append(_MdBlock("indented_code"))
                 self.append_line(line, is_fenced=False)
                 return
@@ -642,12 +651,15 @@ class _MarkdownScanner:
 
         if cur.idx == len(raw):
             self._close_unmatched(cur)
+            self.flush()
             self.append_line(line, is_fenced=False)
+            self.flush()
             return
         if cur.tip_is_paragraph:
             self._resolve_pending_paragraph_task(raw[cur.idx :])
         else:
             self._close_unmatched(cur)
+            self.flush()
             task_rec, pending = self._record_paragraph_task(
                 raw, cur.idx, line_start
             )
@@ -667,7 +679,9 @@ class _MarkdownScanner:
             return
         if idx == len(raw):
             del self.blocks[matched + 1 :]
+            self.flush()
             self.append_line(line, is_fenced=False)
+            self.flush()
             return
         cur = _LineCursor(
             idx=idx,
@@ -712,27 +726,29 @@ def _find_backtick_runs(text: str) -> list[tuple[int, int, int]]:
 
 def _strip_triple_backtick_code_spans(text: str) -> str:
     runs = _find_backtick_runs(text)
-    if not runs:
+    if len(runs) < 2:
+        return text
+    by_len: dict[int, deque[int]] = {}
+    for idx, (_, _, run_len) in enumerate(runs):
+        if run_len >= 3:
+            by_len.setdefault(run_len, deque()).append(idx)
+    if not by_len:
         return text
     out: list[str] = []
     cursor = 0
     r_idx = 0
     while r_idx < len(runs):
-        start_i, end_i, len_i = runs[r_idx]
+        start_i, _, len_i = runs[r_idx]
         if len_i < 3:
             r_idx += 1
             continue
-        match_j = -1
-        for j in range(r_idx + 1, len(runs)):
-            start_j, _, len_j = runs[j]
-            if _BLANK_LINE_RE.search(text, end_i, start_j) is not None:
-                break
-            if len_j == len_i:
-                match_j = j
-                break
-        if match_j == -1:
+        queue = by_len[len_i]
+        while queue and queue[0] <= r_idx:
+            queue.popleft()
+        if not queue:
             r_idx += 1
             continue
+        match_j = queue.popleft()
         out.append(text[cursor:start_i])
         out.append("\x00")
         cursor = runs[match_j][1]
@@ -746,8 +762,10 @@ def _strip_triple_backtick_code_spans(text: str) -> str:
 def extract_pr_issue_links(
     head_ref: str, title: str, body: str
 ) -> tuple[set[int], set[int]]:
-    clean_body = _strip_triple_backtick_code_spans(
-        strip_fenced_code_blocks(body)
+    clean_body = "".join(
+        _strip_triple_backtick_code_spans(chunk)
+        for is_fenced, chunk in _scan_markdown(body).segments
+        if not is_fenced
     )
     closing = {int(m.group(1)) for m in CLOSING_KEYWORD_RE.finditer(clean_body)}
     linked = set(closing)
@@ -1645,12 +1663,41 @@ def _assert_setext_and_inline_backtick_cases() -> None:
     assert 12 not in linked and 13 not in linked
 
 
+def _assert_backtick_block_and_perf_cases() -> None:
+    # CRLF multiline inline span excludes #12; actual CRLF blank line keeps #12
+    crlf_span = "Example: ```x\r\nCloses #12\r\ny```\r\n\r\nCloses #182\r\n"
+    closing_span, linked_span = extract_pr_issue_links("feature/182", "Rel", crlf_span)
+    assert closing_span == {182} and 12 not in linked_span
+
+    crlf_blank = "Example: ```x\r\n\r\nCloses #12\r\n\r\ny```"
+    closing_blk, _ = extract_pr_issue_links("feature/182", "Rel", crlf_blank)
+    assert closing_blk == {12}
+
+    # Unmatched runs do not pair across headings, lists, blockquotes, or thematic breaks
+    block_cases = (
+        "Some ```text\n## Heading\nCloses #12 and ```more\n",
+        "Some ```text\n---\nCloses #12 and ```more\n",
+        "- First ```text\n- Closes #12 and ```more\n",
+        "Some ```text\n> Closes #12 and ```more\n",
+        "Some ```text\n***\nCloses #12 and ```more\n",
+    )
+    for body in block_cases:
+        cls_set, _ = extract_pr_issue_links("feature/182", "Rel", body)
+        assert cls_set == {12}, f"Expected {{12}} for:\n{body}"
+
+    # Linear-time scaling on 320 distinct unmatched backtick runs
+    heavy = " ".join("x" + "`" * i for i in range(3, 323)) + "\n\nCloses #182\n"
+    cls_heavy, _ = extract_pr_issue_links("feature/182", "Rel", heavy)
+    assert cls_heavy == {182}
+
+
 def run_self_tests() -> None:
     _assert_list_container_fence_cases()
     _assert_paragraph_and_blockquote_cases()
     _assert_html_wrap_and_refresh_cases()
     _assert_line_ending_and_404_cases()
     _assert_setext_and_inline_backtick_cases()
+    _assert_backtick_block_and_perf_cases()
 
     c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
     for marker in ("* [ ] Finish", "+ [ ] Docs", "1. [ ] Step", "2) [ ] Step"):
