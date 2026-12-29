@@ -47,6 +47,7 @@ _SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)[ \t]*$")
 _TASK_BOX_PREFIX_RE = re.compile(r"^\[([ xX])\](?=[ \t]|$)")
 _LEADING_ISSUE_REF_RE = re.compile(r"^#(\d+)\b")
 _MD_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
+_BLANK_LINE_RE = re.compile(r"(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)")
 _HTTP_404_STATUS_RE = re.compile(r"\bHTTP 404\b")
 _HTML_TYPE1_OPENERS = ("<pre", "<script", "<style", "<textarea")
 _HTML_TYPE1_CLOSERS = ("</pre>", "</script>", "</style>", "</textarea>")
@@ -359,6 +360,7 @@ class _MdBlock:
     fence_len: int = 0
     html_end_pred: Callable[[str], bool] | None = None
     pending_task: _TaskCheckbox | None = None
+    task_record: _TaskCheckbox | None = None
 
 
 @dataclass
@@ -545,7 +547,9 @@ class _MarkdownScanner:
             and self.blocks[-1].kind == "paragraph"
             and _SETEXT_UNDERLINE_RE.match(tail) is not None
         ):
-            self.blocks.pop()
+            popped = self.blocks.pop()
+            if popped.task_record is not None:
+                self.tasks.remove(popped.task_record)
             self.append_line(line, is_fenced=False)
             return True
         if (
@@ -572,15 +576,15 @@ class _MarkdownScanner:
 
     def _record_paragraph_task(
         self, raw: str, idx: int, line_start: int
-    ) -> _TaskCheckbox | None:
+    ) -> tuple[_TaskCheckbox | None, _TaskCheckbox | None]:
         parent = self.blocks[-1]
         if parent.kind != "list_item" or not parent.can_start_task:
-            return None
+            return None, None
         parent.can_start_task = False
         tail = raw[idx:]
         match = _TASK_BOX_PREFIX_RE.match(tail)
         if match is None:
-            return None
+            return None, None
         box_start = line_start + idx
         rest = tail[3:].lstrip(" \t")
         iss_num: int | None = None
@@ -598,7 +602,7 @@ class _MarkdownScanner:
             issue_number=iss_num,
         )
         self.tasks.append(task)
-        return task if awaiting_wrapped_ref else None
+        return task, (task if awaiting_wrapped_ref else None)
 
     def _resolve_pending_paragraph_task(self, cont_tail: str) -> None:
         tip = self.blocks[-1]
@@ -644,8 +648,16 @@ class _MarkdownScanner:
             self._resolve_pending_paragraph_task(raw[cur.idx :])
         else:
             self._close_unmatched(cur)
-            pending = self._record_paragraph_task(raw, cur.idx, line_start)
-            self.blocks.append(_MdBlock("paragraph", pending_task=pending))
+            task_rec, pending = self._record_paragraph_task(
+                raw, cur.idx, line_start
+            )
+            self.blocks.append(
+                _MdBlock(
+                    "paragraph",
+                    pending_task=pending,
+                    task_record=task_rec,
+                )
+            )
         self.append_line(line, is_fenced=False)
 
     def feed_line(self, line: str, line_start: int) -> None:
@@ -683,10 +695,60 @@ def strip_fenced_code_blocks(markdown_text: str) -> str:
     )
 
 
+def _find_backtick_runs(text: str) -> list[tuple[int, int, int]]:
+    runs: list[tuple[int, int, int]] = []
+    idx = 0
+    length = len(text)
+    while idx < length:
+        if text[idx] != "`":
+            idx += 1
+            continue
+        start = idx
+        while idx < length and text[idx] == "`":
+            idx += 1
+        runs.append((start, idx, idx - start))
+    return runs
+
+
+def _strip_triple_backtick_code_spans(text: str) -> str:
+    runs = _find_backtick_runs(text)
+    if not runs:
+        return text
+    out: list[str] = []
+    cursor = 0
+    r_idx = 0
+    while r_idx < len(runs):
+        start_i, end_i, len_i = runs[r_idx]
+        if len_i < 3:
+            r_idx += 1
+            continue
+        match_j = -1
+        for j in range(r_idx + 1, len(runs)):
+            start_j, _, len_j = runs[j]
+            if _BLANK_LINE_RE.search(text, end_i, start_j) is not None:
+                break
+            if len_j == len_i:
+                match_j = j
+                break
+        if match_j == -1:
+            r_idx += 1
+            continue
+        out.append(text[cursor:start_i])
+        out.append("\x00")
+        cursor = runs[match_j][1]
+        r_idx = match_j + 1
+    if not out:
+        return text
+    out.append(text[cursor:])
+    return "".join(out)
+
+
 def extract_pr_issue_links(
     head_ref: str, title: str, body: str
 ) -> tuple[set[int], set[int]]:
-    clean_body = strip_fenced_code_blocks(body)
+    clean_body = _strip_triple_backtick_code_spans(
+        strip_fenced_code_blocks(body)
+    )
     closing = {int(m.group(1)) for m in CLOSING_KEYWORD_RE.finditer(clean_body)}
     linked = set(closing)
     branch_match = BRANCH_ISSUE_RE.match(head_ref)
@@ -1555,11 +1617,40 @@ def _assert_line_ending_and_404_cases() -> None:
         run_gh = orig_run_gh
 
 
+def _assert_setext_and_inline_backtick_cases() -> None:
+    c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
+
+    # Setext heading under `- [ ] ...` removes the tentative task record
+    body_setext = (
+        "- [x] #2\n\n"
+        "- [ ] Documentation title\n"
+        "  =====================\n"
+        "- [ ] #3\n"
+        "  ---\n"
+    )
+    assert _extract_sub_issue_numbers(15, body_setext) == [2]
+    e_stx = IssueRecord(15, "N15", "open", "E15", body_setext, "v1.0.0", sub_issues=[2])
+    assert not _tick_closed_epic_children("o/r", e_stx, {15: e_stx, 2: c2, 3: c2}, True)
+    assert "- [ ] #3\n" in e_stx.body
+    assert _is_epic_completed(e_stx, {15: e_stx, 2: c2})
+
+    # Inline 3+ backtick spans excluded from closing keywords; single-backtick kept
+    pr_body = (
+        "Syntax example: ```Closes #12``` and ```` ```Fixes #13``` ````.\n"
+        "Single backtick `Resolves #14` stays active.\n\n"
+        "Closes #182\n"
+    )
+    closing, linked = extract_pr_issue_links("feature/182-rel", "Release", pr_body)
+    assert closing == {14, 182}, f"Unexpected closing set: {closing}"
+    assert 12 not in linked and 13 not in linked
+
+
 def run_self_tests() -> None:
     _assert_list_container_fence_cases()
     _assert_paragraph_and_blockquote_cases()
     _assert_html_wrap_and_refresh_cases()
     _assert_line_ending_and_404_cases()
+    _assert_setext_and_inline_backtick_cases()
 
     c2 = IssueRecord(2, "N2", "closed", "Child 2", "", "v1.0.0")
     for marker in ("* [ ] Finish", "+ [ ] Docs", "1. [ ] Step", "2) [ ] Step"):
