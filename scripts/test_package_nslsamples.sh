@@ -32,7 +32,7 @@ Targets (specify exactly one):
   --zip PATH            Extract and test a .zip release archive
   --deb PATH            Install and test a .deb package in clean ubuntu:24.04 container
   --rpm PATH            Install and test a .rpm package in clean fedora:41 container
-  --docker-image IMAGE  Test an OCI container image (e.g. ghcr.io/.../nsx-lang:0.1.0)
+  --docker-image IMAGE  Test an OCI container image (e.g. ghcr.io/.../nsx-lang:1.0.0)
   --prefix DIR          Test an already-extracted/installed package prefix directory
 
 Options:
