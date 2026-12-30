@@ -1,11 +1,11 @@
 declare BaseProto {
-    input [8] req;
-    output [8] resp;
+    input req[8];
+    output resp[8];
 }
 
 declare DupImpl {
-    input [8] req;
-    output [8] resp;
+    input req[8];
+    output resp[8];
 }
 
 module DupImpl : BaseProto {

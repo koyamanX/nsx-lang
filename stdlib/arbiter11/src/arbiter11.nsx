@@ -1,41 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Generic Edition 1.1 fixed-priority and fair round-robin one-hot arbiters.
 pub declare FixedArbiter<const N = 4> {
-    input [N] req;
-    output [N] gnt;
+    input req[N];
+    output gnt[N];
     output valid;
 }
 
 pub module FixedArbiter<const N = 4> {
-    gnt = req & (~req + [N]'(1));
-    valid = (req != [N]'(0));
+    gnt = req & (~req + N'(1));
+    valid = (req != N'(0));
 }
 
 pub declare RoundRobinArbiter<const N = 4> {
-    input [N] req;
+    input req[N];
     input ack;
-    output [N] gnt;
+    output gnt[N];
     output valid;
 }
 
 pub module RoundRobinArbiter<const N = 4> {
-    [N] reg mask_inv = 0;
+    reg mask_inv[N] = 0;
     reg hold_valid = 1'b0;
-    [N] reg hold_gnt = 0;
-    [N] wire mask, masked_req, masked_gnt, unmasked_gnt, arb_gnt, gnt_i;
+    reg hold_gnt[N] = 0;
+    wire mask[N], masked_req[N], masked_gnt[N], unmasked_gnt[N], arb_gnt[N], gnt_i[N];
     wire keep_hold, valid_i;
 
     mask = ~mask_inv;
     masked_req = req & mask;
-    masked_gnt = masked_req & (~masked_req + [N]'(1));
-    unmasked_gnt = req & (~req + [N]'(1));
-    arb_gnt = if (masked_req != [N]'(0)) masked_gnt else unmasked_gnt;
-    keep_hold = hold_valid & ((req & hold_gnt) != [N]'(0));
+    masked_gnt = masked_req & (~masked_req + N'(1));
+    unmasked_gnt = req & (~req + N'(1));
+    arb_gnt = if (masked_req != N'(0)) masked_gnt else unmasked_gnt;
+    keep_hold = hold_valid & ((req & hold_gnt) != N'(0));
     gnt_i = if (keep_hold) hold_gnt else arb_gnt;
-    valid_i = (req != [N]'(0));
+    valid_i = (req != N'(0));
 
     if (ack & valid_i) {
-        mask_inv := (gnt_i - [N]'(1)) | gnt_i;
+        mask_inv := (gnt_i - N'(1)) | gnt_i;
         hold_valid := 1'b0;
         hold_gnt := 0;
     } else if (valid_i) {
@@ -51,9 +51,9 @@ pub module RoundRobinArbiter<const N = 4> {
 }
 
 declare RoundRobinArbiterVerifyDefault {
-    input [4] req;
+    input req[4];
     input ack;
-    output [4] gnt;
+    output gnt[4];
     output valid;
 }
 

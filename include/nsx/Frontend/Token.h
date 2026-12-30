@@ -65,6 +65,7 @@ enum class TokKind {
   KwPub,
   KwIn,
   KwImport,
+  KwBit,
   BuiltinIdent,      // 15 reserved built-ins starting with '_'
 
   // Literals & width casts

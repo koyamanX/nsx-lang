@@ -6,9 +6,9 @@ enum Mode {
 
 declare ExhaustiveOk {
     input Mode m;
-    input [2] bits;
-    output [8] y1;
-    output [8] y2;
+    input bits[2];
+    output y1[8];
+    output y2[8];
 }
 
 module ExhaustiveOk {

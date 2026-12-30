@@ -1,13 +1,13 @@
 struct Entry {
-    [4] key;
-    [8] val;
+    key[4];
+    val[8];
 };
 
 declare TypedMemMod {
-    input [2] addr;
+    input addr[2];
     input Entry wr_entry;
-    output [4] rd_key;
-    output [8] rd_val;
+    output rd_key[4];
+    output rd_val[8];
     func_in write_entry(addr, wr_entry);
 }
 

@@ -266,8 +266,8 @@ int cmdNew(const std::vector<std::string> &args) {
                      "\"\nedition = \"1.1\"\n\n[build]\nsources = [\"src/main.nsx\"]\n";
   std::string mainNsx =
       "declare main {\n"
-      "    input [8] a;\n"
-      "    output [8] y;\n"
+      "    input a[8];\n"
+      "    output y[8];\n"
       "}\n\n"
       "module main {\n"
       "    y = a;\n"

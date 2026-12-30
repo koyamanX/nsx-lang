@@ -1,7 +1,7 @@
 declare BadPortArrIdxMod {
-    input [8] in_arr[2];
+    input in_arr[2][8];
     input sel;
-    output [8] y;
+    output y[8];
 }
 
 module BadPortArrIdxMod {

@@ -1,11 +1,11 @@
 declare StorageProto<T, const DEPTH> {
     const AW = _clog2(DEPTH);
 
-    const func clamp_addr([AW] a) : [AW] {
+    const func clamp_addr(bit<AW> a) : bit<AW> {
         return a;
     }
 
-    input [AW] addr;
+    input addr[AW];
     input T wdata;
     output T rdata;
     func_in write(addr, wdata);
@@ -26,15 +26,15 @@ module RegStorage<T, const DEPTH> : StorageProto<T, DEPTH> {
 
 declare XorStorage<const DEPTH> {
     const AW = _clog2(DEPTH);
-    input [AW] addr;
-    input [8] wdata;
-    output [8] rdata;
+    input addr[AW];
+    input wdata[8];
+    output rdata[8];
     func_in write(addr, wdata);
     func_in read(addr) : rdata;
 }
 
 module XorStorage<const DEPTH> {
-    [8] reg cells[DEPTH] = 0;
+    reg cells[DEPTH][8] = 0;
 
     func write {
         cells[addr] := wdata ^ 8'd15;
@@ -47,7 +47,7 @@ module XorStorage<const DEPTH> {
 
 declare StorageClient<T, const DEPTH, Bank : StorageProto<T, DEPTH> = RegStorage<T, DEPTH>> {
     const AW = _clog2(DEPTH);
-    input [AW] idx;
+    input idx[AW];
     input T din;
     input we;
     output T dout;
@@ -63,16 +63,16 @@ module StorageClient<T, const DEPTH, Bank : StorageProto<T, DEPTH> = RegStorage<
 }
 
 declare ProtoConformMod {
-    input [2] addr;
-    input [8] val;
+    input addr[2];
+    input val[8];
     input we;
-    output [8] reg_out;
-    output [8] xor_out;
+    output reg_out[8];
+    output xor_out[8];
 }
 
 module ProtoConformMod {
-    StorageClient<[8], 4> default_client;
-    StorageClient<[8], 4, XorStorage<4>> custom_client;
+    StorageClient<bit<8>, 4> default_client;
+    StorageClient<bit<8>, 4, XorStorage<4>> custom_client;
 
     default_client.idx = addr;
     default_client.din = val;

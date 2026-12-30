@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- BEGIN NSX SPEC
--- NSX-8.7-004 `[SHALL]` 要素数 `N` の内部配列（`T wire arr[N]`、`T reg arr[N]`、および構造体変数のメンバ配列）に対する実行時信号式 `idx` を用いた読み出し `arr[idx]` は、`idx` を高々1回評価した上で、`0 <= idx < N` のとき第 `idx` 要素の値を返し、`idx >= N` のとき値を不定としなければならない。
+-- NSX-8.7-004 `[SHALL]` 要素数 `N` の内部配列（`wire arr[N][W]`・`T wire arr[N]`、`reg arr[N][W]`・`T reg arr[N]`、および構造体変数のメンバ配列）に対する実行時信号式 `idx` を用いた読み出し `arr[idx]` は、`idx` を高々1回評価した上で、`0 <= idx < N` のとき第 `idx` 要素の値を返し、`idx >= N` のとき値を不定としなければならない。
 -- END NSX SPEC
 
 import NSX.FourState

@@ -1,8 +1,8 @@
 import math_lib::PRIV_FACTOR;
 
 declare PrivImportRejectMod {
-    input [8] a;
-    output [8] y;
+    input a[8];
+    output y[8];
 }
 
 module PrivImportRejectMod {

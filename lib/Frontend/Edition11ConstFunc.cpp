@@ -21,13 +21,35 @@ namespace {
 bool validateConstFuncDeclPurity(Edition11Lowerer &low, const StmtAST *st) {
   const auto &di = st->declItem;
   if (di.kind == DeclItemAST::Kind::Const ||
-      di.kind == DeclItemAST::Kind::Wire ||
-      di.kind == DeclItemAST::Kind::Variable ||
       di.kind == DeclItemAST::Kind::Integer) {
     return true;
   }
-  if (di.kind == DeclItemAST::Kind::StructVar && !di.structVar.isReg)
-    return true;
+  if (di.kind == DeclItemAST::Kind::Wire ||
+      di.kind == DeclItemAST::Kind::Variable) {
+    bool hasArr = std::any_of(di.wires.begin(), di.wires.end(),
+                              [](const SignalDeclAST &w) {
+                                return w.arrayCountExpr != nullptr;
+                              });
+    if (!hasArr)
+      return true;
+    low.diag().error("E4035", "sema", st->loc,
+                     "local arrays are not supported inside 'const func'",
+                     "NSX-8.8-002");
+    return false;
+  }
+  if (di.kind == DeclItemAST::Kind::StructVar && !di.structVar.isReg) {
+    bool hasArr = std::any_of(di.structVar.vars.begin(),
+                              di.structVar.vars.end(),
+                              [](const StructVarItemAST &v) {
+                                return v.countExpr != nullptr;
+                              });
+    if (!hasArr)
+      return true;
+    low.diag().error("E4035", "sema", st->loc,
+                     "local arrays are not supported inside 'const func'",
+                     "NSX-8.8-002");
+    return false;
+  }
   low.addReq("NSX-8.8-002");
   low.diag().error("E4035", "sema", st->loc,
                    "stateful or hierarchical declarations are not permitted "

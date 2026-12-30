@@ -517,6 +517,8 @@ struct GenericMarkerStateFmt {
       return false;
     if (p1->kind == FmtTok::Kind::Punct && p1->text == "::")
       return true;
+    if (p1->kind == FmtTok::Kind::Word && p1->text == "bit")
+      return true;
     if (p1->kind != FmtTok::Kind::Word ||
         isNonTypeKeywordForGenericFmt(p1->text)) {
       return false;

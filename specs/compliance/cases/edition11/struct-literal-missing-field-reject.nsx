@@ -1,6 +1,6 @@
 struct Pair {
-    [4] hi;
-    [4] lo;
+    hi[4];
+    lo[4];
 };
 
 declare MissingFieldMod {

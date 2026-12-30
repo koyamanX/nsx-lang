@@ -5,8 +5,8 @@ declare BusProto<T> {
 }
 
 declare NonConformingBus {
-    input [4] req;
-    output [4] resp;
+    input req[4];
+    output resp[4];
     func_in xfer(req) : resp;
 }
 
@@ -16,19 +16,19 @@ module NonConformingBus {
     }
 }
 
-declare Client<B : BusProto<[8]>> {
-    input [8] x;
-    output [8] y;
+declare Client<B : BusProto<bit<8>>> {
+    input x[8];
+    output y[8];
 }
 
-module Client<B : BusProto<[8]>> {
+module Client<B : BusProto<bit<8>>> {
     B bus;
     y = bus.xfer(x);
 }
 
 declare NonConformTop {
-    input [8] x;
-    output [8] y;
+    input x[8];
+    output y[8];
 }
 
 module NonConformTop {

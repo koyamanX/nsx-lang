@@ -1,6 +1,6 @@
 declare Probe {
-    input [4] match;
-    output [4] y;
+    input match[4];
+    output y[4];
 }
 
 module Probe {

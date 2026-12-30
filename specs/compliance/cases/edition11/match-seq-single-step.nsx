@@ -1,11 +1,11 @@
 declare SeqMatch {
-    input [2] sel;
-    output [8] q;
+    input sel[2];
+    output q[8];
     func_in start(sel);
 }
 
 module SeqMatch {
-    [8] reg r = 8'd0;
+    reg r[8] = 8'd0;
 
     q = r;
 

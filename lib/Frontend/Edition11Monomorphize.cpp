@@ -403,6 +403,9 @@ private:
                                  std::vector<std::unique_ptr<StmtAST>> &out);
   void transformStmtExprFields(const StmtAST *st, const SubstContext11 &ctx,
                                StmtAST &ns);
+  void transformWireList(const std::vector<SignalDeclAST> &src,
+                         SubstContext11 &ctx,
+                         std::vector<SignalDeclAST> &dst);
   void transformStmtChildStmts(const StmtAST *st, SubstContext11 &ctx,
                                bool isGenericContext, StmtAST &ns);
   void transformRegOrVarList(const std::vector<RegDeclAST> &src,
@@ -665,10 +668,12 @@ bool Edition11Monomorphizer::bindTypeParam(const GenericParamAST &gp,
     FeAPInt wv(256, 0);
     if (!evalConstIntInCtx(arg.widthExpr.get(), callerCtx, wv) ||
         wv.isNegative() || wv.isZero() || wv.getActiveBits() > 16U) {
+      // @req NSX-8.6-007
+      addReq("NSX-8.6-007");
       diag_.error("E4011", "sema", arg.loc,
-                  "bitwidth in generic type argument '[W]' for '" + gp.name +
+                  "bitwidth in generic type argument 'bit<W>' for '" + gp.name +
                       "' must be a positive compile-time integer",
-                  "NSX-8.9-002");
+                  "NSX-8.6-007");
       return false;
     }
     out.typeVal.isBits = true;
@@ -677,8 +682,8 @@ bool Edition11Monomorphizer::bindTypeParam(const GenericParamAST &gp,
   }
   if (arg.targetName.empty()) {
     diag_.error("E4035", "sema", arg.loc,
-                "expected value type ('[W]', 'struct', or 'enum') for generic "
-                "type parameter '" +
+                "expected value type ('bit', 'bit<W>', 'struct', or 'enum') "
+                "for generic type parameter '" +
                     gp.name + "'",
                 "NSX-8.9-002");
     return false;
@@ -1656,15 +1661,10 @@ PortDeclAST Edition11Monomorphizer::transformPortDecl(
     }
   }
   for (const auto &sig : p.signals) {
-    SignalDeclAST ns;
-    ns.name = sig.name;
-    ns.loc = sig.loc;
-    ns.width = sig.width;
-    ns.hasExplicitWidth = sig.hasExplicitWidth;
-    ns.widthLoc = sig.widthLoc;
-    if (sig.widthExpr)
-      ns.widthExpr = transformExpr(sig.widthExpr.get(), ctx);
-    out.signals.push_back(std::move(ns));
+    out.signals.push_back(copySignalDeclMeta11(
+        sig, sig.widthExpr ? transformExpr(sig.widthExpr.get(), ctx) : nullptr,
+        sig.arrayCountExpr ? transformExpr(sig.arrayCountExpr.get(), ctx)
+                           : nullptr));
   }
   return out;
 }
@@ -1801,31 +1801,17 @@ DeclareAST Edition11Monomorphizer::buildConcreteDeclare(
   return out;
 }
 
-namespace {
-
-SignalDeclAST transformSignalDecl11(const SignalDeclAST &s,
-                                    std::unique_ptr<ExprAST> newWidthExpr) {
-  SignalDeclAST ns;
-  ns.name = s.name;
-  ns.loc = s.loc;
-  ns.width = s.width;
-  ns.hasExplicitWidth = s.hasExplicitWidth;
-  ns.widthLoc = s.widthLoc;
-  ns.widthExpr = std::move(newWidthExpr);
-  return ns;
-}
-
-} // namespace
-
 void Edition11Monomorphizer::transformRegOrVarList(
     const std::vector<RegDeclAST> &src, SubstContext11 &ctx,
     std::vector<RegDeclAST> &dst) {
   for (const auto &r : src) {
     ctx.shadowedNames.insert(r.sig.name);
     RegDeclAST nr;
-    nr.sig = transformSignalDecl11(
+    nr.sig = copySignalDeclMeta11(
         r.sig,
-        r.sig.widthExpr ? transformExpr(r.sig.widthExpr.get(), ctx) : nullptr);
+        r.sig.widthExpr ? transformExpr(r.sig.widthExpr.get(), ctx) : nullptr,
+        r.sig.arrayCountExpr ? transformExpr(r.sig.arrayCountExpr.get(), ctx)
+                             : nullptr);
     nr.hasInit = r.hasInit;
     nr.hasMemberInitList = r.hasMemberInitList;
     nr.initLoc = r.initLoc;
@@ -1970,20 +1956,28 @@ void Edition11Monomorphizer::transformSubmoduleDecl(const SubmodDeclAST &sm,
   }
 }
 
+void Edition11Monomorphizer::transformWireList(
+    const std::vector<SignalDeclAST> &src, SubstContext11 &ctx,
+    std::vector<SignalDeclAST> &dst) {
+  for (const auto &w : src) {
+    ctx.shadowedNames.insert(w.name);
+    dst.push_back(copySignalDeclMeta11(
+        w, w.widthExpr ? transformExpr(w.widthExpr.get(), ctx) : nullptr,
+        w.arrayCountExpr ? transformExpr(w.arrayCountExpr.get(), ctx)
+                         : nullptr));
+  }
+}
+
 bool Edition11Monomorphizer::transformDeclItem(const DeclItemAST &di,
                                                SubstContext11 &ctx,
                                                DeclItemAST &out) {
   out.kind = di.kind;
   switch (di.kind) {
   case DeclItemAST::Kind::Wire:
-    for (const auto &w : di.wires) {
-      ctx.shadowedNames.insert(w.name);
-      out.wires.push_back(transformSignalDecl11(
-          w, w.widthExpr ? transformExpr(w.widthExpr.get(), ctx) : nullptr));
-    }
+  case DeclItemAST::Kind::Variable:
+    transformWireList(di.wires, ctx, out.wires);
     return true;
   case DeclItemAST::Kind::Reg:
-  case DeclItemAST::Kind::Variable:
     transformRegOrVarList(di.regs, ctx, out.regs);
     return true;
   case DeclItemAST::Kind::Mem:
@@ -2013,7 +2007,7 @@ bool Edition11Monomorphizer::transformDeclItem(const DeclItemAST &di,
   case DeclItemAST::Kind::Integer:
     for (const auto &nd : di.nameDecls) {
       ctx.shadowedNames.insert(nd.name);
-      out.nameDecls.push_back(transformSignalDecl11(
+      out.nameDecls.push_back(copySignalDeclMeta11(
           nd, nd.widthExpr ? transformExpr(nd.widthExpr.get(), ctx) : nullptr));
     }
     return true;

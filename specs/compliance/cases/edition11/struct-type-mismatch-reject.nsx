@@ -1,11 +1,11 @@
 struct PairA {
-    [4] a;
-    [4] b;
+    a[4];
+    b[4];
 };
 
 struct PairB {
-    [4] a;
-    [4] b;
+    a[4];
+    b[4];
 };
 
 declare MismatchStructMod {

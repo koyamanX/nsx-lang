@@ -1,34 +1,34 @@
 struct Slot {
-    [8] data;
+    data[8];
     valid;
 };
 
 declare ArrayDynMod {
-    input [8] in_arr[2];
-    output [8] out_arr[2];
-    input [2] rd_idx;
-    input [2] wr_idx;
-    input [8] wr_data;
-    output [8] dyn_rd;
-    output [4] idx_evals;
-    output [4] rhs_evals;
-    output [8] seq_tag;
-    input [8] req_val[2];
-    output [8] req_ret[2];
+    input in_arr[2][8];
+    output out_arr[2][8];
+    input rd_idx[2];
+    input wr_idx[2];
+    input wr_data[8];
+    output dyn_rd[8];
+    output idx_evals[4];
+    output rhs_evals[4];
+    output seq_tag[8];
+    input bit<8> req_val[2];
+    output req_ret[2][8];
     func_in push[2](req_val) : req_ret;
     func_in dyn_write(wr_idx, wr_data);
 }
 
 module ArrayDynMod {
     Slot reg slots[3] = Slot { data = 8'd0, valid = 1'b0 };
-    [4] reg idx_cnt = 4'd0;
-    [4] reg rhs_cnt = 4'd0;
-    [8] reg tag_r = 8'd0;
-    [8] wire bump_arg[2];
-    [8] wire bump_ret[2];
+    reg idx_cnt[4] = 4'd0;
+    reg rhs_cnt[4] = 4'd0;
+    reg tag_r[8] = 8'd0;
+    wire bump_arg[2][8];
+    bit<8> wire bump_ret[2];
     func_self bump[2](bump_arg) : bump_ret;
-    [2] wire sampled_wr_idx;
-    [8] wire sampled_wr_rhs;
+    wire sampled_wr_idx[2];
+    wire sampled_wr_rhs[8];
     func_self sample_idx() : sampled_wr_idx;
     func_self sample_rhs() : sampled_wr_rhs;
 

@@ -5,17 +5,17 @@ enum Kind {
 }
 
 declare MatchMod {
-    input [4] code;
+    input code[4];
     input Kind k;
     input eval_en;
-    output [8] expr_out;
-    output [8] tuple_out;
-    output [4] calls;
+    output expr_out[8];
+    output tuple_out[8];
+    output calls[4];
 }
 
 module MatchMod {
-    [4] reg call_cnt = 4'd0;
-    [4] wire sampled_ret;
+    reg call_cnt[4] = 4'd0;
+    wire sampled_ret[4];
     func_self sample_code() : sampled_ret;
 
     func sample_code {

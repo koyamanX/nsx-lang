@@ -1,11 +1,11 @@
-struct BadDefaultOrder<T = [8], U> {
+struct BadDefaultOrder<T = bit<8>, U> {
     T first;
     U second;
 };
 
 declare Top {
-    input [8] a;
-    output [8] y;
+    input a[8];
+    output y[8];
 }
 
 module Top {

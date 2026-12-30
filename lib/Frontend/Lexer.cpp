@@ -163,13 +163,14 @@ constexpr std::array<OneCharSym, 25> kOneCharSyms = {{
     {'>', TokKind::Gt, ">"},
 }};
 
-constexpr std::array<KeywordEntry, 6> kEdition11Keywords = {{
+constexpr std::array<KeywordEntry, 7> kEdition11Keywords = {{
     {"enum", TokKind::KwEnum},
     {"match", TokKind::KwMatch},
     {"const", TokKind::KwConst},
     {"pub", TokKind::KwPub},
     {"in", TokKind::KwIn},
     {"import", TokKind::KwImport},
+    {"bit", TokKind::KwBit},
 }};
 
 std::optional<TokKind> lookupKeywordKind(std::string_view ident) {

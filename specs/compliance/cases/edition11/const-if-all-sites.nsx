@@ -2,21 +2,21 @@ const ENABLE_EXTRA = 1;
 const MODE = 2;
 
 struct Frame {
-    [4] head;
+    head[4];
     const if (ENABLE_EXTRA) {
-        [4] tail;
+        tail[4];
     } else {
-        [8] unused_bad;
+        unused_bad[8];
     }
 };
 
 declare ConstIfMod {
-    input [4] a;
-    input [4] b;
+    input a[4];
+    input b[4];
     const if (ENABLE_EXTRA) {
-        output [8] out_val;
+        output out_val[8];
     } else {
-        output [4] out_narrow;
+        output out_narrow[4];
     }
 }
 

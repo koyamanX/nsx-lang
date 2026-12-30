@@ -1,5 +1,5 @@
 declare BadConstFor {
-    output [4] y;
+    output y[4];
 }
 
 module BadConstFor {

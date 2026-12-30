@@ -5,7 +5,7 @@ enum Color {
 
 declare BadMix {
     input Color c;
-    output [2] y;
+    output y[2];
 }
 
 module BadMix {

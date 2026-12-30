@@ -1,34 +1,34 @@
 struct Pair {
-    [4] hi;
-    [4] lo;
+    bit<4> hi;
+    lo[4];
 };
 
 declare PrefixMod {
-    input [4] a;
-    input [4] b;
-    input step;
-    output [8] uext;
-    output [8] sext;
-    output [8] saved;
+    input bit<4> a;
+    input b[4];
+    input bit step;
+    output bit<8> uext;
+    output sext[8];
+    output saved[8];
 }
 
 module PrefixMod {
-    [8] wire joined;
-    [8] reg acc = 8'h12;
+    bit<8> wire joined;
+    bit<8> reg acc = 8'h12;
     Pair wire pw;
 
     pw.hi = a;
     pw.lo = b;
     joined = pw;
-    uext = [8]'(a);
-    sext = [8]#(a);
+    uext = bit<8>'(a);
+    sext = bit<8>#(a);
     if (step) {
         acc := joined;
     }
     saved = acc;
 }
 
-// SPEC: NSX-8.1-001, NSX-8.1-003, NSX-8.1-004, EBNF-100, EBNF-103, EBNF-108
+// SPEC: NSX-8.1-001, NSX-8.1-003, NSX-8.1-004, NSX-8.6-007, EBNF-100, EBNF-103, EBNF-106, EBNF-108, EBNF-112
 // EDITION: 1.1
 // EXPECT: accept
 // TOP: PrefixMod

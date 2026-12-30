@@ -7,7 +7,7 @@ const func compute_width(integer n) : integer {
     return acc;
 }
 
-func clamp_nonzero([8] x) : [8] {
+func clamp_nonzero(bit<8> x) : bit<8> {
     if (x == 8'd0) {
         return 8'd1;
     }
@@ -19,28 +19,28 @@ const OUT_W = compute_width(3) + 2;
 declare ConstFuncMod {
     const BIAS = 8'd10;
 
-    const func add_bias([8] v) : [8] {
-        [8] wire t;
+    const func add_bias(bit<8> v) : bit<8> {
+        wire t[8];
         t = clamp_nonzero(v);
         return t + BIAS;
     }
 
-    input [8] x;
+    input x[8];
     input en;
-    output [OUT_W] y;
-    output [4] arg_evals;
+    output y[OUT_W];
+    output arg_evals[4];
 }
 
 module ConstFuncMod {
-    const func scale_local([8] a, [8] b) : [8] {
+    const func scale_local(bit<8> a, bit<8> b) : bit<8> {
         match (a) {
             8'd0 => return b,
             _ => return a + b,
         }
     }
 
-    [4] reg cnt = 4'd0;
-    [8] wire sx;
+    reg cnt[4] = 4'd0;
+    wire sx[8];
     func_self read_x() : sx;
 
     func read_x {

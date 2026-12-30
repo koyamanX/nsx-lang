@@ -1,12 +1,12 @@
 declare BadPrefix {
-    output [8] y;
+    output y[8];
 }
 
 module BadPrefix {
-    [0] wire w;
+    bit<0> wire w;
     y = 8'd0;
 }
 
-// SPEC: NSX-8.1-001, EBNF-103
+// SPEC: NSX-8.1-001, NSX-8.6-007, EBNF-103, EBNF-112
 // EDITION: 1.1
 // EXPECT: reject

@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Generic Edition 1.1 show-ahead (FWFT) synchronous FIFO for arbitrary value type T.
-pub declare SyncFifo<T = [8], const DEPTH = 4> {
+pub declare SyncFifo<T = bit<8>, const DEPTH = 4> {
     const PTR_W = _clog2(DEPTH);
     const CNT_W = _clog2(DEPTH + 1);
     input enq, deq;
     input T wdata;
     output T rdata;
     output full, empty;
-    output [CNT_W] count;
+    output count[CNT_W];
 }
 
-pub module SyncFifo<T = [8], const DEPTH = 4> {
+pub module SyncFifo<T = bit<8>, const DEPTH = 4> {
     T reg slots[DEPTH] = 0;
-    [PTR_W] reg wptr = 0;
-    [PTR_W] reg rptr = 0;
-    [CNT_W] reg cnt = 0;
+    reg wptr[PTR_W] = 0;
+    reg rptr[PTR_W] = 0;
+    reg cnt[CNT_W] = 0;
     wire empty_i, full_i, do_pop, do_push;
-    [PTR_W] wire next_wptr, next_rptr;
+    wire next_wptr[PTR_W], next_rptr[PTR_W];
 
-    empty_i = (cnt == [CNT_W]'(0));
-    full_i = (cnt == [CNT_W]'(DEPTH));
+    empty_i = (cnt == CNT_W'(0));
+    full_i = (cnt == CNT_W'(DEPTH));
     do_pop = deq & ~empty_i;
     do_push = enq & (~full_i | do_pop);
-    next_wptr = if (wptr == [PTR_W]'(DEPTH - 1))[PTR_W]'(0) else(wptr + [PTR_W]'(1));
-    next_rptr = if (rptr == [PTR_W]'(DEPTH - 1))[PTR_W]'(0) else(rptr + [PTR_W]'(1));
+    next_wptr = if (wptr == PTR_W'(DEPTH - 1)) PTR_W'(0) else(wptr + PTR_W'(1));
+    next_rptr = if (rptr == PTR_W'(DEPTH - 1)) PTR_W'(0) else(rptr + PTR_W'(1));
 
     if (do_push) {
         slots[wptr] := wdata;
@@ -33,9 +33,9 @@ pub module SyncFifo<T = [8], const DEPTH = 4> {
         rptr := next_rptr;
     }
     if (do_push & ~do_pop) {
-        cnt := cnt + [CNT_W]'(1);
+        cnt := cnt + CNT_W'(1);
     } else if (~do_push & do_pop) {
-        cnt := cnt - [CNT_W]'(1);
+        cnt := cnt - CNT_W'(1);
     }
 
     rdata = slots[rptr];
@@ -46,14 +46,14 @@ pub module SyncFifo<T = [8], const DEPTH = 4> {
 
 declare SyncFifoVerifyDefault {
     input enq, deq;
-    input [8] wdata;
-    output [8] rdata;
+    input wdata[8];
+    output rdata[8];
     output full, empty;
-    output [3] count;
+    output count[3];
 }
 
 module SyncFifoVerifyDefault {
-    SyncFifo<[8], 4> inner;
+    SyncFifo<bit<8>, 4> inner;
 
     inner.enq = enq;
     inner.deq = deq;

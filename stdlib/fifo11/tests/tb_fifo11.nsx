@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 struct FifoPkt {
-    [4] tag;
-    [8] data;
+    tag[4];
+    data[8];
 };
 
 declare TbSyncFifo11 simulation {
@@ -10,8 +10,8 @@ declare TbSyncFifo11 simulation {
 
 module TbSyncFifo11 {
     SyncFifo<FifoPkt, 3> dut;
-    [4] reg cyc = 4'd0;
-    [4] reg pass_cnt = 4'd0;
+    reg cyc[4] = 4'd0;
+    reg pass_cnt[4] = 4'd0;
 
     cyc := cyc + 4'd1;
 

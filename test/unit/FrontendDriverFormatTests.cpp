@@ -443,16 +443,16 @@ bool testEdition11FormatIdempotence(std::string &formattedOut) {
       "#[encoding(gray)]\n"
       "enum   Phase{P0,P1,P2,P3}\n"
       "const   W=4;\n"
-      "declare Top11{input Phase p;input [W] a;output [W] y;}\n"
+      "declare Top11{input Phase p;input bit<W> a;output y[W];}\n"
       "module Top11{\n"
-      "[W] variable acc;\n"
-      "[W] wire tmp;\n"
+      "bit<W> variable acc;\n"
+      "wire tmp[W];\n"
       "acc=4'd0;\n"
       "const for(i in 0..W){if(a[i]){acc=acc|(4'd1<<i);}}\n"
       "tmp=acc;\n"
       "#[exhaustive]\n"
       "y=match(p,tmp){\n"
-      "(Phase::P0,4'b10?" "?)=>[W]'(2'd1),\n"
+      "(Phase::P0,4'b10?" "?)=>bit<W>'(2'd1),\n"
       "(Phase::P0,0..=7|12..=15)=>4'd2,\n"
       "(Phase::P1|Phase::P2|Phase::P3,0..=15)=>tmp,\n"
       "_=>4'd0,\n"
@@ -462,8 +462,8 @@ bool testEdition11FormatIdempotence(std::string &formattedOut) {
   std::string fmt2 = formatNsxSource(formattedOut);
   CHECK(!formattedOut.empty());
   CHECK(formattedOut == fmt2);
-  CHECK(formattedOut.find("input [W] a;") != std::string::npos);
-  CHECK(formattedOut.find("[W]'(2'd1)") != std::string::npos);
+  CHECK(formattedOut.find("input bit<W> a;") != std::string::npos);
+  CHECK(formattedOut.find("bit<W>'(2'd1)") != std::string::npos);
   CHECK(formattedOut.find("0..=7 | 12..=15") != std::string::npos);
   return true;
 }
@@ -519,27 +519,27 @@ bool testEdition11FormatAndEmitNslRoundTrip() {
 
 bool testEdition11Phase2StructsArraysConstFunc() {
   const std::string src =
-      "struct Hdr{[4] tag;[4] flags;};\n"
-      "struct Pkt{Hdr hdr;[8] data[2];};\n"
+      "struct Hdr{tag[4];flags[4];};\n"
+      "struct Pkt{Hdr hdr;data[2][8];};\n"
       "const PW=_widthof(Pkt);\n"
       "const IW=_clog2(4);\n"
-      "const func next_tag([4] x):[4]{\n"
-      "[4] wire t;\n"
+      "const func next_tag(bit<4> x):bit<4>{\n"
+      "wire t[4];\n"
       "t=x+4'd1;\n"
       "if(t==4'd0){return 4'd1;}\n"
       "return t;\n"
       "}\n"
       "declare P2Mod{\n"
       "input Pkt pin;output Pkt pout;\n"
-      "input [8] ain[2];input [IW] idx;\n"
-      "input [8] pval[2];output [8] pret[2];\n"
+      "input ain[2][8];input idx[IW];\n"
+      "input pval[2][8];output pret[2][8];\n"
       "func_in push[2](pval):pret;\n"
-      "output [PW] raw;\n"
+      "output raw[PW];\n"
       "}\n"
       "module P2Mod{\n"
       "Pkt reg cur=0;\n"
       "Pkt mem tbl[4]={0};\n"
-      "[8] reg slots[4]=0;\n"
+      "reg slots[4][8]=0;\n"
       "const for(k in 0..2){\n"
       "func push[k]{slots[2'(k)]:=pval[k];return pval[k]+ain[k];}\n"
       "}\n"
@@ -550,7 +550,7 @@ bool testEdition11Phase2StructsArraysConstFunc() {
       "cur.data[1]:=ain[1];\n"
       "tbl[idx]:=pin;\n"
       "pout=Pkt{hdr=h,data=cur.data};\n"
-      "raw=[PW]'(tbl[idx]);\n"
+      "raw=PW'(tbl[idx]);\n"
       "}\n";
 
   std::string fmt1 = formatNsxSource(src);
@@ -559,19 +559,20 @@ bool testEdition11Phase2StructsArraysConstFunc() {
   CHECK(fmt1 == fmt2);
   CHECK(fmt1.find("const func next_tag") != std::string::npos);
   CHECK(fmt1.find("Pkt mem tbl[4]") != std::string::npos);
+  CHECK(fmt1.find("reg slots[4][8]") != std::string::npos);
   return verifyEdition11CompileAndPureNslRoundTrip("p2.nsx", fmt1);
 }
 
 bool testEdition11Phase3GenericsAndProtocols() {
   const std::string src =
-      "enum Resp<const W=2>:[W]{Idle=0,Ok=1,Err=(1<<W)-1,}\n"
-      "struct Box<T,const TW=4>{[TW] tag;T val;};\n"
-      "const func wrap<T,const TW=4>([TW] t,T v):Box<T,TW>{\n"
+      "enum Resp<const W=2>:bit<W>{Idle=0,Ok=1,Err=(1<<W)-1,}\n"
+      "struct Box<T,const TW=4>{tag[TW];T val;};\n"
+      "const func wrap<T,const TW=4>(bit<TW> t,T v):Box<T,TW>{\n"
       "return Box::<T,TW>{tag=t,val=v};\n"
       "}\n"
       "declare StoreProto<T,const D>{\n"
       "const AW=_clog2(D);\n"
-      "input [AW] addr;input T wdata;output T rdata;\n"
+      "input addr[AW];input T wdata;output T rdata;\n"
       "func_in wr(addr,wdata);func_in rd(addr):rdata;\n"
       "}\n"
       "module RegStore<T,const D>:StoreProto<T,D>{\n"
@@ -581,7 +582,7 @@ bool testEdition11Phase3GenericsAndProtocols() {
       "}\n"
       "declare Holder<T,const D,Bank:StoreProto<T,D>=RegStore<T,D>>{\n"
       "const AW=_clog2(D);\n"
-      "input [AW] idx;input T din;input we;output T dout;\n"
+      "input idx[AW];input T din;input we;output T dout;\n"
       "}\n"
       "module Holder<T,const D,Bank:StoreProto<T,D>=RegStore<T,D>>{\n"
       "Bank b;\n"
@@ -589,32 +590,32 @@ bool testEdition11Phase3GenericsAndProtocols() {
       "dout=b.rd(idx);\n"
       "}\n"
       "declare P3Top{\n"
-      "input [2] a;input [8] v;input we;output [8] y;output [4] nw;\n"
+      "input a[2];input v[8];input we;output y[8];output nw[4];\n"
       "}\n"
       "module P3Top{\n"
-      "Holder<Box<[8],4>,4> h;\n"
-      "Box<Box<[4],2>,4> wire nested;\n"
-      "nested=wrap::<Box<[4],2>,4>(4'd1,Box::<[4],2>{tag=2'd1,val=4'd9});\n"
-      "h.idx=a;h.din=wrap::<[8],4>(4'd3,v);h.we=we;\n"
+      "Holder<Box<bit<8>,4>,4> h;\n"
+      "Box<Box<bit<4>,2>,4> wire nested;\n"
+      "nested=wrap::<Box<bit<4>,2>,4>(4'd1,Box::<bit<4>,2>{tag=2'd1,val=4'd9});\n"
+      "h.idx=a;h.din=wrap::<bit<8>,4>(4'd3,v);h.we=we;\n"
       "y=match(Resp::<3>::Ok){Resp::<3>::Ok=>h.dout.val,_=>8'd0};\n"
-      "nw=nested.val.val+4'(_widthof(Box<[4],2>)-6);\n"
+      "nw=nested.val.val+4'(_widthof(Box<bit<4>,2>)-6);\n"
       "}\n";
 
   std::string fmt1 = formatNsxSource(src);
   std::string fmt2 = formatNsxSource(fmt1);
   CHECK(!fmt1.empty());
   CHECK(fmt1 == fmt2);
-  CHECK(fmt1.find("Box<Box<[4], 2>, 4> wire nested;") != std::string::npos);
-  CHECK(fmt1.find("wrap::<Box<[4], 2>, 4>(") != std::string::npos);
-  CHECK(fmt1.find("_widthof(Box<[4], 2>)") != std::string::npos);
+  CHECK(fmt1.find("Box<Box<bit<4>, 2>, 4> wire nested;") != std::string::npos);
+  CHECK(fmt1.find("wrap::<Box<bit<4>, 2>, 4>(") != std::string::npos);
+  CHECK(fmt1.find("_widthof(Box<bit<4>, 2>)") != std::string::npos);
   return verifyEdition11CompileAndPureNslRoundTrip("p3.nsx", fmt1, 3);
 }
 
-bool testEdition11Phase4PackagesAndImports() {
+bool testEdition11ImportFormatting() {
   const std::string rawImport =
       "import math_pkg::{Op,Pair,apply};\n"
       "import pipe_pkg::*;\n"
-      "declare T{input [8] a;output [8] y;}\n"
+      "declare T{input a[8];output y[8];}\n"
       "module T{y=a;}\n";
   std::string fmt1 = formatNsxSource(rawImport);
   std::string fmt2 = formatNsxSource(fmt1);
@@ -623,6 +624,12 @@ bool testEdition11Phase4PackagesAndImports() {
   CHECK(fmt1.find("import math_pkg::{ Op, Pair, apply };") !=
         std::string::npos);
   CHECK(fmt1.find("import pipe_pkg::*;") != std::string::npos);
+  return true;
+}
+
+bool testEdition11Phase4PackagesAndImports() {
+  if (!testEdition11ImportFormatting())
+    return false;
 
   PreprocessorOptions pp;
   pp.edition = LanguageEdition::V1_1;
@@ -635,17 +642,17 @@ bool testEdition11Phase4PackagesAndImports() {
       "math.nsx",
       "const PRIV = 8'd4;\n"
       "pub const BIAS = 8'd3;\n"
-      "pub const func add_bias([8] v) : [8] { return v + PRIV + BIAS; }\n",
+      "pub const func add_bias(bit<8> v) : bit<8> { return v + PRIV + BIAS; }\n",
       pp, diag, reqs);
   SourceUnitAST uHelper = parseSingleSourceSyntax(
       "helper.nsx",
       "const PRIV = 8'd10;\n"
-      "const func local_inc([8] v) : [8] { return v + PRIV; }\n",
+      "const func local_inc(bit<8> v) : bit<8> { return v + PRIV; }\n",
       pp, diag, reqs);
   SourceUnitAST uTop = parseSingleSourceSyntax(
       "top.nsx",
       "import math_pkg::{ BIAS, add_bias };\n"
-      "declare RootMod { input [8] x; output [8] y; }\n"
+      "declare RootMod { input x[8]; output y[8]; }\n"
       "module RootMod { y = local_inc(add_bias(x)) + BIAS; }\n",
       pp, diag, reqs);
   CHECK(!diag.hasError);

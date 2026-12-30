@@ -1,7 +1,7 @@
 const BAD_CLOG = _clog2(0);
 
 declare BadClogMod {
-    output [4] y;
+    output y[4];
 }
 
 module BadClogMod {

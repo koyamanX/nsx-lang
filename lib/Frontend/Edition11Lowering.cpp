@@ -992,8 +992,10 @@ Edition11Lowerer::PortPrefixType11 Edition11Lowerer::resolvePortTypePrefix11(
     FeAPInt wv(256, 0);
     if (evalConstIntVal(p.prefixWidthExpr.get(), cEnv, wv)) {
       if (wv.isNegative() || wv.isZero() || wv.getActiveBits() > 16U) {
+        // @req NSX-8.6-007
+        addReq("NSX-8.6-007");
         diag_.error("E4011", "sema", p.prefixWidthLoc,
-                    "port bitwidth must be at least 1");
+                    "port bitwidth must be at least 1", "NSX-8.6-007");
       } else {
         pfx.type = SigType11{SigType11::Kind::Bits,
                              static_cast<unsigned>(wv.getZExtValue()), ""};
@@ -1060,6 +1062,36 @@ unsigned populatePostfixPortSignalWidth11(
   return 1U;
 }
 
+bool eval2DArrayDims11(
+    Edition11Lowerer &low, const SignalDeclAST &sig,
+    const std::unordered_map<std::string, ConstValue11> &cEnv,
+    const ModuleLoweringEnv11 *modEnv, unsigned &cntOut, unsigned &elemWOut) {
+  low.addReq("NSX-8.7-001");
+  FeAPInt cntVal(256, 0);
+  if (!low.evalConstIntVal(sig.arrayCountExpr.get(), cEnv, cntVal, modEnv) ||
+      cntVal.isNegative() || cntVal.isZero() ||
+      cntVal.ugt(FeAPInt(256, 4096))) {
+    low.diag().error("E4011", "sema", sig.arrayCountLoc,
+                     "array element count on '" + sig.name +
+                         "' must be a positive compile-time integer",
+                     "NSX-8.7-001");
+    return false;
+  }
+  FeAPInt wv(256, static_cast<uint64_t>(sig.width), /*isSigned=*/true);
+  bool wOk =
+      !sig.widthExpr || low.evalConstIntVal(sig.widthExpr.get(), cEnv, wv, modEnv);
+  if (!wOk || wv.isNegative() || wv.isZero() || wv.getActiveBits() > 16U) {
+    low.diag().error("E4011", "sema", sig.widthLoc,
+                     "array element bitwidth on '" + sig.name +
+                         "' must be a positive compile-time integer",
+                     "NSX-8.7-001");
+    return false;
+  }
+  cntOut = static_cast<unsigned>(cntVal.getZExtValue());
+  elemWOut = static_cast<unsigned>(wv.getZExtValue());
+  return true;
+}
+
 } // namespace
 
 // @req NSX-8.7-001
@@ -1068,6 +1100,17 @@ void Edition11Lowerer::appendLoweredPortSignal11(
     const std::unordered_map<std::string, ConstValue11> &cEnv,
     DeclareInfo11 &dInfo, std::vector<SignalDeclAST> &outSigs) {
   bool hasPrefix = p.hasPrefixWidth || !p.typeName.empty();
+  if (!hasPrefix && sig.arrayCountExpr) {
+    unsigned cnt = 0;
+    unsigned elemW = 0;
+    if (!eval2DArrayDims11(*this, sig, cEnv, nullptr, cnt, elemW))
+      return;
+    dInfo.portDirs[sig.name] = p.dir;
+    expandIoPortArraySignal11(sig, cnt,
+                              SigType11{SigType11::Kind::Bits, elemW, ""},
+                              dInfo, outSigs);
+    return;
+  }
   if (hasPrefix && sig.hasExplicitWidth) {
     addReq("NSX-8.7-001");
     FeAPInt cntVal(256, static_cast<uint64_t>(sig.width), /*isSigned=*/true);
@@ -1397,6 +1440,50 @@ SigType11 Edition11Lowerer::lookupLhsType(const ExprAST *lhs,
   return {};
 }
 
+bool Edition11Lowerer::tryLowerNamedTypeCastExpr11(const ExprAST *e,
+                                                   ModuleLoweringEnv11 &env,
+                                                   LoweredExprResult11 &out) {
+  if (e->isBracketWidthCast || e->children[0]->kind != ExprAST::Kind::Ident)
+    return false;
+  const std::string &tname = e->children[0]->name;
+  if (enums_.count(tname)) {
+    addReq("NSX-8.3-006");
+    const auto &ei = enums_.at(tname);
+    if (e->isSignedCast) {
+      diag_.error("E4031", "sema", e->loc,
+                  "signed '#' cast cannot target enum '" + ei.name + "'",
+                  "NSX-8.3-006");
+    }
+    auto sub = lowerExpr(e->children[1].get(), env);
+    auto wc = std::make_unique<ExprAST>();
+    wc->kind = ExprAST::Kind::WidthCast;
+    wc->loc = e->loc;
+    wc->castWidth = ei.width;
+    wc->isSignedCast = false;
+    wc->children.push_back(std::move(sub.expr));
+    out = {std::move(wc),
+           SigType11{SigType11::Kind::Enum, ei.width, ei.name}};
+    return true;
+  }
+  if (!structs_.count(tname))
+    return false;
+  const auto &si = structs_.at(tname);
+  if (e->isSignedCast) {
+    diag_.error("E4031", "sema", e->loc,
+                "signed '#' cast cannot target struct '" + si.name + "'");
+  }
+  auto sub = lowerExpr(e->children[1].get(), env);
+  auto wc = std::make_unique<ExprAST>();
+  wc->kind = ExprAST::Kind::WidthCast;
+  wc->loc = e->loc;
+  wc->castWidth = si.totalWidth;
+  wc->isSignedCast = false;
+  wc->children.push_back(std::move(sub.expr));
+  out = {std::move(wc),
+         SigType11{SigType11::Kind::Struct, si.totalWidth, si.name}};
+  return true;
+}
+
 LoweredExprResult11 Edition11Lowerer::lowerWidthCastExpr11(
     const ExprAST *e, ModuleLoweringEnv11 &env) {
   if (e->children.size() == 1) {
@@ -1411,51 +1498,20 @@ LoweredExprResult11 Edition11Lowerer::lowerWidthCastExpr11(
     wc->children.push_back(std::move(sub.expr));
     return {std::move(wc), SigType11{SigType11::Kind::Bits, e->castWidth, ""}};
   }
-  if (!e->isBracketWidthCast && e->children[0]->kind == ExprAST::Kind::Ident) {
-    const std::string &tname = e->children[0]->name;
-    if (enums_.count(tname)) {
-      addReq("NSX-8.3-006");
-      const auto &ei = enums_.at(tname);
-      if (e->isSignedCast) {
-        diag_.error("E4031", "sema", e->loc,
-                    "signed '#' cast cannot target enum '" + ei.name + "'",
-                    "NSX-8.3-006");
-      }
-      auto sub = lowerExpr(e->children[1].get(), env);
-      auto wc = std::make_unique<ExprAST>();
-      wc->kind = ExprAST::Kind::WidthCast;
-      wc->loc = e->loc;
-      wc->castWidth = ei.width;
-      wc->isSignedCast = false;
-      wc->children.push_back(std::move(sub.expr));
-      return {std::move(wc),
-              SigType11{SigType11::Kind::Enum, ei.width, ei.name}};
-    }
-    if (structs_.count(tname)) {
-      const auto &si = structs_.at(tname);
-      if (e->isSignedCast) {
-        diag_.error("E4031", "sema", e->loc,
-                    "signed '#' cast cannot target struct '" + si.name + "'");
-      }
-      auto sub = lowerExpr(e->children[1].get(), env);
-      auto wc = std::make_unique<ExprAST>();
-      wc->kind = ExprAST::Kind::WidthCast;
-      wc->loc = e->loc;
-      wc->castWidth = si.totalWidth;
-      wc->isSignedCast = false;
-      wc->children.push_back(std::move(sub.expr));
-      return {std::move(wc),
-              SigType11{SigType11::Kind::Struct, si.totalWidth, si.name}};
-    }
-  }
+  LoweredExprResult11 namedRes;
+  if (tryLowerNamedTypeCastExpr11(e, env, namedRes))
+    return namedRes;
   auto wExpr = lowerExpr(e->children[0].get(), env);
   auto sub = lowerExpr(e->children[1].get(), env);
   if (sub.type.kind == SigType11::Kind::Enum)
     addReq("NSX-8.3-006");
-  if (auto wv = evalConstInt(e->children[0].get(), env.consts)) {
+  if (auto wv = evalConstInt(e->children[0].get(), env.consts, &env)) {
     if (wv->isNegative() || wv->isZero() || wv->getActiveBits() > 16U) {
+      if (e->isBracketWidthCast)
+        addReq("NSX-8.6-007");
       diag_.error("E4011", "sema", e->loc,
-                  "cast width must be a positive integer");
+                  "cast width must be a positive integer",
+                  e->isBracketWidthCast ? "NSX-8.6-007" : "");
       return {makeIdentExpr("<invalid>", e->loc), {}};
     }
     auto tw = static_cast<unsigned>(wv->getZExtValue());
@@ -1466,6 +1522,13 @@ LoweredExprResult11 Edition11Lowerer::lowerWidthCastExpr11(
     wc->isSignedCast = e->isSignedCast;
     wc->children.push_back(std::move(sub.expr));
     return {std::move(wc), SigType11{SigType11::Kind::Bits, tw, ""}};
+  }
+  if (e->isBracketWidthCast) {
+    addReq("NSX-8.6-007");
+    diag_.error("E4011", "sema", e->loc,
+                "'bit<W>' cast width must be a positive compile-time integer",
+                "NSX-8.6-007");
+    return {makeIdentExpr("<invalid>", e->loc), {}};
   }
   auto wc = std::make_unique<ExprAST>();
   wc->kind = ExprAST::Kind::WidthCast;
@@ -2145,8 +2208,11 @@ void Edition11Lowerer::lowerTypedVarDeclInto(
     FeAPInt wv(256, 0);
     if (!evalConstIntVal(svd.prefixWidthExpr.get(), env.consts, wv, &env) ||
         wv.isNegative() || wv.isZero() || wv.getActiveBits() > 16U) {
+      // @req NSX-8.6-007
+      addReq("NSX-8.6-007");
       diag_.error("E4011", "sema", svd.prefixWidthLoc,
-                  "prefix bitwidth must be a positive compile-time integer");
+                  "'bit<W>' bitwidth must be a positive compile-time integer",
+                  "NSX-8.6-007");
       return;
     }
     resolvedW = static_cast<unsigned>(wv.getZExtValue());
@@ -2282,10 +2348,92 @@ void Edition11Lowerer::lowerModuleConstFuncDecl11(const ConstFuncDefAST &fn,
   }
 }
 
+void Edition11Lowerer::lowerUntypedWireList11(
+    const std::vector<SignalDeclAST> &wires, bool isVariable,
+    ModuleLoweringEnv11 &env, std::vector<SignalDeclAST> &outWires) {
+  for (const auto &s : wires) {
+    if (!s.arrayCountExpr) {
+      outWires.push_back(lowerOneSignalDecl(s, env));
+      continue;
+    }
+    if (isVariable) {
+      addReq("NSX-8.7-001");
+      diag_.error("E4011", "sema", s.arrayCountLoc,
+                  "elaboration 'variable' cannot be declared as an array",
+                  "NSX-8.7-001");
+      continue;
+    }
+    unsigned cnt = 0;
+    unsigned elemW = 0;
+    if (!eval2DArrayDims11(*this, s, env.consts, &env, cnt, elemW))
+      continue;
+    SigType11 elemType{SigType11::Kind::Bits, elemW, ""};
+    ArrayInfo11 ai;
+    ai.kind = ArrayInfo11::Kind::InternalWire;
+    ai.elemType = elemType;
+    ai.count = cnt;
+    for (unsigned k = 0; k < cnt; ++k) {
+      std::string elemName =
+          mangleNsl11Ident(s.name, std::to_string(k), &env.usedNames);
+      ai.elemNames.push_back(elemName);
+      env.sigs[elemName] = elemType;
+      SignalDeclAST sd;
+      sd.name = elemName;
+      sd.loc = s.loc;
+      sd.hasExplicitWidth = (elemW != 1U);
+      sd.width = static_cast<int64_t>(elemW);
+      sd.widthLoc = s.loc;
+      outWires.push_back(std::move(sd));
+    }
+    env.arrays[s.name] = std::move(ai);
+  }
+}
+
 void Edition11Lowerer::lowerRegDeclList11(const std::vector<RegDeclAST> &regs,
                                           ModuleLoweringEnv11 &env,
                                           std::vector<RegDeclAST> &outRegs) {
   for (const auto &r : regs) {
+    if (r.sig.arrayCountExpr) {
+      unsigned cnt = 0;
+      unsigned elemW = 0;
+      if (!eval2DArrayDims11(*this, r.sig, env.consts, &env, cnt, elemW))
+        continue;
+      SigType11 elemType{SigType11::Kind::Bits, elemW, ""};
+      std::unique_ptr<ExprAST> initTpl;
+      if (r.hasInit && r.initExpr) {
+        auto li = lowerExpr(r.initExpr.get(), env);
+        checkTypeCompatibility(elemType, li.type, r.initLoc,
+                               "in register initializer");
+        auto constInit = evalConstExpr(r.initExpr.get(), env.consts, &env);
+        initTpl = constInit
+                      ? makeBitsLitExpr(elemW, constInit->intVal, r.initLoc)
+                      : std::move(li.expr);
+      }
+      ArrayInfo11 ai;
+      ai.kind = ArrayInfo11::Kind::InternalReg;
+      ai.elemType = elemType;
+      ai.count = cnt;
+      for (unsigned k = 0; k < cnt; ++k) {
+        std::string elemName =
+            mangleNsl11Ident(r.sig.name, std::to_string(k), &env.usedNames);
+        ai.elemNames.push_back(elemName);
+        env.sigs[elemName] = elemType;
+        RegDeclAST nr;
+        nr.sig.name = elemName;
+        nr.sig.loc = r.sig.loc;
+        nr.sig.hasExplicitWidth = (elemW != 1U);
+        nr.sig.width = static_cast<int64_t>(elemW);
+        nr.sig.widthLoc = r.sig.loc;
+        if (r.hasInit && initTpl) {
+          nr.hasInit = true;
+          nr.initLoc = r.initLoc;
+          nr.initExpr = cloneExprBasic(initTpl.get());
+        }
+        outRegs.push_back(std::move(nr));
+      }
+      env.arrays[r.sig.name] = std::move(ai);
+      continue;
+    }
     RegDeclAST nr;
     nr.sig = lowerOneSignalDecl(r.sig, env);
     nr.hasInit = r.hasInit;
@@ -2405,11 +2553,15 @@ void Edition11Lowerer::lowerDeclItemInto(
   switch (di.kind) {
   case DeclItemAST::Kind::Wire:
   case DeclItemAST::Kind::Variable:
-    for (const auto &s : di.wires)
-      dst->declItem.wires.push_back(lowerOneSignalDecl(s, env));
+    lowerUntypedWireList11(di.wires, di.kind == DeclItemAST::Kind::Variable,
+                           env, dst->declItem.wires);
+    if (dst->declItem.wires.empty())
+      return;
     break;
   case DeclItemAST::Kind::Reg:
     lowerRegDeclList11(di.regs, env, dst->declItem.regs);
+    if (dst->declItem.regs.empty())
+      return;
     break;
   case DeclItemAST::Kind::Mem:
     lowerMemDeclList11(di.mems, env, dst->declItem.mems);

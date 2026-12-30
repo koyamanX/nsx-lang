@@ -1,11 +1,11 @@
 struct Tagged<T, const TAG_W> {
-    [TAG_W] tag;
+    tag[TAG_W];
     T data;
 };
 
 declare DistinctMonoTypeMod {
-    input Tagged<[8], 2> x;
-    output Tagged<[8], 4> y;
+    input Tagged<bit<8>, 2> x;
+    output Tagged<bit<8>, 4> y;
 }
 
 module DistinctMonoTypeMod {

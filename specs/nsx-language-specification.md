@@ -1411,12 +1411,12 @@ module CountWhile {
 
 **関連EBNF**　[EBNF-101 属性](#ebnf-101)、[EBNF-105 列挙型定義](#ebnf-105)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)
 
-- <a id="nsx-8.3-001"></a>**NSX-8.3-001** `[SHALL]` トップレベルの `enum E [: [W]] { V1 [= e1], … }` は、各バリアントを `E::Vi` で参照する列挙型 `E` を定義しなければならない。バリアントが0個の場合、または同一 `enum` 内でバリアント名が重複する場合、コンパイラはエラーを報告しなければならない。
-- <a id="nsx-8.3-002"></a>**NSX-8.3-002** `[SHALL]` `enum` に基底幅 `: [W]` を指定した場合、`W` は展開時に確定する正の整数でなければならない。`: [W]` を省略した場合、基底幅は `#[encoding(onehot)]` 指定時にバリアント数 `N`、それ以外（既定の `#[encoding(binary)]` または `#[encoding(gray)]`）では `N == 1` のとき `1`、`N >= 2` のとき `ceil(log2(N))` でなければならない。
+- <a id="nsx-8.3-001"></a>**NSX-8.3-001** `[SHALL]` トップレベルの `enum E [: bit | : bit<W>] { V1 [= e1], … }` は、各バリアントを `E::Vi` で参照する列挙型 `E` を定義しなければならない。バリアントが0個の場合、または同一 `enum` 内でバリアント名が重複する場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.3-002"></a>**NSX-8.3-002** `[SHALL]` `enum` に基底型 `: bit`（基底幅 `1`）または `: bit<W>` を指定した場合、`W` は展開時に確定する正の整数でなければならない。基底型の指定を省略した場合、基底幅は `#[encoding(onehot)]` 指定時にバリアント数 `N`、それ以外（既定の `#[encoding(binary)]` または `#[encoding(gray)]`）では `N == 1` のとき `1`、`N >= 2` のとき `ceil(log2(N))` でなければならない。
 - <a id="nsx-8.3-003"></a>**NSX-8.3-003** `[SHALL]` `#[encoding(binary)]`（または符号化属性省略時）においてバリアントの明示値を省略した場合、先頭バリアントの値は `0`、後続バリアントの値は直前のバリアントの値に `1` を加えた値としなければならない。`#[encoding(onehot)]` では `i` 番目（0始まり）のバリアントの値を `1 << i`、`#[encoding(gray)]` では `i ^ (i >> 1)` とし、これら2つの符号化属性とバリアントの明示値指定を併用した場合、コンパイラはエラーを報告しなければならない。
 - <a id="nsx-8.3-004"></a>**NSX-8.3-004** `[SHALL]` `enum` の各バリアントの値は `0` 以上 `2^W - 1` 以下に収まり、かつ同一 `enum` 内で互いに異ならなければならない。範囲外の値または重複する値がある場合、コンパイラはエラーを報告しなければならない。
 - <a id="nsx-8.3-005"></a>**NSX-8.3-005** `[SHALL]` コンパイラは、列挙型 `E` を指定した入出力端子（`input E p;`、`output E p;`、`inout E p;`）、内部配線（`E wire w;`）、およびレジスタ（`E reg r [= 初期値];`）の宣言を認め、そのビット幅を `E` の基底幅 `W` としなければならない。
-- <a id="nsx-8.3-006"></a>**NSX-8.3-006** `[SHALL NOT]` 異なる列挙型同士、または列挙型と通常のビット列・整数との間で、暗黙の転送・初期化・等値比較を行ってはならない。 `[SHALL]` ビット列・整数から列挙型 `E` への変換には明示型変換 `E'(式)` を、列挙型から幅 `W` のビット列への変換には `W'(式)` または `[W]'(式)` を用いなければならない。
+- <a id="nsx-8.3-006"></a>**NSX-8.3-006** `[SHALL NOT]` 異なる列挙型同士、または列挙型と通常のビット列・整数との間で、暗黙の転送・初期化・等値比較を行ってはならない。 `[SHALL]` ビット列・整数から列挙型 `E` への変換には明示型変換 `E'(式)` を、列挙型から幅 `W` のビット列への変換には `W'(式)`（または `(W)'(式)`、`bit<W>'(式)`、`W == 1` の `bit'(式)`）を用いなければならない。
 
 ### 8.4　パターンマッチ
 
@@ -1436,25 +1436,26 @@ module CountWhile {
 
 - <a id="nsx-8.5-001"></a>**NSX-8.5-001** `[SHALL]` コンパイラは、エディション `"1.1"` の有効な回路を、外部入出力端子および制御端子のサイクルごとの観測動作を保ったまま、第1章から第6章の規則および識別子制約（先頭 `_` 禁止、`__` 禁止、回路記述の予約語40語の排他）を満たす純粋な NSL 記述へ変換できなければならない。
 
-### 8.6　第一級複合型、構造体値リテラル、型クエリ
+### 8.6　組み込みビット列型、第一級複合型、構造体値リテラル、型クエリ
 
-**関連EBNF**　[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)、[EBNF-109 制御端子配列と型付きメモリ](#ebnf-109)、[EBNF-110 構造体値リテラルと型クエリ](#ebnf-110)
+**関連EBNF**　[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)、[EBNF-109 制御端子配列と型付きメモリ](#ebnf-109)、[EBNF-110 構造体値リテラルと型クエリ](#ebnf-110)、[EBNF-112 ジェネリクスとインターフェース適合](#ebnf-112)
 
-- <a id="nsx-8.6-001"></a>**NSX-8.6-001** `[SHALL]` コンパイラは、`struct` 定義のメンバ型として定義済みの列挙型および構造体型（入れ子の複合型）を認め、先頭メンバを最上位ビット側とする宣言順の連結として総ビット幅を定めなければならない。未定義または自身を含む循環的な構造体型をメンバに指定した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.6-001"></a>**NSX-8.6-001** `[SHALL]` コンパイラは、`struct` 定義のメンバ型として組み込みビット列型（`bit`・`bit<W>`）、定義済みの列挙型、および構造体型（入れ子の複合型）を認め、先頭メンバを最上位ビット側とする宣言順の連結として総ビット幅を定めなければならない。未定義または自身を含む循環的な構造体型をメンバに指定した場合、コンパイラはエラーを報告しなければならない。
 - <a id="nsx-8.6-002"></a>**NSX-8.6-002** `[SHALL]` コンパイラは、構造体型 `S` を指定した入出力端子（`input S p;`、`output S p;`、`inout S p;`）の宣言、同じ構造体型 `S` を持つ値の転送、および `.` によるメンバ・入れ子メンバの参照を認めなければならない。 `[SHALL NOT]` 異なる構造体型同士、または構造体型と列挙型の間で暗黙の転送や比較を行ってはならない。
-- <a id="nsx-8.6-003"></a>**NSX-8.6-003** `[SHALL]` コンパイラは、前置型 `T`（`[W]`、列挙型、または構造体型）を指定したメモリ宣言 `T mem m[深さ] [= { 初期値, … }];` を認め、1語のビット幅を `T` の総ビット幅とし、`m[番地]` の読み出しおよび `m[番地] := 値;` の書き込みを型 `T` の値として検査しなければならない。
+- <a id="nsx-8.6-003"></a>**NSX-8.6-003** `[SHALL]` コンパイラは、前置型 `T`（`bit`、`bit<W>`、列挙型、または構造体型）を指定したメモリ宣言 `T mem m[深さ] [= { 初期値, … }];` を認め、1語のビット幅を `T` の総ビット幅とし、`m[番地]` の読み出しおよび `m[番地] := 値;` の書き込みを型 `T` の値として検査しなければならない。
 - <a id="nsx-8.6-004"></a>**NSX-8.6-004** `[SHALL]` 構造体値リテラル `S { メンバ名 = 式, … }`（メンバ名と同名の識別子を渡す省略形 `メンバ名` を含む）は、構造体型 `S` の展開後の全メンバを過不足および重複なく初期化し、`S` の宣言順に上位ビットから連結した `S` 型の値を生成しなければならない。未知のメンバ名、メンバの欠落・重複、またはメンバの型・ビット幅との不整合がある場合、コンパイラはエラーを報告しなければならない。
-- <a id="nsx-8.6-005"></a>**NSX-8.6-005** `[SHALL]` 組み込み関数 `_widthof(対象)` は、指定された型（`[W]`、列挙型、構造体型）または幅が確定した信号・定数式の総ビット幅を展開時の正の整数として返さなければならない。対象が未定義またはビット幅を持たない場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.6-005"></a>**NSX-8.6-005** `[SHALL]` 組み込み関数 `_widthof(対象)` は、指定された型（`bit`、`bit<W>`、列挙型、構造体型）または幅が確定した信号・定数式の総ビット幅を展開時の正の整数として返さなければならない。対象が未定義またはビット幅を持たない場合、コンパイラはエラーを報告しなければならない。
 - <a id="nsx-8.6-006"></a>**NSX-8.6-006** `[SHALL]` 組み込み関数 `_clog2(N)` は、展開時に確定する正の整数 `N` に対して `N == 1` のとき `0`、`N >= 2` のとき `ceil(log2(N))` を展開時の整数として返さなければならない。引数が展開時に確定しない場合、または `0` 以下の場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.6-007"></a>**NSX-8.6-007** `[SHALL]` コンパイラは、組み込みのビット列型 `bit`（1ビット、`bit<1>` と同義）および `bit<W>`（`W` は展開時に確定する正の整数）を値型として認め、単一要素の入出力端子・構造体メンバ・内部 `wire`・`reg`・`variable` 宣言における前置型 `bit<W>`（または `bit`）指定を後置幅 `[W]`（または幅省略の1ビット）指定と同義の信号として、また型変換 `bit<W>'(式)`・`bit<W>#(式)`（および `bit'(式)`・`bit#(式)`）を幅 `W`（または `1`）への符号なし・符号付き幅変換として扱わなければならない。`W` が展開時に確定しない場合、または `0` 以下の場合、コンパイラはエラーを報告しなければならない。
 
 ### 8.7　配列の一般化と動的信号インデックス
 
 **関連EBNF**　[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)、[EBNF-107 パターンマッチ](#ebnf-107)、[EBNF-109 制御端子配列と型付きメモリ](#ebnf-109)
 
-- <a id="nsx-8.7-001"></a>**NSX-8.7-001** `[SHALL]` 前置型 `T`（`[W]`、列挙型、または構造体型）を伴う入出力端子宣言 `input T p[N];`・`output T p[N];`・`inout T p[N];`、構造体メンバ宣言 `T m[N];`、および内部宣言 `T wire w[N];`・`T reg r[N] [= 初期値];` において、識別子直後の `[N]` は要素数 `N`（展開時に確定する正の整数）の配列を宣言しなければならない。`N` が展開時に確定しない場合、または `0` 以下の場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.7-001"></a>**NSX-8.7-001** `[SHALL]` 入出力端子宣言、構造体メンバ宣言、および内部 `wire`・`reg` 宣言において、前置型 `T`（`bit`、`bit<W>`、列挙型、または構造体型）を伴う `x[N]` は型 `T` の要素数 `N` の配列を、前置型を伴わない2段添字 `x[N][W]` はビット幅 `W` の要素数 `N` の配列（`bit<W>` を前置した `x[N]` と同義）を宣言しなければならない。`N` または `W` が展開時に確定しないかもしくは `0` 以下の場合、または前置型 `T` を伴う宣言に2段添字 `x[N][W]` を指定した場合、コンパイラはエラーを報告しなければならない。
 - <a id="nsx-8.7-002"></a>**NSX-8.7-002** `[SHALL]` 制御端子配列 `func_in f[N](引数…) [: 戻り値];`、`func_out f[N](引数…) [: 戻り値];`、および `func_self f[N](引数…) [: 戻り値];` は、要素数 `N`（展開時に確定する正の整数）の制御端子群を宣言しなければならない。仮引数および戻り値に指定する各識別子は同じ要素数 `N` の入出力端子配列（`func_self` では `wire` 配列）でなければならず、各 `0 <= k < N` について `f[k]` を対応する `引数[k]` および `戻り値[k]` に束縛しなければならない。要素数が一致しない場合、コンパイラはエラーを報告しなければならない。
 - <a id="nsx-8.7-003"></a>**NSX-8.7-003** `[SHALL]` 入出力端子配列 `p[k]` および制御端子配列 `f[k]`（呼び出し `f[k](…)`、起動参照 `f[k]`、および動作本体 `func f[k]`・`func u.f[k]`・`func u[m].f[k]` を含む）の添字 `k` は、`0 <= k < N` を満たす展開時の整数でなければならない。添字が展開時に確定しない場合、または範囲外の場合、コンパイラはエラーを報告しなければならない。
-- <a id="nsx-8.7-004"></a>**NSX-8.7-004** `[SHALL]` 要素数 `N` の内部配列（`T wire arr[N]`、`T reg arr[N]`、および構造体変数のメンバ配列）に対する実行時信号式 `idx` を用いた読み出し `arr[idx]` は、`idx` を高々1回評価した上で、`0 <= idx < N` のとき第 `idx` 要素の値を返し、`idx >= N` のとき値を不定としなければならない。
+- <a id="nsx-8.7-004"></a>**NSX-8.7-004** `[SHALL]` 要素数 `N` の内部配列（`wire arr[N][W]`・`T wire arr[N]`、`reg arr[N][W]`・`T reg arr[N]`、および構造体変数のメンバ配列）に対する実行時信号式 `idx` を用いた読み出し `arr[idx]` は、`idx` を高々1回評価した上で、`0 <= idx < N` のとき第 `idx` 要素の値を返し、`idx >= N` のとき値を不定としなければならない。
 - <a id="nsx-8.7-005"></a>**NSX-8.7-005** `[SHALL]` 要素数 `N` の内部配列に対する実行時信号式 `idx` を用いた組合せ転送 `arr[idx] = 式;` または同期書き込み `arr[idx] := 式;`（メンバへの書き込み `arr[idx].m := 式;` を含む）は、`idx` および右辺の式を高々1回評価した上で、`0 <= idx < N` のとき第 `idx` 要素のみを対象として駆動または更新しなければならない。 `[SHALL NOT]` `idx >= N` のときはどの要素も駆動・更新してはならない。 `[SHALL]` `seq` の直下に置いた動的添字書き込みには全体で1つの実行ステップを割り当てなければならない。
 
 ### 8.8　純粋関数 `const func`
@@ -2579,7 +2580,7 @@ attribute = "#[" name [ "(" [ name { "," name } ] ")" ] "]" ;
 #### EBNF-102　定数宣言
 
 ```ebnf
-const_declaration = "const" [ "[" width_1_1 "]" | "integer" | type_ref_1_1 ] name "=" expression_1_1 ";" ;
+const_declaration = "const" [ "integer" | type_ref_1_1 ] name "=" expression_1_1 ";" ;
 width_1_1 = expression_1_1 ;
 ```
 
@@ -2589,11 +2590,9 @@ width_1_1 = expression_1_1 ;
 
 ```ebnf
 struct_definition_1_1 = "struct" name [ generic_params_1_1 ] "{" struct_item_1_1 { struct_item_1_1 } "}" ";" ;
-struct_item_1_1 = ( type_ref_1_1 signal_1_1 { "," signal_1_1 }
-    | "[" width_1_1 "]" signal_1_1 { "," signal_1_1 }
-    | signal_1_1 { "," signal_1_1 } ) ";"
+struct_item_1_1 = [ type_ref_1_1 ] signal_1_1 { "," signal_1_1 } ";"
     | const_if_struct ;
-signal_1_1 = name [ "[" width_1_1 "]" ] ;
+signal_1_1 = name [ "[" width_1_1 "]" [ "[" width_1_1 "]" ] ] ;
 const_if_struct = "const" "if" "(" expression_1_1 ")" "{" { struct_item_1_1 } "}"
     [ "else" ( const_if_struct | "{" { struct_item_1_1 } "}" ) ] ;
 
@@ -2601,9 +2600,7 @@ declare_1_1 = "declare" name [ generic_params_1_1 ] [ module_modifier ] "{" { de
 declare_item_1_1 = parameter_declaration | const_declaration | const_func_definition
     | io_port_declaration_1_1 | control_port_decl_1_1 | const_if_declare ;
 io_port_declaration_1_1 = ( "input" | "output" | "inout" )
-    ( type_ref_1_1 signal_1_1 { "," signal_1_1 }
-    | "[" width_1_1 "]" signal_1_1 { "," signal_1_1 }
-    | signal_1_1 { "," signal_1_1 } ) ";" ;
+    [ type_ref_1_1 ] signal_1_1 { "," signal_1_1 } ";" ;
 const_if_declare = "const" "if" "(" expression_1_1 ")" "{" { declare_item_1_1 } "}"
     [ "else" ( const_if_declare | "{" { declare_item_1_1 } "}" ) ] ;
 
@@ -2620,7 +2617,7 @@ reg_declarator_1_1 = signal_1_1 [ "=" expression_1_1 ] ;
 memory_decl_1_1 = "mem" memory_declarator_1_1 { "," memory_declarator_1_1 } ";" ;
 memory_declarator_1_1 = name "[" width_1_1 "]" [ "[" width_1_1 "]" ]
     [ "=" "{" expression_1_1 { "," expression_1_1 } "}" ] ;
-typed_var_decl_1_1 = ( type_ref_1_1 | "[" width_1_1 "]" )
+typed_var_decl_1_1 = type_ref_1_1
     ( "wire" signal_1_1 { "," signal_1_1 }
     | "reg" typed_reg_item_1_1 { "," typed_reg_item_1_1 }
     | "variable" typed_reg_item_1_1 { "," typed_reg_item_1_1 } ) ";" ;
@@ -2660,7 +2657,7 @@ const_for_statement = "const" "for" "(" name "in" expression_1_1 ( ".." | "..=" 
 #### EBNF-105　列挙型定義
 
 ```ebnf
-enum_definition = "enum" name [ generic_params_1_1 ] [ ":" "[" width_1_1 "]" ]
+enum_definition = "enum" name [ generic_params_1_1 ] [ ":" bit_type_1_1 ]
     "{" enum_variant_list "}" [ ";" ] ;
 enum_variant_list = enum_variant { "," enum_variant } [ "," ] ;
 enum_variant = name [ "=" expression_1_1 ] ;
@@ -2696,7 +2693,7 @@ primary_expr_1_1 = enum_variant_ref | match_expression
     | name | UINT | real_literal | bit_string_literal | simulation_value ;
 postfix_tail_1_1 = "." name | select_suffix_1_1 ;
 enum_variant_ref = ( name | turbofish_type_1_1 ) "::" name ;
-width_cast_1_1 = ( UINT | name | turbofish_type_1_1 | "(" expression_1_1 ")" | "[" width_1_1 "]" | constant_fn_call_1_1 | type_query_call_1_1 )
+width_cast_1_1 = ( UINT | name | bit_type_1_1 | turbofish_type_1_1 | "(" expression_1_1 ")" | constant_fn_call_1_1 | type_query_call_1_1 )
     ( "'" | "#" ) ( "(" expression_1_1 ")" | concatenation_1_1 | primary_expr_1_1 ) ;
 select_suffix_1_1 = "[" ( expression_1_1 | expression_1_1 ":" expression_1_1 ) "]" ;
 value_select_1_1 = name select_suffix_1_1 { select_suffix_1_1 } ;
@@ -2803,7 +2800,7 @@ control_port_decl_1_1 = ( "func_in" | "func_out" )
 self_control_port_decl_1_1 = "func_self"
     control_declarator_1_1 { "," control_declarator_1_1 } [ ":" name ] ";" ;
 control_declarator_1_1 = name [ "[" width_1_1 "]" ] [ "(" [ name { "," name } ] ")" ] ;
-typed_mem_decl_1_1 = ( type_ref_1_1 | "[" width_1_1 "]" ) "mem"
+typed_mem_decl_1_1 = type_ref_1_1 "mem"
     typed_mem_item_1_1 { "," typed_mem_item_1_1 } ";" ;
 typed_mem_item_1_1 = name "[" width_1_1 "]"
     [ "=" "{" expression_1_1 { "," expression_1_1 } "}" ] ;
@@ -2817,7 +2814,7 @@ typed_mem_item_1_1 = name "[" width_1_1 "]"
 struct_literal_1_1 = ( type_name | turbofish_type_1_1 )
     "{" struct_field_init_1_1 { "," struct_field_init_1_1 } [ "," ] "}" ;
 struct_field_init_1_1 = name "=" expression_1_1 | name ;
-type_query_call_1_1 = "_widthof" "(" ( "[" width_1_1 "]" | type_ref_1_1 | expression_1_1 ) ")"
+type_query_call_1_1 = "_widthof" "(" ( type_ref_1_1 | expression_1_1 ) ")"
     | "_clog2" "(" expression_1_1 ")" ;
 ```
 
@@ -2833,7 +2830,7 @@ top_pure_func_definition = "func" name [ generic_params_1_1 ]
     "(" [ const_func_param { "," const_func_param } ] ")"
     ":" const_func_type "{" { internal_decl_1_1 } { behavior_1_1 } "}" ;
 const_func_param = const_func_type name ;
-const_func_type = "[" width_1_1 "]" | "integer" | type_ref_1_1 ;
+const_func_type = "integer" | type_ref_1_1 ;
 ```
 
 <a id="ebnf-112"></a>
@@ -2844,11 +2841,12 @@ const_func_type = "[" width_1_1 "]" | "integer" | type_ref_1_1 ;
 generic_params_1_1 = "<" generic_param_1_1 { "," generic_param_1_1 } [ "," ] ">" ;
 generic_param_1_1 = "const" name [ "=" generic_const_expr_1_1 ]
     | name ":" type_ref_1_1 [ "=" type_ref_1_1 ]
-    | name [ "=" ( "[" width_1_1 "]" | type_ref_1_1 ) ] ;
-type_ref_1_1 = name [ generic_args_1_1 ] ;
+    | name [ "=" type_ref_1_1 ] ;
+bit_type_1_1 = "bit" [ "<" generic_const_expr_1_1 ">" ] ;
+type_ref_1_1 = bit_type_1_1 | name [ generic_args_1_1 ] ;
 turbofish_type_1_1 = name "::" generic_args_1_1 ;
 generic_args_1_1 = "<" generic_arg_1_1 { "," generic_arg_1_1 } [ "," ] ">" ;
-generic_arg_1_1 = [ name "=" ] ( "[" width_1_1 "]" | type_ref_1_1 | generic_const_expr_1_1 ) ;
+generic_arg_1_1 = [ name "=" ] ( type_ref_1_1 | generic_const_expr_1_1 ) ;
 generic_const_expr_1_1 = additive_expr_1_1 { "<<" additive_expr_1_1 } ;
 ```
 

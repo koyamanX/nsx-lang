@@ -1,8 +1,8 @@
 import unknown_pkg::Foo;
 
 declare UnknownPkgRejectMod {
-    input [8] a;
-    output [8] y;
+    input a[8];
+    output y[8];
 }
 
 module UnknownPkgRejectMod {

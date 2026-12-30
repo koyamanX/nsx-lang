@@ -1,20 +1,20 @@
-enum Resp<const W = 2> : [W] {
+enum Resp<const W = 2> : bit<W> {
     Idle = 0,
     Ok = 1,
     Err = (1 << W) - 1,
 }
 
 struct Box<T, const TAG_W = 4> {
-    [TAG_W] tag;
+    tag[TAG_W];
     T payload;
 };
 
-const func wrap_box<T, const TW = 4>([TW] t, T val) : Box<T, TW> {
+const func wrap_box<T, const TW = 4>(bit<TW> t, T val) : Box<T, TW> {
     return Box::<T, TW> { tag = t, payload = val };
 }
 
-const INIT_BOX = wrap_box::<[8], 4>(4'd3, 8'd10);
-const BOX8_W = _widthof(Box<[8], 4>);
+const INIT_BOX = wrap_box::<bit<8>, 4>(4'd3, 8'd10);
+const BOX8_W = _widthof(Box<bit<8>, 4>);
 
 declare PipeStage<T> {
     input T din;
@@ -33,28 +33,28 @@ module PipeStage<T> {
 }
 
 declare GenericTypesMod {
-    input [4] in_tag;
-    input [8] in_val;
-    input [3] raw_resp;
+    input in_tag[4];
+    input in_val[8];
+    input raw_resp[3];
     input push_en;
-    output [8] piped_val;
-    output [4] piped_tag;
-    output [4] nested_inner;
-    output [8] resp_code;
-    output [8] box_width;
+    output piped_val[8];
+    output piped_tag[4];
+    output nested_inner[4];
+    output resp_code[8];
+    output box_width[8];
 }
 
 module GenericTypesMod {
-    PipeStage<Box<[8], 4>> box_pipe;
+    PipeStage<Box<bit<8>, 4>> box_pipe;
     PipeStage<Resp<3>> resp_pipe;
-    Box<Box<[4], 2>, 4> wire nested_w;
-    Box<TAG_W = 2, T = [4]> wire named_inner;
+    Box<Box<bit<4>, 2>, 4> wire nested_w;
+    Box<TAG_W = 2, T = bit<4>> wire named_inner;
 
-    named_inner = Box::<[4], 2> { tag = 2'd1, payload = in_tag };
-    nested_w = wrap_box::<Box<[4], 2>, 4>(in_tag, named_inner);
+    named_inner = Box::<bit<4>, 2> { tag = 2'd1, payload = in_tag };
+    nested_w = wrap_box::<Box<bit<4>, 2>, 4>(in_tag, named_inner);
 
     if (push_en) {
-        box_pipe.step(wrap_box::<[8], 4>(in_tag, in_val));
+        box_pipe.step(wrap_box::<bit<8>, 4>(in_tag, in_val));
         resp_pipe.step(Resp::<3>'(raw_resp));
     }
 
@@ -82,7 +82,7 @@ module GenericTypesMod {
 // CHECK: piped_val=10 piped_tag=0 nested_inner=5 resp_code=10 box_width=12
 // DRIVE: in_tag=5 in_val=40 raw_resp=1 push_en=1
 // TICK:
-// DRIVE: in_tag=2 in_val=7 raw_resp=7 push_en=0
+// DRIVE: in_tag=2 in_val=99 raw_resp=0 push_en=0
 // SAMPLE: piped_val piped_tag nested_inner resp_code
 // CHECK: piped_val=50 piped_tag=5 nested_inner=2 resp_code=20
 // DRIVE: in_tag=9 in_val=30 raw_resp=7 push_en=1

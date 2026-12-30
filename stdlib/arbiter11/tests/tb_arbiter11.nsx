@@ -6,8 +6,8 @@ declare TbArbiter11 simulation {
 module TbArbiter11 {
     FixedArbiter<3> fixed_dut;
     RoundRobinArbiter<3> rr_dut;
-    [4] reg cyc = 4'd0;
-    [4] reg pass_cnt = 4'd0;
+    reg cyc[4] = 4'd0;
+    reg pass_cnt[4] = 4'd0;
 
     cyc := cyc + 4'd1;
 

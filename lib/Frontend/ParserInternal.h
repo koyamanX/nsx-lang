@@ -163,6 +163,7 @@ private:
   void parsePortSignalListAndSemi(PortDeclAST &p, size_t startIdx,
                                   std::vector<std::string> *poisoned);
   PortDeclAST parsePortDecl(std::vector<std::string> *poisoned = nullptr);
+  void parseOneSigBracket(SignalDeclAST &s);
   SignalDeclAST parseSig();
   void parseModuleBodyAndCloseBrace(ModuleAST &m, size_t diagBefore);
   void parseSubmoduleInstanceListAndSemi(DeclItemAST &d, size_t startIdx);
@@ -280,6 +281,7 @@ private:
   EnumDefAST parseEnumDef(std::vector<AttributeAST> attrs, bool isPub);
   std::unique_ptr<ExprAST>
   parseBracketWidthSpec11(SourceLoc &widthLocOut, const char *closeMsg);
+  std::unique_ptr<ExprAST> parseBitTypeWidth11(SourceLoc &widthLocOut);
   void parseStructMemberLine11(std::vector<StructBodyItemAST> &out,
                                std::vector<std::string> &poisoned);
   std::unique_ptr<ExprAST> parseConstIfHeaderCond();
@@ -296,7 +298,7 @@ private:
                            DeclareAST &owner);
   DeclareAST parseDeclare11(std::vector<AttributeAST> attrs, bool isPub);
   ModuleAST parseModule11(std::vector<AttributeAST> attrs, bool isPub);
-  bool startsBracketTypedVarDecl11() const;
+  bool startsBitTypedVarOrMemDecl11() const;
   bool startsGenericTypedOrSubmodDecl11() const;
   bool startsDeclToken11(bool inSeq = false) const;
   struct TypedMemPrefix11 {
@@ -309,7 +311,7 @@ private:
   void parseTypedVarDeclarators11(StructVarDeclAST &svd, size_t startIdx);
   void parseTypedMemDeclarators11(DeclItemAST &d, TypedMemPrefix11 pfx,
                                   size_t startIdx);
-  DeclItemAST parseBracketTypedVarOrMemDecl11();
+  DeclItemAST parseBitTypedVarOrMemDecl11();
   DeclItemAST parseIdentTypedVarOrMemDecl11();
   DeclItemAST parseGenericSubmoduleDecl11();
   bool tryParseDecl11(DeclItemAST &out);
@@ -325,7 +327,7 @@ private:
   std::unique_ptr<PatternAST> parsePatternRangeBound();
   std::unique_ptr<PatternAST> parseMatchPatternItem();
   std::unique_ptr<PatternAST> parseMatchPattern();
-  std::unique_ptr<ExprAST> parseBracketWidthCastExpr11();
+  std::unique_ptr<ExprAST> parseBitWidthCastExpr11();
   std::unique_ptr<ExprAST> parseTypeQueryCall11(const Token &bt);
   bool isStructLiteralAhead11() const;
   std::unique_ptr<ExprAST>

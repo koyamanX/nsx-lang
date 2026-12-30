@@ -6,7 +6,7 @@ enum Mode {
 
 declare ExhaustiveFail {
     input Mode m;
-    output [8] y;
+    output y[8];
 }
 
 module ExhaustiveFail {

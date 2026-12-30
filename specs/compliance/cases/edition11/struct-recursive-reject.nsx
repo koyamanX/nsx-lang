@@ -1,10 +1,10 @@
 struct Node {
     Node next;
-    [4] val;
+    val[4];
 };
 
 declare RecStructMod {
-    output [4] y;
+    output y[4];
 }
 
 module RecStructMod {

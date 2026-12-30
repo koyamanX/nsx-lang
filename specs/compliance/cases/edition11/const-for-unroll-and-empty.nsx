@@ -1,12 +1,12 @@
 declare ConstForMod {
-    input [4] x;
-    output [4] rev;
-    output [8] sum_inc;
+    input x[4];
+    output rev[4];
+    output sum_inc[8];
 }
 
 module ConstForMod {
-    [4] variable vrev;
-    [8] variable acc;
+    variable vrev[4];
+    variable acc[8];
 
     vrev = 4'd0;
     const for (i in 0..4) {
@@ -16,7 +16,7 @@ module ConstForMod {
 
     acc = 8'd0;
     const for (k in 1..=4) {
-        acc = acc + [8]'(k);
+        acc = acc + 8'(k);
     }
     const for (empty_i in 5..2) {
         acc = 8'd255;

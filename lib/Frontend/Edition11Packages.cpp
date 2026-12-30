@@ -754,15 +754,10 @@ PortDeclAST Edition11PackageResolver::rewritePortDecl(
   if (p.prefixWidthExpr)
     out.prefixWidthExpr = rewriteExpr(p.prefixWidthExpr.get(), scope);
   for (const auto &s : p.signals) {
-    SignalDeclAST ns;
-    ns.name = s.name;
-    ns.loc = s.loc;
-    ns.width = s.width;
-    ns.hasExplicitWidth = s.hasExplicitWidth;
-    ns.widthLoc = s.widthLoc;
-    if (s.widthExpr)
-      ns.widthExpr = rewriteExpr(s.widthExpr.get(), scope);
-    out.signals.push_back(std::move(ns));
+    out.signals.push_back(copySignalDeclMeta11(
+        s, s.widthExpr ? rewriteExpr(s.widthExpr.get(), scope) : nullptr,
+        s.arrayCountExpr ? rewriteExpr(s.arrayCountExpr.get(), scope)
+                         : nullptr));
   }
   return out;
 }
@@ -960,13 +955,11 @@ void Edition11PackageResolver::rewriteRegDeclList(
     std::vector<RegDeclAST> &dst) {
   for (const auto &r : src) {
     RegDeclAST nr;
-    nr.sig.name = r.sig.name;
-    nr.sig.loc = r.sig.loc;
-    nr.sig.width = r.sig.width;
-    nr.sig.hasExplicitWidth = r.sig.hasExplicitWidth;
-    nr.sig.widthLoc = r.sig.widthLoc;
-    if (r.sig.widthExpr)
-      nr.sig.widthExpr = rewriteExpr(r.sig.widthExpr.get(), scope);
+    nr.sig = copySignalDeclMeta11(
+        r.sig,
+        r.sig.widthExpr ? rewriteExpr(r.sig.widthExpr.get(), scope) : nullptr,
+        r.sig.arrayCountExpr ? rewriteExpr(r.sig.arrayCountExpr.get(), scope)
+                             : nullptr);
     nr.hasInit = r.hasInit;
     nr.hasMemberInitList = r.hasMemberInitList;
     nr.initLoc = r.initLoc;
@@ -1075,21 +1068,16 @@ void Edition11PackageResolver::rewriteDeclItem(const DeclItemAST &di,
   out.kind = di.kind;
   switch (di.kind) {
   case DeclItemAST::Kind::Wire:
+  case DeclItemAST::Kind::Variable:
     for (const auto &w : di.wires) {
-      SignalDeclAST nw;
-      nw.name = w.name;
-      nw.loc = w.loc;
-      nw.width = w.width;
-      nw.hasExplicitWidth = w.hasExplicitWidth;
-      nw.widthLoc = w.widthLoc;
-      if (w.widthExpr)
-        nw.widthExpr = rewriteExpr(w.widthExpr.get(), scope);
       scope.shadowedNames.insert(w.name);
-      out.wires.push_back(std::move(nw));
+      out.wires.push_back(copySignalDeclMeta11(
+          w, w.widthExpr ? rewriteExpr(w.widthExpr.get(), scope) : nullptr,
+          w.arrayCountExpr ? rewriteExpr(w.arrayCountExpr.get(), scope)
+                           : nullptr));
     }
     return;
   case DeclItemAST::Kind::Reg:
-  case DeclItemAST::Kind::Variable:
     rewriteRegDeclList(di.regs, scope, out.regs);
     return;
   case DeclItemAST::Kind::Mem:

@@ -282,6 +282,8 @@ struct SignalDeclAST {
   bool hasExplicitWidth = false;
   SourceLoc widthLoc;
   std::unique_ptr<ExprAST> widthExpr;
+  std::unique_ptr<ExprAST> arrayCountExpr;
+  SourceLoc arrayCountLoc;
 };
 
 struct PortDeclAST {

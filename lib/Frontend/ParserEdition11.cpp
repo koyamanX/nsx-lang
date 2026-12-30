@@ -176,11 +176,10 @@ GenericArgAST Parser::parseOneGenericArg11(bool allowNamed) {
     arg.paramName = advance().text;
     advance(); // '='
   }
-  if (match(TokKind::LBracket)) {
+  if (check(TokKind::KwBit)) {
     arg.isBracketBits = true;
     SourceLoc wLoc;
-    arg.widthExpr = parseBracketWidthSpec11(
-        wLoc, "expected ']' after bitwidth in generic argument");
+    arg.widthExpr = parseBitTypeWidth11(wLoc);
     arg.loc = SourceLoc::span(arg.loc, lastConsumedLoc());
     return arg;
   }
@@ -481,10 +480,10 @@ ConstDeclAST Parser::parseConstDecl(std::vector<AttributeAST> attrs,
   cd.isPub = isPub;
   cd.loc = peek().loc;
   expect(TokKind::KwConst, "expected 'const'");
-  if (match(TokKind::LBracket)) {
+  if (check(TokKind::KwBit) &&
+      (peek(1).kind == TokKind::Lt || peek(1).kind == TokKind::Ident)) {
     cd.hasExplicitWidth = true;
-    cd.widthExpr = parseBracketWidthSpec11(
-        cd.widthLoc, "expected ']' after 'const' bitwidth");
+    cd.widthExpr = parseBitTypeWidth11(cd.widthLoc);
   } else if (match(TokKind::KwInteger)) {
     cd.isIntegerType = true;
   } else if (check(TokKind::Ident) && peek(1).kind == TokKind::Lt) {
@@ -515,11 +514,10 @@ ConstDeclAST Parser::parseConstDecl(std::vector<AttributeAST> attrs,
 TypeSpec11AST Parser::parseTypeSpec11(const char *errMsg) {
   TypeSpec11AST ts;
   ts.loc = peek().loc;
-  if (match(TokKind::LBracket)) {
+  if (check(TokKind::KwBit)) {
     ts.isBracketBits = true;
     SourceLoc wLoc;
-    ts.widthExpr =
-        parseBracketWidthSpec11(wLoc, "expected ']' after type bitwidth");
+    ts.widthExpr = parseBitTypeWidth11(wLoc);
     ts.loc = SourceLoc::span(ts.loc, lastConsumedLoc());
     return ts;
   }
@@ -606,18 +604,17 @@ EnumDefAST Parser::parseEnumDef(std::vector<AttributeAST> attrs, bool isPub) {
   if (check(TokKind::Lt))
     ed.genericParams = parseGenericParams11(/*allowModuleProto=*/false);
   if (match(TokKind::Colon)) {
+    // @req NSX-8.3-002
+    addReq("NSX-8.3-002");
     ed.hasExplicitWidth = true;
-    if (expect(TokKind::LBracket, "expected '[' for enum base width")) {
+    if (check(TokKind::KwBit)) {
+      ed.widthExpr = parseBitTypeWidth11(ed.widthLoc);
+    } else {
+      errorAtCurrent("E2001",
+                     "expected 'bit' or 'bit<width>' after ':' in 'enum'",
+                     "NSX-8.3-002");
       ed.widthLoc = peek().loc;
-      if (check(TokKind::RBracket)) {
-        errorAtCurrent("E2001", "expected width expression inside '[]'");
-        ed.widthExpr = makeErrorExpr(ed.widthLoc);
-      } else {
-        ed.widthExpr = parseExpr();
-        if (ed.widthExpr)
-          ed.widthLoc = SourceLoc::span(ed.widthLoc, ed.widthExpr->loc);
-      }
-      recoverCloseBracket("expected ']' after enum base width");
+      ed.widthExpr = makeErrorExpr(ed.widthLoc);
     }
   }
   if (!expect(TokKind::LBrace, "expected '{' in 'enum' definition")) {
@@ -646,7 +643,7 @@ Parser::parseBracketWidthSpec11(SourceLoc &widthLocOut, const char *closeMsg) {
   widthLocOut = peek().loc;
   std::unique_ptr<ExprAST> expr;
   if (check(TokKind::RBracket)) {
-    errorAtCurrent("E2001", "expected bitwidth expression inside '[]'");
+    errorAtCurrent("E2001", "expected width expression inside '[]'");
     expr = makeErrorExpr(widthLocOut);
   } else {
     expr = parseExpr();
@@ -654,6 +651,36 @@ Parser::parseBracketWidthSpec11(SourceLoc &widthLocOut, const char *closeMsg) {
       widthLocOut = SourceLoc::span(widthLocOut, expr->loc);
   }
   recoverCloseBracket(closeMsg);
+  return expr;
+}
+
+// @req EBNF-112
+// @req NSX-8.6-007
+std::unique_ptr<ExprAST> Parser::parseBitTypeWidth11(SourceLoc &widthLocOut) {
+  addReq("EBNF-112");
+  addReq("NSX-8.6-007");
+  Token bitTok = peek();
+  expect(TokKind::KwBit, "expected 'bit'");
+  widthLocOut = bitTok.loc;
+  if (!match(TokKind::Lt)) {
+    auto one = std::make_unique<ExprAST>();
+    one->kind = ExprAST::Kind::UIntLit;
+    one->loc = bitTok.loc;
+    one->uintText = "1";
+    return one;
+  }
+  SourceLoc exprStart = peek().loc;
+  std::unique_ptr<ExprAST> expr;
+  if (check(TokKind::Gt) || check(TokKind::Shr)) {
+    errorAtCurrent("E2001", "expected bitwidth expression inside 'bit<...>'",
+                   "NSX-8.6-007");
+    expr = makeErrorExpr(exprStart);
+  } else {
+    expr = parseGenericConstArgExpr11();
+    if (expr)
+      widthLocOut = SourceLoc::span(bitTok.loc, expr->loc);
+  }
+  expectCloseGenericAngle11();
   return expr;
 }
 
@@ -670,7 +697,18 @@ struct StructLinePrefix11 {
 
 bool applyStructLinePrefix11(StructLinePrefix11 &pfx, StructMemberAST &m,
                              bool takeFirstExpr,
-                             const std::vector<StructBodyItemAST> &out) {
+                             const std::vector<StructBodyItemAST> &out,
+                             DiagnosticEngine &diag) {
+  bool hasPrefix = !pfx.typeName.empty() || pfx.hasPrefixWidth;
+  if (hasPrefix && m.arrayCountExpr) {
+    diag.error("E2001", "parse", m.widthLoc,
+               "typed struct member cannot specify a second '[width]' "
+               "dimension",
+               "NSX-8.7-001");
+    m.widthExpr = std::move(m.arrayCountExpr);
+    m.widthLoc = m.arrayCountLoc;
+    m.arrayCountExpr.reset();
+  }
   m.typeName = pfx.typeName;
   m.typeLoc = pfx.typeLoc;
   m.typeGenericArgs =
@@ -684,8 +722,13 @@ bool applyStructLinePrefix11(StructLinePrefix11 &pfx, StructMemberAST &m,
     m.arrayCountLoc = m.widthLoc;
     return promotedArray;
   }
-  if (!pfx.hasPrefixWidth)
+  if (!pfx.hasPrefixWidth) {
+    if (m.arrayCountExpr) {
+      m.hasPrefixWidth = true;
+      return true;
+    }
     return false;
+  }
   m.hasPrefixWidth = true;
   if (m.widthExpr) {
     promotedArray = true;
@@ -706,10 +749,10 @@ void Parser::parseStructMemberLine11(std::vector<StructBodyItemAST> &out,
                                      std::vector<std::string> &poisoned) {
   size_t iterStart = idx_;
   StructLinePrefix11 pfx;
-  if (match(TokKind::LBracket)) {
+  if (check(TokKind::KwBit) &&
+      (peek(1).kind == TokKind::Lt || peek(1).kind == TokKind::Ident)) {
     pfx.hasPrefixWidth = true;
-    pfx.prefixWidthExpr = parseBracketWidthSpec11(
-        pfx.prefixWidthLoc, "expected ']' after struct member bitwidth");
+    pfx.prefixWidthExpr = parseBitTypeWidth11(pfx.prefixWidthLoc);
   } else if (check(TokKind::Ident) && peek(1).kind == TokKind::Lt &&
              scanMatchingGenericAngleEnd11(idx_ + 1) < tokens_.size()) {
     pfx.typeLoc = peek().loc;
@@ -724,7 +767,7 @@ void Parser::parseStructMemberLine11(std::vector<StructBodyItemAST> &out,
     synchronizeStructMember(iterStart, poisoned);
     return;
   }
-  if (applyStructLinePrefix11(pfx, first, /*takeFirstExpr=*/true, out)) {
+  if (applyStructLinePrefix11(pfx, first, /*takeFirstExpr=*/true, out, diag_)) {
     // @req NSX-8.7-001
     addReq("NSX-8.7-001");
   }
@@ -740,7 +783,7 @@ void Parser::parseStructMemberLine11(std::vector<StructBodyItemAST> &out,
       hadInvalid = true;
       break;
     }
-    if (applyStructLinePrefix11(pfx, next, /*takeFirstExpr=*/false, out))
+    if (applyStructLinePrefix11(pfx, next, /*takeFirstExpr=*/false, out, diag_))
       addReq("NSX-8.7-001");
     out.push_back(StructBodyItemAST{false, std::move(next), nullptr});
   }
@@ -748,7 +791,7 @@ void Parser::parseStructMemberLine11(std::vector<StructBodyItemAST> &out,
       !hadInvalid &&
       !expect(TokKind::Semicolon, "expected ';' after struct member");
   if (hadInvalid ||
-      (missingSemi && !check(TokKind::Ident) && !check(TokKind::LBracket))) {
+      (missingSemi && !check(TokKind::Ident) && !check(TokKind::KwBit))) {
     synchronizeStructMember(iterStart, poisoned);
   }
 }
@@ -847,19 +890,10 @@ PortDeclAST Parser::parsePortDecl11(std::vector<std::string> *poisoned) {
   size_t startIdx = idx_;
   PortDeclAST p;
   p.dir = parsePortDirKeyword();
-  if (match(TokKind::LBracket)) {
+  if (check(TokKind::KwBit) &&
+      (peek(1).kind == TokKind::Lt || peek(1).kind == TokKind::Ident)) {
     p.hasPrefixWidth = true;
-    p.prefixWidthLoc = peek().loc;
-    if (check(TokKind::RBracket)) {
-      errorAtCurrent("E2001", "expected bitwidth expression inside '[]'");
-      p.prefixWidthExpr = makeErrorExpr(p.prefixWidthLoc);
-    } else {
-      p.prefixWidthExpr = parseExpr();
-      if (p.prefixWidthExpr)
-        p.prefixWidthLoc =
-            SourceLoc::span(p.prefixWidthLoc, p.prefixWidthExpr->loc);
-    }
-    recoverCloseBracket("expected ']' after port bitwidth");
+    p.prefixWidthExpr = parseBitTypeWidth11(p.prefixWidthLoc);
   } else if (check(TokKind::Ident) && peek(1).kind == TokKind::Lt &&
              scanMatchingGenericAngleEnd11(idx_ + 1) < tokens_.size()) {
     p.typeLoc = peek().loc;
@@ -870,6 +904,21 @@ PortDeclAST Parser::parsePortDecl11(std::vector<std::string> *poisoned) {
     p.typeName = advance().text;
   }
   parsePortSignalListAndSemi(p, startIdx, poisoned);
+  if (p.hasPrefixWidth || !p.typeName.empty()) {
+    for (auto &sig : p.signals) {
+      if (sig.arrayCountExpr) {
+        // @req NSX-8.7-001
+        addReq("NSX-8.7-001");
+        diag_.error("E2001", "parse", sig.widthLoc,
+                    "typed port declaration cannot specify a second '[width]' "
+                    "dimension",
+                    "NSX-8.7-001");
+        sig.widthExpr = std::move(sig.arrayCountExpr);
+        sig.widthLoc = sig.arrayCountLoc;
+        sig.arrayCountExpr.reset();
+      }
+    }
+  }
   return p;
 }
 
@@ -997,29 +1046,17 @@ ModuleAST Parser::parseModule11(std::vector<AttributeAST> attrs, bool isPub) {
   return m;
 }
 
-bool Parser::startsBracketTypedVarDecl11() const {
-  if (!check(TokKind::LBracket))
+bool Parser::startsBitTypedVarOrMemDecl11() const {
+  if (!check(TokKind::KwBit))
     return false;
-  int depth = 0;
-  for (size_t scan = idx_;
-       scan < tokens_.size() && tokens_[scan].kind != TokKind::Eof; ++scan) {
-    TokKind k = tokens_[scan].kind;
-    if (k == TokKind::LBracket) {
-      ++depth;
-    } else if (k == TokKind::RBracket) {
-      --depth;
-      if (depth == 0) {
-        TokKind nextK =
-            (scan + 1 < tokens_.size()) ? tokens_[scan + 1].kind : TokKind::Eof;
-        return nextK == TokKind::KwWire || nextK == TokKind::KwReg ||
-               nextK == TokKind::KwVariable || nextK == TokKind::KwMem;
-      }
-    } else if (k == TokKind::Semicolon || k == TokKind::LBrace ||
-               k == TokKind::RBrace) {
-      return false;
-    }
-  }
-  return false;
+  size_t afterBit = idx_ + 1;
+  if (afterBit < tokens_.size() && tokens_[afterBit].kind == TokKind::Lt)
+    afterBit = scanMatchingGenericAngleEnd11(afterBit);
+  if (afterBit >= tokens_.size())
+    return false;
+  TokKind nk = tokens_[afterBit].kind;
+  return nk == TokKind::KwWire || nk == TokKind::KwReg ||
+         nk == TokKind::KwVariable || nk == TokKind::KwMem;
 }
 
 bool Parser::startsGenericTypedOrSubmodDecl11() const {
@@ -1039,7 +1076,7 @@ bool Parser::startsDeclToken11(bool inSeq) const {
       peek(1).kind != TokKind::KwFor) {
     return true;
   }
-  if (startsBracketTypedVarDecl11() || startsGenericTypedOrSubmodDecl11())
+  if (startsBitTypedVarOrMemDecl11() || startsGenericTypedOrSubmodDecl11())
     return true;
   if (check(TokKind::Ident) &&
       (peek(1).kind == TokKind::KwVariable || peek(1).kind == TokKind::KwMem)) {
@@ -1114,14 +1151,13 @@ void Parser::parseTypedVarDeclarators11(StructVarDeclAST &svd,
 }
 
 // @req EBNF-103
-DeclItemAST Parser::parseBracketTypedVarOrMemDecl11() {
+// @req NSX-8.6-007
+DeclItemAST Parser::parseBitTypedVarOrMemDecl11() {
   addReq("EBNF-103");
   size_t startIdx = idx_;
   SourceLoc typeLoc = peek().loc;
-  expect(TokKind::LBracket, "expected '['");
   SourceLoc prefixWidthLoc;
-  auto prefixWidthExpr = parseBracketWidthSpec11(
-      prefixWidthLoc, "expected ']' after prefix type bitwidth");
+  auto prefixWidthExpr = parseBitTypeWidth11(prefixWidthLoc);
   DeclItemAST d;
   if (check(TokKind::KwMem)) {
     parseTypedMemDeclarators11(
@@ -1190,8 +1226,8 @@ bool Parser::tryParseDecl11(DeclItemAST &out) {
     out.constDecl = std::make_unique<ConstDeclAST>(parseConstDecl({}, false));
     return true;
   }
-  if (check(TokKind::LBracket)) {
-    out = parseBracketTypedVarOrMemDecl11();
+  if (startsBitTypedVarOrMemDecl11()) {
+    out = parseBitTypedVarOrMemDecl11();
     return true;
   }
   if (check(TokKind::Ident) && peek(1).kind == TokKind::Lt) {
@@ -1655,17 +1691,26 @@ std::unique_ptr<PatternAST> Parser::parseMatchPattern() {
 
 // @req EBNF-106
 // @req NSX-8.3-006
-std::unique_ptr<ExprAST> Parser::parseBracketWidthCastExpr11() {
+// @req NSX-8.6-007
+std::unique_ptr<ExprAST> Parser::parseBitWidthCastExpr11() {
   addReq("EBNF-106");
+  addReq("NSX-8.6-007");
   SourceLoc startLoc = peek().loc;
-  expect(TokKind::LBracket, "expected '['");
-  auto wExpr = parseExpr();
-  recoverCloseBracket("expected ']' in width cast");
+  SourceLoc wLoc;
+  auto wExpr = parseBitTypeWidth11(wLoc);
   if (!check(TokKind::Apostrophe) && !check(TokKind::Hash)) {
-    errorAtCurrent("E2001", "expected '\\'' or '#' after '[width]' in expression");
+    errorAtCurrent("E2001",
+                   "expected '\\'' or '#' after 'bit' type in expression");
     return makeErrorExpr(startLoc);
   }
   Token opTok = advance();
+  if (opTok.kind == TokKind::Apostrophe &&
+      (atEnd() || peek().loc.line != opTok.loc.line ||
+       peek().loc.column != opTok.loc.column + 1)) {
+    addReq("NSX-A.2-014");
+    errorAtCurrent("E1009",
+                   "whitespace is not allowed immediately after '\\''");
+  }
   auto valExpr = parseWidthCastOperand();
   auto wc = std::make_unique<ExprAST>();
   wc->kind = ExprAST::Kind::WidthCast;
@@ -1690,11 +1735,10 @@ std::unique_ptr<ExprAST> Parser::parseTypeQueryCall11(const Token &bt) {
   node->name = bt.text;
   if (!expect(TokKind::LParen, "expected '(' after '" + bt.text + "'"))
     return makeErrorExpr(bt.loc);
-  if (isWidthOf && match(TokKind::LBracket)) {
+  if (isWidthOf && check(TokKind::KwBit)) {
     node->isBracketWidthCast = true;
     SourceLoc wLoc;
-    node->children.push_back(parseBracketWidthSpec11(
-        wLoc, "expected ']' after bitwidth in '_widthof'"));
+    node->children.push_back(parseBitTypeWidth11(wLoc));
   } else if (isWidthOf && check(TokKind::Ident) && peek(1).kind == TokKind::Lt) {
     size_t afterGt = scanMatchingGenericAngleEnd11(idx_ + 1);
     if (afterGt < tokens_.size() && tokens_[afterGt].kind == TokKind::RParen) {
@@ -1772,8 +1816,11 @@ std::unique_ptr<ExprAST> Parser::tryParsePrimaryLead11() {
     auto attrs = parseAttributeList();
     return parseMatchExpr(std::move(attrs));
   }
-  if (k == TokKind::LBracket)
-    return parseBracketWidthCastExpr11();
+  if (k == TokKind::KwBit &&
+      (peek(1).kind == TokKind::Lt || peek(1).kind == TokKind::Apostrophe ||
+       peek(1).kind == TokKind::Hash)) {
+    return parseBitWidthCastExpr11();
+  }
   if (k == TokKind::PatternBitsLit) {
     Token bad = advance();
     addReq("NSX-8.1-005");

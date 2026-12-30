@@ -23,16 +23,16 @@ enum GrayPhase {
 
 struct CmdSlot {
     BinOp op;
-    [4] tag;
+    tag[4];
 };
 
 declare EnumMod {
     input BinOp in_op;
-    input [2] raw_op;
+    input raw_op[2];
     input step;
     output BinOp out_op;
-    output [3] hot_bits;
-    output [2] gray_p2;
+    output hot_bits[3];
+    output gray_p2[2];
     output is_sub;
     output is_not_nop;
 }
@@ -55,7 +55,7 @@ module EnumMod {
     }
 
     out_op = if (in_op == BinOp::Nop) slot.op else in_op;
-    hot_bits = [3]'(hs);
+    hot_bits = 3'(hs);
     gray_p2 = 2'(GrayPhase::P2);
     is_sub = (out_op == BinOp::Sub);
     is_not_nop = (out_op != BinOp::Nop);

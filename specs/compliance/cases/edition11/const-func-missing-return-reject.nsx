@@ -1,12 +1,12 @@
-const func missing_ret([4] x) : [4] {
+const func missing_ret(bit<4> x) : bit<4> {
     if (x == 4'd0) {
         return 4'd1;
     }
 }
 
 declare MissingRetMod {
-    input [4] a;
-    output [4] y;
+    input a[4];
+    output y[4];
 }
 
 module MissingRetMod {

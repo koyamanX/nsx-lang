@@ -1,6 +1,6 @@
 declare DupConst {
     const W = 8;
-    output [W] y;
+    output y[W];
 }
 
 module DupConst {

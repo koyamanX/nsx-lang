@@ -20,7 +20,7 @@ RESERVED_CSV = REPO_ROOT / "specs" / "reserved-words.csv"
 
 ROB_TYPES_NSX = """\
 // SPDX-License-Identifier: Apache-2.0
-pub enum RobState : [2] {
+pub enum RobState : bit<2> {
     Empty = 0,
     Pending = 1,
     Ready = 2,
@@ -28,28 +28,28 @@ pub enum RobState : [2] {
 }
 
 pub struct RobMeta {
-    [3] rd;
-    [6] pc_low;
+    rd[3];
+    pc_low[6];
 };
 
 pub struct RobEntry<const DATA_W = 8> {
     RobState status;
     RobMeta meta;
-    [DATA_W] result;
+    result[DATA_W];
 };
 
 pub struct CommitInfo<const DATA_W = 8> {
     valid;
     fault;
-    [3] rd;
-    [DATA_W] data;
+    rd[3];
+    data[DATA_W];
 };
 
 const PRIV_STEP = 1;
 
-pub const func wrap_inc<const DEPTH>([_clog2(DEPTH)] ptr) : [_clog2(DEPTH)] {
+pub const func wrap_inc<const DEPTH>(bit<_clog2(DEPTH)> ptr) : bit<_clog2(DEPTH)> {
     const PTR_W = _clog2(DEPTH);
-    return if (ptr == [PTR_W]'(DEPTH - PRIV_STEP)) [PTR_W]'(0) else (ptr + [PTR_W]'(PRIV_STEP));
+    return if (ptr == PTR_W'(DEPTH - PRIV_STEP)) PTR_W'(0) else (ptr + PTR_W'(PRIV_STEP));
 }
 """
 
@@ -66,15 +66,15 @@ pub declare ReorderBuffer<
     const IDX_W = _clog2(ROB_ENTRIES);
     const CNT_W = _clog2(ROB_ENTRIES + 1);
 
-    input [3] alloc_rd;
-    input [6] alloc_pc;
-    output [IDX_W] alloc_idx;
+    input alloc_rd[3];
+    input alloc_pc[6];
+    output alloc_idx[IDX_W];
     func_in dispatch(alloc_rd, alloc_pc) : alloc_idx;
 
-    input [IDX_W] wb_idx[WB_PORTS];
-    input [DATA_W] wb_data[WB_PORTS];
+    input wb_idx[WB_PORTS][IDX_W];
+    input wb_data[WB_PORTS][DATA_W];
     const if (ENABLE_EXC) {
-        input [1] wb_exc[WB_PORTS];
+        input bit wb_exc[WB_PORTS];
         func_in writeback[WB_PORTS](wb_idx, wb_data, wb_exc);
     } else {
         func_in writeback[WB_PORTS](wb_idx, wb_data);
@@ -82,7 +82,7 @@ pub declare ReorderBuffer<
 
     input flush;
     output full, empty;
-    output [CNT_W] count;
+    output count[CNT_W];
     output CommitInfo<DATA_W> commit_out;
 }
 
@@ -93,19 +93,19 @@ pub module ReorderBuffer<
     const ENABLE_EXC = 1,
 > {
     RobEntry<DATA_W> reg entries[ROB_ENTRIES] = 0;
-    [IDX_W] reg head = 0;
-    [IDX_W] reg tail = 0;
-    [CNT_W] reg cnt = 0;
+    reg head[IDX_W] = 0;
+    reg tail[IDX_W] = 0;
+    reg cnt[CNT_W] = 0;
 
     wire is_full, is_empty, do_alloc, head_done, head_fault, do_commit;
     RobEntry<DATA_W> wire head_entry;
-    [ROB_ENTRIES] wire wb_hit[WB_PORTS];
-    [1] wire slot_wb_any[ROB_ENTRIES];
-    [DATA_W] wire slot_wb_data[ROB_ENTRIES];
-    [1] wire slot_wb_fault[ROB_ENTRIES];
+    wire wb_hit[WB_PORTS][ROB_ENTRIES];
+    bit wire slot_wb_any[ROB_ENTRIES];
+    wire slot_wb_data[ROB_ENTRIES][DATA_W];
+    bit wire slot_wb_fault[ROB_ENTRIES];
 
-    is_empty = (cnt == [CNT_W]'(0));
-    is_full = (cnt == [CNT_W]'(ROB_ENTRIES));
+    is_empty = (cnt == CNT_W'(0));
+    is_full = (cnt == CNT_W'(ROB_ENTRIES));
     head_entry = entries[head];
 
     head_done = match (head_entry.status) {
@@ -127,7 +127,7 @@ pub module ReorderBuffer<
         func writeback[p] {
             ;
         }
-        wb_hit[p] = if (writeback[p]) ([ROB_ENTRIES]'(1) << wb_idx[p]) else [ROB_ENTRIES]'(0);
+        wb_hit[p] = if (writeback[p]) (ROB_ENTRIES'(1) << wb_idx[p]) else ROB_ENTRIES'(0);
     }
 
     const for (e in 0..ROB_ENTRIES) {
@@ -155,19 +155,19 @@ pub module ReorderBuffer<
             head := wrap_inc::<ROB_ENTRIES>(head);
         }
         if (do_alloc & ~do_commit) {
-            cnt := cnt + [CNT_W]'(1);
+            cnt := cnt + CNT_W'(1);
         } else if (~do_alloc & do_commit) {
-            cnt := cnt - [CNT_W]'(1);
+            cnt := cnt - CNT_W'(1);
         }
 
         const for (e in 0..ROB_ENTRIES) {
-            if (do_alloc & (tail == [IDX_W]'(e))) {
+            if (do_alloc & (tail == IDX_W'(e))) {
                 entries[e] := RobEntry::<DATA_W> {
                     status = RobState::Pending,
                     meta = RobMeta { rd = alloc_rd, pc_low = alloc_pc },
-                    result = [DATA_W]'(0),
+                    result = DATA_W'(0),
                 };
-            } else if (do_commit & (head == [IDX_W]'(e))) {
+            } else if (do_commit & (head == IDX_W'(e))) {
                 entries[e].status := RobState::Empty;
             } else if (slot_wb_any[e]) {
                 entries[e].status := if (slot_wb_fault[e]) RobState::Fault else RobState::Ready;
@@ -195,34 +195,34 @@ import nsx_std_fifo_1_1::SyncFifo;
 import rob_types::CommitInfo;
 
 struct DispatchedOp {
-    [3] rd;
-    [6] pc_low;
+    rd[3];
+    pc_low[6];
 };
 
 declare TurboBackendTop {
     input disp_en;
-    input [3] disp_rd;
-    input [6] disp_pc;
+    input disp_rd[3];
+    input disp_pc[6];
     input wb0_en, wb1_en;
-    input [2] wb0_idx, wb1_idx;
-    input [8] wb0_data, wb1_data;
+    input wb0_idx[2], wb1_idx[2];
+    input wb0_data[8], wb1_data[8];
     input wb0_exc, wb1_exc;
     input retire_pop;
     input flush;
 
-    output [2] disp_rob_idx;
+    output disp_rob_idx[2];
     output rob_full, rob_empty;
     output retire_valid, retire_fault;
-    output [3] retire_rd;
-    output [8] retire_data;
-    output [2] arb_gnt;
+    output retire_rd[3];
+    output retire_data[8];
+    output arb_gnt[2];
 }
 
 module TurboBackendTop {
     ReorderBuffer<4, 2, 8, 1> rob;
     SyncFifo<CommitInfo<8>, 4> retire_q;
     RoundRobinArbiter<2> wb_arb;
-    [2] wire idx_ret;
+    wire idx_ret[2];
 
     wb_arb.req = {wb1_en, wb0_en};
     wb_arb.ack = ~flush;
@@ -263,8 +263,8 @@ declare TbTurboBackend simulation {
 
 module TbTurboBackend {
     TurboBackendTop dut;
-    [4] reg cyc = 4'd0;
-    [4] reg pass_cnt = 4'd0;
+    reg cyc[4] = 4'd0;
+    reg pass_cnt[4] = 4'd0;
 
     cyc := cyc + 4'd1;
 
@@ -422,8 +422,8 @@ def strip_nsl_comments_and_strings(nsl_text: str) -> str:
 def audit_pure_nsl_identifiers(nsl_text: str, nsl_reserved: set[str]) -> None:
     """生成された .nsl が純粋 NSL 字句制約（NSX-8.5-002）を満たすことを検査する。"""
     cleaned = strip_nsl_comments_and_strings(nsl_text)
-    # Edition 1.1 専用構文（pub / import / enum / match / const）が残存していないことを確認する
-    for forbidden_kw in ("pub", "import", "enum", "match", "const"):
+    # Edition 1.1 専用構文（pub / import / enum / match / const / bit）が残存していないことを確認する
+    for forbidden_kw in ("pub", "import", "enum", "match", "const", "bit"):
         assert re.search(rf"\b{forbidden_kw}\b", cleaned) is None, (
             f"Edition 1.1 keyword '{forbidden_kw}' leaked into pure NSL output:\n{nsl_text}"
         )

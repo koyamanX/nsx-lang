@@ -71,6 +71,22 @@ makeSimpleAssignStmt11(std::unique_ptr<ExprAST> lhs, const std::string &lhsName,
   return asn;
 }
 
+inline SignalDeclAST
+copySignalDeclMeta11(const SignalDeclAST &s,
+                     std::unique_ptr<ExprAST> newWidthExpr = nullptr,
+                     std::unique_ptr<ExprAST> newArrayCountExpr = nullptr) {
+  SignalDeclAST ns;
+  ns.name = s.name;
+  ns.loc = s.loc;
+  ns.width = s.width;
+  ns.hasExplicitWidth = s.hasExplicitWidth;
+  ns.widthLoc = s.widthLoc;
+  ns.widthExpr = std::move(newWidthExpr);
+  ns.arrayCountExpr = std::move(newArrayCountExpr);
+  ns.arrayCountLoc = s.arrayCountLoc;
+  return ns;
+}
+
 inline DeclareAST copyDeclareHeader11(const DeclareAST &d,
                                       const std::string &newName) {
   DeclareAST out;
@@ -493,6 +509,9 @@ private:
   void lowerModuleConstDecl11(const ConstDeclAST &cd, ModuleLoweringEnv11 &env);
   void lowerModuleConstFuncDecl11(const ConstFuncDefAST &fn,
                                   ModuleLoweringEnv11 &env);
+  void lowerUntypedWireList11(const std::vector<SignalDeclAST> &wires,
+                              bool isVariable, ModuleLoweringEnv11 &env,
+                              std::vector<SignalDeclAST> &outWires);
   void lowerRegDeclList11(const std::vector<RegDeclAST> &regs,
                           ModuleLoweringEnv11 &env,
                           std::vector<RegDeclAST> &outRegs);
@@ -524,6 +543,8 @@ private:
                                               ModuleLoweringEnv11 &env);
   LoweredExprResult11 lowerNamedBitsOrIdentExpr11(const ExprAST *e,
                                                   ModuleLoweringEnv11 &env);
+  bool tryLowerNamedTypeCastExpr11(const ExprAST *e, ModuleLoweringEnv11 &env,
+                                   LoweredExprResult11 &out);
   LoweredExprResult11 lowerWidthCastExpr11(const ExprAST *e,
                                            ModuleLoweringEnv11 &env);
   bool resolveCallTargetDecl11(const ExprAST *callee, ModuleLoweringEnv11 &env,

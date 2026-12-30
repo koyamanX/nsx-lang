@@ -1,6 +1,6 @@
 declare UnreachableArm {
-    input [4] x;
-    output [8] y;
+    input x[4];
+    output y[8];
 }
 
 module UnreachableArm {

@@ -1,12 +1,12 @@
-const func bad_impure([8] x) : [8] {
-    [8] reg r = 8'd0;
+const func bad_impure(bit<8> x) : bit<8> {
+    reg r[8] = 8'd0;
     r := x;
     return r;
 }
 
 declare BadConstFuncImpureMod {
-    input [8] a;
-    output [8] y;
+    input a[8];
+    output y[8];
 }
 
 module BadConstFuncImpureMod {

@@ -211,7 +211,7 @@ class CheckedTokens:
                 yield Token.new_borrow_pos(self.gt_type, ">", tok)
                 continue
             else:
-                prev_was_generic_lead = (tok.type == "ID" or val == "::")
+                prev_was_generic_lead = (tok.type == "ID" or val in {"::", "bit"})
             yield tok
 
     def process(self, stream):

@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0",
   "summary": {
-    "total_ids": 966,
-    "nsx_ids": 782,
+    "total_ids": 967,
+    "nsx_ids": 783,
     "ebnf_ids": 100,
     "cli_ids": 84,
-    "with_compliance_cases": 924,
+    "with_compliance_cases": 925,
     "with_quint": 431,
-    "with_compiler": 966,
+    "with_compiler": 967,
     "with_lean": 372,
     "with_traces": 0
   },
@@ -107,7 +107,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 481,
+          "line": 482,
           "via": "req-tag"
         }
       ],
@@ -135,7 +135,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 607,
+          "line": 608,
           "via": "req-tag"
         }
       ],
@@ -172,7 +172,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 587,
+          "line": 588,
           "via": "req-tag"
         }
       ],
@@ -197,7 +197,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 663,
+          "line": 664,
           "via": "req-tag"
         }
       ],
@@ -222,7 +222,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 624,
+          "line": 625,
           "via": "req-tag"
         }
       ],
@@ -575,7 +575,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 574,
+          "line": 575,
           "via": "req-tag"
         }
       ],
@@ -601,7 +601,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 659,
+          "line": 660,
           "via": "req-tag"
         }
       ],
@@ -627,7 +627,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 744,
+          "line": 745,
           "via": "req-tag"
         }
       ],
@@ -652,7 +652,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 752,
+          "line": 753,
           "via": "req-tag"
         }
       ],
@@ -679,7 +679,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 716,
+          "line": 717,
           "via": "req-tag"
         }
       ],
@@ -704,7 +704,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 717,
+          "line": 718,
           "via": "req-tag"
         }
       ],
@@ -730,7 +730,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 505,
+          "line": 506,
           "via": "req-tag"
         }
       ],
@@ -814,7 +814,7 @@
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 703,
+          "line": 734,
           "via": "req-tag"
         }
       ],
@@ -864,7 +864,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 260,
+          "line": 261,
           "via": "req-tag"
         }
       ],
@@ -889,12 +889,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 261,
+          "line": 262,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 307,
+          "line": 308,
           "via": "req-tag"
         }
       ],
@@ -929,7 +929,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 482,
+          "line": 483,
           "via": "req-tag"
         }
       ],
@@ -1219,7 +1219,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 575,
+          "line": 576,
           "via": "req-tag"
         }
       ],
@@ -2350,7 +2350,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 774,
+          "line": 805,
           "via": "req-tag"
         }
       ],
@@ -2376,7 +2376,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 812,
+          "line": 843,
           "via": "req-tag"
         }
       ],
@@ -2428,7 +2428,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 738,
+          "line": 769,
           "via": "req-tag"
         }
       ],
@@ -3198,7 +3198,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 955,
+          "line": 986,
           "via": "req-tag"
         },
         {
@@ -3257,7 +3257,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1228,
+          "line": 1270,
           "via": "req-tag"
         },
         {
@@ -3287,7 +3287,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 999,
+          "line": 1030,
           "via": "req-tag"
         },
         {
@@ -4035,7 +4035,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1123,
+          "line": 1165,
           "via": "req-tag"
         }
       ],
@@ -4401,7 +4401,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 967,
+          "line": 968,
           "via": "req-tag"
         }
       ],
@@ -4507,7 +4507,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 830,
+          "line": 831,
           "via": "req-tag"
         }
       ],
@@ -4534,7 +4534,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1274,
+          "line": 1275,
           "via": "req-tag"
         }
       ],
@@ -4590,7 +4590,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1022,
+          "line": 1023,
           "via": "req-tag"
         }
       ],
@@ -4616,7 +4616,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1023,
+          "line": 1024,
           "via": "req-tag"
         }
       ],
@@ -4642,7 +4642,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 895,
+          "line": 896,
           "via": "req-tag"
         }
       ],
@@ -4668,7 +4668,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 905,
+          "line": 906,
           "via": "req-tag"
         }
       ],
@@ -4696,7 +4696,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 898,
+          "line": 899,
           "via": "req-tag"
         }
       ],
@@ -4728,7 +4728,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 844,
+          "line": 845,
           "via": "req-tag"
         }
       ],
@@ -4757,7 +4757,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 826,
+          "line": 827,
           "via": "req-tag"
         }
       ],
@@ -4783,7 +4783,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1013,
+          "line": 1014,
           "via": "req-tag"
         }
       ],
@@ -4816,7 +4816,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 952,
+          "line": 953,
           "via": "req-tag"
         }
       ],
@@ -4850,7 +4850,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 919,
+          "line": 920,
           "via": "req-tag"
         }
       ],
@@ -4911,7 +4911,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 978,
+          "line": 979,
           "via": "req-tag"
         }
       ],
@@ -4942,7 +4942,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 902,
+          "line": 903,
           "via": "req-tag"
         }
       ],
@@ -4969,7 +4969,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 528,
+          "line": 529,
           "via": "req-tag"
         }
       ],
@@ -5432,7 +5432,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2292,
+          "line": 2334,
           "via": "req-tag"
         }
       ],
@@ -5686,7 +5686,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1978,
+          "line": 2020,
           "via": "req-tag"
         }
       ],
@@ -8833,7 +8833,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2327,
+          "line": 2369,
           "via": "req-tag"
         }
       ],
@@ -8890,7 +8890,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2328,
+          "line": 2370,
           "via": "req-tag"
         }
       ],
@@ -8916,7 +8916,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2293,
+          "line": 2335,
           "via": "req-tag"
         }
       ],
@@ -9512,7 +9512,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2836,
+          "line": 2878,
           "via": "req-tag"
         }
       ],
@@ -10080,7 +10080,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2925,
+          "line": 2967,
           "via": "req-tag"
         }
       ],
@@ -10171,7 +10171,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2926,
+          "line": 2968,
           "via": "req-tag"
         },
         {
@@ -10274,7 +10274,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2927,
+          "line": 2969,
           "via": "req-tag"
         },
         {
@@ -10349,7 +10349,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1106,
+          "line": 1107,
           "via": "req-tag"
         }
       ],
@@ -11518,7 +11518,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1979,
+          "line": 2021,
           "via": "req-tag"
         }
       ],
@@ -11581,7 +11581,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1980,
+          "line": 2022,
           "via": "req-tag"
         }
       ],
@@ -11607,7 +11607,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1981,
+          "line": 2023,
           "via": "req-tag"
         }
       ],
@@ -11737,7 +11737,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2043,
+          "line": 2085,
           "via": "req-tag"
         }
       ],
@@ -11780,7 +11780,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2044,
+          "line": 2086,
           "via": "req-tag"
         }
       ],
@@ -11949,7 +11949,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1911,
+          "line": 1953,
           "via": "req-tag"
         },
         {
@@ -12379,7 +12379,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1618,
+          "line": 1660,
           "via": "req-tag"
         }
       ],
@@ -12417,7 +12417,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1684,
+          "line": 1726,
           "via": "req-tag"
         }
       ],
@@ -12526,7 +12526,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1619,
+          "line": 1661,
           "via": "req-tag"
         }
       ],
@@ -13810,7 +13810,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1329,
+          "line": 1371,
           "via": "req-tag"
         }
       ],
@@ -14707,7 +14707,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2196,
+          "line": 2238,
           "via": "req-tag"
         }
       ],
@@ -14737,7 +14737,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2173,
+          "line": 2215,
           "via": "req-tag"
         }
       ],
@@ -14762,7 +14762,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1336,
+          "line": 1378,
           "via": "req-tag"
         }
       ],
@@ -14788,7 +14788,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1993,
+          "line": 2035,
           "via": "req-tag"
         }
       ],
@@ -14813,7 +14813,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1307,
+          "line": 1349,
           "via": "req-tag"
         }
       ],
@@ -14838,7 +14838,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2701,
+          "line": 2743,
           "via": "req-tag"
         }
       ],
@@ -14889,7 +14889,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2034,
+          "line": 2076,
           "via": "req-tag"
         }
       ],
@@ -14916,7 +14916,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1406,
+          "line": 1448,
           "via": "req-tag"
         }
       ],
@@ -14941,7 +14941,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1579,
+          "line": 1621,
           "via": "req-tag"
         },
         {
@@ -15149,7 +15149,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2875,
+          "line": 2917,
           "via": "req-tag"
         },
         {
@@ -15482,7 +15482,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2876,
+          "line": 2918,
           "via": "req-tag"
         },
         {
@@ -26494,18 +26494,19 @@
       "quint": [],
       "compliance_cases": [
         "specs/compliance/cases/edition11/ed10-reject-enum.nsx",
+        "specs/compliance/cases/edition11/legacy-prefix-bracket-reject.nsx",
         "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx",
         "specs/compliance/cases/edition11/prefix-bitvec-both-widths-reject.nsx"
       ],
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 304,
+          "line": 305,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 561,
+          "line": 562,
           "via": "req-tag"
         },
         {
@@ -26515,7 +26516,7 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 369,
+          "line": 368,
           "via": "req-tag"
         }
       ],
@@ -26540,7 +26541,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 562,
+          "line": 563,
           "via": "req-tag"
         },
         {
@@ -26597,17 +26598,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 653,
+          "line": 654,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1247,
+          "line": 1248,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1292,
+          "line": 1293,
           "via": "req-tag"
         }
       ],
@@ -26633,7 +26634,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 956,
+          "line": 957,
           "via": "req-tag"
         }
       ],
@@ -26699,7 +26700,7 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 474,
+          "line": 473,
           "via": "req-tag"
         }
       ],
@@ -26725,7 +26726,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 1173,
+          "line": 1216,
           "via": "req-tag"
         }
       ],
@@ -26755,22 +26756,22 @@
         },
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 1174,
+          "line": 1217,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 2448,
+          "line": 2600,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 783,
+          "line": 826,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1223,
+          "line": 1259,
           "via": "req-tag"
         }
       ],
@@ -26801,12 +26802,12 @@
         },
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 1175,
+          "line": 1218,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 2449,
+          "line": 2601,
           "via": "req-tag"
         }
       ],
@@ -26831,12 +26832,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 2468,
+          "line": 2620,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1250,
+          "line": 1286,
           "via": "req-tag"
         }
       ],
@@ -26862,7 +26863,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 2469,
+          "line": 2621,
           "via": "req-tag"
         }
       ],
@@ -26878,7 +26879,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 1414,
         "tag": "SHALL",
-        "summary": "`[SHALL]` トップレベルの `enum E [: [W]] { V1 [= e1], … }` は、各バリアントを `E::Vi` で参照する列挙型 `E` を定義しなければならない。バリアントが0個の場合、または同一 `enum`"
+        "summary": "`[SHALL]` トップレベルの `enum E [: bit | : bit<W>] { V1 [= e1], … }` は、各バリアントを `E::Vi` で参照する列挙型 `E` を定義しなければならない。バリアントが0個の場合、ま"
       },
       "quint": [],
       "compliance_cases": [
@@ -26892,12 +26893,12 @@
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2591,
+          "line": 2633,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 592,
+          "line": 590,
           "via": "req-tag"
         }
       ],
@@ -26913,7 +26914,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 1415,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `enum` に基底幅 `: [W]` を指定した場合、`W` は展開時に確定する正の整数でなければならない。`: [W]` を省略した場合、基底幅は `#[encoding(onehot)]` 指定時にバリアント数 `"
+        "summary": "`[SHALL]` `enum` に基底型 `: bit`（基底幅 `1`）または `: bit<W>` を指定した場合、`W` は展開時に確定する正の整数でなければならない。基底型の指定を省略した場合、基底幅は `#[encoding(o"
       },
       "quint": [],
       "compliance_cases": [
@@ -26924,6 +26925,11 @@
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
           "line": 849,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/ParserEdition11.cpp",
+          "line": 607,
           "via": "req-tag"
         }
       ],
@@ -27032,7 +27038,7 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1657,
+          "line": 1693,
           "via": "req-tag"
         }
       ],
@@ -27073,12 +27079,12 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1374,
+          "line": 1410,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1415,
+          "line": 1451,
           "via": "req-tag"
         }
       ],
@@ -27109,7 +27115,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1553,
+          "line": 1589,
           "via": "req-tag"
         }
       ],
@@ -27342,7 +27348,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 1443,
         "tag": "SHALL",
-        "summary": "`[SHALL]` コンパイラは、`struct` 定義のメンバ型として定義済みの列挙型および構造体型（入れ子の複合型）を認め、先頭メンバを最上位ビット側とする宣言順の連結として総ビット幅を定めなければならない。未定義または自身を含む循環的"
+        "summary": "`[SHALL]` コンパイラは、`struct` 定義のメンバ型として組み込みビット列型（`bit`・`bit<W>`）、定義済みの列挙型、および構造体型（入れ子の複合型）を認め、先頭メンバを最上位ビット側とする宣言順の連結として総ビット"
       },
       "quint": [],
       "compliance_cases": [
@@ -27409,7 +27415,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 1445,
         "tag": "SHALL",
-        "summary": "`[SHALL]` コンパイラは、前置型 `T`（`[W]`、列挙型、または構造体型）を指定したメモリ宣言 `T mem m[深さ] [= { 初期値, … }];` を認め、1語のビット幅を `T` の総ビット幅とし、`m[番地]` の読"
+        "summary": "`[SHALL]` コンパイラは、前置型 `T`（`bit`、`bit<W>`、列挙型、または構造体型）を指定したメモリ宣言 `T mem m[深さ] [= { 初期値, … }];` を認め、1語のビット幅を `T` の総ビット幅とし、`"
       },
       "quint": [],
       "compliance_cases": [
@@ -27428,12 +27434,12 @@
         },
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 2346,
+          "line": 2494,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1052,
+          "line": 1089,
           "via": "req-tag"
         }
       ],
@@ -27469,7 +27475,7 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1727,
+          "line": 1771,
           "via": "req-tag"
         }
       ],
@@ -27485,7 +27491,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 1447,
         "tag": "SHALL",
-        "summary": "`[SHALL]` 組み込み関数 `_widthof(対象)` は、指定された型（`[W]`、列挙型、構造体型）または幅が確定した信号・定数式の総ビット幅を展開時の正の整数として返さなければならない。対象が未定義またはビット幅を持たない場合"
+        "summary": "`[SHALL]` 組み込み関数 `_widthof(対象)` は、指定された型（`bit`、`bit<W>`、列挙型、構造体型）または幅が確定した信号・定数式の総ビット幅を展開時の正の整数として返さなければならない。対象が未定義またはビッ"
       },
       "quint": [],
       "compliance_cases": [
@@ -27504,7 +27510,7 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1681,
+          "line": 1726,
           "via": "req-tag"
         }
       ],
@@ -27540,7 +27546,58 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1682,
+          "line": 1727,
+          "via": "req-tag"
+        }
+      ],
+      "lean": [],
+      "traces": []
+    },
+    {
+      "id": "NSX-8.6-007",
+      "kind": "NSX",
+      "category": "S",
+      "phase": 4,
+      "spec": {
+        "document": "specs/nsx-language-specification.md",
+        "line": 1449,
+        "tag": "SHALL",
+        "summary": "`[SHALL]` コンパイラは、組み込みのビット列型 `bit`（1ビット、`bit<1>` と同義）および `bit<W>`（`W` は展開時に確定する正の整数）を値型として認め、単一要素の入出力端子・構造体メンバ・内部 `wire`・"
+      },
+      "quint": [],
+      "compliance_cases": [
+        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx",
+        "specs/compliance/cases/edition11/prefix-bitvec-both-widths-reject.nsx"
+      ],
+      "compiler": [
+        {
+          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "line": 995,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "line": 2211,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "line": 671,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/ParserEdition11.cpp",
+          "line": 658,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/ParserEdition11.cpp",
+          "line": 1154,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/ParserEdition11.cpp",
+          "line": 1694,
           "via": "req-tag"
         }
       ],
@@ -27554,13 +27611,14 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1454,
+        "line": 1455,
         "tag": "SHALL",
-        "summary": "`[SHALL]` 前置型 `T`（`[W]`、列挙型、または構造体型）を伴う入出力端子宣言 `input T p[N];`・`output T p[N];`・`inout T p[N];`、構造体メンバ宣言 `T m[N];`、および内部"
+        "summary": "`[SHALL]` 入出力端子宣言、構造体メンバ宣言、および内部 `wire`・`reg` 宣言において、前置型 `T`（`bit`、`bit<W>`、列挙型、または構造体型）を伴う `x[N]` は型 `T` の要素数 `N` の配列を、"
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/arrays-ports-ctrl-and-dynamic-index.nsx"
+        "specs/compliance/cases/edition11/arrays-ports-ctrl-and-dynamic-index.nsx",
+        "specs/compliance/cases/edition11/bit-type-2d-both-widths-reject.nsx"
       ],
       "compiler": [
         {
@@ -27575,12 +27633,32 @@
         },
         {
           "file": "lib/Frontend/Edition11Lowering.cpp",
-          "line": 1065,
+          "line": 1097,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/Parser.cpp",
+          "line": 380,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/Parser.cpp",
+          "line": 692,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/Parser.cpp",
+          "line": 1093,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 728,
+          "line": 771,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/ParserEdition11.cpp",
+          "line": 910,
           "via": "req-tag"
         }
       ],
@@ -27594,7 +27672,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1455,
+        "line": 1456,
         "tag": "SHALL",
         "summary": "`[SHALL]` 制御端子配列 `func_in f[N](引数…) [: 戻り値];`、`func_out f[N](引数…) [: 戻り値];`、および `func_self f[N](引数…) [: 戻り値];` は、要素数 `N`"
       },
@@ -27616,7 +27694,7 @@
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 763,
+          "line": 794,
           "via": "req-tag"
         }
       ],
@@ -27630,7 +27708,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1456,
+        "line": 1457,
         "tag": "SHALL",
         "summary": "`[SHALL]` 入出力端子配列 `p[k]` および制御端子配列 `f[k]`（呼び出し `f[k](…)`、起動参照 `f[k]`、および動作本体 `func f[k]`・`func u.f[k]`・`func u[m].f[k]` "
       },
@@ -27657,7 +27735,7 @@
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1710,
+          "line": 1752,
           "via": "req-tag"
         }
       ],
@@ -27671,9 +27749,9 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1457,
+        "line": 1458,
         "tag": "SHALL",
-        "summary": "`[SHALL]` 要素数 `N` の内部配列（`T wire arr[N]`、`T reg arr[N]`、および構造体変数のメンバ配列）に対する実行時信号式 `idx` を用いた読み出し `arr[idx]` は、`idx` を高々1回"
+        "summary": "`[SHALL]` 要素数 `N` の内部配列（`wire arr[N][W]`・`T wire arr[N]`、`reg arr[N][W]`・`T reg arr[N]`、および構造体変数のメンバ配列）に対する実行時信号式 `idx` "
       },
       "quint": [
         {
@@ -27708,7 +27786,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1458,
+        "line": 1459,
         "tag": "SHALL",
         "summary": "`[SHALL]` 要素数 `N` の内部配列に対する実行時信号式 `idx` を用いた組合せ転送 `arr[idx] = 式;` または同期書き込み `arr[idx] := 式;`（メンバへの書き込み `arr[idx].m := 式;"
       },
@@ -27755,7 +27833,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1464,
+        "line": 1465,
         "tag": "SHALL",
         "summary": "`[SHALL]` トップレベルの `const func 名前(仮引数…) : 戻り値型 { … }`（トップレベルでは `const` を省略した `func` も同義）、`declare` 内の `const func`、および `m"
       },
@@ -27766,17 +27844,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1038,
+          "line": 1060,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1166,
+          "line": 1188,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 537,
+          "line": 535,
           "via": "req-tag"
         }
       ],
@@ -27790,7 +27868,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1465,
+        "line": 1466,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `const func` の本体内で、`reg`・`mem`・制御端子・手続き・状態機械・子インスタンスの宣言、同期書き込み `:=`、増減式 `++`・`--`、逐次動作 `seq`・`while`・`for`"
       },
@@ -27801,17 +27879,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1039,
+          "line": 1061,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1101,
+          "line": 1123,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1167,
+          "line": 1189,
           "via": "req-tag"
         }
       ],
@@ -27825,7 +27903,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1466,
+        "line": 1467,
         "tag": "SHALL",
         "summary": "`[SHALL]` `const func` の本体は、`const if` および `const for` の展開後に到達可能なすべての実行経路で、戻り値型と整合する `return 式;` に到達しなければならず、`return` に到"
       },
@@ -27837,12 +27915,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1102,
+          "line": 1124,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1168,
+          "line": 1190,
           "via": "req-tag"
         }
       ],
@@ -27856,7 +27934,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1467,
+        "line": 1468,
         "tag": "SHALL",
         "summary": "`[SHALL]` `const func` の呼び出しは、すべての実引数が展開時に確定する定数である場合は展開時に評価して定数値を返し、実行時信号を含む場合はクロックサイクルを消費しない同一サイクルの組合せ論理として実引数を各々高々1回評"
       },
@@ -27873,12 +27951,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1103,
+          "line": 1125,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11ConstFunc.cpp",
-          "line": 1169,
+          "line": 1191,
           "via": "req-tag"
         }
       ],
@@ -27898,7 +27976,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1473,
+        "line": 1474,
         "tag": "SHALL",
         "summary": "`[SHALL]` トップレベルの `struct`、`enum`、`declare`、`module`、および純粋関数 `const func`（トップレベルの `func`、`declare` 内・`module` 内の `const "
       },
@@ -27911,17 +27989,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 441,
+          "line": 444,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 243,
+          "line": 242,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 291,
+          "line": 290,
           "via": "req-tag"
         }
       ],
@@ -27935,7 +28013,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1474,
+        "line": 1475,
         "tag": "SHALL",
         "summary": "`[SHALL]` ジェネリック宣言を参照する型指定・子インスタンス配置・プロトコル指定では `名前<実引数, …>` を用い、式中の構造体値リテラル・列挙バリアント参照・型変換・純粋関数呼び出しでは `名前::<実引数, …>` を用いて"
       },
@@ -27948,52 +28026,52 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 596,
+          "line": 599,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 658,
+          "line": 661,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 690,
+          "line": 695,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 740,
+          "line": 745,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 888,
+          "line": 893,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 946,
+          "line": 951,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 987,
+          "line": 992,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 1028,
+          "line": 1033,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 1139,
+          "line": 1144,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2566,
+          "line": 2608,
           "via": "req-tag"
         },
         {
@@ -28003,12 +28081,12 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 205,
+          "line": 204,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1166,
+          "line": 1202,
           "via": "req-tag"
         }
       ],
@@ -28022,7 +28100,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1475,
+        "line": 1476,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイラは、トップモジュールから到達可能なジェネリック `struct`・`enum`・`declare`・`module`・`const func` の実引数組ごとに独立した具体定義へ単相化し、実引数組が異なる具体型"
       },
@@ -28035,27 +28113,27 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 857,
+          "line": 862,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 947,
+          "line": 952,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 988,
+          "line": 993,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 1029,
+          "line": 1034,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 1140,
+          "line": 1145,
           "via": "req-tag"
         }
       ],
@@ -28069,7 +28147,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1476,
+        "line": 1477,
         "tag": "SHALL",
         "summary": "`[SHALL]` 同名の `declare` と `module` の組（`: Proto` 継承を用いない組）では、ジェネリック仮パラメータの個数、順序、および各種別（値型・`const`・プロトコル制約）が一致しなければならず、不整合"
       },
@@ -28081,7 +28159,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 477,
+          "line": 480,
           "via": "req-tag"
         }
       ],
@@ -28095,7 +28173,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1477,
+        "line": 1478,
         "tag": "SHALL",
         "summary": "`[SHALL]` 同名の `declare` を持たない `module Impl[<…>] : Proto[<…>] { … }` は、指定されたプロトコル `declare Proto`（実引数適用後）の全入出力端子、制御端子、`co"
       },
@@ -28107,22 +28185,22 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 478,
+          "line": 481,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 1141,
+          "line": 1146,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 1361,
+          "line": 1366,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 983,
+          "line": 1032,
           "via": "req-tag"
         }
       ],
@@ -28136,7 +28214,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1478,
+        "line": 1479,
         "tag": "SHALL",
         "summary": "`[SHALL]` プロトコル制約 `M : Proto[<…>]` に対する実引数モジュール `Actual[<…>]` は、`module Actual : Proto[<…>]` による明示継承、または自身の `declare Act"
       },
@@ -28148,12 +28226,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 741,
+          "line": 746,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Edition11Monomorphize.cpp",
-          "line": 1327,
+          "line": 1332,
           "via": "req-tag"
         }
       ],
@@ -28167,7 +28245,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1484,
+        "line": 1485,
         "tag": "SHALL",
         "summary": "`[SHALL]` 複数パッケージからなるビルドでは、各ソースファイルのトップレベル宣言（`enum`、`struct`、`const`、`const func`、`declare`、`module`）は自身のパッケージ名（`nsx.tom"
       },
@@ -28192,7 +28270,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1485,
+        "line": 1486,
         "tag": "SHALL",
         "summary": "`[SHALL]` トップレベルの `enum`、`struct`、`const`、`const func`（`func` を含む）、`declare`、および `module` に付与した公開修飾子 `pub` は、当該シンボルを所属パッ"
       },
@@ -28218,7 +28296,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1486,
+        "line": 1487,
         "tag": "SHALL",
         "summary": "`[SHALL]` トップレベルの `import パッケージ名::シンボル名;`、`import パッケージ名::{シンボル名, …};`、および `import パッケージ名::*;` は、指定された依存パッケージの公開（`pub`）ト"
       },
@@ -28241,7 +28319,7 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 325,
+          "line": 324,
           "via": "req-tag"
         }
       ],
@@ -28255,7 +28333,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1487,
+        "line": 1488,
         "tag": "SHALL",
         "summary": "`[SHALL]` `import` によって導入されたシンボル名が、同一パッケージ内のトップレベル宣言、または別のパッケージから `import` された異なるシンボルと衝突する場合、コンパイラはエラーを報告しなければならない。 `[SH"
       },
@@ -28281,7 +28359,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1497,
+        "line": 1498,
         "tag": "SHALL",
         "summary": "`[SHALL]` 付録Aの部分文法は、固定幅の入出力端子・配線・レジスタ・既知値の組合せ式・条件付き転送からなる単一ファイルに限って適用しなければならない。"
       },
@@ -28304,7 +28382,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1498,
+        "line": 1499,
         "tag": "SHALL",
         "summary": "`[SHALL]` この部分文法の対象外の記述には、対応する本文の規則を適用しなければならない。"
       },
@@ -28313,7 +28391,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 576,
+          "line": 577,
           "via": "req-tag"
         }
       ],
@@ -28327,7 +28405,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1506,
+        "line": 1507,
         "tag": null,
         "summary": "unit"
       },
@@ -28355,7 +28433,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1515,
+        "line": 1516,
         "tag": null,
         "summary": "iface"
       },
@@ -28382,7 +28460,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1523,
+        "line": 1524,
         "tag": null,
         "summary": "port"
       },
@@ -28410,7 +28488,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1531,
+        "line": 1532,
         "tag": null,
         "summary": "sig"
       },
@@ -28427,7 +28505,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 654,
+          "line": 682,
           "via": "req-tag"
         }
       ],
@@ -28441,7 +28519,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1539,
+        "line": 1540,
         "tag": null,
         "summary": "body"
       },
@@ -28454,7 +28532,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 716,
+          "line": 747,
           "via": "req-tag"
         }
       ],
@@ -28468,7 +28546,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1547,
+        "line": 1548,
         "tag": null,
         "summary": "decl"
       },
@@ -28479,7 +28557,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1198,
+          "line": 1240,
           "via": "req-tag"
         }
       ],
@@ -28493,7 +28571,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1556,
+        "line": 1557,
         "tag": null,
         "summary": "regdef"
       },
@@ -28504,7 +28582,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1177,
+          "line": 1219,
           "via": "req-tag"
         }
       ],
@@ -28518,7 +28596,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1564,
+        "line": 1565,
         "tag": null,
         "summary": "stmt"
       },
@@ -28531,7 +28609,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2198,
+          "line": 2240,
           "via": "req-tag"
         }
       ],
@@ -28545,7 +28623,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1574,
+        "line": 1575,
         "tag": null,
         "summary": "expr"
       },
@@ -28557,7 +28635,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2275,
+          "line": 2317,
           "via": "req-tag"
         }
       ],
@@ -28571,7 +28649,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1582,
+        "line": 1583,
         "tag": null,
         "summary": "land"
       },
@@ -28583,7 +28661,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2344,
+          "line": 2386,
           "via": "req-tag"
         }
       ],
@@ -28597,7 +28675,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1590,
+        "line": 1591,
         "tag": null,
         "summary": "bor"
       },
@@ -28609,7 +28687,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2355,
+          "line": 2397,
           "via": "req-tag"
         }
       ],
@@ -28623,7 +28701,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1598,
+        "line": 1599,
         "tag": null,
         "summary": "bx"
       },
@@ -28636,7 +28714,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2366,
+          "line": 2408,
           "via": "req-tag"
         }
       ],
@@ -28650,7 +28728,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1606,
+        "line": 1607,
         "tag": null,
         "summary": "equal"
       },
@@ -28663,7 +28741,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2378,
+          "line": 2420,
           "via": "req-tag"
         }
       ],
@@ -28677,7 +28755,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1614,
+        "line": 1615,
         "tag": null,
         "summary": "rel"
       },
@@ -28692,7 +28770,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2390,
+          "line": 2432,
           "via": "req-tag"
         }
       ],
@@ -28706,7 +28784,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1622,
+        "line": 1623,
         "tag": null,
         "summary": "shift"
       },
@@ -28719,7 +28797,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2409,
+          "line": 2451,
           "via": "req-tag"
         }
       ],
@@ -28733,7 +28811,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1630,
+        "line": 1631,
         "tag": null,
         "summary": "sum"
       },
@@ -28746,7 +28824,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2421,
+          "line": 2463,
           "via": "req-tag"
         }
       ],
@@ -28760,7 +28838,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1638,
+        "line": 1639,
         "tag": null,
         "summary": "prod"
       },
@@ -28772,7 +28850,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2435,
+          "line": 2477,
           "via": "req-tag"
         }
       ],
@@ -28786,7 +28864,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1646,
+        "line": 1647,
         "tag": null,
         "summary": "unary"
       },
@@ -28798,7 +28876,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2452,
+          "line": 2494,
           "via": "req-tag"
         }
       ],
@@ -28812,7 +28890,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1654,
+        "line": 1655,
         "tag": null,
         "summary": "atom"
       },
@@ -28843,12 +28921,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2699,
+          "line": 2741,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2944,
+          "line": 2986,
           "via": "req-tag"
         }
       ],
@@ -28862,7 +28940,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1672,
+        "line": 1673,
         "tag": null,
         "summary": "ID"
       },
@@ -28882,7 +28960,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 480,
+          "line": 481,
           "via": "req-tag"
         }
       ],
@@ -28896,7 +28974,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1682,
+        "line": 1683,
         "tag": null,
         "summary": "UINT"
       },
@@ -28910,7 +28988,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1273,
+          "line": 1274,
           "via": "req-tag"
         }
       ],
@@ -28924,7 +29002,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1690,
+        "line": 1691,
         "tag": null,
         "summary": "BITS"
       },
@@ -28954,7 +29032,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1001,
+          "line": 1002,
           "via": "req-tag"
         }
       ],
@@ -28968,7 +29046,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1700,
+        "line": 1701,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイラは `END` を入力の終端として扱わなければならない。"
       },
@@ -28981,7 +29059,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 325,
+          "line": 326,
           "via": "req-tag"
         }
       ],
@@ -28995,7 +29073,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1701,
+        "line": 1702,
         "tag": "SHALL",
         "summary": "`[SHALL]` `ID` の先頭は ASCII 英字でなければならない。2文字目以降は ASCII 英数字または `_` でなければならない。"
       },
@@ -29012,7 +29090,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 641,
+          "line": 642,
           "via": "req-tag"
         }
       ],
@@ -29026,7 +29104,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1702,
+        "line": 1703,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `ID` は `__` を含んではならない。"
       },
@@ -29037,7 +29115,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 625,
+          "line": 626,
           "via": "req-tag"
         }
       ],
@@ -29051,7 +29129,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1703,
+        "line": 1704,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` 下記の予約名を識別子（`ID`）に使ってはならない。"
       },
@@ -29404,7 +29482,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1704,
+        "line": 1705,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` この付録の通常モジュールでは、暗黙の `m_clock` と `p_reset` を回路内で宣言する名前に使ってはならない。"
       },
@@ -29430,7 +29508,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1705,
+        "line": 1706,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` `_` で始まる組み込み名を `ID` に含めてはならない。"
       },
@@ -29442,7 +29520,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 664,
+          "line": 665,
           "via": "req-tag"
         }
       ],
@@ -29456,7 +29534,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1706,
+        "line": 1707,
         "tag": "SHALL",
         "summary": "`[SHALL]` `UINT` は符号なし十進数字列でなければならない。"
       },
@@ -29468,7 +29546,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1275,
+          "line": 1276,
           "via": "req-tag"
         }
       ],
@@ -29482,7 +29560,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1707,
+        "line": 1708,
         "tag": "SHALL",
         "summary": "`[SHALL]` この付録の `BITS` は、`0b` と二進数字列、`0x` と十六進数字列、または `UINT`・`'`・基数 `b/o/d/h`・対応する数字列の組のいずれかでなければならない。"
       },
@@ -29498,7 +29576,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1187,
+          "line": 1188,
           "via": "req-tag"
         }
       ],
@@ -29512,7 +29590,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1708,
+        "line": 1709,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイラは、基数を指定した値の桁間に `_` を置く表記を認めなければならない。 `[SHALL NOT]` `UINT` の桁間には `_` を置いてはならない。"
       },
@@ -29528,7 +29606,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 870,
+          "line": 871,
           "via": "req-tag"
         }
       ],
@@ -29542,7 +29620,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1709,
+        "line": 1710,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` 指定した基数に属さない数字を使ってはならない。"
       },
@@ -29558,7 +29636,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 871,
+          "line": 872,
           "via": "req-tag"
         }
       ],
@@ -29572,7 +29650,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1710,
+        "line": 1711,
         "tag": "SHALL",
         "summary": "`[SHALL]` `4'b0011` は4ビット値3を表す明示幅リテラルとして認識しなければならない。"
       },
@@ -29583,7 +29661,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1190,
+          "line": 1191,
           "via": "req-tag"
         }
       ],
@@ -29597,7 +29675,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1711,
+        "line": 1712,
         "tag": "SHALL",
         "summary": "`[SHALL]` 明示幅の直後の `'` に続く字句が、基数文字 `b/o/d/h`（大文字・小文字を問わない）と1文字以上の後続文字からなる基数付きリテラルでない場合（例：`4'(a)`、`8'a`、`8'b`、`8'{a, b}`、`"
       },
@@ -29609,7 +29687,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1169,
+          "line": 1170,
           "via": "req-tag"
         }
       ],
@@ -29623,7 +29701,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1712,
+        "line": 1713,
         "tag": "SHALL",
         "summary": "`[SHALL]` 空白・改行・コメントは字句間で読み飛ばさなければならない。"
       },
@@ -29634,7 +29712,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 745,
+          "line": 746,
           "via": "req-tag"
         }
       ],
@@ -29648,7 +29726,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1713,
+        "line": 1714,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイラは、明示幅とアポストロフィの間に空白を置く表記、および値の桁間にブロックコメントを置く表記を認めなければならない。桁間にブロックコメントがある場合、その前後の桁を一続きの数字列として読まなければならない。アポス"
       },
@@ -29662,12 +29740,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 872,
+          "line": 873,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1160,
+          "line": 1161,
           "via": "req-tag"
         }
       ],
@@ -29681,7 +29759,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1774,
+        "line": 1775,
         "tag": "SHALL",
         "summary": "`[SHALL]` 同名の `declare` は `module` より前に置かなければならない。"
       },
@@ -29707,7 +29785,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1775,
+        "line": 1776,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイラはモジュールの端子と内部要素を同じ名前空間で扱い、両者に同じ識別子が宣言された場合はコンパイルエラーを報告しなければならない。"
       },
@@ -29733,7 +29811,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1776,
+        "line": 1777,
         "tag": "SHALL",
         "summary": "`[SHALL]` 幅の既定値は1ビットでなければならない。"
       },
@@ -29758,7 +29836,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1777,
+        "line": 1778,
         "tag": "SHALL",
         "summary": "`[SHALL]` 明示幅は1以上でなければならない。"
       },
@@ -29772,7 +29850,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1014,
+          "line": 1015,
           "via": "req-tag"
         },
         {
@@ -29791,7 +29869,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1778,
+        "line": 1779,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` 未宣言の識別子を参照してはならない。"
       },
@@ -29816,7 +29894,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1779,
+        "line": 1780,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` 同じ名前空間で同じ識別子を複数回宣言してはならない。"
       },
@@ -29848,7 +29926,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1780,
+        "line": 1781,
         "tag": "SHALL",
         "summary": "`[SHALL]` この部分文法における `=` の代入先は出力または `wire` としなければならない。"
       },
@@ -29875,7 +29953,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1781,
+        "line": 1782,
         "tag": "SHALL",
         "summary": "`[SHALL]` この部分文法における `:=` の代入先は `reg` としなければならない。"
       },
@@ -29903,7 +29981,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1782,
+        "line": 1783,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` この部分文法では、入力端子を転送先に指定してはならない。"
       },
@@ -29929,7 +30007,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1783,
+        "line": 1784,
         "tag": "SHALL NOT",
         "summary": "`[SHALL NOT]` この部分文法では、信号の一部のビットだけに書き込んではならない。"
       },
@@ -29955,7 +30033,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1784,
+        "line": 1785,
         "tag": "SHALL",
         "summary": "`[SHALL]` コンパイラは `else` を直前の未対応の `if` に対応付けなければならない。"
       },
@@ -29966,7 +30044,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2016,
+          "line": 2058,
           "via": "req-tag"
         }
       ],
@@ -29980,7 +30058,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1785,
+        "line": 1786,
         "tag": "SHALL",
         "summary": "`[SHALL]` 信号を含む二項演算の結合順は付録A.1の生成規則に従わなければならない。"
       },
@@ -30006,7 +30084,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2276,
+          "line": 2318,
           "via": "req-tag"
         }
       ],
@@ -30020,7 +30098,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1786,
+        "line": 1787,
         "tag": "SHALL",
         "summary": "`[SHALL]` 同順位の信号二項演算は左結合としなければならない。"
       },
@@ -30046,7 +30124,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2277,
+          "line": 2319,
           "via": "req-tag"
         }
       ],
@@ -30060,7 +30138,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1787,
+        "line": 1788,
         "tag": "SHALL",
         "summary": "`[SHALL]` 整数だけの式では、コンパイラは括弧の中の式を先に評価し、括弧の外では乗算を加減算より優先しなければならない。"
       },
@@ -30072,7 +30150,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2422,
+          "line": 2464,
           "via": "req-tag"
         }
       ],
@@ -30086,7 +30164,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1811,
+        "line": 1812,
         "tag": "SHALL",
         "summary": "`[SHALL]` 上の回路の `word` はクロックの立ち上がり直前に `0x0C` でなければならない。"
       },
@@ -30153,7 +30231,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1812,
+        "line": 1813,
         "tag": "SHALL",
         "summary": "`[SHALL]` 上の回路の `word` はクロックの立ち上がり直後に `0x8C` でなければならない。"
       },
@@ -30205,7 +30283,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1813,
+        "line": 1814,
         "tag": "SHALL",
         "summary": "`[SHALL]` `r := x;` を `r = x;` に替えた回路のコンパイルはエラーにならなければならない。"
       },
@@ -30236,7 +30314,7 @@
       "phase": 1,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1814,
+        "line": 1815,
         "tag": "SHALL",
         "summary": "`[SHALL]` この変更後の回路でコンパイラが報告するエラーの位置は、レジスタ `r` に対して組合せ転送演算子 `=` を指定した位置でなければならない。"
       },
@@ -30268,7 +30346,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1828,
+        "line": 1829,
         "tag": null,
         "summary": "モジュール宣言部"
       },
@@ -30300,7 +30378,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1837,
+        "line": 1838,
         "tag": null,
         "summary": "モジュール実装部"
       },
@@ -30311,7 +30389,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 715,
+          "line": 746,
           "via": "req-tag"
         }
       ],
@@ -30325,7 +30403,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1847,
+        "line": 1848,
         "tag": null,
         "summary": "修飾子"
       },
@@ -30354,7 +30432,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1855,
+        "line": 1856,
         "tag": null,
         "summary": "入出力端子宣言"
       },
@@ -30381,7 +30459,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1863,
+        "line": 1864,
         "tag": null,
         "summary": "信号"
       },
@@ -30397,7 +30475,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 653,
+          "line": 681,
           "via": "req-tag"
         }
       ],
@@ -30411,7 +30489,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1871,
+        "line": 1872,
         "tag": null,
         "summary": "制御端子宣言"
       },
@@ -30439,7 +30517,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 795,
+          "line": 826,
           "via": "req-tag"
         }
       ],
@@ -30453,7 +30531,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1886,
+        "line": 1887,
         "tag": null,
         "summary": "動作文"
       },
@@ -30471,7 +30549,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2195,
+          "line": 2237,
           "via": "req-tag"
         }
       ],
@@ -30485,7 +30563,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1897,
+        "line": 1898,
         "tag": null,
         "summary": "並列"
       },
@@ -30497,7 +30575,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1992,
+          "line": 2034,
           "via": "req-tag"
         }
       ],
@@ -30511,7 +30589,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1905,
+        "line": 1906,
         "tag": null,
         "summary": "選択"
       },
@@ -30526,7 +30604,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1645,
+          "line": 1687,
           "via": "req-tag"
         }
       ],
@@ -30540,7 +30618,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1916,
+        "line": 1917,
         "tag": null,
         "summary": "条件と動作文"
       },
@@ -30552,7 +30630,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1664,
+          "line": 1706,
           "via": "req-tag"
         }
       ],
@@ -30566,7 +30644,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1924,
+        "line": 1925,
         "tag": null,
         "summary": "条件文"
       },
@@ -30578,7 +30656,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2015,
+          "line": 2057,
           "via": "req-tag"
         }
       ],
@@ -30592,7 +30670,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1932,
+        "line": 1933,
         "tag": null,
         "summary": "逐次"
       },
@@ -30608,7 +30686,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1405,
+          "line": 1447,
           "via": "req-tag"
         }
       ],
@@ -30622,7 +30700,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1942,
+        "line": 1943,
         "tag": null,
         "summary": "位置ラベル"
       },
@@ -30634,7 +30712,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1437,
+          "line": 1479,
           "via": "req-tag"
         }
       ],
@@ -30648,7 +30726,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1950,
+        "line": 1951,
         "tag": null,
         "summary": "反復"
       },
@@ -30663,7 +30741,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1460,
+          "line": 1502,
           "via": "req-tag"
         }
       ],
@@ -30677,7 +30755,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1958,
+        "line": 1959,
         "tag": null,
         "summary": "反復本体"
       },
@@ -30692,7 +30770,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1306,
+          "line": 1348,
           "via": "req-tag"
         }
       ],
@@ -30706,7 +30784,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1968,
+        "line": 1969,
         "tag": null,
         "summary": "反復ヘッダ"
       },
@@ -30725,7 +30803,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1532,
+          "line": 1574,
           "via": "req-tag"
         }
       ],
@@ -30739,7 +30817,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1978,
+        "line": 1979,
         "tag": null,
         "summary": "初期化部"
       },
@@ -30752,7 +30830,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1533,
+          "line": 1575,
           "via": "req-tag"
         }
       ],
@@ -30766,7 +30844,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 1988,
+        "line": 1989,
         "tag": null,
         "summary": "初期化項"
       },
@@ -30781,7 +30859,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1534,
+          "line": 1576,
           "via": "req-tag"
         }
       ],
@@ -30795,7 +30873,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2006,
+        "line": 2007,
         "tag": null,
         "summary": "メモリ宣言"
       },
@@ -30806,7 +30884,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 912,
+          "line": 943,
           "via": "req-tag"
         }
       ],
@@ -30820,7 +30898,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2014,
+        "line": 2015,
         "tag": null,
         "summary": "子の配置"
       },
@@ -30839,7 +30917,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1165,
+          "line": 1207,
           "via": "req-tag"
         }
       ],
@@ -30853,7 +30931,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2024,
+        "line": 2025,
         "tag": null,
         "summary": "パラメータ宣言"
       },
@@ -30884,7 +30962,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2034,
+        "line": 2035,
         "tag": null,
         "summary": "構造体定義"
       },
@@ -30910,7 +30988,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2042,
+        "line": 2043,
         "tag": null,
         "summary": "メンバ参照"
       },
@@ -30924,7 +31002,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2854,
+          "line": 2896,
           "via": "req-tag"
         }
       ],
@@ -30938,7 +31016,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2050,
+        "line": 2051,
         "tag": null,
         "summary": "同期書き込み"
       },
@@ -30952,7 +31030,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2181,
+          "line": 2223,
           "via": "req-tag"
         }
       ],
@@ -30966,7 +31044,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2058,
+        "line": 2059,
         "tag": null,
         "summary": "組合せ転送"
       },
@@ -30980,12 +31058,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1910,
+          "line": 1952,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2176,
+          "line": 2218,
           "via": "req-tag"
         }
       ],
@@ -30999,7 +31077,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2069,
+        "line": 2070,
         "tag": null,
         "summary": "条件式"
       },
@@ -31012,7 +31090,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2291,
+          "line": 2333,
           "via": "req-tag"
         }
       ],
@@ -31026,7 +31104,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2077,
+        "line": 2078,
         "tag": null,
         "summary": "増減式"
       },
@@ -31043,17 +31121,17 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2042,
+          "line": 2084,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2458,
+          "line": 2500,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2928,
+          "line": 2970,
           "via": "req-tag"
         }
       ],
@@ -31067,7 +31145,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2085,
+        "line": 2086,
         "tag": null,
         "summary": "明示幅変換"
       },
@@ -31084,7 +31162,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2686,
+          "line": 2728,
           "via": "req-tag"
         }
       ],
@@ -31098,7 +31176,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2095,
+        "line": 2096,
         "tag": null,
         "summary": "反復連結"
       },
@@ -31112,7 +31190,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2835,
+          "line": 2877,
           "via": "req-tag"
         }
       ],
@@ -31126,7 +31204,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2103,
+        "line": 2104,
         "tag": null,
         "summary": "制御端子呼出し"
       },
@@ -31141,7 +31219,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2874,
+          "line": 2916,
           "via": "req-tag"
         }
       ],
@@ -31155,7 +31233,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2113,
+        "line": 2114,
         "tag": null,
         "summary": "制御端子の動作本体"
       },
@@ -31171,7 +31249,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1695,
+          "line": 1737,
           "via": "req-tag"
         }
       ],
@@ -31185,7 +31263,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2121,
+        "line": 2122,
         "tag": null,
         "summary": "値返却"
       },
@@ -31199,7 +31277,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1897,
+          "line": 1939,
           "via": "req-tag"
         }
       ],
@@ -31213,7 +31291,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2129,
+        "line": 2130,
         "tag": null,
         "summary": "手続き宣言"
       },
@@ -31224,7 +31302,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 953,
+          "line": 984,
           "via": "req-tag"
         }
       ],
@@ -31238,7 +31316,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2137,
+        "line": 2138,
         "tag": null,
         "summary": "手続き指定"
       },
@@ -31250,7 +31328,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 954,
+          "line": 985,
           "via": "req-tag"
         }
       ],
@@ -31264,7 +31342,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2145,
+        "line": 2146,
         "tag": null,
         "summary": "手続き本体"
       },
@@ -31277,7 +31355,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1550,
+          "line": 1592,
           "via": "req-tag"
         }
       ],
@@ -31291,7 +31369,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2155,
+        "line": 2156,
         "tag": null,
         "summary": "手続き要求"
       },
@@ -31302,12 +31380,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2069,
+          "line": 2111,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2855,
+          "line": 2897,
           "via": "req-tag"
         }
       ],
@@ -31321,7 +31399,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2163,
+        "line": 2164,
         "tag": null,
         "summary": "手続き終了"
       },
@@ -31334,12 +31412,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1593,
+          "line": 1635,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2856,
+          "line": 2898,
           "via": "req-tag"
         }
       ],
@@ -31353,7 +31431,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2173,
+        "line": 2174,
         "tag": null,
         "summary": "状態名宣言"
       },
@@ -31364,7 +31442,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1227,
+          "line": 1269,
           "via": "req-tag"
         }
       ],
@@ -31378,7 +31456,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2181,
+        "line": 2182,
         "tag": null,
         "summary": "状態本体"
       },
@@ -31389,7 +31467,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1563,
+          "line": 1605,
           "via": "req-tag"
         }
       ],
@@ -31403,7 +31481,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2191,
+        "line": 2192,
         "tag": null,
         "summary": "ジャンプ"
       },
@@ -31414,7 +31492,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1578,
+          "line": 1620,
           "via": "req-tag"
         }
       ],
@@ -31428,7 +31506,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2199,
+        "line": 2200,
         "tag": null,
         "summary": "展開用宣言"
       },
@@ -31442,12 +31520,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1245,
+          "line": 1287,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1252,
+          "line": 1294,
           "via": "req-tag"
         }
       ],
@@ -31461,7 +31539,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2207,
+        "line": 2208,
         "tag": null,
         "summary": "構造展開"
       },
@@ -31478,7 +31556,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1751,
+          "line": 1793,
           "via": "req-tag"
         }
       ],
@@ -31492,7 +31570,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2217,
+        "line": 2218,
         "tag": null,
         "summary": "定数関数呼出し"
       },
@@ -31507,7 +31585,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2538,
+          "line": 2580,
           "via": "req-tag"
         }
       ],
@@ -31521,7 +31599,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2228,
+        "line": 2229,
         "tag": null,
         "summary": "表示・終了"
       },
@@ -31542,7 +31620,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1812,
+          "line": 1854,
           "via": "req-tag"
         }
       ],
@@ -31556,7 +31634,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2240,
+        "line": 2241,
         "tag": null,
         "summary": "メモリ読み込み"
       },
@@ -31569,7 +31647,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1845,
+          "line": 1887,
           "via": "req-tag"
         }
       ],
@@ -31583,7 +31661,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2248,
+        "line": 2249,
         "tag": null,
         "summary": "初期化動作"
       },
@@ -31597,7 +31675,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1779,
+          "line": 1821,
           "via": "req-tag"
         }
       ],
@@ -31611,7 +31689,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2256,
+        "line": 2257,
         "tag": null,
         "summary": "遅延動作"
       },
@@ -31625,7 +31703,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1795,
+          "line": 1837,
           "via": "req-tag"
         }
       ],
@@ -31639,7 +31717,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2266,
+        "line": 2267,
         "tag": null,
         "summary": "値の選択"
       },
@@ -31655,7 +31733,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2893,
+          "line": 2935,
           "via": "req-tag"
         }
       ],
@@ -31669,7 +31747,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2274,
+        "line": 2275,
         "tag": null,
         "summary": "構造体変数"
       },
@@ -31683,7 +31761,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1067,
+          "line": 1109,
           "via": "req-tag"
         }
       ],
@@ -31697,7 +31775,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2286,
+        "line": 2287,
         "tag": null,
         "summary": "自己制御端子宣言"
       },
@@ -31716,7 +31794,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 796,
+          "line": 827,
           "via": "req-tag"
         }
       ],
@@ -31730,7 +31808,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2294,
+        "line": 2295,
         "tag": null,
         "summary": "連結"
       },
@@ -31749,7 +31827,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2700,
+          "line": 2742,
           "via": "req-tag"
         }
       ],
@@ -31763,7 +31841,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2308,
+        "line": 2309,
         "tag": null,
         "summary": "制御端子項"
       },
@@ -31800,7 +31878,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 797,
+          "line": 828,
           "via": "req-tag"
         }
       ],
@@ -31814,7 +31892,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2316,
+        "line": 2317,
         "tag": null,
         "summary": "展開更新"
       },
@@ -31830,12 +31908,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1338,
+          "line": 1380,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1752,
+          "line": 1794,
           "via": "req-tag"
         }
       ],
@@ -31849,7 +31927,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2326,
+        "line": 2327,
         "tag": null,
         "summary": "ラベル宣言"
       },
@@ -31860,7 +31938,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1238,
+          "line": 1280,
           "via": "req-tag"
         }
       ],
@@ -31874,7 +31952,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2334,
+        "line": 2335,
         "tag": null,
         "summary": "初期状態指定"
       },
@@ -31887,7 +31965,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 998,
+          "line": 1029,
           "via": "req-tag"
         }
       ],
@@ -31901,7 +31979,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2342,
+        "line": 2343,
         "tag": null,
         "summary": "状態動作"
       },
@@ -31918,7 +31996,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1564,
+          "line": 1606,
           "via": "req-tag"
         }
       ],
@@ -31932,7 +32010,7 @@
       "phase": 3,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2353,
+        "line": 2354,
         "tag": null,
         "summary": "更新動作"
       },
@@ -31949,7 +32027,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1339,
+          "line": 1381,
           "via": "req-tag"
         }
       ],
@@ -31963,7 +32041,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2363,
+        "line": 2364,
         "tag": null,
         "summary": "ソース"
       },
@@ -31989,7 +32067,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2374,
+        "line": 2375,
         "tag": null,
         "summary": "内部宣言と動作記述"
       },
@@ -32001,7 +32079,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1268,
+          "line": 1310,
           "via": "req-tag"
         }
       ],
@@ -32015,7 +32093,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2403,
+        "line": 2404,
         "tag": null,
         "summary": "単純動作と展開時代入"
       },
@@ -32026,7 +32104,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2070,
+          "line": 2112,
           "via": "req-tag"
         }
       ],
@@ -32040,7 +32118,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2432,
+        "line": 2433,
         "tag": null,
         "summary": "式と参照"
       },
@@ -32051,7 +32129,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2326,
+          "line": 2368,
           "via": "req-tag"
         },
         {
@@ -32070,7 +32148,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2464,
+        "line": 2465,
         "tag": null,
         "summary": "展開時の整数式と実数式"
       },
@@ -32081,7 +32159,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 1105,
+          "line": 1106,
           "via": "req-tag"
         }
       ],
@@ -32095,7 +32173,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2497,
+        "line": 2498,
         "tag": null,
         "summary": "識別子とリテラル"
       },
@@ -32107,7 +32185,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 527,
+          "line": 528,
           "via": "req-tag"
         }
       ],
@@ -32121,7 +32199,7 @@
       "phase": 2,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2528,
+        "line": 2529,
         "tag": null,
         "summary": "文字と入力終端"
       },
@@ -32132,7 +32210,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 316,
+          "line": 317,
           "via": "req-tag"
         }
       ],
@@ -32146,7 +32224,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2557,
+        "line": 2558,
         "tag": null,
         "summary": "Edition 1.1 ソース"
       },
@@ -32157,12 +32235,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 368,
+          "line": 367,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 458,
+          "line": 457,
           "via": "req-tag"
         }
       ],
@@ -32176,7 +32254,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2570,
+        "line": 2571,
         "tag": null,
         "summary": "属性"
       },
@@ -32202,7 +32280,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2579,
+        "line": 2580,
         "tag": null,
         "summary": "定数宣言"
       },
@@ -32213,7 +32291,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 473,
+          "line": 472,
           "via": "req-tag"
         }
       ],
@@ -32227,45 +32305,47 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2588,
+        "line": 2589,
         "tag": null,
         "summary": "コンパイル時条件展開"
       },
       "quint": [],
       "compliance_cases": [
+        "specs/compliance/cases/edition11/bit-type-2d-both-widths-reject.nsx",
         "specs/compliance/cases/edition11/const-if-all-sites.nsx",
+        "specs/compliance/cases/edition11/legacy-prefix-bracket-reject.nsx",
         "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx",
         "specs/compliance/cases/edition11/prefix-bitvec-both-widths-reject.nsx"
       ],
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 782,
+          "line": 825,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 826,
+          "line": 869,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 843,
+          "line": 886,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1116,
+          "line": 1153,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1164,
+          "line": 1200,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1221,
+          "line": 1257,
           "via": "req-tag"
         }
       ],
@@ -32279,7 +32359,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2649,
+        "line": 2646,
         "tag": null,
         "summary": "コンパイル時反復展開"
       },
@@ -32290,7 +32370,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1249,
+          "line": 1285,
           "via": "req-tag"
         }
       ],
@@ -32304,7 +32384,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2660,
+        "line": 2657,
         "tag": null,
         "summary": "列挙型定義"
       },
@@ -32315,7 +32395,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 591,
+          "line": 589,
           "via": "req-tag"
         }
       ],
@@ -32329,23 +32409,24 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2671,
+        "line": 2668,
         "tag": null,
         "summary": "Edition 1.1 の式と型変換"
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx"
+        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx",
+        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx"
       ],
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2590,
+          "line": 2632,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1656,
+          "line": 1692,
           "via": "req-tag"
         }
       ],
@@ -32359,7 +32440,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2712,
+        "line": 2709,
         "tag": null,
         "summary": "パターンマッチ"
       },
@@ -32371,22 +32452,22 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 1709,
+          "line": 1751,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1222,
+          "line": 1258,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1373,
+          "line": 1409,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1414,
+          "line": 1450,
           "via": "req-tag"
         }
       ],
@@ -32400,7 +32481,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2771,
+        "line": 2768,
         "tag": null,
         "summary": "マッチパターン"
       },
@@ -32413,12 +32494,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Lexer.cpp",
-          "line": 957,
+          "line": 958,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1552,
+          "line": 1588,
           "via": "req-tag"
         }
       ],
@@ -32432,7 +32513,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2798,
+        "line": 2795,
         "tag": null,
         "summary": "制御端子配列と型付きメモリ"
       },
@@ -32445,12 +32526,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 762,
+          "line": 793,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1051,
+          "line": 1088,
           "via": "req-tag"
         }
       ],
@@ -32464,7 +32545,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2814,
+        "line": 2811,
         "tag": null,
         "summary": "構造体値リテラルと型クエリ"
       },
@@ -32477,12 +32558,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1680,
+          "line": 1725,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1726,
+          "line": 1770,
           "via": "req-tag"
         }
       ],
@@ -32496,7 +32577,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2826,
+        "line": 2823,
         "tag": null,
         "summary": "純粋関数定義"
       },
@@ -32508,12 +32589,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 514,
+          "line": 513,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 536,
+          "line": 534,
           "via": "req-tag"
         }
       ],
@@ -32527,7 +32608,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2841,
+        "line": 2838,
         "tag": null,
         "summary": "ジェネリクスとインターフェース適合"
       },
@@ -32541,12 +32622,14 @@
         "specs/compliance/cases/edition11/generics-proto-duplicate-declare-reject.nsx",
         "specs/compliance/cases/edition11/generics-proto-nonconform-reject.nsx",
         "specs/compliance/cases/edition11/generics-protocol-inherit-and-structural-conform.nsx",
-        "specs/compliance/cases/edition11/generics-types-const-func-and-modules.nsx"
+        "specs/compliance/cases/edition11/generics-types-const-func-and-modules.nsx",
+        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx",
+        "specs/compliance/cases/edition11/prefix-bitvec-both-widths-reject.nsx"
       ],
       "compiler": [
         {
           "file": "lib/Frontend/Parser.cpp",
-          "line": 2565,
+          "line": 2607,
           "via": "req-tag"
         },
         {
@@ -32556,27 +32639,32 @@
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 204,
+          "line": 203,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 242,
+          "line": 241,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 290,
+          "line": 289,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 982,
+          "line": 657,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 1165,
+          "line": 1031,
+          "via": "req-tag"
+        },
+        {
+          "file": "lib/Frontend/ParserEdition11.cpp",
+          "line": 1201,
           "via": "req-tag"
         }
       ],
@@ -32590,7 +32678,7 @@
       "phase": 4,
       "spec": {
         "document": "specs/nsx-language-specification.md",
-        "line": 2857,
+        "line": 2855,
         "tag": null,
         "summary": "インポート宣言"
       },
@@ -32604,7 +32692,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/ParserEdition11.cpp",
-          "line": 324,
+          "line": 323,
           "via": "req-tag"
         }
       ],
@@ -33774,7 +33862,7 @@
       "compiler": [
         {
           "file": "lib/Format/Format.cpp",
-          "line": 1703,
+          "line": 1705,
           "via": "req-tag"
         },
         {
@@ -33805,7 +33893,7 @@
       "compiler": [
         {
           "file": "lib/Format/Format.cpp",
-          "line": 1704,
+          "line": 1706,
           "via": "req-tag"
         },
         {

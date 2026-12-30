@@ -1,5 +1,5 @@
 declare BadCtrlArrMod {
-    input [8] arg[3];
+    input arg[3][8];
     func_in push[2](arg);
     output y;
 }
