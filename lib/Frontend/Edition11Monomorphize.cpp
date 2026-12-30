@@ -321,9 +321,16 @@ private:
   void emitSpecializedModuleBody(const ModuleAST &m, const DeclareAST *dPtr,
                                  const std::string &concreteName,
                                  const SubstContext11 &declCtx);
+  void materializeSpecializedDeclareAndModule(
+      const DeclareAST *dPtr, const ModuleAST *mPtr,
+      const std::vector<GenericParamAST> &primaryParams,
+      const std::string &concreteName, const SubstContext11 &declCtx,
+      bool emitToOutUnit);
   std::string resolveModuleOrDeclareSpecialize(
       const std::string &name, const std::vector<GenericArgAST> &args,
       const SourceLoc &loc, const SubstContext11 &ctx, bool emitToOutUnit);
+  void tryEmitDefaultedGenericTopItem(const std::string &name);
+  void emitDefaultedGenericTopItems();
 
   bool instantiateProtocolForConformance(const std::string &protoName,
                                          const std::vector<GenericArgAST> &args,
@@ -1141,6 +1148,34 @@ void Edition11Monomorphizer::emitSpecializedModuleBody(
   outUnit_.order.emplace_back(SourceUnitAST::TopItemKind::Module, midx);
 }
 
+void Edition11Monomorphizer::materializeSpecializedDeclareAndModule(
+    const DeclareAST *dPtr, const ModuleAST *mPtr,
+    const std::vector<GenericParamAST> &primaryParams,
+    const std::string &concreteName, const SubstContext11 &declCtx,
+    bool emitToOutUnit) {
+  if (mPtr && !mPtr->protoName.empty()) {
+    synthesizeProtoInheritedDeclare(*mPtr, concreteName, declCtx);
+  } else if (dPtr) {
+    DeclareAST outD = buildConcreteDeclare(*dPtr, concreteName, declCtx,
+                                           /*injectConstParams=*/true);
+    evalOwnedDeclares_.push_back(std::make_unique<DeclareAST>(
+        buildConcreteDeclare(*dPtr, concreteName, declCtx,
+                             /*injectConstParams=*/true)));
+    evalHelper_.processTopDeclare(*evalOwnedDeclares_.back(), scratchOutUnit_);
+    if (emitToOutUnit) {
+      emittedConcreteDeclares_.insert(concreteName);
+      size_t didx = outUnit_.declares.size();
+      outUnit_.declares.push_back(std::move(outD));
+      outUnit_.order.emplace_back(SourceUnitAST::TopItemKind::Declare, didx);
+    }
+  }
+
+  if (emitToOutUnit && mPtr &&
+      mPtr->genericParams.size() == primaryParams.size()) {
+    emitSpecializedModuleBody(*mPtr, dPtr, concreteName, declCtx);
+  }
+}
+
 // @req NSX-8.9-002
 // @req NSX-8.9-003
 // @req NSX-8.9-005
@@ -1179,29 +1214,8 @@ std::string Edition11Monomorphizer::resolveModuleOrDeclareSpecialize(
   std::string concreteName =
       mangleNsl11Ident(name, tupleKey, &usedGlobalNames_);
   specNames_[specKey] = concreteName;
-
-  if (mPtr && !mPtr->protoName.empty()) {
-    synthesizeProtoInheritedDeclare(*mPtr, concreteName, declCtx);
-  } else if (dPtr) {
-    DeclareAST outD = buildConcreteDeclare(*dPtr, concreteName, declCtx,
-                                           /*injectConstParams=*/true);
-    evalOwnedDeclares_.push_back(std::make_unique<DeclareAST>(
-        buildConcreteDeclare(*dPtr, concreteName, declCtx,
-                             /*injectConstParams=*/true)));
-    evalHelper_.processTopDeclare(*evalOwnedDeclares_.back(), scratchOutUnit_);
-    if (emitToOutUnit) {
-      emittedConcreteDeclares_.insert(concreteName);
-      size_t didx = outUnit_.declares.size();
-      outUnit_.declares.push_back(std::move(outD));
-      outUnit_.order.emplace_back(SourceUnitAST::TopItemKind::Declare, didx);
-    }
-  }
-
-  if (emitToOutUnit && mPtr &&
-      mPtr->genericParams.size() == primaryParams.size()) {
-    emitSpecializedModuleBody(*mPtr, dPtr, concreteName, declCtx);
-  }
-
+  materializeSpecializedDeclareAndModule(dPtr, mPtr, primaryParams,
+                                         concreteName, declCtx, emitToOutUnit);
   popActiveSpec(specKey);
   return concreteName;
 }
@@ -2688,6 +2702,75 @@ void Edition11Monomorphizer::emitRootTopItem(SourceUnitAST::TopItemKind kind,
   }
 }
 
+void Edition11Monomorphizer::tryEmitDefaultedGenericTopItem(
+    const std::string &name) {
+  if (emittedConcreteDeclares_.count(name) > 0 ||
+      emittedConcreteModules_.count(name) > 0) {
+    return;
+  }
+  const std::string specPrefix = "mod:" + name + ":";
+  for (const auto &[k, _] : specNames_) {
+    if (k.compare(0, specPrefix.size(), specPrefix) == 0)
+      return;
+  }
+  auto dit = declareDefs_.find(name);
+  auto mit = moduleDefs_.find(name);
+  const DeclareAST *dPtr = (dit != declareDefs_.end()) ? dit->second : nullptr;
+  const ModuleAST *mPtr = (mit != moduleDefs_.end()) ? mit->second : nullptr;
+  if (!dPtr && !mPtr)
+    return;
+  const auto &primaryParams =
+      dPtr ? dPtr->genericParams : mPtr->genericParams;
+  const auto *fallbackParams =
+      (dPtr && mPtr) ? &mPtr->genericParams : nullptr;
+  if (primaryParams.empty() ||
+      !std::all_of(primaryParams.begin(), primaryParams.end(),
+                   [](const GenericParamAST &gp) { return gp.hasDefault; })) {
+    return;
+  }
+  addReq("NSX-8.9-003");
+  SubstContext11 rootCtx = makeRootContext();
+  SubstContext11 declCtx;
+  std::string tupleKey;
+  std::vector<GenericArgAST> emptyArgs;
+  SourceLoc loc = dPtr ? dPtr->loc : mPtr->loc;
+  if (!bindGenericParams(
+          {&name, &primaryParams, &emptyArgs, &rootCtx, loc, fallbackParams},
+          declCtx, tupleKey)) {
+    return;
+  }
+  std::string specKey = "rootdef:" + name;
+  if (!pushActiveSpec(specKey, name, loc))
+    return;
+  materializeSpecializedDeclareAndModule(dPtr, mPtr, primaryParams, name,
+                                         declCtx, /*emitToOutUnit=*/true);
+  popActiveSpec(specKey);
+}
+
+void Edition11Monomorphizer::emitDefaultedGenericTopItems() {
+  std::string rootPkg;
+  for (const auto &[kind, idx] : unit_.order) {
+    if (kind == SourceUnitAST::TopItemKind::Declare &&
+        !unit_.declares[idx].packageName.empty()) {
+      rootPkg = unit_.declares[idx].packageName;
+    } else if (kind == SourceUnitAST::TopItemKind::Module &&
+               !unit_.modules[idx].packageName.empty()) {
+      rootPkg = unit_.modules[idx].packageName;
+    }
+  }
+  for (const auto &[kind, idx] : unit_.order) {
+    if (kind == SourceUnitAST::TopItemKind::Declare) {
+      const auto &d = unit_.declares[idx];
+      if (rootPkg.empty() || d.packageName.empty() || d.packageName == rootPkg)
+        tryEmitDefaultedGenericTopItem(d.name);
+    } else if (kind == SourceUnitAST::TopItemKind::Module) {
+      const auto &m = unit_.modules[idx];
+      if (rootPkg.empty() || m.packageName.empty() || m.packageName == rootPkg)
+        tryEmitDefaultedGenericTopItem(m.name);
+    }
+  }
+}
+
 SourceUnitAST Edition11Monomorphizer::run() {
   outUnit_.edition = unit_.edition;
   outUnit_.poisonedStructs = unit_.poisonedStructs;
@@ -2700,6 +2783,8 @@ SourceUnitAST Edition11Monomorphizer::run() {
 
   for (const auto &[kind, idx] : unit_.order)
     emitRootTopItem(kind, idx);
+  if (!diag_.hasError)
+    emitDefaultedGenericTopItems();
   return std::move(outUnit_);
 }
 

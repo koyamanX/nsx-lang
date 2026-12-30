@@ -26,11 +26,11 @@ STDLIB_PACKAGES: tuple[tuple[str, str, tuple[str, ...], int], ...] = (
 
 SOC_SUBSYS_NSX = """\
 // SPDX-License-Identifier: Apache-2.0
-#include "arbiter.nsxh"
-#include "fifo.nsxh"
-#include "io.nsxh"
-#include "sram.nsxh"
-#include "sync.nsxh"
+import nsx_std_arbiter::RoundRobinArbiter;
+import nsx_std_fifo::SyncFifo;
+import nsx_std_io::UartRx;
+import nsx_std_sram::Sram1R1W;
+import nsx_std_sync::Sync2FF;
 
 declare SocIngressStage {
     input ext_trig_async;
@@ -48,10 +48,10 @@ declare SocIngressStage {
 
 module SocIngressStage {
     Sync2FF trig_cdc;
-    UartRx serial_in(CLKS_PER_BIT = 4);
-    RoundRobinArbiter ingress_arb(N = 2);
-    SyncFifo cmd_q(DATA_W = 8, ADDR_W = 2);
-    Sram1R1W audit_ram(DATA_W = 8, ADDR_W = 3);
+    UartRx<4> serial_in;
+    RoundRobinArbiter<2> ingress_arb;
+    SyncFifo<bit<8>, 4> cmd_q;
+    Sram1R1W<bit<8>, 8> audit_ram;
     reg log_wptr[3] = 3'd0;
     wire req_bus[2];
     wire win_uart, win_host, do_write;
@@ -60,7 +60,7 @@ module SocIngressStage {
     trig_cdc.d = ext_trig_async;
     serial_in.rx = rx_pin;
 
-    req_bus = {host_push, serial_in.rx_valid};
+    req_bus = { host_push, serial_in.rx_valid };
     ingress_arb.req = req_bus;
     ingress_arb.ack = ~cmd_q.full;
 
@@ -93,7 +93,9 @@ module SocIngressStage {
 
 SOC_TOP_NSX = """\
 // SPDX-License-Identifier: Apache-2.0
-// Intentionally omits #include to verify direct cross-package declare visibility via [dependencies].
+import nsx_std_io::{ SpiMaster, UartTx };
+
+// Intentionally references SocIngressStage from the same package without import to verify intra-package visibility.
 declare SocPeriphTop {
     input ext_trig_async;
     input host_push;
@@ -111,8 +113,8 @@ declare SocPeriphTop {
 
 module SocPeriphTop {
     SocIngressStage ingress;
-    UartTx serial_out(CLKS_PER_BIT = 4);
-    SpiMaster spi_out(CLK_DIV = 2);
+    UartTx<4> serial_out;
+    SpiMaster<2, 8> spi_out;
     wire launch_egress;
 
     launch_egress = ~ingress.fifo_empty & ~serial_out.busy & ~spi_out.busy;
@@ -146,14 +148,16 @@ module SocPeriphTop {
 
 SOC_TB_NSX = """\
 // SPDX-License-Identifier: Apache-2.0
+import nsx_std_io::{ UartRx, UartTx };
+
 declare TbSocPeriphIntegration simulation {
     output ok;
 }
 
 module TbSocPeriphIntegration {
     SocPeriphTop dut;
-    UartTx stim_uart(CLKS_PER_BIT = 4);
-    UartRx mon_uart(CLKS_PER_BIT = 4);
+    UartTx<4> stim_uart;
+    UartRx<4> mon_uart;
     reg cyc[9] = 9'd0;
     reg rx_cnt[2] = 2'd0;
     reg spi_cnt[2] = 2'd0;
@@ -250,28 +254,35 @@ module TbSocPeriphIntegration {
 INVALID_IO_CASES: tuple[tuple[str, str], ...] = (
     (
         "uart_rx_clks_lt_2",
+        "import nsx_std_io::UartRx;\n"
         "declare Bad { input rx; output v; }\n"
-        "module Bad { UartRx u(CLKS_PER_BIT = 1); u.rx = rx; v = u.rx_valid; }\n",
+        "module Bad { UartRx<1> u; u.rx = rx; v = u.rx_valid; }\n",
     ),
     (
-        "uart_tx_div_overflow",
+        "uart_tx_clks_lt_1",
+        "import nsx_std_io::UartTx;\n"
         "declare Bad { input s; output tx; }\n"
         "module Bad {\n"
-        "    UartTx u(CLKS_PER_BIT = 5, DIV_W = 2);\n"
+        "    UartTx<0> u;\n"
         "    u.start = s; u.tx_data = 8'h00; tx = u.tx;\n"
         "}\n",
     ),
     (
-        "uart_rx_div_overflow",
-        "declare Bad { input rx; output v; }\n"
-        "module Bad { UartRx u(CLKS_PER_BIT = 5, DIV_W = 2); u.rx = rx; v = u.rx_valid; }\n",
-    ),
-    (
-        "spi_div_overflow",
+        "spi_clk_div_lt_1",
+        "import nsx_std_io::SpiMaster;\n"
         "declare Bad { input s, m; output d; }\n"
         "module Bad {\n"
-        "    SpiMaster u(CLK_DIV = 257, DIV_W = 8);\n"
+        "    SpiMaster<0, 8> u;\n"
         "    u.start = s; u.tx_data = 8'h00; u.miso = m; d = u.done;\n"
+        "}\n",
+    ),
+    (
+        "spi_data_w_lt_2",
+        "import nsx_std_io::SpiMaster;\n"
+        "declare Bad { input s, m; output d; }\n"
+        "module Bad {\n"
+        "    SpiMaster<2, 1> u;\n"
+        "    u.start = s; u.tx_data = 1'b0; u.miso = m; d = u.done;\n"
         "}\n",
     ),
 )
@@ -398,7 +409,7 @@ def build_and_verify_consumer_soc(work_root: Path, ctx: ToolContext) -> dict[str
         "[package]\n"
         'name = "soc_periph_demo"\n'
         'version = "0.1.0"\n'
-        'edition = "1.0"\n\n'
+        'edition = "1.1"\n\n'
         "[build]\n"
         'sources = ["src/soc_subsys.nsx", "src/soc_top.nsx"]\n'
         'top = "SocPeriphTop"\n\n'
@@ -436,7 +447,7 @@ def verify_invalid_io_param_rejections(
             "[package]\n"
             f'name = "neg_{case_name}"\n'
             'version = "0.1.0"\n'
-            'edition = "1.0"\n\n'
+            'edition = "1.1"\n\n'
             "[build]\n"
             'sources = ["src/bad.nsx"]\n'
             'top = "Bad"\n\n'
@@ -458,6 +469,7 @@ def verify_invalid_io_param_rejections(
             text=True,
         )
         combined = f"{proc.stdout}\n{proc.stderr}"
+        # 不正なジェネリック定数パラメータが _clog2 制約により E4010 で拒否されることを確認する
         assert proc.returncode != 0, f"Expected compile failure for {case_name}, but succeeded!"
         assert "E4010" in combined, f"Expected E4010 elaboration diagnostic for {case_name}:\n{combined}"
 

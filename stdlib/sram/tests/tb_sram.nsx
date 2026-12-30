@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../include/sram.nsxh"
-
 declare TbSram1RW simulation {
     output ok;
 }
@@ -93,7 +91,7 @@ declare TbSram1R1W simulation {
 }
 
 module TbSram1R1W {
-    Sram1R1W dut;
+    Sram1R1W<bit<8>, 16> dut;
     reg cyc[4] = 4'd0;
     reg pass_cnt[3] = 3'd0;
 

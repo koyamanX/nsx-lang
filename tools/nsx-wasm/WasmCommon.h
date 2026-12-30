@@ -139,6 +139,10 @@ struct ScopedVirtualWorkspace {
 
 std::string stripLeadingDotSlash(const std::string &path);
 
+void applyInferredStdlibPackageSettings(
+    const std::vector<std::string> &normEntries, bool usedEditionFlag,
+    nsx::fe::PreprocessorOptions &ppOpts, nsx::fe::CompileConfig &cfg);
+
 void filterLintDiagnostics(const WasmParsedOptions &opts,
                            std::vector<nsx::fe::Diagnostic> &diags);
 

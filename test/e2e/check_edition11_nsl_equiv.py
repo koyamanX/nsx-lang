@@ -190,8 +190,8 @@ pub module ReorderBuffer<
 
 BACKEND_TOP_NSX = """\
 // SPDX-License-Identifier: Apache-2.0
-import nsx_std_arbiter_1_1::RoundRobinArbiter;
-import nsx_std_fifo_1_1::SyncFifo;
+import nsx_std_arbiter::RoundRobinArbiter;
+import nsx_std_fifo::SyncFifo;
 import rob_types::CommitInfo;
 
 struct DispatchedOp {
@@ -502,7 +502,7 @@ def main() -> int:
         env["NSX_FIRTOOL"] = str(opts.firtool.resolve())
 
     # リポジトリ内の stdlib/ にビルド生成物 target/ が残っていないことを確認する
-    for sub in ("fifo11", "arbiter11"):
+    for sub in ("fifo", "arbiter", "sram", "sync", "io"):
         assert not (STDLIB_DIR / sub / "target").exists(), (
             f"Repository stdlib/{sub}/target must not exist"
         )
@@ -513,16 +513,16 @@ def main() -> int:
         shutil.copytree(STDLIB_DIR, stdlib_copy, ignore=shutil.ignore_patterns("target"))
 
         verify_edition11_stdlib_package(
-            stdlib_copy / "fifo11",
-            "nsx_std_fifo_1_1",
-            "SyncFifoVerifyDefault",
+            stdlib_copy / "fifo",
+            "nsx_std_fifo",
+            "SyncFifo",
             nsx_exe,
             env,
         )
         verify_edition11_stdlib_package(
-            stdlib_copy / "arbiter11",
-            "nsx_std_arbiter_1_1",
-            "RoundRobinArbiterVerifyDefault",
+            stdlib_copy / "arbiter",
+            "nsx_std_arbiter",
+            "RoundRobinArbiter",
             nsx_exe,
             env,
         )
@@ -559,8 +559,8 @@ def main() -> int:
             'sources = ["tests/tb_backend.nsx"]\n\n'
             "[dependencies]\n"
             'rob_types = { path = "../rob_types" }\n'
-            'nsx_std_fifo_1_1 = { path = "../stdlib/fifo11" }\n'
-            'nsx_std_arbiter_1_1 = { path = "../stdlib/arbiter11" }\n',
+            'nsx_std_fifo = { path = "../stdlib/fifo" }\n'
+            'nsx_std_arbiter = { path = "../stdlib/arbiter" }\n',
             encoding="utf-8",
         )
         (app_dir / "src" / "rob.nsx").write_text(ROB_CORE_NSX, encoding="utf-8")
@@ -593,9 +593,9 @@ def main() -> int:
             "--top",
             "TurboBackendTop",
             "--file-package",
-            f"{stdlib_copy / 'fifo11/src/fifo11.nsx'}=nsx_std_fifo_1_1",
+            f"{stdlib_copy / 'fifo/src/fifo.nsx'}=nsx_std_fifo",
             "--file-package",
-            f"{stdlib_copy / 'arbiter11/src/arbiter11.nsx'}=nsx_std_arbiter_1_1",
+            f"{stdlib_copy / 'arbiter/src/arbiter.nsx'}=nsx_std_arbiter",
             "--file-package",
             f"{types_dir / 'src/rob_types.nsx'}=rob_types",
             "--file-package",
@@ -604,8 +604,8 @@ def main() -> int:
             f"{app_dir / 'src/top.nsx'}=turbov_backend",
         ]
         all_sources = [
-            str(stdlib_copy / "fifo11/src/fifo11.nsx"),
-            str(stdlib_copy / "arbiter11/src/arbiter11.nsx"),
+            str(stdlib_copy / "fifo/src/fifo.nsx"),
+            str(stdlib_copy / "arbiter/src/arbiter.nsx"),
             str(types_dir / "src/rob_types.nsx"),
             str(app_dir / "src/rob.nsx"),
             str(app_dir / "src/top.nsx"),

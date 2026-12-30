@@ -29,14 +29,11 @@ interface SnippetEntry {
 }
 
 const STDLIB_PACKAGES: Readonly<Record<string, readonly string[]>> = {
-  fifo: ['stdlib/fifo/include/fifo.nsxh', 'stdlib/fifo/src/fifo.nsx'],
-  arbiter: [
-    'stdlib/arbiter/include/arbiter.nsxh',
-    'stdlib/arbiter/src/arbiter.nsx',
-  ],
-  sram: ['stdlib/sram/include/sram.nsxh', 'stdlib/sram/src/sram.nsx'],
-  sync: ['stdlib/sync/include/sync.nsxh', 'stdlib/sync/src/sync.nsx'],
-  io: ['stdlib/io/include/io.nsxh', 'stdlib/io/src/io.nsx'],
+  fifo: ['stdlib/fifo/src/fifo.nsx'],
+  arbiter: ['stdlib/arbiter/src/arbiter.nsx'],
+  sram: ['stdlib/sram/src/sram.nsx'],
+  sync: ['stdlib/sync/src/sync.nsx'],
+  io: ['stdlib/io/src/io.nsx'],
 };
 
 const DOC_DIRECTIVE_RE = /<!--\s*nsx-doc-test:\s*([\s\S]*?)-->/;

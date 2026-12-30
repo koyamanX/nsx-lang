@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../include/io.nsxh"
-
 declare TbUartLoopback simulation {
     output ok;
 }
 
 module TbUartLoopback {
-    UartTx tx_u(CLKS_PER_BIT = 4);
-    UartRx rx_u(CLKS_PER_BIT = 4);
+    UartTx<4> tx_u;
+    UartRx<4> rx_u;
     reg tx_idx[2] = 2'd0;
     reg rx_idx[2] = 2'd0;
     reg pass_cnt[2] = 2'd0;
@@ -74,7 +72,7 @@ declare TbSpiMaster simulation {
 }
 
 module TbSpiMaster {
-    SpiMaster dut(CLK_DIV = 2);
+    SpiMaster<2> dut;
     reg prev_sclk = 1'b0;
     reg slave_tx[8] = 8'hC9;
     reg slave_rx[8] = 8'h00;

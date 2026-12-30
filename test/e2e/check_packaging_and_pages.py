@@ -309,7 +309,7 @@ def _verify_installed_stdlib_tree(stdlib_dir: Path) -> None:
     expected_files = [
         stdlib_dir / pkg / sub_rel
         for pkg in STDLIB_PACKAGES
-        for sub_rel in ("nsx.toml", f"include/{pkg}.nsxh", f"src/{pkg}.nsx", f"tests/tb_{pkg}.nsx")
+        for sub_rel in ("nsx.toml", f"src/{pkg}.nsx", f"tests/tb_{pkg}.nsx")
     ]
     missing = [str(p) for p in expected_files if not p.is_file()]
     if missing:
@@ -397,7 +397,7 @@ def _verify_installed_stdlib_workflows(
     (consumer_dir / "tests").mkdir(parents=True)
     sync_path_toml = (stdlib_dir / "sync").resolve().as_posix()
     (consumer_dir / "nsx.toml").write_text(
-        '[package]\nname = "sync_consumer"\nversion = "0.1.0"\nedition = "1.0"\n\n'
+        '[package]\nname = "sync_consumer"\nversion = "0.1.0"\nedition = "1.1"\n\n'
         '[build]\nsources = ["src/top.nsx"]\ntop = "SyncWrap"\n\n'
         '[test]\nsources = ["tests/tb.nsx"]\n\n'
         f'[dependencies]\nnsx_std_sync = {{ path = "{sync_path_toml}" }}\n',
@@ -405,6 +405,7 @@ def _verify_installed_stdlib_workflows(
     )
     (consumer_dir / "src" / "top.nsx").write_text(
         "// SPDX-License-Identifier: Apache-2.0\n"
+        "import nsx_std_sync::Sync2FF;\n\n"
         "declare SyncWrap { input din; output dout; }\n"
         "module SyncWrap {\n"
         "    Sync2FF cdc;\n"

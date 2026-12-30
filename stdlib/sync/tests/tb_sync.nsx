@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../include/sync.nsxh"
-
 declare TbSync2FF simulation {
     output ok;
 }
@@ -67,7 +65,7 @@ declare TbSync2FFBus simulation {
 }
 
 module TbSync2FFBus {
-    Sync2FFBus dut(WIDTH = 4);
+    Sync2FFBus<bit<4>> dut;
     reg cyc[3] = 3'd0;
     reg pass_cnt[3] = 3'd0;
 

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../include/sync.nsxh"
-
 // Single-bit 2-stage flip-flop CDC synchronizer (reset to 0, exact 2-cycle latency).
-module Sync2FF {
+pub declare Sync2FF {
+    input d;
+    output q;
+}
+
+pub module Sync2FF {
     reg stage0 = 1'b0;
     reg stage1 = 1'b0;
 
@@ -11,10 +14,15 @@ module Sync2FF {
     q = stage1;
 }
 
-// Multi-bit 2-stage flip-flop synchronizer for Gray-coded pointers or quasi-static control buses.
-module Sync2FFBus {
-    reg stage0[WIDTH] = 0;
-    reg stage1[WIDTH] = 0;
+// Generic 2-stage flip-flop synchronizer for Gray-coded pointers or quasi-static control values.
+pub declare Sync2FFBus<T = bit<8>> {
+    input T d;
+    output T q;
+}
+
+pub module Sync2FFBus<T = bit<8>> {
+    T reg stage0 = T'(0);
+    T reg stage1 = T'(0);
 
     stage0 := d;
     stage1 := stage0;

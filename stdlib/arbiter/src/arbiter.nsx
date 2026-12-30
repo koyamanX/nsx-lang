@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../include/arbiter.nsxh"
-
-// Fixed-priority one-hot arbiter (bit 0 has highest priority, bit N-1 lowest).
-module FixedArbiter {
-    gnt = req & (~req + 1);
-    valid = (req != 0);
+// Fixed-priority and fair thermometer-masked round-robin one-hot arbiters.
+pub declare FixedArbiter<const N = 4> {
+    input req[N];
+    output gnt[N];
+    output valid;
 }
 
-// Thermometer-mask round-robin one-hot arbiter with zero starvation.
-// Holds the active grant while ack is low (and the granted requester stays active),
-// advancing the rotating priority pointer past the granted requester on (ack & valid).
-module RoundRobinArbiter {
+pub module FixedArbiter<const N = 4> {
+    gnt = req & (~req + N'(1));
+    valid = (req != N'(0));
+}
+
+pub declare RoundRobinArbiter<const N = 4> {
+    input req[N];
+    input ack;
+    output gnt[N];
+    output valid;
+}
+
+pub module RoundRobinArbiter<const N = 4> {
     reg mask_inv[N] = 0;
     reg hold_valid = 1'b0;
     reg hold_gnt[N] = 0;
@@ -19,15 +27,15 @@ module RoundRobinArbiter {
 
     mask = ~mask_inv;
     masked_req = req & mask;
-    masked_gnt = masked_req & (~masked_req + 1);
-    unmasked_gnt = req & (~req + 1);
-    arb_gnt = if (masked_req != 0) masked_gnt else unmasked_gnt;
-    keep_hold = hold_valid & ((req & hold_gnt) != 0);
+    masked_gnt = masked_req & (~masked_req + N'(1));
+    unmasked_gnt = req & (~req + N'(1));
+    arb_gnt = if (masked_req != N'(0)) masked_gnt else unmasked_gnt;
+    keep_hold = hold_valid & ((req & hold_gnt) != N'(0));
     gnt_i = if (keep_hold) hold_gnt else arb_gnt;
-    valid_i = (req != 0);
+    valid_i = (req != N'(0));
 
     if (ack & valid_i) {
-        mask_inv := (gnt_i - 1) | gnt_i;
+        mask_inv := (gnt_i - N'(1)) | gnt_i;
         hold_valid := 1'b0;
         hold_gnt := 0;
     } else if (valid_i) {
