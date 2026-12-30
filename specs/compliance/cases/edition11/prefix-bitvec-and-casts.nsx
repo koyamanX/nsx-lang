@@ -1,0 +1,45 @@
+struct Pair {
+    [4] hi;
+    [4] lo;
+};
+
+declare PrefixMod {
+    input [4] a;
+    input [4] b;
+    input step;
+    output [8] uext;
+    output [8] sext;
+    output [8] saved;
+}
+
+module PrefixMod {
+    [8] wire joined;
+    [8] reg acc = 8'h12;
+    Pair wire pw;
+
+    pw.hi = a;
+    pw.lo = b;
+    joined = pw;
+    uext = [8]'(a);
+    sext = [8]#(a);
+    if (step) {
+        acc := joined;
+    }
+    saved = acc;
+}
+
+// SPEC: NSX-8.1-001, NSX-8.1-003, NSX-8.1-004, EBNF-100, EBNF-103, EBNF-108
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: PrefixMod
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: a=12 b=3 step=0
+// SAMPLE: uext sext saved
+// CHECK: uext=12 sext=252 saved=18
+// DRIVE: step=1
+// TICK:
+// DRIVE: step=0
+// SAMPLE: saved
+// CHECK: saved=195

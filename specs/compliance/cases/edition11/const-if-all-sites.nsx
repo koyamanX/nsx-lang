@@ -1,0 +1,48 @@
+const ENABLE_EXTRA = 1;
+const MODE = 2;
+
+struct Frame {
+    [4] head;
+    const if (ENABLE_EXTRA) {
+        [4] tail;
+    } else {
+        [8] unused_bad;
+    }
+};
+
+declare ConstIfMod {
+    input [4] a;
+    input [4] b;
+    const if (ENABLE_EXTRA) {
+        output [8] out_val;
+    } else {
+        output [4] out_narrow;
+    }
+}
+
+module ConstIfMod {
+    const if (ENABLE_EXTRA) {
+        Frame wire f;
+    } else {
+        MissingType wire never_checked;
+    }
+
+    f.head = a;
+    f.tail = b;
+
+    const if (MODE == 1) {
+        out_val = missing_signal;
+    } else const if (MODE == 2) {
+        out_val = f;
+    } else {
+        out_val = 8'd0;
+    }
+}
+
+// SPEC: NSX-8.2-003, NSX-8.2-004, EBNF-103, EBNF-107
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: ConstIfMod
+// DRIVE: a=9 b=6
+// SAMPLE: out_val
+// CHECK: out_val=150

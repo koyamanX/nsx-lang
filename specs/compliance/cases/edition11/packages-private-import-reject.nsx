@@ -1,0 +1,17 @@
+import math_lib::PRIV_FACTOR;
+
+declare PrivImportRejectMod {
+    input [8] a;
+    output [8] y;
+}
+
+module PrivImportRejectMod {
+    y = a + PRIV_FACTOR;
+}
+
+// SPEC: NSX-8.10-002, NSX-8.10-003, EBNF-113
+// EDITION: 1.1
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx const PRIV_FACTOR = 8'd3;
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx pub const PUB_BIAS = 8'd5;
+// EXPECT: reject
+// DIAG-SUBSET: E4038

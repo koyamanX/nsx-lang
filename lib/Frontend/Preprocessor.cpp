@@ -280,26 +280,55 @@ void advanceCommentStateOverCodeLine(const std::string &s,
   }
 }
 
-bool lineStartsWithHash(const std::string &s, bool inBlockComment) {
+bool lineStartsWithLeadingAttrHash(const std::string &s, bool inBlockComment) {
   if (inBlockComment)
+    return false;
+  size_t i = 0;
+  while (i < s.size()) {
+    skipHorizWs(s, i);
+    if (isBlockCommentStartAt(s, i)) {
+      i += 2;
+      if (!consumeBlockCommentBody(s, i))
+        return false;
+      continue;
+    }
+    break;
+  }
+  return i + 1 < s.size() && s[i] == '#' && s[i + 1] == '[';
+}
+
+// @req NSX-8.1-003
+bool lineStartsWithHash(const std::string &s, bool inBlockComment,
+                        LanguageEdition edition = LanguageEdition::V1_0) {
+  if (inBlockComment)
+    return false;
+  if (edition == LanguageEdition::V1_1 &&
+      lineStartsWithLeadingAttrHash(s, inBlockComment))
     return false;
   size_t i = 0;
   skipHorizWs(s, i);
   return i < s.size() && s[i] == '#';
 }
 
-bool hasAnyPreprocessorSyntax(const std::string &source) {
-  if (source.find("__FILE__") != std::string::npos ||
-      source.find("__LINE__") != std::string::npos)
-    return true;
+bool hasAnyPreprocessorSyntax(const std::string &source,
+                              LanguageEdition edition,
+                              bool &sawLeadingAttrOut) {
+  sawLeadingAttrOut = false;
+  bool foundDirective =
+      (source.find("__FILE__") != std::string::npos ||
+       source.find("__LINE__") != std::string::npos);
   auto lines = splitLogicalLines(source, /*stripBom=*/true);
   bool inBlock = false;
   for (const auto &ll : lines) {
-    if (lineStartsWithHash(ll.text, inBlock))
-      return true;
+    if (edition == LanguageEdition::V1_1 &&
+        lineStartsWithLeadingAttrHash(ll.text, inBlock)) {
+      sawLeadingAttrOut = true;
+    } else if (lineStartsWithHash(ll.text, inBlock, edition)) {
+      foundDirective = true;
+    }
     advanceCommentStateOverCodeLine(ll.text, inBlock);
   }
-  return false;
+  return foundDirective;
 }
 
 std::string canonicalFileKey(const std::string &path) {
@@ -600,8 +629,12 @@ public:
 
   PreprocessResult run(const std::string &filename, const std::string &source) {
     PreprocessResult res;
-    if (opts_.defines.empty() && opts_.undefs.empty() &&
-        !hasAnyPreprocessorSyntax(source)) {
+    bool sawLeadingAttr = false;
+    bool hasSyntax =
+        hasAnyPreprocessorSyntax(source, opts_.edition, sawLeadingAttr);
+    if (sawLeadingAttr)
+      reqIds_.emplace_back("NSX-8.1-003");
+    if (opts_.defines.empty() && opts_.undefs.empty() && !hasSyntax) {
       res.used = false;
       res.text = source;
       return res;
@@ -1664,7 +1697,8 @@ private:
     advanceCommentStateOverCodeLine(chunk, state.inBlockComment);
     if (!state.inBlockComment && !macros_.empty()) {
       while (li + 1 < lines.size() &&
-             !lineStartsWithHash(lines[li + 1].text, state.inBlockComment) &&
+             !lineStartsWithHash(lines[li + 1].text, state.inBlockComment,
+                                 opts_.edition) &&
              hasUnclosedMacroCall(chunk)) {
         ++li;
         chunk.push_back('\n');
@@ -1694,7 +1728,11 @@ private:
       const LogicalLine &ll = lines[li];
       SourceLoc curLoc{filename, ll.physLine, 1};
 
-      if (lineStartsWithHash(ll.text, state.inBlockComment)) {
+      if (opts_.edition == LanguageEdition::V1_1 &&
+          lineStartsWithLeadingAttrHash(ll.text, state.inBlockComment)) {
+        addReq("NSX-8.1-003");
+      }
+      if (lineStartsWithHash(ll.text, state.inBlockComment, opts_.edition)) {
         handleDirectiveLine(ll, curLoc, state);
         continue;
       }
@@ -1736,5 +1774,41 @@ PreprocessorOptions::PreprocessorOptions(PreprocessorOptions &&) noexcept =
     default;
 PreprocessorOptions &
 PreprocessorOptions::operator=(PreprocessorOptions &&) noexcept = default;
+
+LanguageEdition resolveFileEditionInOpts(const std::string &filename,
+                                         const PreprocessorOptions &options) {
+  if (options.fileEditions.empty())
+    return options.edition;
+  auto it = options.fileEditions.find(filename);
+  if (it != options.fileEditions.end())
+    return it->second;
+  const std::string norm =
+      std::filesystem::path(filename).lexically_normal().generic_string();
+  for (const auto &kv : options.fileEditions) {
+    if (std::filesystem::path(kv.first).lexically_normal().generic_string() ==
+        norm) {
+      return kv.second;
+    }
+  }
+  return options.edition;
+}
+
+std::string resolveFilePackageInOpts(const std::string &filename,
+                                     const PreprocessorOptions &options) {
+  if (options.filePackages.empty())
+    return options.defaultPackageName;
+  auto it = options.filePackages.find(filename);
+  if (it != options.filePackages.end())
+    return it->second;
+  const std::string norm =
+      std::filesystem::path(filename).lexically_normal().generic_string();
+  for (const auto &kv : options.filePackages) {
+    if (std::filesystem::path(kv.first).lexically_normal().generic_string() ==
+        norm) {
+      return kv.second;
+    }
+  }
+  return options.defaultPackageName;
+}
 
 } // namespace nsx::fe

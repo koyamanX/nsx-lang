@@ -1,0 +1,23 @@
+const BASE = 10;
+const [8] MASK = 8'hF0;
+const integer SHIFT = 2;
+
+declare ConstScope {
+    const W = 8;
+    const [8] BIAS = 8'd5;
+    input [W] x;
+    output [W] y;
+}
+
+module ConstScope {
+    const BASE = 3;
+    y = ((x & MASK) >> SHIFT) + BIAS + [W]'(BASE);
+}
+
+// SPEC: NSX-8.2-001, NSX-8.2-002, EBNF-102
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: ConstScope
+// DRIVE: x=165
+// SAMPLE: y
+// CHECK: y=48

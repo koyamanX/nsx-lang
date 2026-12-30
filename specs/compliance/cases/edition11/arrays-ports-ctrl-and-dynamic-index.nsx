@@ -1,0 +1,92 @@
+struct Slot {
+    [8] data;
+    valid;
+};
+
+declare ArrayDynMod {
+    input [8] in_arr[2];
+    output [8] out_arr[2];
+    input [2] rd_idx;
+    input [2] wr_idx;
+    input [8] wr_data;
+    output [8] dyn_rd;
+    output [4] idx_evals;
+    output [4] rhs_evals;
+    output [8] seq_tag;
+    input [8] req_val[2];
+    output [8] req_ret[2];
+    func_in push[2](req_val) : req_ret;
+    func_in dyn_write(wr_idx, wr_data);
+}
+
+module ArrayDynMod {
+    Slot reg slots[3] = Slot { data = 8'd0, valid = 1'b0 };
+    [4] reg idx_cnt = 4'd0;
+    [4] reg rhs_cnt = 4'd0;
+    [8] reg tag_r = 8'd0;
+    [8] wire bump_arg[2];
+    [8] wire bump_ret[2];
+    func_self bump[2](bump_arg) : bump_ret;
+    [2] wire sampled_wr_idx;
+    [8] wire sampled_wr_rhs;
+    func_self sample_idx() : sampled_wr_idx;
+    func_self sample_rhs() : sampled_wr_rhs;
+
+    func sample_idx {
+        idx_cnt := idx_cnt + 4'd1;
+        return wr_idx;
+    }
+
+    func sample_rhs {
+        rhs_cnt := rhs_cnt + 4'd1;
+        return wr_data;
+    }
+
+    const for (k in 0..2) {
+        func bump[k] {
+            return bump_arg[k] + in_arr[k];
+        }
+
+        func push[k] {
+            slots[k] := Slot { data = req_val[k], valid = 1'b1 };
+            return bump[k](req_val[k]);
+        }
+
+        out_arr[k] = slots[k].data;
+    }
+
+    func dyn_write seq {
+        slots[sample_idx()].data := sample_rhs();
+        tag_r := tag_r + 8'd10;
+    }
+
+    dyn_rd = slots[rd_idx].data;
+    idx_evals = idx_cnt;
+    rhs_evals = rhs_cnt;
+    seq_tag = tag_r;
+}
+
+// SPEC: NSX-8.7-001, NSX-8.7-002, NSX-8.7-003, NSX-8.7-004, NSX-8.7-005, EBNF-109
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: ArrayDynMod
+// DRIVE: in_arr_0=5 in_arr_1=7 push_0=1 req_val_0=20 push_1=0 dyn_write=0 rd_idx=0
+// SAMPLE: req_ret_0
+// CHECK: req_ret_0=25
+// TICK:
+// DRIVE: push_0=0 rd_idx=0
+// SAMPLE: out_arr_0 dyn_rd
+// CHECK: out_arr_0=20 dyn_rd=20
+// DRIVE: dyn_write=1 wr_idx=2 wr_data=77 rd_idx=2
+// TICK:
+// DRIVE: dyn_write=0 rd_idx=2
+// SAMPLE: dyn_rd idx_evals rhs_evals seq_tag
+// CHECK: dyn_rd=77 idx_evals=1 rhs_evals=1 seq_tag=0
+// TICK:
+// SAMPLE: seq_tag
+// CHECK: seq_tag=10
+// DRIVE: dyn_write=1 wr_idx=3 wr_data=99 rd_idx=2
+// TICK:
+// DRIVE: dyn_write=0 rd_idx=2
+// SAMPLE: out_arr_0 out_arr_1 dyn_rd idx_evals rhs_evals
+// CHECK: out_arr_0=20 out_arr_1=0 dyn_rd=77 idx_evals=2 rhs_evals=2

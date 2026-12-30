@@ -1573,6 +1573,7 @@ private:
     case ExprAST::Kind::IncDec:
       return translateIncDecExpr(e, info);
     case ExprAST::Kind::Error:
+    default:
       break;
     }
     return makeIntConstExpr(FeAPInt(256, 0), hintWidth, e->loc);
@@ -2689,73 +2690,9 @@ const char *controlPortKindJson(StructuredControlPort::Kind kind) {
   return "func_in";
 }
 
-const char *unaryOpJson(UnaryOpKind op) {
-  switch (op) {
-  case UnaryOpKind::Plus:
-    return "+";
-  case UnaryOpKind::Not:
-    return "!";
-  case UnaryOpKind::BitNot:
-    return "~";
-  case UnaryOpKind::RedAnd:
-    return "&";
-  case UnaryOpKind::RedXor:
-    return "^";
-  case UnaryOpKind::RedOr:
-    return "|";
-  case UnaryOpKind::RedNand:
-    return "~&";
-  case UnaryOpKind::RedXnor:
-    return "~^";
-  case UnaryOpKind::RedNor:
-    return "~|";
-  case UnaryOpKind::Negate:
-    return "-";
-  }
-  return "!";
-}
+const char *unaryOpJson(UnaryOpKind op) { return unaryOpSymbol(op); }
 
-const char *binaryOpJson(BinaryOpKind op) {
-  switch (op) {
-  case BinaryOpKind::LogOr:
-    return "||";
-  case BinaryOpKind::LogAnd:
-    return "&&";
-  case BinaryOpKind::BitOr:
-    return "|";
-  case BinaryOpKind::BitAnd:
-    return "&";
-  case BinaryOpKind::BitXor:
-    return "^";
-  case BinaryOpKind::Eq:
-    return "==";
-  case BinaryOpKind::Ne:
-    return "!=";
-  case BinaryOpKind::Lt:
-    return "<";
-  case BinaryOpKind::Le:
-    return "<=";
-  case BinaryOpKind::Gt:
-    return ">";
-  case BinaryOpKind::Ge:
-    return ">=";
-  case BinaryOpKind::Shl:
-    return "<<";
-  case BinaryOpKind::Shr:
-    return ">>";
-  case BinaryOpKind::Add:
-    return "+";
-  case BinaryOpKind::Sub:
-    return "-";
-  case BinaryOpKind::Mul:
-    return "*";
-  case BinaryOpKind::Div:
-    return "/";
-  case BinaryOpKind::Mod:
-    return "%";
-  }
-  return "+";
-}
+const char *binaryOpJson(BinaryOpKind op) { return binaryOpSymbol(op); }
 
 const char *incDecOpJson(IncDecKind op) {
   switch (op) {

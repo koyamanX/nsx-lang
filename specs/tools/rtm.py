@@ -102,6 +102,20 @@ def classify_id(item_id):
             return "G", 1
         return "S", 1
 
+    if section.startswith("8."):
+        if section == "8.1":
+            return "G", 2
+        # match (8.4-001/006/007)、動的配列添字 (8.7-004/005)、const func 組合せ展開 (8.8-004) は動的意味論 D とする。
+        if (
+            (section == "8.4" and seq in {1, 6, 7})
+            or (section == "8.7" and seq in {4, 5})
+            or (section == "8.8" and seq == 4)
+        ):
+            return "D", 3
+        if section in {"8.2", "8.5", "8.6", "8.7", "8.8", "8.9", "8.10"}:
+            return "S", 4
+        return "S", 2
+
     if item_id == "NSX-1.2-022" or section == "6.3":
         category = "T"
     elif section in {"1.1", "3.4"} or item_id in GRAMMAR_CH23_IDS:

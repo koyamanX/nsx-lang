@@ -1,0 +1,13 @@
+declare BadPortArrIdxMod {
+    input [8] in_arr[2];
+    input sel;
+    output [8] y;
+}
+
+module BadPortArrIdxMod {
+    y = in_arr[sel];
+}
+
+// SPEC: NSX-8.7-003
+// EDITION: 1.1
+// EXPECT: reject

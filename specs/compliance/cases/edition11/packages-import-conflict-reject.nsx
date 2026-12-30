@@ -1,0 +1,18 @@
+import math_lib::OpKind;
+
+const OpKind = 8'd1;
+
+declare ConflictImportRejectMod {
+    input [8] a;
+    output [8] y;
+}
+
+module ConflictImportRejectMod {
+    y = a;
+}
+
+// SPEC: NSX-8.10-004, EBNF-113
+// EDITION: 1.1
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx pub enum OpKind : [2] { Pass = 0, Scale = 1, }
+// EXPECT: reject
+// DIAG-SUBSET: E4038

@@ -1,0 +1,17 @@
+#[encoding(onehot)]
+enum BadHot {
+    A = 1,
+    B,
+}
+
+declare Probe {
+    output y;
+}
+
+module Probe {
+    y = 1'b0;
+}
+
+// SPEC: NSX-8.3-003
+// EDITION: 1.1
+// EXPECT: reject

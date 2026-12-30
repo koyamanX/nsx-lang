@@ -1,0 +1,20 @@
+enum Flag {
+    Off,
+    On,
+}
+
+declare MissingWild {
+    input Flag f;
+    output [4] y;
+}
+
+module MissingWild {
+    y = match (f) {
+        Flag::Off => 4'd0,
+        Flag::On => 4'd1,
+    };
+}
+
+// SPEC: NSX-8.4-003
+// EDITION: 1.1
+// EXPECT: reject

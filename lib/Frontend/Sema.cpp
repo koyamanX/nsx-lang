@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "nsx/Frontend/Edition11Lowering.h"
 #include "nsx/Frontend/StructuredIR.h"
 #include "SemaInternal.h"
 
@@ -1545,6 +1546,7 @@ ModuleElaborator::lowerExpr(const ExprAST *e, unsigned scopeId, unsigned reqW) {
     return mux;
   }
   case ExprAST::Kind::Error:
+  default:
     break;
   }
 
@@ -2136,7 +2138,7 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
   return elaborateAndCheck(unit, config, diag, reqIds, nullptr, nullptr);
 }
 
-CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
+CoreProgram elaborateAndCheck(const SourceUnitAST &rawUnit,
                               const CompileConfig &config,
                               DiagnosticEngine &diag,
                               std::vector<std::string> &reqIds,
@@ -2145,6 +2147,17 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
   CoreProgram prog;
   if (indexOut)
     indexOut->clear();
+  SourceUnitAST loweredUnitStorage;
+  const SourceUnitAST *unitPtr = &rawUnit;
+  if (rawUnit.edition == LanguageEdition::V1_1 ||
+      config.edition == LanguageEdition::V1_1) {
+    loweredUnitStorage =
+        lowerEdition11SourceUnit(rawUnit, config, diag, reqIds);
+    if (diag.hasError)
+      return prog;
+    unitPtr = &loweredUnitStorage;
+  }
+  const SourceUnitAST &unit = *unitPtr;
   // @req NSX-1.2-023
   reqIds.emplace_back("NSX-1.2-023");
   UnitElabContext ctx;
@@ -2173,6 +2186,8 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &unit,
       break;
     case SourceUnitAST::TopItemKind::Module:
       processTopModule(unit, idx, orderIdx, ctx, diag, reqIds);
+      break;
+    default:
       break;
     }
   }

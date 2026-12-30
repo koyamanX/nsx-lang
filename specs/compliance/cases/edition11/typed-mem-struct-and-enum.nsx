@@ -1,0 +1,41 @@
+struct Entry {
+    [4] key;
+    [8] val;
+};
+
+declare TypedMemMod {
+    input [2] addr;
+    input Entry wr_entry;
+    output [4] rd_key;
+    output [8] rd_val;
+    func_in write_entry(addr, wr_entry);
+}
+
+module TypedMemMod {
+    Entry mem entries[4] = {
+        Entry { key = 4'h1, val = 8'h11 },
+        Entry { key = 4'h2, val = 8'h22 },
+        Entry { key = 4'h3, val = 8'h33 },
+        Entry { key = 4'h4, val = 8'h44 }
+    };
+
+    func write_entry {
+        entries[addr] := wr_entry;
+    }
+
+    rd_key = entries[addr].key;
+    rd_val = entries[addr].val;
+}
+
+// SPEC: NSX-8.6-003, EBNF-109
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: TypedMemMod
+// DRIVE: write_entry=0 addr=1 wr_entry=0
+// SAMPLE: rd_key rd_val
+// CHECK: rd_key=2 rd_val=34
+// DRIVE: write_entry=1 addr=1 wr_entry=2475
+// TICK:
+// DRIVE: write_entry=0 addr=1
+// SAMPLE: rd_key rd_val
+// CHECK: rd_key=9 rd_val=171

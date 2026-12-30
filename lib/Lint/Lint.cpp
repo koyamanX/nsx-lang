@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "nsx/Frontend/Edition11Lowering.h"
 #include "nsx/Lint/Lint.h"
 
 #include "nsx/Frontend/AST.h"
@@ -1045,6 +1046,8 @@ private:
     case DeclItemAST::Kind::Variable:
       processVariableDecls(di.wires);
       return;
+    default:
+      return;
     }
   }
 
@@ -1938,6 +1941,7 @@ private:
     case ExprAST::Kind::RealLit:
     case ExprAST::Kind::StringLit:
     case ExprAST::Kind::Error:
+    default:
       return LintExprType{};
     }
     return LintExprType{};
@@ -2498,6 +2502,8 @@ private:
     case StmtAST::Kind::ReadMem:
       walkSimStmt(st);
       return;
+    default:
+      return;
     }
   }
 
@@ -2880,9 +2886,22 @@ void populateUnitLintEnv(UnitLintEnv &env) {
 
 } // namespace
 
-void runLintChecks(const SourceUnitAST &ast, const SemanticIndex &index,
+void runLintChecks(const SourceUnitAST &rawAst, const SemanticIndex &index,
                    const CoreProgram &core, DiagnosticEngine &diag,
                    const LintOptions &options) {
+  SourceUnitAST loweredStorage;
+  const SourceUnitAST *astPtr = &rawAst;
+  if (rawAst.edition == LanguageEdition::V1_1) {
+    CompileConfig scratchCfg;
+    scratchCfg.edition = LanguageEdition::V1_1;
+    DiagnosticEngine scratchDiag;
+    std::vector<std::string> scratchReqs;
+    loweredStorage =
+        lowerEdition11SourceUnit(rawAst, scratchCfg, scratchDiag, scratchReqs);
+    if (!scratchDiag.hasError)
+      astPtr = &loweredStorage;
+  }
+  const SourceUnitAST &ast = *astPtr;
   UnitLintEnv env{ast, index, core, options, diag, {}, {}, {}, {}, {}, {}, {}};
   populateUnitLintEnv(env);
 

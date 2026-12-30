@@ -1,0 +1,22 @@
+struct PairA {
+    [4] a;
+    [4] b;
+};
+
+struct PairB {
+    [4] a;
+    [4] b;
+};
+
+declare MismatchStructMod {
+    input PairA x;
+    output PairB y;
+}
+
+module MismatchStructMod {
+    y = x;
+}
+
+// SPEC: NSX-8.6-002
+// EDITION: 1.1
+// EXPECT: reject

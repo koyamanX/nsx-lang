@@ -1,0 +1,16 @@
+declare UnreachableArm {
+    input [4] x;
+    output [8] y;
+}
+
+module UnreachableArm {
+    y = match (x) {
+        4'b10?? => 8'd1,
+        4'b1010 => 8'd2,
+        _ => 8'd0,
+    };
+}
+
+// SPEC: NSX-8.4-005
+// EDITION: 1.1
+// EXPECT: reject

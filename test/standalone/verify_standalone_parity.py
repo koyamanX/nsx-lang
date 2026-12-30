@@ -19,7 +19,10 @@ if str(SPECS_TOOLS) not in sys.path:
     sys.path.insert(0, str(SPECS_TOOLS))
 
 from check import Case, discover, read_case  # noqa: E402
-from nsx_adapter_common import write_request_workspace  # noqa: E402
+from nsx_adapter_common import (  # noqa: E402
+    collect_file_package_flags,
+    write_request_workspace,
+)
 
 
 def build_frontend_cmd(
@@ -54,10 +57,13 @@ def build_frontend_cmd(
     for opt_flag, opt_val in (
         ("--top", req.get("top")),
         ("--clock-edge", cfg.get("clock_edge")),
+        ("--edition", cfg.get("edition")),
         ("-I", req.get("source_dir")),
     ):
         if opt_val:
             cmd += [opt_flag, str(opt_val)]
+    # 複数パッケージ適合試験でも standalone と nsxc の双方に同一の --file-package を渡す
+    cmd += collect_file_package_flags(req, tmp_dir, src_path)
     extra_paths = [str(tmp_dir / rel) for rel in req.get("extra_sources", [])]
     return [*cmd, str(src_path), *extra_paths], core_out, diag_out
 

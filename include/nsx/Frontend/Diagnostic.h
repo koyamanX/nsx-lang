@@ -10,6 +10,7 @@
 namespace nsx::fe {
 
 enum class CompatMode { Strict, Nsl };
+enum class LanguageEdition { V1_0, V1_1 };
 
 enum class DiagnosticSeverity {
   Error,

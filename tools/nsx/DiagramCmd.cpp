@@ -36,6 +36,8 @@ struct DiagramCmdConfig {
   bool hasFormat = false;
   bool hasCompat = false;
   CompatMode compatMode = CompatMode::Strict;
+  bool hasEdition = false;
+  LanguageEdition editionMode = LanguageEdition::V1_0;
   std::string topOverride;
   std::string outputPath;
   std::vector<std::string> includeDirs;
@@ -86,6 +88,20 @@ bool applyDiagramCompatOpt(std::string_view raw, DiagramCmdConfig &cfg) {
   return false;
 }
 
+bool applyDiagramEditionOpt(std::string_view raw, DiagramCmdConfig &cfg) {
+  if (raw == "1.0" || raw == "1.1") {
+    cfg.hasEdition = true;
+    cfg.editionMode =
+        (raw == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+    return true;
+  }
+  // @req CLI-1.7-004
+  // @req CLI-3.0-002
+  std::cerr << "nsx diagram: invalid --edition '" << raw
+            << "' (expected '1.0' or '1.1')\n";
+  return false;
+}
+
 bool applyDiagramTopOpt(const std::string &raw, DiagramCmdConfig &cfg) {
   if (raw.empty()) {
     // @req CLI-1.7-001
@@ -131,6 +147,8 @@ bool tryParseAttachedDiagramOpt(const std::string &arg, DiagramCmdConfig &cfg,
     return applyDiagramFormatOpt(arg.substr(9), cfg);
   if (arg.rfind("--compat=", 0) == 0)
     return applyDiagramCompatOpt(arg.substr(9), cfg);
+  if (arg.rfind("--edition=", 0) == 0)
+    return applyDiagramEditionOpt(arg.substr(10), cfg);
   if (arg.rfind("--top=", 0) == 0)
     return applyDiagramTopOpt(arg.substr(6), cfg);
   if (arg.rfind("--output=", 0) == 0)
@@ -166,6 +184,9 @@ bool parseSingleDiagramArg(const std::vector<std::string> &args, size_t &idx,
   if (arg == "--compat")
     return fetchNextDiagramArg(args, idx, "--compat", val) &&
            applyDiagramCompatOpt(val, cfg);
+  if (arg == "--edition")
+    return fetchNextDiagramArg(args, idx, "--edition", val) &&
+           applyDiagramEditionOpt(val, cfg);
   if (arg == "--top")
     return fetchNextDiagramArg(args, idx, "--top", val) &&
            applyDiagramTopOpt(val, cfg);
@@ -231,6 +252,12 @@ void applyCliPreprocessorOverrides(const DiagramCmdConfig &cfg,
     feOpts.ppOpts.compatMode = cfg.compatMode;
     feOpts.usedCompatFlag = true;
   }
+  if (cfg.hasEdition) {
+    feOpts.config.edition = cfg.editionMode;
+    feOpts.ppOpts.edition = cfg.editionMode;
+    feOpts.ppOpts.fileEditions.clear();
+    feOpts.usedEditionFlag = true;
+  }
   for (const auto &inc : cfg.includeDirs) {
     feOpts.ppOpts.includeDirs.push_back(
         resolveAgainstCallerCwd(callerCwd, inc).string());
@@ -284,7 +311,7 @@ bool prepareDiagramCompilation(const DiagramCmdConfig &cfg,
   }
   ResolvedBuildPlan plan;
   if (!resolveBuildPlan(m, plan, err) ||
-      !applyManifestCircuitOptions(m.options, prepOut.feOpts, err)) {
+      !applyManifestPlanEditions(m, plan, prepOut.feOpts, err)) {
     std::cerr << "nsx diagram: " << err << "\n";
     return false;
   }

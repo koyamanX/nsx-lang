@@ -72,7 +72,8 @@ void printHelp() {
             << "                  (nsx_spec_lookup, nsx_check, nsx_lint, nsx_verify,\n"
             << "                   nsx_test, nsx_diagram, nsx_ppa)\n"
             << "  build [options] Compile project sources to target/<package.name>.sv\n"
-            << "                  (-O0, -O1, -O2, --debug, --emit-debug-map FILE)\n\n"
+            << "                  (-O0, -O1, -O2, --debug, --emit-debug-map FILE,\n"
+            << "                   --emit-nsl [FILE])\n\n"
             << "Options:\n"
             << "  --help, -h      Show this help message\n"
             << "  --version       Show version information\n";
@@ -80,19 +81,68 @@ void printHelp() {
 
 struct BuildInvokeOptions {
   bool checkMode = false;
+  bool emitDefaultNsl = false;
   std::vector<std::string> extraNsxcFlags;
 };
+
+void appendMixedPackageEditionArgs(const Manifest &m,
+                                   const ResolvedBuildPlan &plan,
+                                   std::vector<std::string> &ownedArgs) {
+  if (plan.packages.size() <= 1U)
+    return;
+  std::string rootEffEd = m.packageEdition;
+  for (size_t i = 0; i < m.options.size(); ++i) {
+    if (m.options[i] == "--edition" && i + 1U < m.options.size())
+      rootEffEd = m.options[++i];
+    else if (m.options[i].rfind("--edition=", 0) == 0)
+      rootEffEd = m.options[i].substr(10);
+  }
+  bool anyDiff = false;
+  for (const auto &[src, ed] : plan.sourceEditions) {
+    if (ed != rootEffEd) {
+      anyDiff = true;
+      break;
+    }
+  }
+  if (anyDiff) {
+    for (const auto &[src, ed] : plan.sourceEditions) {
+      ownedArgs.emplace_back("--file-edition");
+      std::string spec = src;
+      spec.push_back('=');
+      spec.append(ed);
+      ownedArgs.push_back(std::move(spec));
+    }
+  }
+  for (const auto &[src, pkgNm] : plan.sourcePackages) {
+    ownedArgs.emplace_back("--file-package");
+    std::string spec = src;
+    spec.push_back('=');
+    spec.append(pkgNm);
+    ownedArgs.push_back(std::move(spec));
+  }
+}
 
 void buildNsxcInvocationArgs(const std::string &nsxc, const Manifest &m,
                              const ResolvedBuildPlan &plan,
                              const BuildInvokeOptions &invokeOpts,
                              std::vector<std::string> &ownedArgs) {
   ownedArgs.push_back(nsxc);
+  // @req CLI-1.1-005
+  if (m.packageEdition == "1.1") {
+    ownedArgs.emplace_back("--edition");
+    ownedArgs.emplace_back("1.1");
+  }
   for (const auto &opt : m.options)
     ownedArgs.push_back(opt);
+  appendMixedPackageEditionArgs(m, plan, ownedArgs);
   // @req CLI-1.0-005
   // @req CLI-1.0-006
+  // @req CLI-1.0-010
   // @req CLI-2.0-012
+  if (invokeOpts.emitDefaultNsl) {
+    ownedArgs.emplace_back("--emit-nsl");
+    ownedArgs.push_back((fs::path("target") / (m.packageName + ".nsl")).string());
+  }
   for (const auto &cliOpt : invokeOpts.extraNsxcFlags)
     ownedArgs.push_back(cliOpt);
   // @req CLI-1.1-006
@@ -213,11 +263,11 @@ int cmdNew(const std::vector<std::string> &args) {
   }
 
   std::string toml = "[package]\nname = \"" + name +
-                     "\"\n\n[build]\nsources = [\"src/main.nsx\"]\n";
+                     "\"\nedition = \"1.1\"\n\n[build]\nsources = [\"src/main.nsx\"]\n";
   std::string mainNsx =
       "declare main {\n"
-      "    input a[8];\n"
-      "    output y[8];\n"
+      "    input [8] a;\n"
+      "    output [8] y;\n"
       "}\n\n"
       "module main {\n"
       "    y = a;\n"
@@ -344,6 +394,8 @@ PreprocessorOptions
 buildFmtPreprocessorOptions(const Manifest &m,
                             const std::vector<std::string> &depIncludeDirs) {
   PreprocessorOptions ppOpts;
+  ppOpts.edition = (m.packageEdition == "1.1") ? LanguageEdition::V1_1
+                                               : LanguageEdition::V1_0;
   ppOpts.includeDirs.push_back(m.rootDir.string());
   for (const auto &incDir : depIncludeDirs)
     ppOpts.includeDirs.push_back(incDir);
@@ -355,6 +407,13 @@ buildFmtPreprocessorOptions(const Manifest &m,
       ppOpts.compatMode = (m.options[i].substr(9) == "nsl")
                               ? CompatMode::Nsl
                               : CompatMode::Strict;
+    } else if (m.options[i] == "--edition" && i + 1 < m.options.size()) {
+      ppOpts.edition = (m.options[++i] == "1.1") ? LanguageEdition::V1_1
+                                                 : LanguageEdition::V1_0;
+    } else if (m.options[i].rfind("--edition=", 0) == 0) {
+      ppOpts.edition = (m.options[i].substr(10) == "1.1")
+                           ? LanguageEdition::V1_1
+                           : LanguageEdition::V1_0;
     }
   }
   return ppOpts;
@@ -596,7 +655,7 @@ bool buildLintFrontendOptions(const Manifest &m, const ResolvedBuildPlan &plan,
   feOpts.ppOpts.includeDirs = plan.includeDirs;
   if (!m.top.empty())
     feOpts.topName = m.top;
-  return nsx::cli::applyManifestCircuitOptions(m.options, feOpts, errOut);
+  return nsx::cli::applyManifestPlanEditions(m, plan, feOpts, errOut);
 }
 
 // @req CLI-1.0-007
@@ -706,6 +765,82 @@ std::string resolveDebugMapArgForNsxc(const fs::path &callerCwd,
   return p.is_absolute() ? p.string() : (callerCwd / p).string();
 }
 
+bool consumeBuildEmitDebugMapArg(const std::vector<std::string> &args,
+                                 size_t &i, const fs::path &callerCwd,
+                                 BuildInvokeOptions &invokeOut, bool &matched) {
+  const std::string &a = args[i];
+  if (a == "--emit-debug-map") {
+    matched = true;
+    if (i + 1U >= args.size() || args[i + 1U].empty()) {
+      // @req CLI-3.0-002
+      std::cerr << "nsx build: missing value for '--emit-debug-map'\n";
+      return false;
+    }
+    invokeOut.extraNsxcFlags.emplace_back("--emit-debug-map");
+    invokeOut.extraNsxcFlags.push_back(
+        resolveDebugMapArgForNsxc(callerCwd, args[++i]));
+    return true;
+  }
+  if (a.rfind("--emit-debug-map=", 0) == 0) {
+    matched = true;
+    std::string val = a.substr(17);
+    if (val.empty()) {
+      // @req CLI-3.0-002
+      std::cerr << "nsx build: empty value for '--emit-debug-map'\n";
+      return false;
+    }
+    invokeOut.extraNsxcFlags.emplace_back("--emit-debug-map");
+    invokeOut.extraNsxcFlags.push_back(
+        resolveDebugMapArgForNsxc(callerCwd, val));
+    return true;
+  }
+  return true;
+}
+
+bool consumeBuildEmitNslArg(const std::vector<std::string> &args, size_t &i,
+                            const fs::path &callerCwd,
+                            BuildInvokeOptions &invokeOut, bool &matched) {
+  const std::string &a = args[i];
+  if (a == "--emit-nsl") {
+    // @req CLI-1.0-010
+    matched = true;
+    if (i + 1U < args.size()) {
+      const std::string &next = args[i + 1U];
+      if (next.empty()) {
+        // @req CLI-3.0-002
+        std::cerr << "nsx build: empty value for '--emit-nsl'\n";
+        return false;
+      }
+      if (next == "-" || next[0] != '-') {
+        ++i;
+        invokeOut.emitDefaultNsl = false;
+        invokeOut.extraNsxcFlags.emplace_back("--emit-nsl");
+        invokeOut.extraNsxcFlags.push_back(
+            resolveDebugMapArgForNsxc(callerCwd, next));
+        return true;
+      }
+    }
+    invokeOut.emitDefaultNsl = true;
+    return true;
+  }
+  if (a.rfind("--emit-nsl=", 0) == 0) {
+    // @req CLI-1.0-010
+    matched = true;
+    std::string val = a.substr(11);
+    if (val.empty()) {
+      // @req CLI-3.0-002
+      std::cerr << "nsx build: empty value for '--emit-nsl'\n";
+      return false;
+    }
+    invokeOut.emitDefaultNsl = false;
+    invokeOut.extraNsxcFlags.emplace_back("--emit-nsl");
+    invokeOut.extraNsxcFlags.push_back(
+        resolveDebugMapArgForNsxc(callerCwd, val));
+    return true;
+  }
+  return true;
+}
+
 bool parseCheckOrBuildArgs(const std::vector<std::string> &args,
                            const fs::path &callerCwd,
                            BuildInvokeOptions &invokeOut) {
@@ -720,28 +855,16 @@ bool parseCheckOrBuildArgs(const std::vector<std::string> &args,
       invokeOut.extraNsxcFlags.push_back(a);
       continue;
     }
-    if (!invokeOut.checkMode && a == "--emit-debug-map") {
-      if (i + 1U >= args.size() || args[i + 1U].empty()) {
-        // @req CLI-3.0-002
-        std::cerr << "nsx build: missing value for '--emit-debug-map'\n";
+    if (!invokeOut.checkMode) {
+      bool matched = false;
+      if (!consumeBuildEmitDebugMapArg(args, i, callerCwd, invokeOut, matched))
         return false;
-      }
-      invokeOut.extraNsxcFlags.emplace_back("--emit-debug-map");
-      invokeOut.extraNsxcFlags.push_back(
-          resolveDebugMapArgForNsxc(callerCwd, args[++i]));
-      continue;
-    }
-    if (!invokeOut.checkMode && a.rfind("--emit-debug-map=", 0) == 0) {
-      std::string val = a.substr(17);
-      if (val.empty()) {
-        // @req CLI-3.0-002
-        std::cerr << "nsx build: empty value for '--emit-debug-map'\n";
+      if (matched)
+        continue;
+      if (!consumeBuildEmitNslArg(args, i, callerCwd, invokeOut, matched))
         return false;
-      }
-      invokeOut.extraNsxcFlags.emplace_back("--emit-debug-map");
-      invokeOut.extraNsxcFlags.push_back(
-          resolveDebugMapArgForNsxc(callerCwd, val));
-      continue;
+      if (matched)
+        continue;
     }
     // @req CLI-3.0-002
     if (isInvalidOptimizationFlag(a)) {
@@ -965,7 +1088,7 @@ int loadVerifyInputs(const VerifyCmdConfig &cfg,
   ResolvedBuildPlan plan;
   // @req CLI-1.1-009
   if (!resolveBuildPlan(m, plan, err) ||
-      !nsx::cli::applyManifestCircuitOptions(m.options, feOpts, err)) {
+      !nsx::cli::applyManifestPlanEditions(m, plan, feOpts, err)) {
     std::cerr << "nsx verify: " << err << "\n";
     return 2;
   }

@@ -12,6 +12,8 @@
 | `stdlib/sram` | `nsx_std_sram` | `sram.nsxh` | `Sram1RW`, `Sram1R1W` |
 | `stdlib/sync` | `nsx_std_sync` | `sync.nsxh` | `Sync2FF`, `Sync2FFBus` |
 | `stdlib/io` | `nsx_std_io` | `io.nsxh` | `UartTx`, `UartRx`, `SpiMaster` |
+| `stdlib/fifo11` | `nsx_std_fifo_1_1` | *(Edition 1.1 `import`)* | `SyncFifo<T, const DEPTH>` |
+| `stdlib/arbiter11` | `nsx_std_arbiter_1_1` | *(Edition 1.1 `import`)* | `FixedArbiter<const N>`, `RoundRobinArbiter<const N>` |
 
 ## Consuming `stdlib/` via `[dependencies]`
 

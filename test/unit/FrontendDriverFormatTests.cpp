@@ -5,14 +5,19 @@
 #include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/NSLEmit.h"
+#include "nsx/Frontend/Parser.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <system_error>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -425,6 +430,243 @@ bool testCompatNslRangeFor() {
   return true;
 }
 
+bool testEdition11FormatIdempotence(std::string &formattedOut) {
+  Manifest m11;
+  std::string err;
+  CHECK(parseManifestToml(
+      "[package]\nname = \"p11\"\nedition = \"1.1\"\n"
+      "[build]\nsources = [\"src/a.nsx\"]\noptions = [\"--edition=1.1\"]\n",
+      m11, err));
+  CHECK(m11.packageEdition == "1.1");
+
+  const std::string messy11 =
+      "#[encoding(gray)]\n"
+      "enum   Phase{P0,P1,P2,P3}\n"
+      "const   W=4;\n"
+      "declare Top11{input Phase p;input [W] a;output [W] y;}\n"
+      "module Top11{\n"
+      "[W] variable acc;\n"
+      "[W] wire tmp;\n"
+      "acc=4'd0;\n"
+      "const for(i in 0..W){if(a[i]){acc=acc|(4'd1<<i);}}\n"
+      "tmp=acc;\n"
+      "#[exhaustive]\n"
+      "y=match(p,tmp){\n"
+      "(Phase::P0,4'b10?" "?)=>[W]'(2'd1),\n"
+      "(Phase::P0,0..=7|12..=15)=>4'd2,\n"
+      "(Phase::P1|Phase::P2|Phase::P3,0..=15)=>tmp,\n"
+      "_=>4'd0,\n"
+      "};\n"
+      "}\n";
+  formattedOut = formatNsxSource(messy11);
+  std::string fmt2 = formatNsxSource(formattedOut);
+  CHECK(!formattedOut.empty());
+  CHECK(formattedOut == fmt2);
+  CHECK(formattedOut.find("input [W] a;") != std::string::npos);
+  CHECK(formattedOut.find("[W]'(2'd1)") != std::string::npos);
+  CHECK(formattedOut.find("0..=7 | 12..=15") != std::string::npos);
+  return true;
+}
+
+bool testEdition11PureNslRecompile(const std::string &pureNsl,
+                                   size_t expectedModules = 1) {
+  PreprocessorOptions ppNsl;
+  ppNsl.compatMode = CompatMode::Nsl;
+  ppNsl.edition = LanguageEdition::V1_0;
+  DiagnosticEngine diagNsl;
+  std::vector<std::string> reqsNsl;
+  SourceUnitAST astNsl =
+      parseSingleSourceSyntax("top11.nsl", pureNsl, ppNsl, diagNsl, reqsNsl);
+  CHECK(!diagNsl.hasError);
+  CompileConfig cfgNsl;
+  cfgNsl.compatMode = CompatMode::Nsl;
+  CoreProgram progNsl = elaborateAndCheck(astNsl, cfgNsl, diagNsl, reqsNsl);
+  CHECK(!diagNsl.hasError);
+  CHECK(progNsl.modules.size() == expectedModules);
+  return true;
+}
+
+bool verifyEdition11CompileAndPureNslRoundTrip(const char *fileName,
+                                               const std::string &ed11Src,
+                                               size_t expectedModules = 1) {
+  PreprocessorOptions pp11;
+  pp11.edition = LanguageEdition::V1_1;
+  DiagnosticEngine diag11;
+  std::vector<std::string> reqs11;
+  SourceUnitAST ast11 =
+      parseSingleSourceSyntax(fileName, ed11Src, pp11, diag11, reqs11);
+  CHECK(!diag11.hasError);
+
+  CompileConfig cfg11;
+  cfg11.edition = LanguageEdition::V1_1;
+  CoreProgram prog11 = elaborateAndCheck(ast11, cfg11, diag11, reqs11);
+  CHECK(!diag11.hasError);
+  CHECK(prog11.modules.size() == expectedModules);
+
+  std::string pureNsl = lowerAndEmitPureNSL(ast11, cfg11, diag11, reqs11);
+  CHECK(!diag11.hasError);
+  CHECK(!pureNsl.empty());
+  CHECK(pureNsl.find("__") == std::string::npos);
+  return testEdition11PureNslRecompile(pureNsl, expectedModules);
+}
+
+bool testEdition11FormatAndEmitNslRoundTrip() {
+  std::string fmt1;
+  if (!testEdition11FormatIdempotence(fmt1))
+    return false;
+  return verifyEdition11CompileAndPureNslRoundTrip("top11.nsx", fmt1);
+}
+
+bool testEdition11Phase2StructsArraysConstFunc() {
+  const std::string src =
+      "struct Hdr{[4] tag;[4] flags;};\n"
+      "struct Pkt{Hdr hdr;[8] data[2];};\n"
+      "const PW=_widthof(Pkt);\n"
+      "const IW=_clog2(4);\n"
+      "const func next_tag([4] x):[4]{\n"
+      "[4] wire t;\n"
+      "t=x+4'd1;\n"
+      "if(t==4'd0){return 4'd1;}\n"
+      "return t;\n"
+      "}\n"
+      "declare P2Mod{\n"
+      "input Pkt pin;output Pkt pout;\n"
+      "input [8] ain[2];input [IW] idx;\n"
+      "input [8] pval[2];output [8] pret[2];\n"
+      "func_in push[2](pval):pret;\n"
+      "output [PW] raw;\n"
+      "}\n"
+      "module P2Mod{\n"
+      "Pkt reg cur=0;\n"
+      "Pkt mem tbl[4]={0};\n"
+      "[8] reg slots[4]=0;\n"
+      "const for(k in 0..2){\n"
+      "func push[k]{slots[2'(k)]:=pval[k];return pval[k]+ain[k];}\n"
+      "}\n"
+      "Hdr wire h;\n"
+      "h=Hdr{tag=next_tag(pin.hdr.tag),flags=pin.hdr.flags};\n"
+      "cur.hdr:=h;\n"
+      "cur.data[0]:=slots[idx];\n"
+      "cur.data[1]:=ain[1];\n"
+      "tbl[idx]:=pin;\n"
+      "pout=Pkt{hdr=h,data=cur.data};\n"
+      "raw=[PW]'(tbl[idx]);\n"
+      "}\n";
+
+  std::string fmt1 = formatNsxSource(src);
+  std::string fmt2 = formatNsxSource(fmt1);
+  CHECK(!fmt1.empty());
+  CHECK(fmt1 == fmt2);
+  CHECK(fmt1.find("const func next_tag") != std::string::npos);
+  CHECK(fmt1.find("Pkt mem tbl[4]") != std::string::npos);
+  return verifyEdition11CompileAndPureNslRoundTrip("p2.nsx", fmt1);
+}
+
+bool testEdition11Phase3GenericsAndProtocols() {
+  const std::string src =
+      "enum Resp<const W=2>:[W]{Idle=0,Ok=1,Err=(1<<W)-1,}\n"
+      "struct Box<T,const TW=4>{[TW] tag;T val;};\n"
+      "const func wrap<T,const TW=4>([TW] t,T v):Box<T,TW>{\n"
+      "return Box::<T,TW>{tag=t,val=v};\n"
+      "}\n"
+      "declare StoreProto<T,const D>{\n"
+      "const AW=_clog2(D);\n"
+      "input [AW] addr;input T wdata;output T rdata;\n"
+      "func_in wr(addr,wdata);func_in rd(addr):rdata;\n"
+      "}\n"
+      "module RegStore<T,const D>:StoreProto<T,D>{\n"
+      "T reg cells[D]=0;\n"
+      "func wr{cells[addr]:=wdata;}\n"
+      "func rd{return cells[addr];}\n"
+      "}\n"
+      "declare Holder<T,const D,Bank:StoreProto<T,D>=RegStore<T,D>>{\n"
+      "const AW=_clog2(D);\n"
+      "input [AW] idx;input T din;input we;output T dout;\n"
+      "}\n"
+      "module Holder<T,const D,Bank:StoreProto<T,D>=RegStore<T,D>>{\n"
+      "Bank b;\n"
+      "if(we){b.wr(idx,din);}\n"
+      "dout=b.rd(idx);\n"
+      "}\n"
+      "declare P3Top{\n"
+      "input [2] a;input [8] v;input we;output [8] y;output [4] nw;\n"
+      "}\n"
+      "module P3Top{\n"
+      "Holder<Box<[8],4>,4> h;\n"
+      "Box<Box<[4],2>,4> wire nested;\n"
+      "nested=wrap::<Box<[4],2>,4>(4'd1,Box::<[4],2>{tag=2'd1,val=4'd9});\n"
+      "h.idx=a;h.din=wrap::<[8],4>(4'd3,v);h.we=we;\n"
+      "y=match(Resp::<3>::Ok){Resp::<3>::Ok=>h.dout.val,_=>8'd0};\n"
+      "nw=nested.val.val+4'(_widthof(Box<[4],2>)-6);\n"
+      "}\n";
+
+  std::string fmt1 = formatNsxSource(src);
+  std::string fmt2 = formatNsxSource(fmt1);
+  CHECK(!fmt1.empty());
+  CHECK(fmt1 == fmt2);
+  CHECK(fmt1.find("Box<Box<[4], 2>, 4> wire nested;") != std::string::npos);
+  CHECK(fmt1.find("wrap::<Box<[4], 2>, 4>(") != std::string::npos);
+  CHECK(fmt1.find("_widthof(Box<[4], 2>)") != std::string::npos);
+  return verifyEdition11CompileAndPureNslRoundTrip("p3.nsx", fmt1, 3);
+}
+
+bool testEdition11Phase4PackagesAndImports() {
+  const std::string rawImport =
+      "import math_pkg::{Op,Pair,apply};\n"
+      "import pipe_pkg::*;\n"
+      "declare T{input [8] a;output [8] y;}\n"
+      "module T{y=a;}\n";
+  std::string fmt1 = formatNsxSource(rawImport);
+  std::string fmt2 = formatNsxSource(fmt1);
+  CHECK(!fmt1.empty());
+  CHECK(fmt1 == fmt2);
+  CHECK(fmt1.find("import math_pkg::{ Op, Pair, apply };") !=
+        std::string::npos);
+  CHECK(fmt1.find("import pipe_pkg::*;") != std::string::npos);
+
+  PreprocessorOptions pp;
+  pp.edition = LanguageEdition::V1_1;
+  pp.filePackages["math.nsx"] = "math_pkg";
+  pp.filePackages["helper.nsx"] = "root_pkg";
+  pp.filePackages["top.nsx"] = "root_pkg";
+  DiagnosticEngine diag;
+  std::vector<std::string> reqs;
+  SourceUnitAST uMath = parseSingleSourceSyntax(
+      "math.nsx",
+      "const PRIV = 8'd4;\n"
+      "pub const BIAS = 8'd3;\n"
+      "pub const func add_bias([8] v) : [8] { return v + PRIV + BIAS; }\n",
+      pp, diag, reqs);
+  SourceUnitAST uHelper = parseSingleSourceSyntax(
+      "helper.nsx",
+      "const PRIV = 8'd10;\n"
+      "const func local_inc([8] v) : [8] { return v + PRIV; }\n",
+      pp, diag, reqs);
+  SourceUnitAST uTop = parseSingleSourceSyntax(
+      "top.nsx",
+      "import math_pkg::{ BIAS, add_bias };\n"
+      "declare RootMod { input [8] x; output [8] y; }\n"
+      "module RootMod { y = local_inc(add_bias(x)) + BIAS; }\n",
+      pp, diag, reqs);
+  CHECK(!diag.hasError);
+  SourceUnitAST merged;
+  mergeSourceUnitInto(merged, std::move(uMath));
+  mergeSourceUnitInto(merged, std::move(uHelper));
+  mergeSourceUnitInto(merged, std::move(uTop));
+
+  CompileConfig cfg;
+  cfg.edition = LanguageEdition::V1_1;
+  CoreProgram prog = elaborateAndCheck(merged, cfg, diag, reqs);
+  CHECK(!diag.hasError);
+  CHECK(prog.modules.size() == 1);
+  CHECK(prog.modules[0].name == "RootMod");
+
+  std::string pureNsl = lowerAndEmitPureNSL(merged, cfg, diag, reqs);
+  CHECK(!diag.hasError);
+  CHECK(pureNsl.find("__") == std::string::npos);
+  return testEdition11PureNslRecompile(pureNsl, 1);
+}
+
 } // namespace
 
 int main() {
@@ -437,6 +679,14 @@ int main() {
   if (!testFormatterIdempotenceAndPreservation())
     return 1;
   if (!testCompatNslRangeFor())
+    return 1;
+  if (!testEdition11FormatAndEmitNslRoundTrip())
+    return 1;
+  if (!testEdition11Phase2StructsArraysConstFunc())
+    return 1;
+  if (!testEdition11Phase3GenericsAndProtocols())
+    return 1;
+  if (!testEdition11Phase4PackagesAndImports())
     return 1;
   std::cout << "nsx-unit-tests: all checks passed\n";
   return 0;

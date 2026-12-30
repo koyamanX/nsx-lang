@@ -35,6 +35,7 @@ struct CompileConfig {
   ResetMode resetMode = ResetMode::Async;
   CompileTarget target = CompileTarget::Synth;
   CompatMode compatMode = CompatMode::Strict;
+  LanguageEdition edition = LanguageEdition::V1_0;
   OptLevel optLevel = OptLevel::O2;
   bool debugMode = false;
   bool elaborateSpecializations = false;

@@ -2120,6 +2120,8 @@ void ModuleElaborator::collectStmt(const StmtAST *st, const StmtWalkCtx &ctx) {
     collectAssignStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
                       ctx.isDeadBranch);
     return;
+  default:
+    return;
   }
 }
 

@@ -532,31 +532,58 @@ FrontendAnalysisResult analyzeSourceBuffers(
     ppOpts.compatMode = CompatMode::Nsl;
   }
 
-  std::vector<Token> combinedTokens;
+  struct BufferRun {
+    LanguageEdition edition = LanguageEdition::V1_0;
+    std::string pkg;
+    std::string lastFile;
+    std::vector<Token> tokens;
+  };
+  std::vector<BufferRun> runs;
+  bool hasPackages =
+      !ppOpts.filePackages.empty() || !ppOpts.defaultPackageName.empty();
   std::unordered_set<std::string> seenIncludes;
   for (const auto &[filePath, rawSource] : sources) {
+    PreprocessorOptions filePp = ppOpts;
+    filePp.edition = resolveFileEditionInOpts(filePath, ppOpts);
+    std::string filePkg = resolveFilePackageInOpts(filePath, ppOpts);
     const PreprocessResult pp =
-        preprocessSource(filePath, rawSource, ppOpts, res.diag, res.reqIds);
+        preprocessSource(filePath, rawSource, filePp, res.diag, res.reqIds);
     appendUniqueIncludedFiles(pp.includedFiles, seenIncludes,
                               res.includedFiles);
     const size_t diagMark = res.diag.diags.size();
     std::vector<Token> unitTokens =
         tokenize(filePath, pp.used ? pp.text : rawSource, res.diag, res.reqIds,
-                 ppOpts.compatMode);
+                 filePp.compatMode, filePp.edition);
     remapPreprocessedUnit(pp, diagMark, res.diag, unitTokens);
     if (!unitTokens.empty() && unitTokens.back().kind == TokKind::Eof)
       unitTokens.pop_back();
-    combinedTokens.insert(combinedTokens.end(),
-                          std::make_move_iterator(unitTokens.begin()),
-                          std::make_move_iterator(unitTokens.end()));
+    bool separateRun = runs.empty() || runs.back().edition != filePp.edition ||
+                       runs.back().pkg != filePkg ||
+                       (hasPackages && filePp.edition == LanguageEdition::V1_1);
+    if (separateRun)
+      runs.push_back(BufferRun{filePp.edition, filePkg, filePath, {}});
+    runs.back().lastFile = filePath;
+    runs.back().tokens.insert(runs.back().tokens.end(),
+                              std::make_move_iterator(unitTokens.begin()),
+                              std::make_move_iterator(unitTokens.end()));
   }
-  Token eofTok;
-  eofTok.kind = TokKind::Eof;
-  eofTok.loc = {sources.back().first, 1, 1};
-  combinedTokens.push_back(std::move(eofTok));
-
-  res.ast =
-      parseSourceUnit(combinedTokens, res.diag, res.reqIds, cfg.compatMode);
+  if (runs.size() == 1U) {
+    runs[0].tokens.push_back(
+        Token{TokKind::Eof, "", {runs[0].lastFile, 1, 1}});
+    res.ast = parseSourceUnit(runs[0].tokens, res.diag, res.reqIds,
+                              cfg.compatMode, runs[0].edition);
+    if (!runs[0].pkg.empty())
+      tagSourceUnitPackage(res.ast, runs[0].pkg, /*implicitPubForV10=*/true);
+  } else {
+    res.ast = SourceUnitAST{};
+    for (auto &run : runs) {
+      run.tokens.push_back(Token{TokKind::Eof, "", {run.lastFile, 1, 1}});
+      SourceUnitAST part = parseSourceUnit(
+          run.tokens, res.diag, res.reqIds, cfg.compatMode, run.edition);
+      tagSourceUnitPackage(part, run.pkg, /*implicitPubForV10=*/true);
+      mergeSourceUnitInto(res.ast, std::move(part));
+    }
+  }
   res.core = elaborateAndCheck(res.ast, cfg, res.diag, res.reqIds, &res.index);
   return res;
 }

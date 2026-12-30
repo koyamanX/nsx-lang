@@ -1,0 +1,16 @@
+import unknown_pkg::Foo;
+
+declare UnknownPkgRejectMod {
+    input [8] a;
+    output [8] y;
+}
+
+module UnknownPkgRejectMod {
+    y = a;
+}
+
+// SPEC: NSX-8.10-003, EBNF-113
+// EDITION: 1.1
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx pub const PUB_BIAS = 8'd5;
+// EXPECT: reject
+// DIAG-SUBSET: E4038

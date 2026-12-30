@@ -1784,6 +1784,8 @@ void ModuleElaborator::registerDeclItem(const DeclItemAST &d,
   case DeclItemAST::Kind::Reg:
     registerRegDecl(d, scopeId);
     return;
+  default:
+    return;
   }
 }
 

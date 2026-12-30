@@ -1,0 +1,13 @@
+const BAD_CLOG = _clog2(0);
+
+declare BadClogMod {
+    output [4] y;
+}
+
+module BadClogMod {
+    y = 4'd0;
+}
+
+// SPEC: NSX-8.6-006, EBNF-110
+// EDITION: 1.1
+// EXPECT: reject

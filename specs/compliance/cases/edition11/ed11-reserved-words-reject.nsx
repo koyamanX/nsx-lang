@@ -1,0 +1,13 @@
+declare Probe {
+    input [4] match;
+    output [4] y;
+}
+
+module Probe {
+    y = match;
+}
+
+// SPEC: NSX-8.1-002
+// EDITION: 1.1
+// EXPECT: reject
+// CHECK-DETAIL: {"stage":"parse"}

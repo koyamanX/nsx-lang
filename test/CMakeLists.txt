@@ -385,6 +385,14 @@ add_test(
 )
 
 add_test(
+  NAME nsx_edition11_nsl_equiv_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_edition11_nsl_equiv.py"
+          --nsx $<TARGET_FILE:nsx>
+          --nsxc $<TARGET_FILE:nsxc>
+          ${_nsx_opt_dbg_firtool_args}
+)
+
+add_test(
   NAME nsx_diagram_e2e
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsx_diagram.py"
           --nsx $<TARGET_FILE:nsx>

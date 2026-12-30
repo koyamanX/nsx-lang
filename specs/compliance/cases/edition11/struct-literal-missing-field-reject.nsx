@@ -1,0 +1,16 @@
+struct Pair {
+    [4] hi;
+    [4] lo;
+};
+
+declare MissingFieldMod {
+    output Pair p;
+}
+
+module MissingFieldMod {
+    p = Pair { hi = 4'd1 };
+}
+
+// SPEC: NSX-8.6-004, EBNF-110
+// EDITION: 1.1
+// EXPECT: reject

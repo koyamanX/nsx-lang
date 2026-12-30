@@ -1,0 +1,16 @@
+declare BadUntakenSyntax {
+    output [4] y;
+}
+
+module BadUntakenSyntax {
+    const if (0) {
+        y = ;
+    } else {
+        y = 4'd3;
+    }
+}
+
+// SPEC: NSX-8.2-004
+// EDITION: 1.1
+// EXPECT: reject
+// CHECK-DETAIL: {"stage":"parse"}

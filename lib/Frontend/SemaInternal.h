@@ -239,6 +239,32 @@ struct PureConstVal {
   double realVal = 0.0;
 };
 
+struct PureConstOpt {
+  bool has = false;
+  PureConstVal val{};
+  PureConstOpt() = default;
+  PureConstOpt(std::nullopt_t /*unused*/) {}   // NOLINT(*-explicit-conversions)
+  PureConstOpt(PureConstVal v)                 // NOLINT(*-explicit-conversions)
+      : has(true), val(std::move(v)) {}
+  explicit operator bool() const { return has; }
+  bool has_value() const { return has; }
+  const PureConstVal *operator->() const { return &val; }
+  const PureConstVal &operator*() const { return val; }
+};
+
+struct PureIntOpt {
+  bool has = false;
+  FeAPInt val = FeAPInt(256, 0);
+  PureIntOpt() = default;
+  PureIntOpt(std::nullopt_t /*unused*/) {}     // NOLINT(*-explicit-conversions)
+  PureIntOpt(FeAPInt v)                        // NOLINT(*-explicit-conversions)
+      : has(true), val(std::move(v)) {}
+  explicit operator bool() const { return has; }
+  bool has_value() const { return has; }
+  const FeAPInt *operator->() const { return &val; }
+  const FeAPInt &operator*() const { return val; }
+};
+
 struct ResolvedStructElem {
   bool matched = false;
   bool valid = false;
@@ -257,10 +283,10 @@ struct NonFuncCallInfo {
 // Shared constant/AST equivalence helpers (SemaConstEval.cpp)
 bool exprHasParseError(const ExprAST *e);
 bool exprContainsStringLit(const ExprAST *e);
-std::optional<PureConstVal> evalPureConstExpr(
+PureConstOpt evalPureConstExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
-std::optional<FeAPInt> evalPureIntExpr(
+PureIntOpt evalPureIntExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
 void decodeNamedBitsDigits(unsigned rawWidth, int radix,

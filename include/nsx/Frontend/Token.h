@@ -58,6 +58,13 @@ enum class TokKind {
   KwInteger,
   KwVariable,
   KwGenerate,
+  // Edition 1.1 keywords
+  KwEnum,
+  KwMatch,
+  KwConst,
+  KwPub,
+  KwIn,
+  KwImport,
   BuiltinIdent,      // 15 reserved built-ins starting with '_'
 
   // Literals & width casts
@@ -65,6 +72,7 @@ enum class TokKind {
   UInt,              // Decimal unsigned integer literal (text holds decimal digits)
   RealLit,           // Floating-point literal (e.g. 3.75, 1e3)
   BitsLit,           // Based bit-string literal (e.g. 4'b0011, 0x9a)
+  PatternBitsLit,    // Edition 1.1 pattern bit-string literal with '?' wildcard
   NamedBitsLit,      // Named-width based bit-string literal (e.g. W'h3)
   WidthCastUnsigned, // UINT '   (stores width in castWidth; operand follows)
   WidthCastSigned,   // UINT #   (stores width in castWidth; operand follows)
@@ -109,6 +117,13 @@ enum class TokKind {
   GtEq,     // >=
   Shl,      // <<
   Shr,      // >>
+  // Edition 1.1 tokens
+  Underscore,  // _
+  HashLBracket,// #[
+  ColonColon,  // ::
+  FatArrow,    // =>
+  DotDot,      // ..
+  DotDotEq,    // ..=
 };
 
 struct Token {
@@ -121,6 +136,8 @@ struct Token {
   std::string hexVal;   // MSB-first hex digits for known bits (or 'z' -> 0 bit)
   std::string zMaskHex; // MSB-first hex digits where 1 indicates 'Z'
   bool hasZ = false;
+  std::string qMaskHex; // MSB-first hex digits where 1 indicates '?'
+  bool hasWildcardQ = false;
 
   // For WidthCastUnsigned / WidthCastSigned:
   uint64_t castWidth = 0;

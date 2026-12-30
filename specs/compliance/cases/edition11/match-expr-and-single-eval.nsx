@@ -1,0 +1,62 @@
+enum Kind {
+    K0,
+    K1,
+    K2,
+}
+
+declare MatchMod {
+    input [4] code;
+    input Kind k;
+    input eval_en;
+    output [8] expr_out;
+    output [8] tuple_out;
+    output [4] calls;
+}
+
+module MatchMod {
+    [4] reg call_cnt = 4'd0;
+    [4] wire sampled_ret;
+    func_self sample_code() : sampled_ret;
+
+    func sample_code {
+        call_cnt := call_cnt + 4'd1;
+        return code;
+    }
+
+    if (eval_en) {
+        expr_out = match (sample_code()) {
+            4'd0 | 4'd1 => 8'd10,
+            4'd2..=4'd5 => 8'd20,
+            4'b11?? => 8'd30,
+            _ => 8'd40,
+        };
+    } else {
+        expr_out = 8'd0;
+    }
+
+    match (k, code) {
+        (Kind::K0, 4'd0..=4'd3) => tuple_out = 8'd100,
+        (Kind::K1 | Kind::K2, 4'b10??) => {
+            tuple_out = 8'd200;
+        },
+        _ => tuple_out = 8'd55,
+    }
+
+    calls = call_cnt;
+}
+
+// SPEC: NSX-8.1-005, NSX-8.4-001, NSX-8.4-002, NSX-8.4-006, NSX-8.5-001, EBNF-106, EBNF-107, EBNF-108
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: MatchMod
+// DRIVE: code=13 k=2 eval_en=1
+// SAMPLE: expr_out tuple_out calls
+// CHECK: expr_out=30 tuple_out=55 calls=0
+// TICK:
+// DRIVE: code=10 k=2 eval_en=1
+// SAMPLE: expr_out tuple_out calls
+// CHECK: expr_out=40 tuple_out=200 calls=1
+// TICK:
+// DRIVE: eval_en=0
+// SAMPLE: calls
+// CHECK: calls=2

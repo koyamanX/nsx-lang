@@ -4,6 +4,14 @@ set(NSX_FRONTEND_SOURCES
   Preprocessor.cpp
   Lexer.cpp
   Parser.cpp
+  ParserEdition11.cpp
+  Edition11Packages.cpp
+  Edition11Monomorphize.cpp
+  Edition11Lowering.cpp
+  Edition11Match.cpp
+  Edition11ArraysAndStructs.cpp
+  Edition11ConstFunc.cpp
+  NSLEmit.cpp
   CoreIR.cpp
   StructuredIR.cpp
   DebugSVGen.cpp
