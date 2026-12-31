@@ -34,8 +34,8 @@ declare ConstFuncMod {
 module ConstFuncMod {
     const func scale_local(bit<8> a, bit<8> b) : bit<8> {
         match (a) {
-            8'd0 => return b,
-            _ => return a + b,
+            8'd0: return b,
+            _: return a + b,
         }
     }
 

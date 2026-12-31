@@ -5,10 +5,10 @@ declare OverlapMatch {
 
 module OverlapMatch {
     y = match (x) {
-        4'b1000 => 8'd11,
-        4'b10?? => 8'd22,
-        4'd8..=4'd15 => 8'd33,
-        _ => 8'd99,
+        4'b1000: 8'd11,
+        4'b10??: 8'd22,
+        4'd8..=4'd15: 8'd33,
+        _: 8'd99,
     };
 }
 

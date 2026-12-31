@@ -5,9 +5,9 @@ declare UnreachableArm {
 
 module UnreachableArm {
     y = match (x) {
-        4'b10?? => 8'd1,
-        4'b1010 => 8'd2,
-        _ => 8'd0,
+        4'b10??: 8'd1,
+        4'b1010: 8'd2,
+        _: 8'd0,
     };
 }
 

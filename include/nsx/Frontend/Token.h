@@ -122,7 +122,6 @@ enum class TokKind {
   Underscore,  // _
   HashLBracket,// #[
   ColonColon,  // ::
-  FatArrow,    // =>
   DotDot,      // ..
   DotDotEq,    // ..=
 };

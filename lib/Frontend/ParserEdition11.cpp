@@ -1384,7 +1384,7 @@ MatchStmtArmAST Parser::parseOneMatchStmtArm() {
   MatchStmtArmAST arm;
   arm.loc = peek().loc;
   arm.pattern = parseMatchPattern();
-  expect(TokKind::FatArrow, "expected '=>' after match pattern");
+  expect(TokKind::Colon, "expected ':' after match pattern");
   if (startsCompoundMatchArmStmt()) {
     bool isBlock = check(TokKind::LBrace);
     bool prevAllowComma = allowCommaAsSimpleStmtTerminator_;
@@ -1475,7 +1475,7 @@ std::unique_ptr<ExprAST> Parser::parseMatchExpr(std::vector<AttributeAST> attrs)
       MatchExprArmAST arm;
       arm.loc = peek().loc;
       arm.pattern = parseMatchPattern();
-      expect(TokKind::FatArrow, "expected '=>' after match pattern");
+      expect(TokKind::Colon, "expected ':' after match pattern");
       arm.body = parseExpr();
       me->matchArms.push_back(std::move(arm));
       if (!match(TokKind::Comma) && !match(TokKind::Semicolon))

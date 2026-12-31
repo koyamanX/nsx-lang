@@ -26588,7 +26588,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 1395,
         "tag": "SHALL",
-        "summary": "`[SHALL]` エディション `\"1.1\"` の字句解析は、`::`、`=>`、`..=`、`..`、`#[`、および単独の `_` をそれぞれ一つの字句として読まなければならない。 `[SHALL]` 十進数字列の直後に `..` が"
+        "summary": "`[SHALL]` エディション `\"1.1\"` の字句解析は、`::`、`..=`、`..`、`#[`、および単独の `_` をそれぞれ一つの字句として読まなければならない。 `[SHALL]` 十進数字列の直後に `..` が続く場合、"
       },
       "quint": [],
       "compliance_cases": [
@@ -27054,7 +27054,7 @@
         "document": "specs/nsx-language-specification.md",
         "line": 1425,
         "tag": "SHALL",
-        "summary": "`[SHALL]` `match (対象) { パターン => 本体, … }` は、値の式位置では選択されたアームの式の値を返す `match` 式として、動作文の位置では選択されたアームの動作を有効にする `match` 文として動作し"
+        "summary": "`[SHALL]` `match (対象) { パターン : 本体, … }` は、値の式位置では選択されたアームの式の値を返す `match` 式として、動作文の位置では選択されたアームの動作を有効にする `match` 文として動作しな"
       },
       "quint": [
         {
@@ -33862,7 +33862,7 @@
       "compiler": [
         {
           "file": "lib/Format/Format.cpp",
-          "line": 1705,
+          "line": 1708,
           "via": "req-tag"
         },
         {
@@ -33893,7 +33893,7 @@
       "compiler": [
         {
           "file": "lib/Format/Format.cpp",
-          "line": 1706,
+          "line": 1709,
           "via": "req-tag"
         },
         {

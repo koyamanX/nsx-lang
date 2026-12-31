@@ -1304,12 +1304,6 @@ private:
       addReq("NSX-8.1-004");
       return Token{TokKind::ColonColon, "::", spanFrom(tokLoc)};
     }
-    if (c0 == '=' && c1 == '>') {
-      advanceByte();
-      advanceByte();
-      addReq("NSX-8.1-004");
-      return Token{TokKind::FatArrow, "=>", spanFrom(tokLoc)};
-    }
     if (c0 == '#' && c1 == '[') {
       advanceByte();
       advanceByte();

@@ -14,16 +14,16 @@ declare ExhaustiveOk {
 module ExhaustiveOk {
     #[exhaustive]
     y1 = match (m) {
-        Mode::M0 => 8'd1,
-        Mode::M1 | Mode::M2 => 8'd2,
-        _ => 8'd0,
+        Mode::M0: 8'd1,
+        Mode::M1 | Mode::M2: 8'd2,
+        _: 8'd0,
     };
 
     #[exhaustive]
     match (bits) {
-        2'd0..=2'd1 => y2 = 8'd10,
-        2'b1? => y2 = 8'd20,
-        _ => y2 = 8'd0,
+        2'd0..=2'd1: y2 = 8'd10,
+        2'b1?: y2 = 8'd20,
+        _: y2 = 8'd0,
     }
 }
 

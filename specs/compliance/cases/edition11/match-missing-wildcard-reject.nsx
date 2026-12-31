@@ -10,8 +10,8 @@ declare MissingWild {
 
 module MissingWild {
     y = match (f) {
-        Flag::Off => 4'd0,
-        Flag::On => 4'd1,
+        Flag::Off: 4'd0,
+        Flag::On: 4'd1,
     };
 }
 

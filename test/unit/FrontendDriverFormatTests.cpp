@@ -452,10 +452,10 @@ bool testEdition11FormatIdempotence(std::string &formattedOut) {
       "tmp=acc;\n"
       "#[exhaustive]\n"
       "y=match(p,tmp){\n"
-      "(Phase::P0,4'b10?" "?)=>bit<W>'(2'd1),\n"
-      "(Phase::P0,0..=7|12..=15)=>4'd2,\n"
-      "(Phase::P1|Phase::P2|Phase::P3,0..=15)=>tmp,\n"
-      "_=>4'd0,\n"
+      "(Phase::P0,4'b10?" "?):bit<W>'(2'd1),\n"
+      "(Phase::P0,0..=7|12..=15):4'd2,\n"
+      "(Phase::P1|Phase::P2|Phase::P3,0..=15):tmp,\n"
+      "_:4'd0,\n"
       "};\n"
       "}\n";
   formattedOut = formatNsxSource(messy11);
@@ -597,7 +597,7 @@ bool testEdition11Phase3GenericsAndProtocols() {
       "Box<Box<bit<4>,2>,4> wire nested;\n"
       "nested=wrap::<Box<bit<4>,2>,4>(4'd1,Box::<bit<4>,2>{tag=2'd1,val=4'd9});\n"
       "h.idx=a;h.din=wrap::<bit<8>,4>(4'd3,v);h.we=we;\n"
-      "y=match(Resp::<3>::Ok){Resp::<3>::Ok=>h.dout.val,_=>8'd0};\n"
+      "y=match(Resp::<3>::Ok){Resp::<3>::Ok:h.dout.val,_:8'd0};\n"
       "nw=nested.val.val+4'(_widthof(Box<bit<4>,2>)-6);\n"
       "}\n";
 

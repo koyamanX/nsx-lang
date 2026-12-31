@@ -109,12 +109,12 @@ pub module ReorderBuffer<
     head_entry = entries[head];
 
     head_done = match (head_entry.status) {
-        RobState::Ready | RobState::Fault => 1'b1,
-        _ => 1'b0,
+        RobState::Ready | RobState::Fault: 1'b1,
+        _: 1'b0,
     };
     head_fault = match (head_entry.status) {
-        RobState::Fault => 1'b1,
-        _ => 1'b0,
+        RobState::Fault: 1'b1,
+        _: 1'b0,
     };
     do_commit = ~flush & ~is_empty & head_done;
     do_alloc = ~flush & dispatch & (~is_full | do_commit);
@@ -270,14 +270,14 @@ module TbTurboBackend {
 
     dut.disp_en = (cyc == 4'd0) | (cyc == 4'd1);
     dut.disp_rd = match (cyc) {
-        4'd0 => 3'd1,
-        4'd1 => 3'd2,
-        _ => 3'd0,
+        4'd0: 3'd1,
+        4'd1: 3'd2,
+        _: 3'd0,
     };
     dut.disp_pc = match (cyc) {
-        4'd0 => 6'd4,
-        4'd1 => 6'd8,
-        _ => 6'd0,
+        4'd0: 6'd4,
+        4'd1: 6'd8,
+        _: 6'd0,
     };
     dut.wb0_en = (cyc == 4'd3);
     dut.wb1_en = (cyc == 4'd2);

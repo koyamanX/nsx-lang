@@ -12,9 +12,9 @@ declare ExhaustiveFail {
 module ExhaustiveFail {
     #[exhaustive]
     y = match (m) {
-        Mode::M0 => 8'd1,
-        Mode::M1 => 8'd2,
-        _ => 8'd0,
+        Mode::M0: 8'd1,
+        Mode::M1: 8'd2,
+        _: 8'd0,
     };
 }
 

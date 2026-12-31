@@ -25,21 +25,21 @@ module MatchMod {
 
     if (eval_en) {
         expr_out = match (sample_code()) {
-            4'd0 | 4'd1 => 8'd10,
-            4'd2..=4'd5 => 8'd20,
-            4'b11?? => 8'd30,
-            _ => 8'd40,
+            4'd0 | 4'd1: 8'd10,
+            4'd2..=4'd5: 8'd20,
+            4'b11??: 8'd30,
+            _: 8'd40,
         };
     } else {
         expr_out = 8'd0;
     }
 
     match (k, code) {
-        (Kind::K0, 4'd0..=4'd3) => tuple_out = 8'd100,
-        (Kind::K1 | Kind::K2, 4'b10??) => {
+        (Kind::K0, 4'd0..=4'd3): tuple_out = 8'd100,
+        (Kind::K1 | Kind::K2, 4'b10??): {
             tuple_out = 8'd200;
         },
-        _ => tuple_out = 8'd55,
+        _: tuple_out = 8'd55,
     }
 
     calls = call_cnt;

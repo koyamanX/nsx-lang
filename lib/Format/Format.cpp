@@ -287,9 +287,9 @@ struct FormatLexer {
       i += 3;
       return true;
     }
-    static constexpr std::array<const char *, 18> kOps = {
+    static constexpr std::array<const char *, 17> kOps = {
         ":=", "++", "--", "==", "!=", "<=", ">=", "<<", ">>",
-        "&&", "||", "~&", "~|", "~^", "::", "=>", "..", "#["};
+        "&&", "||", "~&", "~|", "~^", "::", "..", "#["};
     if (i + 1 >= n)
       return false;
     auto it = std::find_if(kOps.begin(), kOps.end(), [&](const char *op) {
@@ -382,7 +382,7 @@ bool isGenericDeclLeadFmt(const FmtTok *t) {
 
 bool isDisallowedTopGenericOpFmt(const std::string &p) {
   return p == "&&" || p == "||" || p == "==" || p == "!=" || p == "<=" ||
-         p == ":=" || p == "=>" || p == ";" || p == "{" || p == "}";
+         p == ":=" || p == ";" || p == "{" || p == "}";
 }
 
 bool stepGenericDelimFmt(const std::string &p, int &paren, int &bracket,
@@ -632,7 +632,7 @@ std::vector<FmtTok> lexForFormat(const std::string &srcNorm) {
 }
 
 bool isBinaryOrAssignOp(const std::string &p) {
-  return p == "=" || p == ":=" || p == "=>" || p == "+" || p == "-" ||
+  return p == "=" || p == ":=" || p == "+" || p == "-" ||
          p == "*" || p == "/" || p == "%" || p == "&" || p == "|" ||
          p == "^" || p == "<<" || p == ">>" || p == "<" || p == "<=" ||
          p == ">" || p == ">=" || p == "==" || p == "!=" || p == "&&" ||
@@ -641,8 +641,7 @@ bool isBinaryOrAssignOp(const std::string &p) {
 
 bool isSoftWrapBinaryOp(const std::string &p) {
   return p == "||" || p == "&&" || p == "?" || p == "|" || p == "^" ||
-         p == "&" || p == "==" || p == "!=" || p == "+" || p == "-" ||
-         p == "=>";
+         p == "&" || p == "==" || p == "!=" || p == "+" || p == "-";
 }
 
 bool isUnaryOp(const std::string &p) {
@@ -1501,10 +1500,14 @@ struct FormatEmitter {
     return involvesColon && ternaryDepth == 0 && isAtTopStmtLevel();
   }
 
-  void updateWordState(const FmtTok &tok) {
+  void updateWordState(size_t idx, const FmtTok &tok) {
     if (isAtTopStmtLevel() && !inExpr) {
       if (stmtHeadWord.empty() || stmtHeadWord == "pub")
         stmtHeadWord = tok.text;
+    } else if (tok.text == "match" && isAtTopStmtLevel()) {
+      size_t nxt = nextCodeIndex(idx + 1);
+      if (nxt < toks.size() && isPunct(toks[nxt], "("))
+        stmtHeadWord = "match";
     }
     if (tok.text == "return") {
       inExpr = true;
@@ -1626,7 +1629,7 @@ struct FormatEmitter {
     emitInlineTokenText(tok, lineIndent, colonSpecial, isUnarySign);
 
     if (tok.kind == FmtTok::Kind::Word)
-      updateWordState(tok);
+      updateWordState(idx, tok);
     else if (tok.kind == FmtTok::Kind::Punct)
       updatePunctState(tok);
 

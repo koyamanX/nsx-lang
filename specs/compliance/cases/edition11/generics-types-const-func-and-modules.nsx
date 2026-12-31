@@ -62,10 +62,10 @@ module GenericTypesMod {
     piped_tag = box_pipe.dout.tag;
     nested_inner = nested_w.payload.payload;
     resp_code = match (resp_pipe.dout) {
-        Resp::<3>::Idle => 8'd10,
-        Resp::<3>::Ok => 8'd20,
-        Resp::<3>::Err => 8'd99,
-        _ => 8'd55,
+        Resp::<3>::Idle: 8'd10,
+        Resp::<3>::Ok: 8'd20,
+        Resp::<3>::Err: 8'd99,
+        _: 8'd55,
     };
     box_width = 8'(BOX8_W);
 }
