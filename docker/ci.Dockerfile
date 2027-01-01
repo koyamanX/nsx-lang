@@ -62,8 +62,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN groupadd -f -g 1001 runner \
   && (id -u 1001 >/dev/null 2>&1 || useradd -u 1001 -g 1001 -d /home/ci -m -s /bin/bash runner) \
-  && mkdir -p /home/ci \
-  && chmod 0777 /home/ci \
+  && mkdir -p /home/ci/.npm \
+  && chown -R 1001:1001 /home/ci \
+  && chmod -R 0777 /home/ci \
   && git config --system --add safe.directory '*'
 
 RUN curl -fsSL -o /tmp/circt.tar.gz \
@@ -93,8 +94,8 @@ RUN python3 -m venv /opt/py-tools \
   && /opt/py-tools/bin/pip install --no-cache-dir \
       lark==1.3.1 \
       lizard==1.26.2 \
-  && PATH="/opt/node/bin:${PATH}" npm install --prefix /opt/jscpd --no-audit --no-fund jscpd@5.4.4 \
-  && PATH="/opt/node/bin:${PATH}" npm cache clean --force \
+  && PATH="/opt/node/bin:${PATH}" npm install --cache /tmp/npm-build-cache --prefix /opt/jscpd --no-audit --no-fund jscpd@5.4.4 \
+  && rm -rf /tmp/npm-build-cache \
   && chmod -R a+rX /opt/py-tools /opt/jscpd
 
 ENV PATH="/opt/py-tools/bin:/opt/jscpd/node_modules/.bin:/opt/node/bin:${PATH}"
@@ -124,8 +125,8 @@ RUN curl -fsSL -o /tmp/temurin-jre21.tar.gz "${TEMURIN_JRE_URL}" \
   && tar -xzf /tmp/temurin-jre21.tar.gz -C /opt/jre --strip-components=1 \
   && rm -f /tmp/temurin-jre21.tar.gz
 
-RUN PATH="/opt/node/bin:${PATH}" npm install --prefix /opt/quint --no-audit --no-fund @informalsystems/quint@0.35.0 \
-  && PATH="/opt/node/bin:${PATH}" npm cache clean --force \
+RUN PATH="/opt/node/bin:${PATH}" npm install --cache /tmp/npm-build-cache --prefix /opt/quint --no-audit --no-fund @informalsystems/quint@0.35.0 \
+  && rm -rf /tmp/npm-build-cache \
   && curl -fsSL -o /tmp/quint_evaluator.tar.gz "${QUINT_EVAL_URL}" \
   && echo "${QUINT_EVAL_SHA256}  /tmp/quint_evaluator.tar.gz" | sha256sum -c - \
   && mkdir -p /opt/quint-evaluator /home/ci/.quint/rust-evaluator-v0.8.0 /root/.quint/rust-evaluator-v0.8.0 \
@@ -182,10 +183,9 @@ RUN mkdir -p /opt/emsdk-cache \
   && rm -f /tmp/warm.cpp /tmp/warm.js /tmp/warm.wasm \
   && chmod -R 0777 /opt/emsdk-cache /opt/emsdk/upstream/emscripten/cache
 
-RUN npm install --prefix /opt/playwright --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}" \
+RUN npm install --cache /tmp/npm-build-cache --prefix /opt/playwright --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}" \
   && /opt/playwright/node_modules/.bin/playwright install --with-deps chromium \
-  && npm cache clean --force \
-  && rm -rf /var/lib/apt/lists/* \
+  && rm -rf /tmp/npm-build-cache /var/lib/apt/lists/* \
   && mkdir -p /opt/ms-playwright \
   && chmod -R 0777 /opt/ms-playwright
 
@@ -198,14 +198,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     verilator \
     gcc-riscv64-unknown-elf \
     binutils-riscv64-unknown-elf \
+    binutils-riscv64-linux-gnu \
     picolibc-riscv64-unknown-elf \
     linux-libc-dev-riscv64-cross \
     binutils-multiarch \
     binutils-multiarch-dev \
     libiberty-dev \
     zlib1g-dev \
+    libzstd-dev \
+    nlohmann-json3-dev \
     bison \
     flex \
+    libfl-dev \
     m4 \
     device-tree-compiler \
     cpio \
@@ -214,7 +218,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rsync \
     bc \
     patch \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && mkdir -p /opt/riscv-host-tools/root/usr/bin \
+              /opt/riscv-host-tools/root/usr/include \
+              /opt/riscv-host-tools/root/usr/share \
+              /opt/riscv-host-tools/root/usr/lib \
+  && for b in riscv64-linux-gnu-ld.bfd bison flex m4 dtc; do \
+       ln -sfn "/usr/bin/${b}" "/opt/riscv-host-tools/root/usr/bin/${b}"; \
+     done \
+  && ln -sfn /usr/include/nlohmann /opt/riscv-host-tools/root/usr/include/nlohmann \
+  && ln -sfn /usr/share/bison /opt/riscv-host-tools/root/usr/share/bison \
+  && ln -sfn /usr/lib/x86_64-linux-gnu /opt/riscv-host-tools/root/usr/lib/x86_64-linux-gnu \
+  && if [ -d /usr/lib/riscv64-linux-gnu ]; then \
+       ln -sfn /usr/lib/riscv64-linux-gnu /opt/riscv-host-tools/root/usr/lib/riscv64-linux-gnu; \
+     fi
 
 # ------------------------------------------------------------------------------
 FROM ubuntu:24.04 AS pkg-linux
@@ -251,8 +268,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN groupadd -f -g 1001 runner \
   && (id -u 1001 >/dev/null 2>&1 || useradd -u 1001 -g 1001 -d /home/ci -m -s /bin/bash runner) \
-  && mkdir -p /home/ci \
-  && chmod 0777 /home/ci \
+  && mkdir -p /home/ci/.npm \
+  && chown -R 1001:1001 /home/ci \
+  && chmod -R 0777 /home/ci \
   && git config --system --add safe.directory '*'
 
 RUN curl -fsSL -o /tmp/circt-static.tar.gz \

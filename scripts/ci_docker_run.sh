@@ -14,7 +14,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-ENV_ARGS=(-e HOME=/home/ci)
+ENV_ARGS=(-e HOME=/home/ci -e npm_config_cache=/tmp/nsx-npm-cache)
 while IFS= read -r var_name; do
   case "${var_name}" in
     CI|TERM|NSX_*|PAGES_*|CIRCT_*|NSLSAMPLES_*)
