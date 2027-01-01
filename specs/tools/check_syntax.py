@@ -124,7 +124,7 @@ class CheckedTokens:
         self.dotdoteq_type = dotdoteq_type
         self.gt_type = gt_type
 
-    def _split_edition11_ranges(self, stream):
+    def _split_range_tokens(self, stream):
         if self.edition != "1.1" or not self.dotdot_type or not self.dotdoteq_type:
             yield from stream
             return
@@ -162,7 +162,7 @@ class CheckedTokens:
             yield tok
             i += 1
 
-    def _split_edition11_nested_angles(self, stream):
+    def _split_nested_generic_angles(self, stream):
         if self.edition != "1.1" or not self.gt_type:
             yield from stream
             return
@@ -217,7 +217,7 @@ class CheckedTokens:
     def process(self, stream):
         # キーワードを認識した後で識別子を検査する。幅を名前で指定したリテラルも対象になる。
         prev_apostrophe = None
-        for token in self._split_edition11_nested_angles(self._split_edition11_ranges(stream)):
+        for token in self._split_nested_generic_angles(self._split_range_tokens(stream)):
             if prev_apostrophe is not None:
                 # アポストロフィ直後の空白（NSX-A.2-014）と、基数文字 b/o/d/h に不正な数字が続く記述（NSX-A.2-010）を拒否する。
                 has_space_after_quote = token.start_pos != prev_apostrophe.end_pos

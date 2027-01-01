@@ -1027,6 +1027,9 @@ private:
                          const GuardPathKey &pathKey, bool isDeadBranch);
 
   // Statements & variable elaboration (SemaStmt.cpp)
+  void addWholeStructWireCombWrite(const std::string &targetFq,
+                                   const SymbolEntry &sym,
+                                   const RawGuardedStmt &gs);
   void addCombOrInoutWrite(const std::string &targetFq, RawGuardedStmt gs);
   void freezeCondStack(std::vector<CondTerm> &conds, const SourceLoc &loc);
   std::shared_ptr<CoreExpr> makeVarSliceSplice(

@@ -163,7 +163,7 @@ constexpr std::array<OneCharSym, 25> kOneCharSyms = {{
     {'>', TokKind::Gt, ">"},
 }};
 
-constexpr std::array<KeywordEntry, 7> kEdition11Keywords = {{
+constexpr std::array<KeywordEntry, 7> kExtendedKeywords = {{
     {"enum", TokKind::KwEnum},
     {"match", TokKind::KwMatch},
     {"const", TokKind::KwConst},
@@ -181,8 +181,8 @@ std::optional<TokKind> lookupKeywordKind(std::string_view ident) {
   return std::nullopt;
 }
 
-std::optional<TokKind> lookupEdition11KeywordKind(std::string_view ident) {
-  for (const auto &entry : kEdition11Keywords) {
+std::optional<TokKind> lookupExtendedKeywordKind(std::string_view ident) {
+  for (const auto &entry : kExtendedKeywords) {
     if (entry.word == ident)
       return entry.kind;
   }
@@ -561,10 +561,10 @@ private:
     if (edition_ == LanguageEdition::V1_1) {
       // @req NSX-8.1-001
       // @req NSX-8.1-002
-      if (auto kw11 = lookupEdition11KeywordKind(ident)) {
+      if (auto extKw = lookupExtendedKeywordKind(ident)) {
         if (ident == "match" || ident == "pub" || ident == "in")
           addReq("NSX-8.1-002");
-        return Token{*kw11, ident, spanFrom(tokLoc)};
+        return Token{*extKw, ident, spanFrom(tokLoc)};
       }
     }
 
@@ -1284,9 +1284,9 @@ private:
     return t;
   }
 
-  std::optional<Token> scanEdition11Symbol(const SourceLoc &tokLoc,
-                                           unsigned char c0,
-                                           unsigned char c1) {
+  std::optional<Token> scanExtendedSymbol(const SourceLoc &tokLoc,
+                                          unsigned char c0,
+                                          unsigned char c1) {
     if (c0 == '.' && c1 == '.') {
       advanceByte();
       advanceByte();
@@ -1318,8 +1318,8 @@ private:
     unsigned char c1 = peekByte(1);
 
     if (edition_ == LanguageEdition::V1_1) {
-      if (auto ed11Tok = scanEdition11Symbol(tokLoc, c0, c1))
-        return ed11Tok;
+      if (auto extTok = scanExtendedSymbol(tokLoc, c0, c1))
+        return extTok;
     }
 
     for (const auto &sym : kTwoCharSyms) {

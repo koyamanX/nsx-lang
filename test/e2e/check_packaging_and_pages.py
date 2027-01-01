@@ -20,8 +20,6 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-STDLIB_PACKAGES = ("fifo", "arbiter", "sram", "sync", "io")
-FORBIDDEN_STDLIB_DIRS = {"target", "build", "__pycache__"}
 DEFAULT_LSP_TIMEOUT_SEC = 30.0
 
 
@@ -38,10 +36,10 @@ class InstallLayout:
         p = Path(self.bindir)
         return p if p.is_absolute() else (prefix / p)
 
-    def stdlib_dir(self, prefix: Path) -> Path:
+    def nsx_share_dir(self, prefix: Path) -> Path:
         p = Path(self.datadir)
         base = p if p.is_absolute() else (prefix / p)
-        return base / "nsx" / "stdlib"
+        return base / "nsx"
 
     def doc_dir(self, prefix: Path) -> Path:
         p = Path(self.docdir)
@@ -302,34 +300,13 @@ def verify_lsp_session(
         )
 
 
-def _verify_installed_stdlib_tree(stdlib_dir: Path) -> None:
-    """Verify share/nsx/stdlib/ contains all 5 packages and zero transient build directories."""
-    if not (stdlib_dir / "README.md").is_file():
-        raise AssertionError(f"Missing installed stdlib README: {stdlib_dir / 'README.md'}")
-    expected_files = [
-        stdlib_dir / pkg / sub_rel
-        for pkg in STDLIB_PACKAGES
-        for sub_rel in ("nsx.toml", f"src/{pkg}.nsx", f"tests/tb_{pkg}.nsx")
-    ]
-    missing = [str(p) for p in expected_files if not p.is_file()]
-    if missing:
-        raise AssertionError(f"Missing installed stdlib files: {missing}")
-    bad_entries = [
-        str(entry)
-        for entry in stdlib_dir.rglob("*")
-        if entry.name in FORBIDDEN_STDLIB_DIRS or entry.name == ".DS_Store" or entry.suffix == ".pyc"
-    ]
-    if bad_entries:
-        raise AssertionError(f"Transient build artifacts leaked into installed stdlib: {bad_entries}")
-
-
 def _verify_installed_files(
     prefix: Path,
     exe_sfx: str,
     require_firtool: bool,
     layout: InstallLayout,
 ) -> bool:
-    """Verify installed bindir, datadir/nsx/stdlib, and docdir layout."""
+    """Verify installed bindir, datadir/nsx, and docdir layout."""
     bin_dir = layout.bin_dir(prefix)
     missing_bins = [
         str(bin_dir / f"{tool}{exe_sfx}")
@@ -342,8 +319,7 @@ def _verify_installed_files(
     if require_firtool and not has_bundled_firtool:
         raise AssertionError(f"Missing bundled firtool binary: {bin_dir / f'firtool{exe_sfx}'}")
 
-    _verify_installed_stdlib_tree(layout.stdlib_dir(prefix))
-    nsx_share = layout.stdlib_dir(prefix).parent
+    nsx_share = layout.nsx_share_dir(prefix)
     editors_dir = nsx_share / "editors"
     for rel_editor in ("vim/syntax/nsx.vim", "emacs/nsx-mode.el"):
         if not (editors_dir / rel_editor).is_file():
@@ -374,56 +350,78 @@ def _verify_installed_files(
     notices = (doc_dir / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     if "](../LICENSE.md)" in notices or "](../NOTICE.md)" in notices:
         raise AssertionError("Installed THIRD_PARTY_NOTICES.md still contains ../ relative links")
-    required_tokens = ("](LICENSE.md)", "](NOTICE.md)", "`nsxd`", "share/nsx/stdlib/", "`vscode-nsx`", "VitePress")
+    required_tokens = ("](LICENSE.md)", "](NOTICE.md)", "`nsxd`", "`vscode-nsx`", "VitePress")
     missing_tokens = [tok for tok in required_tokens if tok not in notices]
     if missing_tokens:
         raise AssertionError(f"Installed THIRD_PARTY_NOTICES.md missing tokens: {missing_tokens}")
     return has_bundled_firtool
 
 
-def _verify_installed_stdlib_workflows(
-    nsx_exe: Path, stdlib_dir: Path, work_dir: Path, env: dict[str, str]
+def _verify_installed_multipackage_workflow(
+    nsx_exe: Path, work_dir: Path, env: dict[str, str]
 ) -> None:
-    """Test nsx verify --prove and nsx test both on copied stdlib/sync and via path dependency."""
-    copied_sync = work_dir / "copied_sync"
-    shutil.copytree(stdlib_dir / "sync", copied_sync)
-    run_cmd([str(nsx_exe), "fmt", "--check"], copied_sync, env=env)
-    run_cmd([str(nsx_exe), "lint", "--deny-warnings"], copied_sync, env=env)
-    run_cmd([str(nsx_exe), "verify", "--prove"], copied_sync, env=env)
-    run_cmd([str(nsx_exe), "test"], copied_sync, env=env)
+    """Test installed nsx Edition 1.1 multi-package resolution, verify --prove, and test."""
+    lib_dir = work_dir / "lib_delay"
+    (lib_dir / "src").mkdir(parents=True)
+    (lib_dir / "nsx.toml").write_text(
+        "# SPDX-License-Identifier: Apache-2.0\n"
+        '[package]\nname = "lib_delay"\nversion = "0.1.0"\nedition = "1.1"\n\n'
+        '[build]\nsources = ["src/delay.nsx"]\ntop = "Pipe2FF"\n',
+        encoding="utf-8",
+    )
+    (lib_dir / "src" / "delay.nsx").write_text(
+        "// SPDX-License-Identifier: Apache-2.0\n"
+        "pub declare Pipe2FF<T = bit<8>> {\n"
+        "    input T d;\n"
+        "    output T q;\n"
+        "}\n"
+        "pub module Pipe2FF<T = bit<8>> {\n"
+        "    T reg s0 = T'(0);\n"
+        "    T reg s1 = T'(0);\n"
+        "    s0 := d;\n"
+        "    s1 := s0;\n"
+        "    q = s1;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    run_cmd([str(nsx_exe), "fmt"], lib_dir, env=env)
+    run_cmd([str(nsx_exe), "fmt", "--check"], lib_dir, env=env)
+    run_cmd([str(nsx_exe), "lint", "--deny-warnings"], lib_dir, env=env)
+    run_cmd([str(nsx_exe), "verify", "--prove"], lib_dir, env=env)
 
-    consumer_dir = work_dir / "stdlib_consumer"
+    consumer_dir = work_dir / "delay_consumer"
     (consumer_dir / "src").mkdir(parents=True)
     (consumer_dir / "tests").mkdir(parents=True)
-    sync_path_toml = (stdlib_dir / "sync").resolve().as_posix()
+    lib_path_toml = lib_dir.resolve().as_posix()
     (consumer_dir / "nsx.toml").write_text(
-        '[package]\nname = "sync_consumer"\nversion = "0.1.0"\nedition = "1.1"\n\n'
-        '[build]\nsources = ["src/top.nsx"]\ntop = "SyncWrap"\n\n'
+        "# SPDX-License-Identifier: Apache-2.0\n"
+        '[package]\nname = "delay_consumer"\nversion = "0.1.0"\nedition = "1.1"\n\n'
+        '[build]\nsources = ["src/top.nsx"]\ntop = "DelayWrap"\n\n'
         '[test]\nsources = ["tests/tb.nsx"]\n\n'
-        f'[dependencies]\nnsx_std_sync = {{ path = "{sync_path_toml}" }}\n',
+        f'[dependencies]\nlib_delay = {{ path = "{lib_path_toml}" }}\n',
         encoding="utf-8",
     )
     (consumer_dir / "src" / "top.nsx").write_text(
         "// SPDX-License-Identifier: Apache-2.0\n"
-        "import nsx_std_sync::Sync2FF;\n\n"
-        "declare SyncWrap { input din; output dout; }\n"
-        "module SyncWrap {\n"
-        "    Sync2FF cdc;\n"
-        "    cdc.d = din;\n"
-        "    dout = cdc.q;\n"
+        "import lib_delay::Pipe2FF;\n\n"
+        "declare DelayWrap { input din[8]; output dout[8]; }\n"
+        "module DelayWrap {\n"
+        "    Pipe2FF<bit<8>> u;\n"
+        "    u.d = din;\n"
+        "    dout = u.q;\n"
         "}\n",
         encoding="utf-8",
     )
     (consumer_dir / "tests" / "tb.nsx").write_text(
         "// SPDX-License-Identifier: Apache-2.0\n"
-        "declare TbSyncWrap simulation {}\n"
-        "module TbSyncWrap {\n"
-        "    SyncWrap dut;\n"
+        "declare TbDelayWrap simulation {}\n"
+        "module TbDelayWrap {\n"
+        "    DelayWrap dut;\n"
         "    reg cyc[4] = 4'd0;\n"
-        "    dut.din = 1'b1;\n"
+        "    dut.din = 8'hA5;\n"
         "    cyc := cyc + 4'd1;\n"
         "    if (cyc == 4'd4) {\n"
-        "        if (dut.dout != 1'b1) _stop();\n"
+        "        if (dut.dout != 8'hA5) _stop();\n"
         "        _finish();\n"
         "    }\n"
         "}\n",
@@ -432,8 +430,8 @@ def _verify_installed_stdlib_workflows(
     run_cmd([str(nsx_exe), "check"], consumer_dir, env=env)
     run_cmd([str(nsx_exe), "verify", "--prove"], consumer_dir, env=env)
     run_cmd([str(nsx_exe), "test"], consumer_dir, env=env)
-    if (stdlib_dir / "sync" / "target").exists():
-        raise AssertionError("Consumer build polluted installed share/nsx/stdlib/sync with target/")
+    if (lib_dir / "target").exists():
+        raise AssertionError("Consumer build polluted dependency lib_delay with target/")
 
 
 def _is_executable_self_contained(exe_path: Path, env: dict[str, str]) -> bool:
@@ -464,7 +462,6 @@ def verify_installed_prefix(
     nsxd_exe = bin_dir / f"nsxd{exe_sfx}"
     nsx_opt_exe = bin_dir / f"nsx-opt{exe_sfx}"
     firtool_exe = bin_dir / f"firtool{exe_sfx}"
-    stdlib_dir = layout.stdlib_dir(prefix)
 
     with tempfile.TemporaryDirectory(prefix="nsx_pkg_work_") as td:
         work_dir = Path(td)
@@ -506,7 +503,7 @@ def verify_installed_prefix(
             if "module main" not in sv_txt:
                 raise AssertionError("Expected 'module main' in generated target/demo.sv")
 
-        _verify_installed_stdlib_workflows(nsx_exe, stdlib_dir, work_dir, env)
+        _verify_installed_multipackage_workflow(nsx_exe, work_dir, env)
         verify_lsp_session(
             [str(nsxd_exe), "--stdio"],
             expected_version=expected_version,
@@ -776,7 +773,7 @@ def main(argv: list[str] | None = None) -> int:
                 layout=layout,
             )
         verify_repo_pages_and_workflow_configs(REPO_ROOT)
-        print(f"[packaging-e2e] OK: verified cmake --install layout, stdlib, nsxd LSP, and Pages config")
+        print("[packaging-e2e] OK: verified cmake --install layout, multi-package, nsxd LSP, and Pages config")
         ran_any = True
 
     if not ran_any:

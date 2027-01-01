@@ -4,7 +4,7 @@
 #include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
-#include "nsx/Frontend/Edition11Lowering.h"
+#include "nsx/Frontend/FrontendLowering.h"
 
 #include <cstddef>
 #include <memory>
@@ -824,7 +824,7 @@ std::string lowerAndEmitPureNSL(const SourceUnitAST &unit,
   if (unit.edition == LanguageEdition::V1_1 ||
       config.edition == LanguageEdition::V1_1) {
     SourceUnitAST lowered =
-        lowerEdition11SourceUnit(unit, config, diag, reqIds);
+        lowerFrontendSourceUnit(unit, config, diag, reqIds);
     if (diag.hasError)
       return {};
     return emitPureNSL(lowered);

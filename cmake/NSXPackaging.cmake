@@ -46,14 +46,16 @@ install(FILES
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
 )
 
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/stdlib/"
-  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/stdlib"
-  PATTERN "target" EXCLUDE
-  PATTERN "build" EXCLUDE
-  PATTERN "__pycache__" EXCLUDE
-  PATTERN "*.pyc" EXCLUDE
-  PATTERN ".DS_Store" EXCLUDE
-)
+if(EXISTS "${CMAKE_SOURCE_DIR}/stdlib")
+  install(DIRECTORY "${CMAKE_SOURCE_DIR}/stdlib/"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/stdlib"
+    PATTERN "target" EXCLUDE
+    PATTERN "build" EXCLUDE
+    PATTERN "__pycache__" EXCLUDE
+    PATTERN "*.pyc" EXCLUDE
+    PATTERN ".DS_Store" EXCLUDE
+  )
+endif()
 
 install(DIRECTORY
   "${CMAKE_SOURCE_DIR}/editors/vim"

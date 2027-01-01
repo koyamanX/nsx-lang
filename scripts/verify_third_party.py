@@ -244,7 +244,7 @@ def _stage_rv32x_sdram_ctrl(rv32x_dir: Path, stage_dir: Path) -> tuple[Path, ...
     return (dst / "ASYNCRX.nsl", dst / "ASYNCTX.nsl", dst / "SDRAM_CTR.nsl")
 
 
-def _collect_rv32x_edition11_targets(
+def _collect_rv32x_package_targets(
     repo_root: Path,
     rv32x_dir: Path,
     staged_mmcspi_src: Path,
@@ -253,7 +253,6 @@ def _collect_rv32x_edition11_targets(
     bundle_bound: int,
 ) -> tuple[list[VerifyTarget], list[dict[str, str]]]:
     """Edition 1.1 パッケージ構成の rv32x_dev 検証ターゲット群を構築する。"""
-    stdlib_fifo = (repo_root / "stdlib" / "fifo" / "src" / "fifo.nsx",)
     core_srcs = _load_manifest_sources(rv32x_dir / "core")
     integ_srcs = _load_manifest_sources(rv32x_dir / "integration")
     mmcspi_srcs = tuple(sorted(staged_mmcspi_src.glob("*.nsl")))
@@ -264,21 +263,20 @@ def _collect_rv32x_edition11_targets(
     )
     pll_srcs = (rv32x_dir / "FPGA" / "pll" / "pll.nsx",)
 
-    base_11 = ("--edition", "1.1", "--reset-polarity", "active-low")
-    core_flags = (*base_11, "-DSIM", *_pkg_flags(core_srcs, "rv32x_core"))
-    soc_srcs = (*mmcspi_srcs, *stdlib_fifo, *core_srcs, *integ_srcs)
+    pkg_base_flags = ("--edition", "1.1", "--reset-polarity", "active-low")
+    core_flags = (*pkg_base_flags, "-DSIM", *_pkg_flags(core_srcs, "rv32x_core"))
+    soc_srcs = (*mmcspi_srcs, *core_srcs, *integ_srcs)
     soc_flags = (
-        *base_11,
+        *pkg_base_flags,
         "-DSIM",
         f"-I{staged_mmcspi_src}",
         *_pkg_flags(mmcspi_srcs, "mmcspi", "1.0"),
-        *_pkg_flags(stdlib_fifo, "nsx_std_fifo"),
         *_pkg_flags(core_srcs, "rv32x_core"),
         *_pkg_flags(integ_srcs, "rv32x_integration"),
     )
 
     tlb_srcs = (rv32x_dir / "core" / "isa.nsx", rv32x_dir / "core" / "tlb.nsx")
-    tlb_flags = (*base_11, "-DSIM", *_pkg_flags(tlb_srcs, "rv32x_core"))
+    tlb_flags = (*pkg_base_flags, "-DSIM", *_pkg_flags(tlb_srcs, "rv32x_core"))
 
     targets: list[VerifyTarget] = [
         VerifyTarget(
@@ -347,7 +345,7 @@ def _collect_rv32x_edition11_targets(
         rv32x_dir / "FPGA" / "top.nsx",
     )
     fpga_common = (
-        *base_11,
+        *pkg_base_flags,
         f"-I{staged_mmcspi_src}",
         "-DCV",
         "-DDE10_lite",
@@ -355,7 +353,6 @@ def _collect_rv32x_edition11_targets(
         "-DPLL_DIV=5",
         "-DPLL_MUL=4",
         *_pkg_flags(mmcspi_srcs, "mmcspi", "1.0"),
-        *_pkg_flags(stdlib_fifo, "nsx_std_fifo"),
         *_pkg_flags(core_srcs, "rv32x_core"),
         *_pkg_flags(bram_srcs, "fpga_bram"),
         *_pkg_flags(pll_srcs, "fpga_pll"),
@@ -390,7 +387,7 @@ def _collect_rv32x_edition11_targets(
                 "--top",
                 "top",
             ),
-            (*mmcspi_srcs, *stdlib_fifo, *core_srcs, *bram_srcs, *pll_srcs, *integ_srcs, *fpga_bram_top),
+            (*mmcspi_srcs, *core_srcs, *bram_srcs, *pll_srcs, *integ_srcs, *fpga_bram_top),
         ),
     ]
 
@@ -423,7 +420,6 @@ def _collect_rv32x_edition11_targets(
                 (
                     *mmcspi_srcs,
                     *sdram_srcs,
-                    *stdlib_fifo,
                     *core_srcs,
                     *bram_srcs,
                     *pll_srcs,
@@ -470,7 +466,7 @@ def collect_rv32x_targets(
 
     staged_mmcspi_src = stage_rv32x_workspace(rv32x_dir, stage_dir)
     if (rv32x_dir / "core" / "nsx.toml").is_file():
-        return _collect_rv32x_edition11_targets(
+        return _collect_rv32x_package_targets(
             repo_root,
             rv32x_dir,
             staged_mmcspi_src,

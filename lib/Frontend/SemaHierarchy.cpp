@@ -1270,6 +1270,18 @@ void ModuleElaborator::registerVariableDecl(const DeclItemAST &d,
   }
 }
 
+namespace {
+
+bool isValidFuncSelfWireSym(const SymbolEntry &sym) {
+  if (sym.kind == SymbolEntry::Kind::Wire)
+    return sym.role.empty();
+  if (sym.kind == SymbolEntry::Kind::StructVar)
+    return !sym.structIsReg && sym.structArrayLen == 0;
+  return false;
+}
+
+} // namespace
+
 void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
                                               unsigned scopeId) {
   if (fs.name == "<invalid>")
@@ -1300,9 +1312,7 @@ void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
     } else {
       recordSymbolRef(scopeId,
                       {it->second.symbolId, ploc, pn, it->second.width, true});
-      if (!it->second.isPoisoned &&
-          (it->second.kind != SymbolEntry::Kind::Wire ||
-           !it->second.role.empty())) {
+      if (!it->second.isPoisoned && !isValidFuncSelfWireSym(it->second)) {
         diag_.error("E4012", "sema", ploc,
                     "'func_self' parameter '" + pn + "' must be a 'wire'");
       }
@@ -1319,9 +1329,7 @@ void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
     } else {
       recordSymbolRef(scopeId, {it->second.symbolId, fs.returnLoc,
                                 fs.returnName, it->second.width, false});
-      if (!it->second.isPoisoned &&
-          (it->second.kind != SymbolEntry::Kind::Wire ||
-           !it->second.role.empty())) {
+      if (!it->second.isPoisoned && !isValidFuncSelfWireSym(it->second)) {
         diag_.error("E4012", "sema", fs.returnLoc,
                     "'func_self' return signal '" + fs.returnName +
                         "' must be a 'wire'");

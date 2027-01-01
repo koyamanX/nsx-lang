@@ -104,7 +104,7 @@ Circuits don't execute top-to-bottom—**every element runs in parallel on a sin
 
 ## Installation {#installation}
 
-Download the prebuilt release package for your OS from [GitHub Releases](https://github.com/koyamanX/nsx-lang/releases). Every package bundles `nsx`, `nsxc`, `nsxd` (LSP server), `firtool`, the `nsx-std` standard library (`share/nsx/stdlib/`), and editor plugins for Vim / Neovim / Emacs (`share/nsx/editors/`).
+Download the prebuilt release package for your OS from [GitHub Releases](https://github.com/koyamanX/nsx-lang/releases). Every package bundles `nsx`, `nsxc`, `nsxd` (LSP server), `firtool`, and editor plugins for Vim / Neovim / Emacs (`share/nsx/editors/`).
 
 ::: code-group
 

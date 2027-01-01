@@ -104,7 +104,7 @@ module TbSaturatingCounter {
 
 ## インストール
 
-[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) からお使いの OS 向け配布パッケージをダウンロードして導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、標準ライブラリ `nsx-std`（`share/nsx/stdlib/`）、および Vim / Neovim / Emacs 用エディタプラグイン（`share/nsx/editors/`）が一式同梱されています。
+[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) からお使いの OS 向け配布パッケージをダウンロードして導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、および Vim / Neovim / Emacs 用エディタプラグイン（`share/nsx/editors/`）が一式同梱されています。
 
 ::: code-group
 

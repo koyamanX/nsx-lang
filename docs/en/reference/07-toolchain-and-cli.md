@@ -51,7 +51,7 @@ options = ["--reset-polarity", "active-low", "--reset-mode", "sync"]
 sources = ["tests/tb_step_acc.nsx"]
 
 [dependencies]
-nsx_std_sync = { path = "/usr/share/nsx/stdlib/sync" }
+# common_ip = { path = "../common_ip" }
 ```
 
 ## Project Tool (`nsx`) Subcommands

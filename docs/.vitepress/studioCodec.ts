@@ -28,13 +28,7 @@ interface SnippetEntry {
   verifyProve: boolean;
 }
 
-const STDLIB_PACKAGES: Readonly<Record<string, readonly string[]>> = {
-  fifo: ['stdlib/fifo/src/fifo.nsx'],
-  arbiter: ['stdlib/arbiter/src/arbiter.nsx'],
-  sram: ['stdlib/sram/src/sram.nsx'],
-  sync: ['stdlib/sync/src/sync.nsx'],
-  io: ['stdlib/io/src/io.nsx'],
-};
+const STDLIB_PACKAGES: Readonly<Record<string, readonly string[]>> = {};
 
 const DOC_DIRECTIVE_RE = /<!--\s*nsx-doc-test:\s*([\s\S]*?)-->/;
 const STUDIO_TAG_RE = /<StudioLink\b([\s\S]*?)\/>/g;

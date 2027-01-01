@@ -7,7 +7,7 @@
 
 - **公式ドキュメント & チュートリアル**: https://koyamanx.github.io/nsx-lang/ （ソース: [docs/](docs/)）
 - **ゼロインストール NSX Web Studio**: https://koyamanx.github.io/nsx-lang/studio/ （ソース: [web/](web/)）
-- **仕様・設計文書**: [NSX言語仕様](specs/nsx-language-specification.md)・[CLI仕様](specs/cli.md)・[JSON出力スキーマ仕様](specs/json-schemas.md)・[標準ライブラリ nsx-std 1.0](stdlib/README.md)・[互換性ガイド](specs/COMPATIBILITY_GUIDE.md)・[検証アーキテクチャ](specs/verification-architecture.md)
+- **仕様・設計文書**: [NSX言語仕様](specs/nsx-language-specification.md)・[CLI仕様](specs/cli.md)・[JSON出力スキーマ仕様](specs/json-schemas.md)・[互換性ガイド](specs/COMPATIBILITY_GUIDE.md)・[検証アーキテクチャ](specs/verification-architecture.md)
 
 ## 主な特徴
 
@@ -93,7 +93,7 @@ module TbSaturatingCounter {
 
 ## インストール（配布パッケージ）
 
-[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) から OS 別の配布パッケージを導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、標準ライブラリ `nsx-std`（`share/nsx/stdlib/`）、および Vim / Neovim / Emacs 用エディタ定義（`share/nsx/editors/`）が同梱されています。
+[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) から OS 別の配布パッケージを導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、および Vim / Neovim / Emacs 用エディタ定義（`share/nsx/editors/`）が同梱されています。
 
 - **Linux（`x86_64`）**
   ```sh
@@ -505,7 +505,6 @@ cpack --config build-pkg/CPackConfig.cmake -G "TGZ;DEB" -B dist
 | 場所 | 内容 |
 | --- | --- |
 | [include/](include/)・[lib/](lib/)・[tools/](tools/) | フロントエンド（`NSXFrontend`）・CIRCT/1:1デバッグコード生成（`NSXCodeGen`）・整形（`NSXFormat`）・静的品質検査（`NSXLint`）・Bitwuzla内蔵形式検証/等価検証（`NSXVerify`）・4値サイクルシミュレータ（`NSXSim`）・構造図生成（`NSXDiagram`）・Language Server（`NSXLSP`）・共通ドライバ（`NSXDriver`）・方言/変換パス（`NSXDialect` / `NSXToCIRCT`）、およびツール（`nsx`・`nsxc`・`nsxd`・`nsx-opt`・`nsx-frontend-standalone`・`nsx-wasm`） |
-| [stdlib/](stdlib/README.md) | 標準コアIPライブラリ `nsx-std 1.0`（`fifo`・`arbiter`・`sram`・`sync`・`io`、形式検証・4値シミュレーション試験済み） |
 | [packages/ui/](packages/ui/README.md)・[wasm/](wasm/README.md)・[web/](web/README.md)・[docs/](docs/) | 共通 UI コンポーネント（`@nsx/ui`）・WebAssembly エンジン（`@nsx/wasm`）・ゼロインストール Web Studio（`@nsx/web-studio`）・VitePress 多言語公式ドキュメント（`@nsx/docs`） |
 | [editors/](editors/) | エディタ統合（VS Code 拡張 [`vscode-nsx`](editors/vscode/README.md)、[Vim / Neovim](editors/vim/README.md)、[Emacs `nsx-mode`](editors/emacs/README.md)） |
 | [cmake/](cmake/)・[packaging/](packaging/)・[Dockerfile](Dockerfile) | `install` / CPack パッケージング設定、Bitwuzla 静的ビルド設定（[Bitwuzla.cmake](cmake/Bitwuzla.cmake)）、第三者ライセンス表記（[THIRD_PARTY_NOTICES.md](packaging/THIRD_PARTY_NOTICES.md)）、OCI コンテナ定義 |

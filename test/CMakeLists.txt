@@ -372,21 +372,9 @@ add_test(
           ${_nsx_opt_dbg_firtool_args}
 )
 
-set(_nsx_stdlib_e2e_extra_args ${_nsx_opt_dbg_firtool_args})
-if(NSX_CIRCT_VERILOG_EXE)
-  list(APPEND _nsx_stdlib_e2e_extra_args --circt-verilog "${NSX_CIRCT_VERILOG_EXE}")
-endif()
 add_test(
-  NAME nsx_stdlib_e2e
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_stdlib.py"
-          --nsx $<TARGET_FILE:nsx>
-          --nsxc $<TARGET_FILE:nsxc>
-          ${_nsx_stdlib_e2e_extra_args}
-)
-
-add_test(
-  NAME nsx_edition11_nsl_equiv_e2e
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_edition11_nsl_equiv.py"
+  NAME nsx_nsl_lowering_equiv_e2e
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/e2e/check_nsl_lowering_equiv.py"
           --nsx $<TARGET_FILE:nsx>
           --nsxc $<TARGET_FILE:nsxc>
           ${_nsx_opt_dbg_firtool_args}

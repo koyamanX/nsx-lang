@@ -1728,7 +1728,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 811,
+          "line": 847,
           "via": "req-tag"
         }
       ],
@@ -1783,7 +1783,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2023,
+          "line": 2031,
           "via": "req-tag"
         }
       ],
@@ -2194,7 +2194,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1389,
+          "line": 1425,
           "via": "req-tag"
         }
       ],
@@ -2453,7 +2453,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2129,
+          "line": 2137,
           "via": "req-tag"
         }
       ],
@@ -2606,12 +2606,13 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/declarations/ports/g02-local_wire.nsx"
+        "specs/compliance/cases/declarations/ports/g02-local_wire.nsx",
+        "specs/compliance/cases/types/structs/struct-func-self-wire.nsx"
       ],
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1339,
+          "line": 1347,
           "via": "req-tag"
         }
       ],
@@ -2633,12 +2634,13 @@
       "compliance_cases": [
         "specs/compliance/cases/declarations/ports/g02-local_wire.nsx",
         "specs/compliance/cases/declarations/ports/g02-self_arg_inout.nsx",
-        "specs/compliance/cases/declarations/ports/g02-self_arg_output.nsx"
+        "specs/compliance/cases/declarations/ports/g02-self_arg_output.nsx",
+        "specs/compliance/cases/types/structs/struct-func-self-wire.nsx"
       ],
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1340,
+          "line": 1348,
           "via": "req-tag"
         }
       ],
@@ -2663,7 +2665,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2167,
+          "line": 2175,
           "via": "req-tag"
         }
       ],
@@ -2739,7 +2741,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2170,
+          "line": 2178,
           "via": "req-tag"
         }
       ],
@@ -2823,7 +2825,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2130,
+          "line": 2138,
           "via": "req-tag"
         }
       ],
@@ -2850,7 +2852,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2131,
+          "line": 2139,
           "via": "req-tag"
         }
       ],
@@ -2881,7 +2883,7 @@
         },
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2132,
+          "line": 2140,
           "via": "req-tag"
         }
       ],
@@ -2931,7 +2933,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1713,
+          "line": 1749,
           "via": "req-tag"
         }
       ],
@@ -3173,7 +3175,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1895,
+          "line": 1931,
           "via": "req-tag"
         }
       ],
@@ -3746,7 +3748,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1836,
+          "line": 1844,
           "via": "req-tag"
         }
       ],
@@ -4131,12 +4133,13 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/declarations/hierarchy/g03-struct_member_write.nsx"
+        "specs/compliance/cases/declarations/hierarchy/g03-struct_member_write.nsx",
+        "specs/compliance/cases/types/structs/struct-func-self-wire.nsx"
       ],
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1539,
+          "line": 1547,
           "via": "req-tag"
         }
       ],
@@ -4162,7 +4165,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1540,
+          "line": 1548,
           "via": "req-tag"
         }
       ],
@@ -4187,7 +4190,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1841,
+          "line": 1877,
           "via": "req-tag"
         }
       ],
@@ -4212,7 +4215,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1446,
+          "line": 1482,
           "via": "req-tag"
         }
       ],
@@ -4237,7 +4240,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1365,
+          "line": 1373,
           "via": "req-tag"
         }
       ],
@@ -4262,7 +4265,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1366,
+          "line": 1374,
           "via": "req-tag"
         }
       ],
@@ -4562,7 +4565,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 363,
+          "line": 399,
           "via": "req-tag"
         }
       ],
@@ -5112,7 +5115,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 364,
+          "line": 400,
           "via": "req-tag"
         }
       ],
@@ -5530,7 +5533,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1762,
+          "line": 1798,
           "via": "req-tag"
         }
       ],
@@ -5566,7 +5569,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1714,
+          "line": 1750,
           "via": "req-tag"
         }
       ],
@@ -8449,17 +8452,17 @@
         },
         {
           "file": "lib/Frontend/StructuredIR.cpp",
-          "line": 1406,
+          "line": 1412,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/StructuredIR.cpp",
-          "line": 1435,
+          "line": 1441,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/StructuredIR.cpp",
-          "line": 1496,
+          "line": 1502,
           "via": "req-tag"
         }
       ],
@@ -9480,7 +9483,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1322,
+          "line": 1358,
           "via": "req-tag"
         }
       ],
@@ -9849,7 +9852,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1564,
+          "line": 1600,
           "via": "req-tag"
         }
       ],
@@ -9874,7 +9877,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1447,
+          "line": 1483,
           "via": "req-tag"
         }
       ],
@@ -9899,12 +9902,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1471,
+          "line": 1507,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1602,
+          "line": 1638,
           "via": "req-tag"
         }
       ],
@@ -10321,7 +10324,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 208,
+          "line": 213,
           "via": "req-tag"
         }
       ],
@@ -10625,12 +10628,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1390,
+          "line": 1426,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1715,
+          "line": 1751,
           "via": "req-tag"
         }
       ],
@@ -10663,7 +10666,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1716,
+          "line": 1752,
           "via": "req-tag"
         }
       ],
@@ -10739,7 +10742,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1763,
+          "line": 1799,
           "via": "req-tag"
         }
       ],
@@ -11039,7 +11042,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1896,
+          "line": 1932,
           "via": "req-tag"
         }
       ],
@@ -11182,7 +11185,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1391,
+          "line": 1427,
           "via": "req-tag"
         },
         {
@@ -11405,7 +11408,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1566,
+          "line": 1602,
           "via": "req-tag"
         }
       ],
@@ -11436,7 +11439,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1567,
+          "line": 1603,
           "via": "req-tag"
         }
       ],
@@ -11461,7 +11464,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1448,
+          "line": 1484,
           "via": "req-tag"
         }
       ],
@@ -11486,12 +11489,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1472,
+          "line": 1508,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1603,
+          "line": 1639,
           "via": "req-tag"
         }
       ],
@@ -11549,7 +11552,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1717,
+          "line": 1753,
           "via": "req-tag"
         }
       ],
@@ -11648,7 +11651,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1897,
+          "line": 1933,
           "via": "req-tag"
         }
       ],
@@ -11689,7 +11692,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1898,
+          "line": 1934,
           "via": "req-tag"
         }
       ],
@@ -11954,7 +11957,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1277,
+          "line": 1313,
           "via": "req-tag"
         }
       ],
@@ -11991,7 +11994,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1278,
+          "line": 1314,
           "via": "req-tag"
         }
       ],
@@ -12033,7 +12036,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 812,
+          "line": 848,
           "via": "req-tag"
         }
       ],
@@ -12091,7 +12094,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 813,
+          "line": 849,
           "via": "req-tag"
         }
       ],
@@ -12133,7 +12136,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 870,
+          "line": 906,
           "via": "req-tag"
         }
       ],
@@ -12175,7 +12178,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 873,
+          "line": 909,
           "via": "req-tag"
         }
       ],
@@ -12217,7 +12220,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 876,
+          "line": 912,
           "via": "req-tag"
         }
       ],
@@ -12269,7 +12272,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 926,
+          "line": 962,
           "via": "req-tag"
         }
       ],
@@ -12327,7 +12330,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 962,
+          "line": 998,
           "via": "req-tag"
         }
       ],
@@ -12474,7 +12477,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 927,
+          "line": 963,
           "via": "req-tag"
         }
       ],
@@ -12557,7 +12560,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 209,
+          "line": 214,
           "via": "req-tag"
         }
       ],
@@ -12593,7 +12596,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 928,
+          "line": 964,
           "via": "req-tag"
         }
       ],
@@ -12630,7 +12633,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 963,
+          "line": 999,
           "via": "req-tag"
         }
       ],
@@ -12688,7 +12691,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 929,
+          "line": 965,
           "via": "req-tag"
         }
       ],
@@ -12736,7 +12739,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 930,
+          "line": 966,
           "via": "req-tag"
         }
       ],
@@ -12773,7 +12776,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 221,
+          "line": 226,
           "via": "req-tag"
         }
       ],
@@ -12819,7 +12822,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 964,
+          "line": 1000,
           "via": "req-tag"
         }
       ],
@@ -12867,7 +12870,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 965,
+          "line": 1001,
           "via": "req-tag"
         }
       ],
@@ -15369,7 +15372,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 357,
+          "line": 393,
           "via": "req-tag"
         }
       ],
@@ -17773,12 +17776,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1651,
+          "line": 1687,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1774,
+          "line": 1810,
           "via": "req-tag"
         }
       ],
@@ -17882,12 +17885,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1652,
+          "line": 1688,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1775,
+          "line": 1811,
           "via": "req-tag"
         }
       ],
@@ -17913,12 +17916,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1662,
+          "line": 1698,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1776,
+          "line": 1812,
           "via": "req-tag"
         }
       ],
@@ -17971,12 +17974,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1653,
+          "line": 1689,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1777,
+          "line": 1813,
           "via": "req-tag"
         }
       ],
@@ -18003,12 +18006,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1654,
+          "line": 1690,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1778,
+          "line": 1814,
           "via": "req-tag"
         }
       ],
@@ -18108,12 +18111,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1686,
+          "line": 1722,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1779,
+          "line": 1815,
           "via": "req-tag"
         }
       ],
@@ -18138,12 +18141,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1687,
+          "line": 1723,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1780,
+          "line": 1816,
           "via": "req-tag"
         }
       ],
@@ -18169,12 +18172,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1473,
+          "line": 1509,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1604,
+          "line": 1640,
           "via": "req-tag"
         }
       ],
@@ -18199,12 +18202,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1688,
+          "line": 1724,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1781,
+          "line": 1817,
           "via": "req-tag"
         }
       ],
@@ -18227,12 +18230,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1689,
+          "line": 1725,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1782,
+          "line": 1818,
           "via": "req-tag"
         }
       ],
@@ -18257,7 +18260,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 268,
+          "line": 304,
           "via": "req-tag"
         }
       ],
@@ -18280,7 +18283,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 269,
+          "line": 305,
           "via": "req-tag"
         }
       ],
@@ -18305,7 +18308,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 270,
+          "line": 306,
           "via": "req-tag"
         }
       ],
@@ -18330,7 +18333,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 290,
+          "line": 326,
           "via": "req-tag"
         }
       ],
@@ -18358,7 +18361,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 506,
+          "line": 542,
           "via": "req-tag"
         }
       ],
@@ -18384,7 +18387,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 507,
+          "line": 543,
           "via": "req-tag"
         }
       ],
@@ -18410,7 +18413,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 508,
+          "line": 544,
           "via": "req-tag"
         }
       ],
@@ -18436,7 +18439,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 513,
+          "line": 549,
           "via": "req-tag"
         }
       ],
@@ -18461,7 +18464,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 514,
+          "line": 550,
           "via": "req-tag"
         }
       ],
@@ -18487,7 +18490,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 577,
+          "line": 613,
           "via": "req-tag"
         }
       ],
@@ -18513,7 +18516,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 578,
+          "line": 614,
           "via": "req-tag"
         }
       ],
@@ -18538,7 +18541,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 515,
+          "line": 551,
           "via": "req-tag"
         }
       ],
@@ -18565,7 +18568,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 516,
+          "line": 552,
           "via": "req-tag"
         }
       ],
@@ -18590,7 +18593,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 894,
+          "line": 930,
           "via": "req-tag"
         }
       ],
@@ -18615,7 +18618,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 895,
+          "line": 931,
           "via": "req-tag"
         }
       ],
@@ -18640,7 +18643,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 899,
+          "line": 935,
           "via": "req-tag"
         }
       ],
@@ -18665,7 +18668,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 890,
+          "line": 926,
           "via": "req-tag"
         }
       ],
@@ -18716,7 +18719,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1602,
+          "line": 1610,
           "via": "req-tag"
         }
       ],
@@ -18766,7 +18769,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 1603,
+          "line": 1611,
           "via": "req-tag"
         }
       ],
@@ -18818,7 +18821,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 163,
+          "line": 168,
           "via": "req-tag"
         }
       ],
@@ -18869,12 +18872,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaHierarchy.cpp",
-          "line": 2024,
+          "line": 2032,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1233,
+          "line": 1269,
           "via": "req-tag"
         }
       ],
@@ -18924,7 +18927,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 570,
+          "line": 606,
           "via": "req-tag"
         }
       ],
@@ -18950,7 +18953,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 541,
+          "line": 577,
           "via": "req-tag"
         }
       ],
@@ -18976,12 +18979,12 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1663,
+          "line": 1699,
           "via": "req-tag"
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1783,
+          "line": 1819,
           "via": "req-tag"
         }
       ],
@@ -19033,7 +19036,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 370,
+          "line": 406,
           "via": "req-tag"
         }
       ],
@@ -19058,7 +19061,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 365,
+          "line": 401,
           "via": "req-tag"
         }
       ],
@@ -19083,7 +19086,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 373,
+          "line": 409,
           "via": "req-tag"
         }
       ],
@@ -19108,7 +19111,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 196,
+          "line": 201,
           "via": "req-tag"
         }
       ],
@@ -19133,7 +19136,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 210,
+          "line": 215,
           "via": "req-tag"
         }
       ],
@@ -19164,7 +19167,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 229,
+          "line": 234,
           "via": "req-tag"
         }
       ],
@@ -19200,7 +19203,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 931,
+          "line": 967,
           "via": "req-tag"
         }
       ],
@@ -19272,7 +19275,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 236,
+          "line": 241,
           "via": "req-tag"
         }
       ],
@@ -19297,7 +19300,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 353,
+          "line": 358,
           "via": "req-tag"
         }
       ],
@@ -19322,7 +19325,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 354,
+          "line": 359,
           "via": "req-tag"
         }
       ],
@@ -19347,7 +19350,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 355,
+          "line": 360,
           "via": "req-tag"
         }
       ],
@@ -19514,7 +19517,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 237,
+          "line": 242,
           "via": "req-tag"
         }
       ],
@@ -19627,7 +19630,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 238,
+          "line": 243,
           "via": "req-tag"
         }
       ],
@@ -20875,7 +20878,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 723,
+          "line": 759,
           "via": "req-tag"
         }
       ],
@@ -20912,7 +20915,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 724,
+          "line": 760,
           "via": "req-tag"
         }
       ],
@@ -21075,7 +21078,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 725,
+          "line": 761,
           "via": "req-tag"
         }
       ],
@@ -21105,7 +21108,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 699,
+          "line": 735,
           "via": "req-tag"
         }
       ],
@@ -21136,7 +21139,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 708,
+          "line": 744,
           "via": "req-tag"
         }
       ],
@@ -21167,7 +21170,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 779,
+          "line": 815,
           "via": "req-tag"
         }
       ],
@@ -21199,7 +21202,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 711,
+          "line": 747,
           "via": "req-tag"
         }
       ],
@@ -21229,7 +21232,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 756,
+          "line": 792,
           "via": "req-tag"
         }
       ],
@@ -21255,7 +21258,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 730,
+          "line": 766,
           "via": "req-tag"
         }
       ],
@@ -21287,7 +21290,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 714,
+          "line": 750,
           "via": "req-tag"
         }
       ],
@@ -21310,7 +21313,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 731,
+          "line": 767,
           "via": "req-tag"
         }
       ],
@@ -21336,7 +21339,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 636,
+          "line": 672,
           "via": "req-tag"
         }
       ],
@@ -21362,7 +21365,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 637,
+          "line": 673,
           "via": "req-tag"
         }
       ],
@@ -21388,7 +21391,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 638,
+          "line": 674,
           "via": "req-tag"
         }
       ],
@@ -21411,7 +21414,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 690,
+          "line": 726,
           "via": "req-tag"
         }
       ],
@@ -21728,7 +21731,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 732,
+          "line": 768,
           "via": "req-tag"
         }
       ],
@@ -21753,7 +21756,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 734,
+          "line": 770,
           "via": "req-tag"
         }
       ],
@@ -21782,7 +21785,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 735,
+          "line": 771,
           "via": "req-tag"
         }
       ],
@@ -21808,7 +21811,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 736,
+          "line": 772,
           "via": "req-tag"
         }
       ],
@@ -21887,7 +21890,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 639,
+          "line": 675,
           "via": "req-tag"
         }
       ],
@@ -21917,7 +21920,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 705,
+          "line": 741,
           "via": "req-tag"
         }
       ],
@@ -21972,7 +21975,7 @@
         },
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 700,
+          "line": 736,
           "via": "req-tag"
         }
       ],
@@ -22695,7 +22698,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 166,
+          "line": 171,
           "via": "req-tag"
         }
       ],
@@ -22733,7 +22736,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 167,
+          "line": 172,
           "via": "req-tag"
         }
       ],
@@ -22770,7 +22773,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 168,
+          "line": 173,
           "via": "req-tag"
         }
       ],
@@ -22807,7 +22810,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 169,
+          "line": 174,
           "via": "req-tag"
         }
       ],
@@ -22844,7 +22847,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 171,
+          "line": 176,
           "via": "req-tag"
         }
       ],
@@ -22881,7 +22884,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 172,
+          "line": 177,
           "via": "req-tag"
         }
       ],
@@ -22918,7 +22921,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 173,
+          "line": 178,
           "via": "req-tag"
         }
       ],
@@ -22955,7 +22958,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 174,
+          "line": 179,
           "via": "req-tag"
         }
       ],
@@ -22992,7 +22995,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 176,
+          "line": 181,
           "via": "req-tag"
         }
       ],
@@ -23029,7 +23032,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 177,
+          "line": 182,
           "via": "req-tag"
         }
       ],
@@ -23066,7 +23069,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 178,
+          "line": 183,
           "via": "req-tag"
         }
       ],
@@ -23103,7 +23106,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 179,
+          "line": 184,
           "via": "req-tag"
         }
       ],
@@ -23138,7 +23141,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 181,
+          "line": 186,
           "via": "req-tag"
         }
       ],
@@ -23173,7 +23176,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 182,
+          "line": 187,
           "via": "req-tag"
         }
       ],
@@ -23210,7 +23213,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 183,
+          "line": 188,
           "via": "req-tag"
         }
       ],
@@ -23247,7 +23250,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 184,
+          "line": 189,
           "via": "req-tag"
         }
       ],
@@ -23284,7 +23287,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 186,
+          "line": 191,
           "via": "req-tag"
         }
       ],
@@ -23321,7 +23324,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 187,
+          "line": 192,
           "via": "req-tag"
         }
       ],
@@ -23358,7 +23361,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 188,
+          "line": 193,
           "via": "req-tag"
         }
       ],
@@ -23395,7 +23398,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 189,
+          "line": 194,
           "via": "req-tag"
         }
       ],
@@ -23432,7 +23435,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 190,
+          "line": 195,
           "via": "req-tag"
         }
       ],
@@ -23469,7 +23472,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaCheck.cpp",
-          "line": 191,
+          "line": 196,
           "via": "req-tag"
         }
       ],
@@ -25941,7 +25944,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 738,
+          "line": 774,
           "via": "req-tag"
         }
       ],
@@ -25978,7 +25981,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 739,
+          "line": 775,
           "via": "req-tag"
         }
       ],
@@ -26015,7 +26018,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 740,
+          "line": 776,
           "via": "req-tag"
         }
       ],
@@ -26052,7 +26055,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 741,
+          "line": 777,
           "via": "req-tag"
         }
       ],
@@ -26091,7 +26094,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 742,
+          "line": 778,
           "via": "req-tag"
         }
       ],
@@ -26130,7 +26133,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 743,
+          "line": 779,
           "via": "req-tag"
         }
       ],
@@ -26493,10 +26496,10 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/ed10-reject-enum.nsx",
-        "specs/compliance/cases/edition11/legacy-prefix-bracket-reject.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-both-widths-reject.nsx"
+        "specs/compliance/cases/types/bit/bit-type-both-widths-reject.nsx",
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx",
+        "specs/compliance/cases/types/bit/legacy-prefix-bracket-reject.nsx",
+        "specs/compliance/cases/types/enums/default-edition-reject-enum.nsx"
       ],
       "compiler": [
         {
@@ -26515,7 +26518,7 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 368,
           "via": "req-tag"
         }
@@ -26536,7 +26539,7 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/ed11-reserved-words-reject.nsx"
+        "specs/compliance/cases/syntax/reserved-words/extended-reserved-words-reject.nsx"
       ],
       "compiler": [
         {
@@ -26566,8 +26569,8 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx"
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx",
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx"
       ],
       "compiler": [
         {
@@ -26592,8 +26595,8 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-for-unroll-and-empty.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx"
+        "specs/compliance/cases/elaboration/const/const-for-unroll-and-empty.nsx",
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx"
       ],
       "compiler": [
         {
@@ -26628,8 +26631,8 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx",
-        "specs/compliance/cases/edition11/pattern-wildcard-outside-match-reject.nsx"
+        "specs/compliance/cases/statements/match/match-expr-and-single-eval.nsx",
+        "specs/compliance/cases/statements/match/pattern-wildcard-outside-match-reject.nsx"
       ],
       "compiler": [
         {
@@ -26654,22 +26657,22 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/attribute-unknown-reject.nsx",
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx"
+        "specs/compliance/cases/syntax/attributes/attribute-unknown-reject.nsx",
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 168,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 212,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 18,
           "via": "req-tag"
         }
@@ -26690,16 +26693,16 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-scoping-and-inherit.nsx"
+        "specs/compliance/cases/elaboration/const/const-scoping-and-inherit.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 688,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 473,
           "via": "req-tag"
         }
@@ -26720,12 +26723,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-declare-redeclare-reject.nsx",
-        "specs/compliance/cases/edition11/const-scoping-and-inherit.nsx"
+        "specs/compliance/cases/elaboration/const/const-declare-redeclare-reject.nsx",
+        "specs/compliance/cases/elaboration/const/const-scoping-and-inherit.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 1216,
           "via": "req-tag"
         }
@@ -26746,31 +26749,31 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-if-all-sites.nsx"
+        "specs/compliance/cases/elaboration/const/const-if-all-sites.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 921,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 1217,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 2600,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 826,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1259,
           "via": "req-tag"
         }
@@ -26791,22 +26794,22 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-if-all-sites.nsx",
-        "specs/compliance/cases/edition11/const-if-untaken-syntax-reject.nsx"
+        "specs/compliance/cases/elaboration/const/const-if-all-sites.nsx",
+        "specs/compliance/cases/elaboration/const/const-if-untaken-syntax-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 922,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 1218,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 2601,
           "via": "req-tag"
         }
@@ -26827,16 +26830,16 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-for-unroll-and-empty.nsx"
+        "specs/compliance/cases/elaboration/const/const-for-unroll-and-empty.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 2620,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1286,
           "via": "req-tag"
         }
@@ -26857,12 +26860,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-for-mutate-reject.nsx",
-        "specs/compliance/cases/edition11/const-for-unroll-and-empty.nsx"
+        "specs/compliance/cases/elaboration/const/const-for-mutate-reject.nsx",
+        "specs/compliance/cases/elaboration/const/const-for-unroll-and-empty.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 2621,
           "via": "req-tag"
         }
@@ -26883,11 +26886,11 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx"
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 848,
           "via": "req-tag"
         },
@@ -26897,7 +26900,7 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 590,
           "via": "req-tag"
         }
@@ -26918,17 +26921,17 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-dup-disc-reject.nsx",
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx"
+        "specs/compliance/cases/types/enums/enum-dup-disc-reject.nsx",
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 849,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 607,
           "via": "req-tag"
         }
@@ -26949,12 +26952,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx",
-        "specs/compliance/cases/edition11/enum-onehot-explicit-disc-reject.nsx"
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx",
+        "specs/compliance/cases/types/enums/enum-onehot-explicit-disc-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 850,
           "via": "req-tag"
         }
@@ -26975,12 +26978,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-dup-disc-reject.nsx",
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx"
+        "specs/compliance/cases/types/enums/enum-dup-disc-reject.nsx",
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 851,
           "via": "req-tag"
         }
@@ -27001,12 +27004,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx",
-        "specs/compliance/cases/edition11/enum-implicit-mix-reject.nsx"
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx",
+        "specs/compliance/cases/types/enums/enum-implicit-mix-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 985,
           "via": "req-tag"
         }
@@ -27027,17 +27030,17 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx",
-        "specs/compliance/cases/edition11/enum-implicit-mix-reject.nsx"
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx",
+        "specs/compliance/cases/types/enums/enum-implicit-mix-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 689,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1693,
           "via": "req-tag"
         }
@@ -27064,26 +27067,26 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx"
+        "specs/compliance/cases/statements/match/match-expr-and-single-eval.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 803,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 891,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1410,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1451,
           "via": "req-tag"
         }
@@ -27110,11 +27113,11 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx"
+        "specs/compliance/cases/statements/match/match-expr-and-single-eval.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1589,
           "via": "req-tag"
         }
@@ -27135,17 +27138,17 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-exhaustive-pass.nsx",
-        "specs/compliance/cases/edition11/match-missing-wildcard-reject.nsx"
+        "specs/compliance/cases/statements/match/match-exhaustive-pass.nsx",
+        "specs/compliance/cases/statements/match/match-missing-wildcard-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 609,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 658,
           "via": "req-tag"
         }
@@ -27166,12 +27169,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-exhaustive-pass.nsx",
-        "specs/compliance/cases/edition11/match-exhaustive-uncovered-reject.nsx"
+        "specs/compliance/cases/statements/match/match-exhaustive-pass.nsx",
+        "specs/compliance/cases/statements/match/match-exhaustive-uncovered-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 659,
           "via": "req-tag"
         }
@@ -27192,11 +27195,11 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-unreachable-arm-reject.nsx"
+        "specs/compliance/cases/statements/match/match-unreachable-arm-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 660,
           "via": "req-tag"
         }
@@ -27223,22 +27226,22 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx",
-        "specs/compliance/cases/edition11/match-overlap-priority-alt.nsx"
+        "specs/compliance/cases/statements/match/match-expr-and-single-eval.nsx",
+        "specs/compliance/cases/statements/match/match-overlap-priority-alt.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 661,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 804,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 892,
           "via": "req-tag"
         }
@@ -27276,11 +27279,11 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-seq-single-step.nsx"
+        "specs/compliance/cases/statements/match/match-seq-single-step.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Match.cpp",
+          "file": "lib/Frontend/MatchLowering.cpp",
           "line": 893,
           "via": "req-tag"
         }
@@ -27312,16 +27315,16 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx"
+        "specs/compliance/cases/statements/match/match-expr-and-single-eval.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 215,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 366,
           "via": "req-tag"
         },
@@ -27352,12 +27355,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/struct-ports-nested-literals-and-queries.nsx",
-        "specs/compliance/cases/edition11/struct-recursive-reject.nsx"
+        "specs/compliance/cases/types/structs/struct-ports-nested-literals-and-queries.nsx",
+        "specs/compliance/cases/types/structs/struct-recursive-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 408,
           "via": "req-tag"
         }
@@ -27378,27 +27381,28 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/struct-ports-nested-literals-and-queries.nsx",
-        "specs/compliance/cases/edition11/struct-type-mismatch-reject.nsx"
+        "specs/compliance/cases/types/structs/struct-func-self-wire.nsx",
+        "specs/compliance/cases/types/structs/struct-ports-nested-literals-and-queries.nsx",
+        "specs/compliance/cases/types/structs/struct-type-mismatch-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 2027,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 2104,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 690,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 986,
           "via": "req-tag"
         }
@@ -27419,26 +27423,26 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/typed-mem-struct-and-enum.nsx"
+        "specs/compliance/cases/types/structs/typed-mem-struct-and-enum.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 2028,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 2105,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 2494,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1089,
           "via": "req-tag"
         }
@@ -27459,22 +27463,22 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/struct-literal-missing-field-reject.nsx",
-        "specs/compliance/cases/edition11/struct-ports-nested-literals-and-queries.nsx"
+        "specs/compliance/cases/types/structs/struct-literal-missing-field-reject.nsx",
+        "specs/compliance/cases/types/structs/struct-ports-nested-literals-and-queries.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 580,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 668,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1771,
           "via": "req-tag"
         }
@@ -27495,21 +27499,21 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/struct-ports-nested-literals-and-queries.nsx"
+        "specs/compliance/cases/types/structs/struct-ports-nested-literals-and-queries.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 496,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 546,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1726,
           "via": "req-tag"
         }
@@ -27530,22 +27534,22 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/clog2-nonpositive-reject.nsx",
-        "specs/compliance/cases/edition11/struct-ports-nested-literals-and-queries.nsx"
+        "specs/compliance/cases/elaboration/const/clog2-nonpositive-reject.nsx",
+        "specs/compliance/cases/types/structs/struct-ports-nested-literals-and-queries.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 497,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 547,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1727,
           "via": "req-tag"
         }
@@ -27566,37 +27570,37 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-both-widths-reject.nsx"
+        "specs/compliance/cases/types/bit/bit-type-both-widths-reject.nsx",
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 995,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 2211,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 678,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 658,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1154,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1694,
           "via": "req-tag"
         }
@@ -27617,22 +27621,22 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/arrays-ports-ctrl-and-dynamic-index.nsx",
-        "specs/compliance/cases/edition11/bit-type-2d-both-widths-reject.nsx"
+        "specs/compliance/cases/types/arrays/arrays-ports-ctrl-and-dynamic-index.nsx",
+        "specs/compliance/cases/types/bit/bit-type-2d-both-widths-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 409,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 1036,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Lowering.cpp",
+          "file": "lib/Frontend/FrontendLowering.cpp",
           "line": 1097,
           "via": "req-tag"
         },
@@ -27652,12 +27656,12 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 771,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 910,
           "via": "req-tag"
         }
@@ -27678,17 +27682,18 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/arrays-ports-ctrl-and-dynamic-index.nsx",
-        "specs/compliance/cases/edition11/ctrl-array-len-mismatch-reject.nsx"
+        "specs/compliance/cases/types/arrays/arrays-ports-ctrl-and-dynamic-index.nsx",
+        "specs/compliance/cases/types/arrays/ctrl-array-len-mismatch-reject.nsx",
+        "specs/compliance/cases/types/structs/struct-func-self-wire.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 741,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 833,
           "via": "req-tag"
         },
@@ -27714,22 +27719,22 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/arrays-ports-ctrl-and-dynamic-index.nsx",
-        "specs/compliance/cases/edition11/port-array-dynamic-index-reject.nsx"
+        "specs/compliance/cases/types/arrays/arrays-ports-ctrl-and-dynamic-index.nsx",
+        "specs/compliance/cases/types/arrays/port-array-dynamic-index-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 921,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 2029,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 2106,
           "via": "req-tag"
         },
@@ -27761,11 +27766,11 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/arrays-ports-ctrl-and-dynamic-index.nsx"
+        "specs/compliance/cases/types/arrays/arrays-ports-ctrl-and-dynamic-index.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 2030,
           "via": "req-tag"
         }
@@ -27803,11 +27808,11 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/arrays-ports-ctrl-and-dynamic-index.nsx"
+        "specs/compliance/cases/types/arrays/arrays-ports-ctrl-and-dynamic-index.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ArraysAndStructs.cpp",
+          "file": "lib/Frontend/ArraysAndStructs.cpp",
           "line": 2107,
           "via": "req-tag"
         }
@@ -27839,21 +27844,21 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-func-fold-and-comb-inline.nsx"
+        "specs/compliance/cases/elaboration/const-functions/const-func-fold-and-comb-inline.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1060,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1188,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 535,
           "via": "req-tag"
         }
@@ -27874,21 +27879,21 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-func-impure-reject.nsx"
+        "specs/compliance/cases/elaboration/const-functions/const-func-impure-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1061,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1123,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1189,
           "via": "req-tag"
         }
@@ -27909,17 +27914,17 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-func-fold-and-comb-inline.nsx",
-        "specs/compliance/cases/edition11/const-func-missing-return-reject.nsx"
+        "specs/compliance/cases/elaboration/const-functions/const-func-fold-and-comb-inline.nsx",
+        "specs/compliance/cases/elaboration/const-functions/const-func-missing-return-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1124,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1190,
           "via": "req-tag"
         }
@@ -27946,16 +27951,16 @@
         }
       ],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-func-fold-and-comb-inline.nsx"
+        "specs/compliance/cases/elaboration/const-functions/const-func-fold-and-comb-inline.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1125,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11ConstFunc.cpp",
+          "file": "lib/Frontend/ConstFunc.cpp",
           "line": 1191,
           "via": "req-tag"
         }
@@ -27982,23 +27987,23 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/generics-param-default-order-reject.nsx",
-        "specs/compliance/cases/edition11/generics-protocol-inherit-and-structural-conform.nsx",
-        "specs/compliance/cases/edition11/generics-types-const-func-and-modules.nsx"
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-param-default-order-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-types-const-func-and-modules.nsx",
+        "specs/compliance/cases/generics/protocols/generics-protocol-inherit-and-structural-conform.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 451,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 242,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 290,
           "via": "req-tag"
         }
@@ -28019,53 +28024,53 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/generics-arg-kind-mismatch-reject.nsx",
-        "specs/compliance/cases/edition11/generics-protocol-inherit-and-structural-conform.nsx",
-        "specs/compliance/cases/edition11/generics-types-const-func-and-modules.nsx"
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-arg-kind-mismatch-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-types-const-func-and-modules.nsx",
+        "specs/compliance/cases/generics/protocols/generics-protocol-inherit-and-structural-conform.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 606,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 668,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 702,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 752,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 900,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 958,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 999,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 1040,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 1179,
           "via": "req-tag"
         },
@@ -28075,17 +28080,17 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 169,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 204,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1202,
           "via": "req-tag"
         }
@@ -28106,33 +28111,33 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/generics-cyclic-monomorphize-reject.nsx",
-        "specs/compliance/cases/edition11/generics-distinct-instance-type-mismatch-reject.nsx",
-        "specs/compliance/cases/edition11/generics-types-const-func-and-modules.nsx"
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-cyclic-monomorphize-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-distinct-instance-type-mismatch-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-types-const-func-and-modules.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 869,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 959,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 1000,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 1041,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 1180,
           "via": "req-tag"
         }
@@ -28153,12 +28158,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/generics-declare-module-mismatch-reject.nsx",
-        "specs/compliance/cases/edition11/generics-types-const-func-and-modules.nsx"
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-declare-module-mismatch-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-types-const-func-and-modules.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 487,
           "via": "req-tag"
         }
@@ -28179,27 +28184,27 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/generics-proto-duplicate-declare-reject.nsx",
-        "specs/compliance/cases/edition11/generics-protocol-inherit-and-structural-conform.nsx"
+        "specs/compliance/cases/generics/protocols/generics-proto-duplicate-declare-reject.nsx",
+        "specs/compliance/cases/generics/protocols/generics-protocol-inherit-and-structural-conform.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 488,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 1181,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 1380,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1032,
           "via": "req-tag"
         }
@@ -28220,17 +28225,17 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/generics-proto-nonconform-reject.nsx",
-        "specs/compliance/cases/edition11/generics-protocol-inherit-and-structural-conform.nsx"
+        "specs/compliance/cases/generics/protocols/generics-proto-nonconform-reject.nsx",
+        "specs/compliance/cases/generics/protocols/generics-protocol-inherit-and-structural-conform.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 753,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Monomorphize.cpp",
+          "file": "lib/Frontend/Monomorphize.cpp",
           "line": 1346,
           "via": "req-tag"
         }
@@ -28251,12 +28256,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/packages-import-pub-and-same-pkg.nsx"
+        "specs/compliance/cases/packages/imports/packages-import-pub-and-same-pkg.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Packages.cpp",
-          "line": 317,
+          "file": "lib/Frontend/Packages.cpp",
+          "line": 335,
           "via": "req-tag"
         }
       ],
@@ -28276,13 +28281,13 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/packages-import-pub-and-same-pkg.nsx",
-        "specs/compliance/cases/edition11/packages-private-import-reject.nsx"
+        "specs/compliance/cases/packages/imports/packages-import-pub-and-same-pkg.nsx",
+        "specs/compliance/cases/packages/imports/packages-private-import-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Packages.cpp",
-          "line": 351,
+          "file": "lib/Frontend/Packages.cpp",
+          "line": 369,
           "via": "req-tag"
         }
       ],
@@ -28302,23 +28307,23 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/packages-import-pub-and-same-pkg.nsx",
-        "specs/compliance/cases/edition11/packages-private-import-reject.nsx",
-        "specs/compliance/cases/edition11/packages-unknown-pkg-or-sym-reject.nsx"
+        "specs/compliance/cases/packages/imports/packages-import-pub-and-same-pkg.nsx",
+        "specs/compliance/cases/packages/imports/packages-private-import-reject.nsx",
+        "specs/compliance/cases/packages/imports/packages-unknown-pkg-or-sym-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Packages.cpp",
-          "line": 352,
+          "file": "lib/Frontend/Packages.cpp",
+          "line": 370,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/Edition11Packages.cpp",
-          "line": 440,
+          "file": "lib/Frontend/Packages.cpp",
+          "line": 458,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 324,
           "via": "req-tag"
         }
@@ -28339,13 +28344,13 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/packages-import-conflict-reject.nsx",
-        "specs/compliance/cases/edition11/packages-import-pub-and-same-pkg.nsx"
+        "specs/compliance/cases/packages/imports/packages-import-conflict-reject.nsx",
+        "specs/compliance/cases/packages/imports/packages-import-pub-and-same-pkg.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/Edition11Packages.cpp",
-          "line": 353,
+          "file": "lib/Frontend/Packages.cpp",
+          "line": 371,
           "via": "req-tag"
         }
       ],
@@ -29880,7 +29885,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1802,
+          "line": 1838,
           "via": "req-tag"
         }
       ],
@@ -29939,7 +29944,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1718,
+          "line": 1754,
           "via": "req-tag"
         }
       ],
@@ -29967,7 +29972,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1764,
+          "line": 1800,
           "via": "req-tag"
         }
       ],
@@ -29993,7 +29998,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1732,
+          "line": 1768,
           "via": "req-tag"
         }
       ],
@@ -30019,7 +30024,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1565,
+          "line": 1601,
           "via": "req-tag"
         }
       ],
@@ -30294,7 +30299,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1722,
+          "line": 1758,
           "via": "req-tag"
         }
       ],
@@ -30326,7 +30331,7 @@
       "compiler": [
         {
           "file": "lib/Frontend/SemaStmt.cpp",
-          "line": 1723,
+          "line": 1759,
           "via": "req-tag"
         }
       ],
@@ -32230,16 +32235,16 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx"
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 367,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 457,
           "via": "req-tag"
         }
@@ -32260,12 +32265,12 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/attribute-unknown-reject.nsx",
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx"
+        "specs/compliance/cases/syntax/attributes/attribute-unknown-reject.nsx",
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 17,
           "via": "req-tag"
         }
@@ -32286,11 +32291,11 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-scoping-and-inherit.nsx"
+        "specs/compliance/cases/elaboration/const/const-scoping-and-inherit.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 472,
           "via": "req-tag"
         }
@@ -32311,40 +32316,40 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/bit-type-2d-both-widths-reject.nsx",
-        "specs/compliance/cases/edition11/const-if-all-sites.nsx",
-        "specs/compliance/cases/edition11/legacy-prefix-bracket-reject.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-both-widths-reject.nsx"
+        "specs/compliance/cases/elaboration/const/const-if-all-sites.nsx",
+        "specs/compliance/cases/types/bit/bit-type-2d-both-widths-reject.nsx",
+        "specs/compliance/cases/types/bit/bit-type-both-widths-reject.nsx",
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx",
+        "specs/compliance/cases/types/bit/legacy-prefix-bracket-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 825,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 869,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 886,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1153,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1200,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1257,
           "via": "req-tag"
         }
@@ -32365,11 +32370,11 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-for-unroll-and-empty.nsx"
+        "specs/compliance/cases/elaboration/const/const-for-unroll-and-empty.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1285,
           "via": "req-tag"
         }
@@ -32390,11 +32395,11 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx"
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 589,
           "via": "req-tag"
         }
@@ -32415,8 +32420,8 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx"
+        "specs/compliance/cases/statements/match/match-expr-and-single-eval.nsx",
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx"
       ],
       "compiler": [
         {
@@ -32425,7 +32430,7 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1692,
           "via": "req-tag"
         }
@@ -32446,8 +32451,8 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-if-all-sites.nsx",
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx"
+        "specs/compliance/cases/elaboration/const/const-if-all-sites.nsx",
+        "specs/compliance/cases/statements/match/match-expr-and-single-eval.nsx"
       ],
       "compiler": [
         {
@@ -32456,17 +32461,17 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1258,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1409,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1450,
           "via": "req-tag"
         }
@@ -32487,9 +32492,9 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/enum-encodings-and-signals.nsx",
-        "specs/compliance/cases/edition11/match-expr-and-single-eval.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx"
+        "specs/compliance/cases/statements/match/match-expr-and-single-eval.nsx",
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx",
+        "specs/compliance/cases/types/enums/enum-encodings-and-signals.nsx"
       ],
       "compiler": [
         {
@@ -32498,7 +32503,7 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1588,
           "via": "req-tag"
         }
@@ -32519,9 +32524,9 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/arrays-ports-ctrl-and-dynamic-index.nsx",
-        "specs/compliance/cases/edition11/ctrl-array-len-mismatch-reject.nsx",
-        "specs/compliance/cases/edition11/typed-mem-struct-and-enum.nsx"
+        "specs/compliance/cases/types/arrays/arrays-ports-ctrl-and-dynamic-index.nsx",
+        "specs/compliance/cases/types/arrays/ctrl-array-len-mismatch-reject.nsx",
+        "specs/compliance/cases/types/structs/typed-mem-struct-and-enum.nsx"
       ],
       "compiler": [
         {
@@ -32530,7 +32535,7 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1088,
           "via": "req-tag"
         }
@@ -32551,18 +32556,18 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/clog2-nonpositive-reject.nsx",
-        "specs/compliance/cases/edition11/struct-literal-missing-field-reject.nsx",
-        "specs/compliance/cases/edition11/struct-ports-nested-literals-and-queries.nsx"
+        "specs/compliance/cases/elaboration/const/clog2-nonpositive-reject.nsx",
+        "specs/compliance/cases/types/structs/struct-literal-missing-field-reject.nsx",
+        "specs/compliance/cases/types/structs/struct-ports-nested-literals-and-queries.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1725,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1770,
           "via": "req-tag"
         }
@@ -32583,17 +32588,17 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/const-func-fold-and-comb-inline.nsx",
-        "specs/compliance/cases/edition11/const-func-impure-reject.nsx"
+        "specs/compliance/cases/elaboration/const-functions/const-func-fold-and-comb-inline.nsx",
+        "specs/compliance/cases/elaboration/const-functions/const-func-impure-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 513,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 534,
           "via": "req-tag"
         }
@@ -32614,17 +32619,17 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/generics-arg-kind-mismatch-reject.nsx",
-        "specs/compliance/cases/edition11/generics-cyclic-monomorphize-reject.nsx",
-        "specs/compliance/cases/edition11/generics-declare-module-mismatch-reject.nsx",
-        "specs/compliance/cases/edition11/generics-distinct-instance-type-mismatch-reject.nsx",
-        "specs/compliance/cases/edition11/generics-param-default-order-reject.nsx",
-        "specs/compliance/cases/edition11/generics-proto-duplicate-declare-reject.nsx",
-        "specs/compliance/cases/edition11/generics-proto-nonconform-reject.nsx",
-        "specs/compliance/cases/edition11/generics-protocol-inherit-and-structural-conform.nsx",
-        "specs/compliance/cases/edition11/generics-types-const-func-and-modules.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-and-casts.nsx",
-        "specs/compliance/cases/edition11/prefix-bitvec-both-widths-reject.nsx"
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-arg-kind-mismatch-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-cyclic-monomorphize-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-declare-module-mismatch-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-distinct-instance-type-mismatch-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-param-default-order-reject.nsx",
+        "specs/compliance/cases/generics/parameters-and-monomorphize/generics-types-const-func-and-modules.nsx",
+        "specs/compliance/cases/generics/protocols/generics-proto-duplicate-declare-reject.nsx",
+        "specs/compliance/cases/generics/protocols/generics-proto-nonconform-reject.nsx",
+        "specs/compliance/cases/generics/protocols/generics-protocol-inherit-and-structural-conform.nsx",
+        "specs/compliance/cases/types/bit/bit-type-both-widths-reject.nsx",
+        "specs/compliance/cases/types/bit/bit-types-and-casts.nsx"
       ],
       "compiler": [
         {
@@ -32633,37 +32638,37 @@
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 168,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 203,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 241,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 289,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 657,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1031,
           "via": "req-tag"
         },
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 1201,
           "via": "req-tag"
         }
@@ -32684,14 +32689,14 @@
       },
       "quint": [],
       "compliance_cases": [
-        "specs/compliance/cases/edition11/packages-import-conflict-reject.nsx",
-        "specs/compliance/cases/edition11/packages-import-pub-and-same-pkg.nsx",
-        "specs/compliance/cases/edition11/packages-private-import-reject.nsx",
-        "specs/compliance/cases/edition11/packages-unknown-pkg-or-sym-reject.nsx"
+        "specs/compliance/cases/packages/imports/packages-import-conflict-reject.nsx",
+        "specs/compliance/cases/packages/imports/packages-import-pub-and-same-pkg.nsx",
+        "specs/compliance/cases/packages/imports/packages-private-import-reject.nsx",
+        "specs/compliance/cases/packages/imports/packages-unknown-pkg-or-sym-reject.nsx"
       ],
       "compiler": [
         {
-          "file": "lib/Frontend/ParserEdition11.cpp",
+          "file": "lib/Frontend/ParserExtensions.cpp",
           "line": 323,
           "via": "req-tag"
         }

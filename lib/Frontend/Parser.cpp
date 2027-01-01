@@ -374,14 +374,14 @@ StructMemberAST Parser::parseOneStructMember() {
   m.loc = peek().loc;
   m.name = parseIdent("expected member name in struct");
   if (match(TokKind::LBracket)) {
-    m.widthExpr = parseBracketWidthSpec11(
+    m.widthExpr = parseBracketWidthSpec(
         m.widthLoc, "expected ']' after struct member width");
     if (edition_ == LanguageEdition::V1_1 && match(TokKind::LBracket)) {
       // @req NSX-8.7-001
       addReq("NSX-8.7-001");
       m.arrayCountExpr = std::move(m.widthExpr);
       m.arrayCountLoc = m.widthLoc;
-      m.widthExpr = parseBracketWidthSpec11(
+      m.widthExpr = parseBracketWidthSpec(
           m.widthLoc, "expected ']' after struct member width");
     }
   }
@@ -426,7 +426,7 @@ bool Parser::beginStructDefHeader(StructDefAST &sd) {
   if (sd.name != "<invalid>")
     sd.loc = nameLoc;
   if (edition_ == LanguageEdition::V1_1 && check(TokKind::Lt))
-    sd.genericParams = parseGenericParams11(/*allowModuleProto=*/false);
+    sd.genericParams = parseGenericParams(/*allowModuleProto=*/false);
   if (!expect(TokKind::LBrace, "expected '{' after struct name")) {
     sd.hasParseError = true;
     return false;
@@ -567,7 +567,7 @@ bool Parser::beginDeclareHeader(DeclareAST &d) {
   if (d.name != "<invalid>")
     d.loc = nameLoc;
   if (edition_ == LanguageEdition::V1_1 && check(TokKind::Lt))
-    d.genericParams = parseGenericParams11(/*allowModuleProto=*/true);
+    d.genericParams = parseGenericParams(/*allowModuleProto=*/true);
   parseDeclareModifiers(d);
   if (!expect(TokKind::LBrace, "expected '{' after module name")) {
     d.hasParseError = true;
@@ -795,7 +795,7 @@ ControlPortDeclAST Parser::parseOneControlPortItem(ControlPortDeclAST::Kind kind
       addReq("EBNF-109");
       addReq("NSX-8.7-002");
       advance(); // '['
-      cp.arrayCountExpr = parseBracketWidthSpec11(
+      cp.arrayCountExpr = parseBracketWidthSpec(
           cp.arrayCountLoc,
           "expected ']' after control port array element count");
     } else {
@@ -1240,9 +1240,9 @@ DeclItemAST Parser::parseRegDecl() {
 // @req EBNF-036
 DeclItemAST Parser::parseDecl() {
   if (edition_ == LanguageEdition::V1_1) {
-    DeclItemAST d11;
-    if (tryParseDecl11(d11))
-      return d11;
+    DeclItemAST extDecl;
+    if (tryParseExtendedDecl(extDecl))
+      return extDecl;
   }
   addReq("EBNF-036");
   switch (peek().kind) {
@@ -1356,7 +1356,7 @@ std::vector<std::unique_ptr<StmtAST>> Parser::parseLoopBody(const SourceLoc &loc
   }
   while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary()) {
     size_t iterStart = idx_;
-    if ((edition_ == LanguageEdition::V1_1 ? startsDeclToken11(/*inSeq=*/true)
+    if ((edition_ == LanguageEdition::V1_1 ? startsExtendedDeclToken(/*inSeq=*/true)
                                            : startsDeclToken(/*inSeq=*/true))) {
       errorAtCurrent("E2001", "declarations are not permitted directly in loop body");
     }
@@ -1463,7 +1463,7 @@ std::unique_ptr<StmtAST> Parser::parseSeqStmt() {
   while (!atEnd() && !check(TokKind::RBrace) && !isTopItemBoundary()) {
     size_t iterStart = idx_;
     if (!seenItem &&
-        (edition_ == LanguageEdition::V1_1 ? startsDeclToken11(/*inSeq=*/true)
+        (edition_ == LanguageEdition::V1_1 ? startsExtendedDeclToken(/*inSeq=*/true)
                                            : startsDeclToken(/*inSeq=*/true))) {
       auto dst = std::make_unique<StmtAST>();
       dst->kind = StmtAST::Kind::Decl;
@@ -2247,7 +2247,7 @@ std::unique_ptr<StmtAST> Parser::parseStmt() {
     emptySt->loc = tokens_[idx_ - 1].loc;
     return emptySt;
   }
-  if ((edition_ == LanguageEdition::V1_1 ? startsDeclToken11()
+  if ((edition_ == LanguageEdition::V1_1 ? startsExtendedDeclToken()
                                          : startsDeclToken())) {
     auto st = std::make_unique<StmtAST>();
     st->kind = StmtAST::Kind::Decl;
@@ -2257,7 +2257,7 @@ std::unique_ptr<StmtAST> Parser::parseStmt() {
   }
   if (edition_ == LanguageEdition::V1_1) {
     if (check(TokKind::HashLBracket))
-      return parseAttributedStmt11();
+      return parseAttributedStmt();
     if (check(TokKind::KwMatch))
       return parseMatchStmt({});
     if (check(TokKind::KwConst) && peek(1).kind == TokKind::KwIf)
@@ -2571,7 +2571,7 @@ std::unique_ptr<ExprAST> Parser::parseBuiltinAtom() {
   if (edition_ == LanguageEdition::V1_1 &&
       (peek().text == "_widthof" || peek().text == "_clog2")) {
     Token bt = advance();
-    return parseTypeQueryCall11(bt);
+    return parseTypeQueryCall(bt);
   }
   Token bt = advance();
   bool isConstFn = isConstBuiltinFunc(bt.text);
@@ -2608,7 +2608,7 @@ std::unique_ptr<ExprAST> Parser::parseIdentOrPathPrimary() {
       // @req NSX-8.9-002
       addReq("EBNF-112");
       addReq("NSX-8.9-002");
-      auto gargs = parseGenericArgs11();
+      auto gargs = parseGenericArgs();
       if (match(TokKind::ColonColon)) {
         addReq("EBNF-106");
         addReq("NSX-8.3-001");
@@ -2651,8 +2651,8 @@ std::unique_ptr<ExprAST> Parser::parseIdentOrPathPrimary() {
 
 std::unique_ptr<ExprAST> Parser::parsePrimaryBase() {
   if (edition_ == LanguageEdition::V1_1) {
-    if (auto ed11 = tryParsePrimaryLead11())
-      return ed11;
+    if (auto leadExpr = tryParsePrimaryLead())
+      return leadExpr;
   }
   TokKind k = peek().kind;
   if (k == TokKind::Ident || k == TokKind::ReservedUnsupported ||
@@ -2869,9 +2869,9 @@ Parser::parseAtomWidthOrReplicate(std::unique_ptr<ExprAST> base) {
   }
   if (edition_ == LanguageEdition::V1_1 &&
       base->kind == ExprAST::Kind::Ident &&
-      (isStructLiteralAhead11() ||
+      (isStructLiteralAhead() ||
        (!base->genericArgs.empty() && check(TokKind::LBrace)))) {
-    return parseStructLiteralExpr11(std::move(base));
+    return parseStructLiteralExpr(std::move(base));
   }
   if (match(TokKind::LBrace)) {
     // @req EBNF-061
@@ -3008,7 +3008,7 @@ SourceUnitAST parseSourceUnit(const std::vector<Token> &tokens,
                               CompatMode compatMode,
                               LanguageEdition edition) {
   parser_detail::Parser p(tokens, diag, reqIds, compatMode, edition);
-  return (edition == LanguageEdition::V1_1) ? p.parseUnit11() : p.parseUnit();
+  return (edition == LanguageEdition::V1_1) ? p.parseExtendedUnit() : p.parseUnit();
 }
 
 void tagSourceUnitPackage(SourceUnitAST &unit, const std::string &packageName,

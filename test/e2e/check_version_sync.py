@@ -32,7 +32,7 @@ WORKSPACE_PACKAGE_JSONS = (
     "packaging/ai/plugins/nsx/plugin.json",
     "packaging/ai/plugins/nsx/.claude-plugin/plugin.json",
 )
-STDLIB_PACKAGES = ("arbiter", "fifo", "io", "sram", "sync")
+STDLIB_PACKAGES: tuple[str, ...] = ()
 LEGAL_COMPLIANCE_FILES = (
     "LICENSE.md",
     "NOTICE.md",

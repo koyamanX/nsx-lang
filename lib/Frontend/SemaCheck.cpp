@@ -137,6 +137,7 @@ void collectMemberAccessDeps(
 void collectCalleeSymbolDeps(
     const std::optional<std::string> &fqOpt,
     const std::unordered_map<std::string, SymbolEntry> &syms,
+    const std::unordered_map<std::string, StructLayout> &structDefs,
     std::set<std::string> &deps) {
   if (!fqOpt)
     return;
@@ -151,6 +152,10 @@ void collectCalleeSymbolDeps(
     return;
   if (rit->second.kind == SymbolEntry::Kind::Inout)
     deps.insert(rit->second.resolvedWire);
+  else if (rit->second.kind == SymbolEntry::Kind::StructVar &&
+           !rit->second.structIsReg && rit->second.structArrayLen == 0)
+    collectStructMemberDeps(sym.funcReturn,
+                            structDefs.at(rit->second.structName), deps);
   else if (rit->second.kind == SymbolEntry::Kind::Wire ||
            rit->second.kind == SymbolEntry::Kind::Output)
     deps.insert(sym.funcReturn);
@@ -334,7 +339,7 @@ void ModuleElaborator::collectDeps(const ExprAST *e, unsigned scopeId,
   }
   if (e->kind == ExprAST::Kind::Call) {
     collectCalleeSymbolDeps(resolveCalleeFq(e, scopeId, /*emitDiag=*/false),
-                            syms_, deps);
+                            syms_, structDefs_, deps);
     for (const auto &ca : e->callArgs)
       collectDeps(ca.expr.get(), scopeId, deps);
     return;

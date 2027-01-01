@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "nsx/Frontend/Edition11Lowering.h"
+#include "nsx/Frontend/FrontendLowering.h"
 #include "nsx/Lint/Lint.h"
 
 #include "nsx/Frontend/AST.h"
@@ -2897,7 +2897,7 @@ void runLintChecks(const SourceUnitAST &rawAst, const SemanticIndex &index,
     DiagnosticEngine scratchDiag;
     std::vector<std::string> scratchReqs;
     loweredStorage =
-        lowerEdition11SourceUnit(rawAst, scratchCfg, scratchDiag, scratchReqs);
+        lowerFrontendSourceUnit(rawAst, scratchCfg, scratchDiag, scratchReqs);
     if (!scratchDiag.hasError)
       astPtr = &loweredStorage;
   }

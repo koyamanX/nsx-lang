@@ -24,7 +24,7 @@ public:
         edition_(edition) {}
 
   SourceUnitAST parseUnit();
-  SourceUnitAST parseUnit11();
+  SourceUnitAST parseExtendedUnit();
 
 private:
   enum class SyncMode { StructMember, DeclareMember, ModuleStmt };
@@ -41,8 +41,8 @@ private:
   bool seenActionStmt_ = false;
   bool seenBinaryOp_ = false;
   bool allowCommaAsSimpleStmtTerminator_ = false;
-  bool hasSplitGt11_ = false;
-  Token splitGtTok11_{TokKind::Gt, ">", {}};
+  bool hasSplitGt_ = false;
+  Token splitGtTok_{TokKind::Gt, ">", {}};
 
   void addReq(const char *id) { reqIds_.emplace_back(id); }
   void addReqOnce(bool &flag, const char *id) {
@@ -53,8 +53,8 @@ private:
   }
 
   const Token &peek(size_t offset = 0) const {
-    if (hasSplitGt11_ && offset == 0)
-      return splitGtTok11_;
+    if (hasSplitGt_ && offset == 0)
+      return splitGtTok_;
     if (idx_ + offset >= tokens_.size())
       return tokens_.back();
     return tokens_[idx_ + offset];
@@ -64,10 +64,10 @@ private:
   bool check(TokKind k) const { return peek().kind == k; }
 
   const Token &advance() {
-    if (hasSplitGt11_) {
-      hasSplitGt11_ = false;
+    if (hasSplitGt_) {
+      hasSplitGt_ = false;
       ++idx_;
-      return splitGtTok11_;
+      return splitGtTok_;
     }
     const Token &t = peek();
     if (!atEnd())
@@ -83,7 +83,7 @@ private:
   }
 
   const SourceLoc &lastConsumedLoc() const {
-    if (hasSplitGt11_)
+    if (hasSplitGt_)
       return tokens_[idx_].loc;
     return idx_ > 0 ? tokens_[idx_ - 1].loc : peek().loc;
   }
@@ -259,65 +259,65 @@ private:
   bool parseAtomPostfixStep(std::unique_ptr<ExprAST> &base);
   std::unique_ptr<ExprAST> parseAtom();
 
-  // Edition 1.1 methods (ParserEdition11.cpp)
-  void parseTopItem11(SourceUnitAST &unit);
-  void synchronizeTop11();
-  ImportDeclAST parseImportDecl11();
+  // Extended language methods (ParserExtensions.cpp)
+  void parseExtendedTopItem(SourceUnitAST &unit);
+  void synchronizeExtendedTop();
+  ImportDeclAST parseImportDecl();
   AttributeAST parseOneAttribute();
   std::vector<AttributeAST> parseAttributeList();
-  bool expectCloseGenericAngle11();
-  size_t scanMatchingGenericAngleEnd11(size_t ltIdx,
+  bool expectCloseGenericAngle();
+  size_t scanMatchingGenericAngleEnd(size_t ltIdx,
                                        bool insideOuterGeneric = false) const;
-  std::unique_ptr<ExprAST> parseGenericConstArgExpr11();
-  GenericArgAST parseOneGenericArg11(bool allowNamed);
-  std::vector<GenericArgAST> parseGenericArgs11();
-  GenericParamAST parseOneGenericParam11(bool allowModuleProto);
-  std::vector<GenericParamAST> parseGenericParams11(bool allowModuleProto);
+  std::unique_ptr<ExprAST> parseGenericConstArgExpr();
+  GenericArgAST parseOneGenericArg(bool allowNamed);
+  std::vector<GenericArgAST> parseGenericArgs();
+  GenericParamAST parseOneGenericParam(bool allowModuleProto);
+  std::vector<GenericParamAST> parseGenericParams(bool allowModuleProto);
   ConstDeclAST parseConstDecl(std::vector<AttributeAST> attrs, bool isPub);
-  TypeSpec11AST parseTypeSpec11(const char *errMsg);
+  TypeSpecAST parseTypeSpec(const char *errMsg);
   ConstFuncDefAST parseConstFuncDef(std::vector<AttributeAST> attrs, bool isPub,
                                     bool hasConstKw);
   EnumVariantAST parseOneEnumVariant();
   EnumDefAST parseEnumDef(std::vector<AttributeAST> attrs, bool isPub);
   std::unique_ptr<ExprAST>
-  parseBracketWidthSpec11(SourceLoc &widthLocOut, const char *closeMsg);
-  std::unique_ptr<ExprAST> parseBitTypeWidth11(SourceLoc &widthLocOut);
-  void parseStructMemberLine11(std::vector<StructBodyItemAST> &out,
+  parseBracketWidthSpec(SourceLoc &widthLocOut, const char *closeMsg);
+  std::unique_ptr<ExprAST> parseBitTypeWidth(SourceLoc &widthLocOut);
+  void parseStructMemberLine(std::vector<StructBodyItemAST> &out,
                                std::vector<std::string> &poisoned);
   std::unique_ptr<ExprAST> parseConstIfHeaderCond();
   void parseBracedStmtsInto(std::vector<std::unique_ptr<StmtAST>> &out,
                             const char *openMsg, const char *closeMsg);
   std::unique_ptr<ConstIfStructAST>
   parseConstIfStruct(std::vector<std::string> &poisoned);
-  void parseStructItems11(std::vector<StructBodyItemAST> &out,
+  void parseStructItems(std::vector<StructBodyItemAST> &out,
                           std::vector<std::string> &poisoned);
-  StructDefAST parseStructDef11(std::vector<AttributeAST> attrs, bool isPub);
-  PortDeclAST parsePortDecl11(std::vector<std::string> *poisoned = nullptr);
+  StructDefAST parseExtendedStructDef(std::vector<AttributeAST> attrs, bool isPub);
+  PortDeclAST parseExtendedPortDecl(std::vector<std::string> *poisoned = nullptr);
   std::unique_ptr<ConstIfDeclareAST> parseConstIfDeclare(DeclareAST &owner);
-  void parseDeclareItems11(std::vector<DeclareBodyItemAST> &out,
+  void parseDeclareItems(std::vector<DeclareBodyItemAST> &out,
                            DeclareAST &owner);
-  DeclareAST parseDeclare11(std::vector<AttributeAST> attrs, bool isPub);
-  ModuleAST parseModule11(std::vector<AttributeAST> attrs, bool isPub);
-  bool startsBitTypedVarOrMemDecl11() const;
-  bool startsGenericTypedOrSubmodDecl11() const;
-  bool startsDeclToken11(bool inSeq = false) const;
-  struct TypedMemPrefix11 {
+  DeclareAST parseExtendedDeclare(std::vector<AttributeAST> attrs, bool isPub);
+  ModuleAST parseExtendedModule(std::vector<AttributeAST> attrs, bool isPub);
+  bool startsBitTypedVarOrMemDecl() const;
+  bool startsGenericTypedOrSubmodDecl() const;
+  bool startsExtendedDeclToken(bool inSeq = false) const;
+  struct TypedMemPrefix {
     std::string typeName;
     SourceLoc typeLoc;
     std::vector<GenericArgAST> typeGenericArgs;
     std::unique_ptr<ExprAST> prefixWidthExpr;
     SourceLoc prefixWidthLoc;
   };
-  void parseTypedVarDeclarators11(StructVarDeclAST &svd, size_t startIdx);
-  void parseTypedMemDeclarators11(DeclItemAST &d, TypedMemPrefix11 pfx,
+  void parseTypedVarDeclarators(StructVarDeclAST &svd, size_t startIdx);
+  void parseTypedMemDeclarators(DeclItemAST &d, TypedMemPrefix pfx,
                                   size_t startIdx);
-  DeclItemAST parseBitTypedVarOrMemDecl11();
-  DeclItemAST parseIdentTypedVarOrMemDecl11();
-  DeclItemAST parseGenericSubmoduleDecl11();
-  bool tryParseDecl11(DeclItemAST &out);
+  DeclItemAST parseBitTypedVarOrMemDecl();
+  DeclItemAST parseIdentTypedVarOrMemDecl();
+  DeclItemAST parseGenericSubmoduleDecl();
+  bool tryParseExtendedDecl(DeclItemAST &out);
   std::unique_ptr<StmtAST> parseConstIfStmt();
   std::unique_ptr<StmtAST> parseConstForStmt();
-  std::unique_ptr<StmtAST> parseAttributedStmt11();
+  std::unique_ptr<StmtAST> parseAttributedStmt();
   bool startsCompoundMatchArmStmt() const;
   MatchStmtArmAST parseOneMatchStmtArm();
   std::unique_ptr<StmtAST> parseMatchStmt(std::vector<AttributeAST> attrs);
@@ -327,12 +327,12 @@ private:
   std::unique_ptr<PatternAST> parsePatternRangeBound();
   std::unique_ptr<PatternAST> parseMatchPatternItem();
   std::unique_ptr<PatternAST> parseMatchPattern();
-  std::unique_ptr<ExprAST> parseBitWidthCastExpr11();
-  std::unique_ptr<ExprAST> parseTypeQueryCall11(const Token &bt);
-  bool isStructLiteralAhead11() const;
+  std::unique_ptr<ExprAST> parseBitWidthCastExpr();
+  std::unique_ptr<ExprAST> parseTypeQueryCall(const Token &bt);
+  bool isStructLiteralAhead() const;
   std::unique_ptr<ExprAST>
-  parseStructLiteralExpr11(std::unique_ptr<ExprAST> typeExpr);
-  std::unique_ptr<ExprAST> tryParsePrimaryLead11();
+  parseStructLiteralExpr(std::unique_ptr<ExprAST> typeExpr);
+  std::unique_ptr<ExprAST> tryParsePrimaryLead();
 };
 
 } // namespace nsx::fe::parser_detail

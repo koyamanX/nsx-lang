@@ -2524,13 +2524,13 @@ def test_nsx_mcp_server_and_tools(nsx: Path, nsxc: Path) -> None:
 
 def test_edition_1_1_emit_nsl_and_mixed_deps(nsx: Path, nsxc: Path) -> None:
     """CLI-1.0-010, CLI-1.1-005, CLI-2.0-013, CLI-2.0-014: Edition 1.1 flags, mixed-edition deps, and --emit-nsl."""
-    with tempfile.TemporaryDirectory(prefix="nsx_cli_ed11_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_emit_nsl_") as tmp:
         root = Path(tmp)
         env = os.environ.copy()
         env["NSXC"] = str(nsxc)
 
-        ed11_src = root / "alu11.nsx"
-        ed11_src.write_text(
+        modern_src = root / "alu.nsx"
+        modern_src.write_text(
             "#[encoding(onehot)]\n"
             "enum Op {\n"
             "    Add,\n"
@@ -2538,12 +2538,12 @@ def test_edition_1_1_emit_nsl_and_mixed_deps(nsx: Path, nsxc: Path) -> None:
             "    Xor,\n"
             "}\n\n"
             "const W = 8;\n\n"
-            "declare Alu11 {\n"
+            "declare Alu {\n"
             "    input Op op;\n"
             "    input a[W], b[W];\n"
             "    output y[W];\n"
             "}\n\n"
-            "module Alu11 {\n"
+            "module Alu {\n"
             "    #[exhaustive]\n"
             "    y = match (op) {\n"
             "        Op::Add: a + b,\n"
@@ -2557,42 +2557,42 @@ def test_edition_1_1_emit_nsl_and_mixed_deps(nsx: Path, nsxc: Path) -> None:
         )
 
         # CLI-2.0-013: default edition 1.0 rejects Edition 1.1 syntax; --edition 1.1 / --edition=1.1 accepts; invalid rejected
-        assert _run([str(nsxc), "--check", str(ed11_src)]).returncode != 0
-        assert _run([str(nsxc), "--edition", "1.0", "--check", str(ed11_src)]).returncode != 0
-        assert _run([str(nsxc), "--edition", "1.1", "--check", str(ed11_src)]).returncode == 0
-        assert _run([str(nsxc), "--edition=1.1", "--check", str(ed11_src)]).returncode == 0
-        bad_ed = _run([str(nsxc), "--edition", "2.0", "--check", str(ed11_src)])
+        assert _run([str(nsxc), "--check", str(modern_src)]).returncode != 0
+        assert _run([str(nsxc), "--edition", "1.0", "--check", str(modern_src)]).returncode != 0
+        assert _run([str(nsxc), "--edition", "1.1", "--check", str(modern_src)]).returncode == 0
+        assert _run([str(nsxc), "--edition=1.1", "--check", str(modern_src)]).returncode == 0
+        bad_ed = _run([str(nsxc), "--edition", "2.0", "--check", str(modern_src)])
         assert bad_ed.returncode != 0 and bad_ed.stderr.strip()
 
         # CLI-2.0-014: --emit-nsl FILE, --emit-nsl=FILE, stdout '-', -E conflict, path collision, pure NSL + LEC
-        out_nsl = root / "alu11.nsl"
-        r_nsl = _run([str(nsxc), "--edition", "1.1", "--emit-nsl", str(out_nsl), str(ed11_src)])
+        out_nsl = root / "alu.nsl"
+        r_nsl = _run([str(nsxc), "--edition", "1.1", "--emit-nsl", str(out_nsl), str(modern_src)])
         assert r_nsl.returncode == 0 and out_nsl.is_file(), r_nsl.stderr
-        r_stdout = _run([str(nsxc), "--edition=1.1", "--emit-nsl=-", str(ed11_src)])
+        r_stdout = _run([str(nsxc), "--edition=1.1", "--emit-nsl=-", str(modern_src)])
         assert r_stdout.returncode == 0 and r_stdout.stdout == out_nsl.read_text(encoding="utf-8")
         # -E + --emit-nsl must fail
-        assert _run([str(nsxc), "-E", "--edition", "1.1", "--emit-nsl", str(root / "bad.nsl"), str(ed11_src)]).returncode != 0
+        assert _run([str(nsxc), "-E", "--edition", "1.1", "--emit-nsl", str(root / "bad.nsl"), str(modern_src)]).returncode != 0
         # Output path collision with input file or --output must fail without clobbering input
-        orig_txt = ed11_src.read_text(encoding="utf-8")
-        assert _run([str(nsxc), "--edition", "1.1", "--emit-nsl", str(ed11_src), str(ed11_src)]).returncode != 0
-        assert ed11_src.read_text(encoding="utf-8") == orig_txt
+        orig_txt = modern_src.read_text(encoding="utf-8")
+        assert _run([str(nsxc), "--edition", "1.1", "--emit-nsl", str(modern_src), str(modern_src)]).returncode != 0
+        assert modern_src.read_text(encoding="utf-8") == orig_txt
         same_out = root / "same.out"
-        assert _run([str(nsxc), "--edition", "1.1", "--output", str(same_out), "--emit-nsl", str(same_out), str(ed11_src)]).returncode != 0
+        assert _run([str(nsxc), "--edition", "1.1", "--output", str(same_out), "--emit-nsl", str(same_out), str(modern_src)]).returncode != 0
         # Pure NSL compiles under --compat=nsl (Edition 1.0) and proves equivalent via nsx lec --prove
         assert _run([str(nsxc), "--compat=nsl", "--check", str(out_nsl)]).returncode == 0
-        lec_r = _run([str(nsx), "lec", "--edition", "1.1", "--rhs-compat", "nsl", "--prove", str(ed11_src), str(out_nsl)], env=env)
+        lec_r = _run([str(nsx), "lec", "--edition", "1.1", "--rhs-compat", "nsl", "--prove", str(modern_src), str(out_nsl)], env=env)
         assert lec_r.returncode == 0, lec_r.stderr
 
         # CLI-1.0-010 & CLI-1.1-005: Mixed-edition dependency graph (1.0 dep using 'match' as identifier + 1.1 root)
-        dep10 = root / "legacy_dep"
-        (dep10 / "src").mkdir(parents=True)
-        (dep10 / "nsx.toml").write_text(
+        legacy_dep = root / "legacy_dep"
+        (legacy_dep / "src").mkdir(parents=True)
+        (legacy_dep / "nsx.toml").write_text(
             '[package]\nname = "legacy_dep"\nedition = "1.0"\n[build]\nsources = ["src/legacy.nsx"]\n',
             encoding="utf-8",
             newline="\n",
         )
         # 'match', 'in', and 'pub' are valid user identifiers in Edition 1.0, proving per-package independent edition!
-        (dep10 / "src" / "legacy.nsx").write_text(
+        (legacy_dep / "src" / "legacy.nsx").write_text(
             "declare LegacyCmp {\n"
             "    input lhs[8], ref_v[8];\n"
             "    output eq;\n"
@@ -2610,16 +2610,16 @@ def test_edition_1_1_emit_nsl_and_mixed_deps(nsx: Path, nsxc: Path) -> None:
             newline="\n",
         )
 
-        app11 = root / "modern_app"
-        (app11 / "src").mkdir(parents=True)
-        (app11 / "nsx.toml").write_text(
+        modern_app = root / "modern_app"
+        (modern_app / "src").mkdir(parents=True)
+        (modern_app / "nsx.toml").write_text(
             '[package]\nname = "modern_app"\nedition = "1.1"\n'
             '[build]\nsources = ["src/top.nsx"]\ntop = "ModernTop"\n'
             '[dependencies]\nlegacy_dep = { path = "../legacy_dep" }\n',
             encoding="utf-8",
             newline="\n",
         )
-        (app11 / "src" / "top.nsx").write_text(
+        (modern_app / "src" / "top.nsx").write_text(
             "import legacy_dep::LegacyCmp;\n"
             "enum Sel { Zero, Pass }\n"
             "declare ModernTop {\n"
@@ -2642,16 +2642,16 @@ def test_edition_1_1_emit_nsl_and_mixed_deps(nsx: Path, nsxc: Path) -> None:
             newline="\n",
         )
 
-        assert _run([str(nsx), "check"], cwd=app11, env=env).returncode == 0
-        assert _run([str(nsx), "lint", "--deny-warnings"], cwd=app11, env=env).returncode == 0
-        b_def = _run([str(nsx), "build", "--emit-nsl"], cwd=app11, env=env)
+        assert _run([str(nsx), "check"], cwd=modern_app, env=env).returncode == 0
+        assert _run([str(nsx), "lint", "--deny-warnings"], cwd=modern_app, env=env).returncode == 0
+        b_def = _run([str(nsx), "build", "--emit-nsl"], cwd=modern_app, env=env)
         assert b_def.returncode == 0, b_def.stderr
-        default_nsl = app11 / "target" / "modern_app.nsl"
-        assert default_nsl.is_file() and (app11 / "target" / "modern_app.sv").is_file()
+        default_nsl = modern_app / "target" / "modern_app.nsl"
+        assert default_nsl.is_file() and (modern_app / "target" / "modern_app.sv").is_file()
         assert _run([str(nsxc), "--compat=nsl", "--check", str(default_nsl)]).returncode == 0
 
         custom_nsl = root / "custom_out.nsl"
-        b_cust = _run([str(nsx), "build", f"--emit-nsl={custom_nsl}"], cwd=app11, env=env)
+        b_cust = _run([str(nsx), "build", f"--emit-nsl={custom_nsl}"], cwd=modern_app, env=env)
         assert b_cust.returncode == 0 and custom_nsl.is_file(), b_cust.stderr
         assert custom_nsl.read_text(encoding="utf-8") == default_nsl.read_text(encoding="utf-8")
 

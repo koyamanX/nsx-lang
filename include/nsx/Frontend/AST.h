@@ -314,7 +314,7 @@ struct ConstDeclAST {
   std::string packageName;
 };
 
-struct TypeSpec11AST {
+struct TypeSpecAST {
   bool isInteger = false;
   bool isBracketBits = false;
   std::string typeName;
@@ -324,7 +324,7 @@ struct TypeSpec11AST {
 };
 
 struct ConstFuncParamAST {
-  TypeSpec11AST type;
+  TypeSpecAST type;
   std::string name;
   SourceLoc loc;
 };
@@ -336,7 +336,7 @@ struct ConstFuncDefAST {
   std::vector<AttributeAST> attrs;
   std::vector<GenericParamAST> genericParams;
   std::vector<ConstFuncParamAST> params;
-  TypeSpec11AST returnType;
+  TypeSpecAST returnType;
   std::vector<std::unique_ptr<StmtAST>> stmts;
   std::string packageName;
   bool hasParseError = false;
@@ -681,7 +681,7 @@ struct ModuleAST {
   std::string packageName;
   bool hasParseError = false;
   bool hasCloseBrace = false;
-  bool isEdition11 = false;
+  LanguageEdition edition = LanguageEdition::V1_0;
 };
 
 struct SourceUnitAST {

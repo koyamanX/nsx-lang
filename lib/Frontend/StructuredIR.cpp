@@ -1210,8 +1210,14 @@ private:
     node->width = info.w.s;
     node->loc = e->loc;
     node->name = sym.displayName;
-    if (!sym.funcReturn.empty())
+    if (!sym.funcReturn.empty()) {
       node->returnSignalName = stripPrefixIfPresent(sym.funcReturn, prefix);
+      auto rit = elab_.syms_.find(sym.funcReturn);
+      if (rit != elab_.syms_.end() &&
+          rit->second.kind == SymbolEntry::Kind::StructVar) {
+        node->structTypeName = rit->second.structName;
+      }
+    }
     if (sym.isChildControl && e->callee &&
         e->callee->kind == ExprAST::Kind::MemberAccess) {
       auto rc =
@@ -1991,7 +1997,12 @@ private:
     const std::string &prefix = elab_.scopes_[fnSym.declScopeId].prefix;
     auto node = std::make_shared<StructuredStmt>();
     node->kind = StructuredStmt::Kind::ReturnStmt;
-    node->target.kind = StructuredAssignTarget::Kind::Signal;
+    if (retSym.kind == SymbolEntry::Kind::StructVar) {
+      node->target.kind = StructuredAssignTarget::Kind::WholeStruct;
+      node->target.structTypeName = retSym.structName;
+    } else {
+      node->target.kind = StructuredAssignTarget::Kind::Signal;
+    }
     node->target.name = stripPrefixIfPresent(fnSym.funcReturn, prefix);
     node->target.width = retSym.width;
     node->target.loc = st->loc;

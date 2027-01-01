@@ -48,13 +48,7 @@ REQUIRED_DOC_PAGES = tuple(
     for rel in _CORE_DOC_PAGES
 )
 
-STDLIB_PKG_MAP = {
-    "fifo": ("nsx_std_fifo", "stdlib/fifo"),
-    "arbiter": ("nsx_std_arbiter", "stdlib/arbiter"),
-    "sram": ("nsx_std_sram", "stdlib/sram"),
-    "sync": ("nsx_std_sync", "stdlib/sync"),
-    "io": ("nsx_std_io", "stdlib/io"),
-}
+STDLIB_PKG_MAP: dict[str, tuple[str, str]] = {}
 
 DIRECTIVE_RE = re.compile(r"<!--\s*nsx-doc-test:\s*(.*?)-->")
 FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")

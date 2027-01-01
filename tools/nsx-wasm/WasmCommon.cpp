@@ -777,6 +777,18 @@ std::string stripLeadingDotSlash(const std::string &path) {
   return path;
 }
 
+namespace {
+
+bool isValidStdlibPkgIdent(const std::string &pkg) {
+  if (pkg.empty() || pkg[0] < 'a' || pkg[0] > 'z')
+    return false;
+  return std::all_of(pkg.begin() + 1, pkg.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+  });
+}
+
+} // namespace
+
 void applyInferredStdlibPackageSettings(
     const std::vector<std::string> &normEntries, bool usedEditionFlag,
     PreprocessorOptions &ppOpts, CompileConfig &cfg) {
@@ -788,8 +800,7 @@ void applyInferredStdlibPackageSettings(
     if (slash == std::string::npos || slash == 7U)
       continue;
     const std::string pkg = rel.substr(7U, slash - 7U);
-    if (pkg == "fifo" || pkg == "arbiter" || pkg == "sram" || pkg == "sync" ||
-        pkg == "io") {
+    if (isValidStdlibPkgIdent(pkg)) {
       ppOpts.filePackages[rel] = "nsx_std_" + pkg;
       ppOpts.fileEditions[rel] = LanguageEdition::V1_1;
       hasStdlib = true;

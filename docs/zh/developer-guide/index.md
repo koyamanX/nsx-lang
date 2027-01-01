@@ -10,7 +10,6 @@ nsx-lang/
 ├── include/nsx/        # C++ 公共头文件（Frontend / Lint / Verify / Sim / Diagram / LSP / Driver）
 ├── lib/                # C++ 核心库实现（解析、语义分析、CIRCT/Debug SV 生成、Bitwuzla 验证等）
 ├── tools/              # 可执行工具（nsx / nsxc / nsxd / nsx-opt / nsx-wasm）
-├── stdlib/             # 标准硬件 IP 库（fifo / arbiter / sram / sync / io）
 ├── packages/ui/        # 公共可视化组件（@nsx/ui：电路图、波形、三向交叉探测）
 ├── wasm/               # 浏览器端 WebAssembly 引擎（@nsx/wasm）
 ├── web/                # 免安装 Web Studio（@nsx/web-studio）

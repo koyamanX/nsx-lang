@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Third-Party Notices
 
-Binary, editor extension, standard library, AI skill/plugin, and static web distributions of **nsx-lang** (`nsx`, `nsxc`, `nsxd`, `nsx-opt`, the bundled `firtool` executable, packaged standard library sources `share/nsx/stdlib/`, packaged Vim/Neovim & Emacs support `share/nsx/editors/`, packaged AI skill & plugin bundles `share/nsx/skills/` and `share/nsx/plugins/`, `vscode-nsx` `.vsix`, `@nsx/wasm`, `@nsx/ui`, **NSX Web Studio** `web/dist/`, and the static **NSX 1.0 Documentation** site `docs/.vitepress/dist/`) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
+Binary, editor extension, AI skill/plugin, and static web distributions of **nsx-lang** (`nsx`, `nsxc`, `nsxd`, `nsx-opt`, the bundled `firtool` executable, packaged Vim/Neovim & Emacs support `share/nsx/editors/`, packaged AI skill & plugin bundles `share/nsx/skills/` and `share/nsx/plugins/`, `vscode-nsx` `.vsix`, `@nsx/wasm`, `@nsx/ui`, **NSX Web Studio** `web/dist/`, and the static **NSX 1.0 Documentation** site `docs/.vitepress/dist/`) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
 
-> Note: `share/nsx/stdlib/`, `share/nsx/editors/`, `share/nsx/skills/`, `share/nsx/plugins/`, `@nsx/ui`, and the `vscode-nsx` (`.vsix`) extension archive consist solely of first-party **nsx-lang** code distributed under [LICENSE.md](../LICENSE.md) (`Apache-2.0`) and [NOTICE.md](../NOTICE.md), with zero bundled third-party runtime libraries.
+> Note: `share/nsx/editors/`, `share/nsx/skills/`, `share/nsx/plugins/`, `@nsx/ui`, and the `vscode-nsx` (`.vsix`) extension archive consist solely of first-party **nsx-lang** code distributed under [LICENSE.md](../LICENSE.md) (`Apache-2.0`) and [NOTICE.md](../NOTICE.md), with zero bundled third-party runtime libraries.
 
 ---
 

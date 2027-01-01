@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "nsx/Frontend/Edition11Lowering.h"
+#include "nsx/Frontend/FrontendLowering.h"
 #include "nsx/Frontend/StructuredIR.h"
 #include "SemaInternal.h"
 
@@ -1637,7 +1637,7 @@ bool takePureIntVal(
   auto ev = evalPureIntExpr(e, params);
   if (!ev)
     return false;
-  out = std::move(*ev);
+  out = *ev;
   return true;
 }
 
@@ -2152,7 +2152,7 @@ CoreProgram elaborateAndCheck(const SourceUnitAST &rawUnit,
   if (rawUnit.edition == LanguageEdition::V1_1 ||
       config.edition == LanguageEdition::V1_1) {
     loweredUnitStorage =
-        lowerEdition11SourceUnit(rawUnit, config, diag, reqIds);
+        lowerFrontendSourceUnit(rawUnit, config, diag, reqIds);
     if (diag.hasError)
       return prog;
     unitPtr = &loweredUnitStorage;
