@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 SAFETY_CODES: tuple[str, ...] = ("V6001", "V6002", "V6003", "V6004", "V6005")
 VALID_FORMAL_STATUSES: frozenset[str] = frozenset(
@@ -204,6 +205,249 @@ def stage_rv32x_workspace(rv32x_dir: Path, stage_dir: Path) -> Path:
     return staged_mmcspi / "src"
 
 
+def _load_manifest_sources(pkg_dir: Path) -> tuple[Path, ...]:
+    """nsx.toml の [build].sources を順序通りに解決して返す。"""
+    data = tomllib.loads((pkg_dir / "nsx.toml").read_text(encoding="utf-8"))
+    rels = data.get("build", {}).get("sources", [])
+    return tuple(pkg_dir / r for r in rels)
+
+
+def _pkg_flags(srcs: tuple[Path, ...], pkg: str, ed: str = "") -> tuple[str, ...]:
+    """指定ファイル群に対する --file-package（および任意の --file-edition）フラグ列を返す。"""
+    out: list[str] = []
+    for s in srcs:
+        if ed:
+            out.extend(("--file-edition", f"{s}={ed}"))
+        out.extend(("--file-package", f"{s}={pkg}"))
+    return tuple(out)
+
+
+def _stage_rv32x_sdram_ctrl(rv32x_dir: Path, stage_dir: Path) -> tuple[Path, ...]:
+    """SDRAM_Controler が初期化済みなら interface 端子を補完した一時コピーを作成する。"""
+    orig_dir = rv32x_dir / "FPGA" / "SDRAM_Controler"
+    if not (orig_dir / "SDRAM_CTR.inc").is_file():
+        return ()
+    dst = stage_dir / "sdram_ctrl"
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in orig_dir.iterdir():
+        if item.is_file() and item.suffix in {".nsl", ".inc"}:
+            shutil.copy2(item, dst / item.name)
+    ctr_inc = dst / "SDRAM_CTR.inc"
+    inc_txt = ctr_inc.read_text(encoding="utf-8")
+    patched = re.sub(
+        r"declare\s+SDRAM_CTR\s*\{",
+        "declare SDRAM_CTR interface {\n\tinput\tm_clock;\n\tinput\tp_reset;",
+        inc_txt,
+        count=1,
+    )
+    ctr_inc.write_text(patched, encoding="utf-8")
+    return (dst / "ASYNCRX.nsl", dst / "ASYNCTX.nsl", dst / "SDRAM_CTR.nsl")
+
+
+def _collect_rv32x_edition11_targets(
+    repo_root: Path,
+    rv32x_dir: Path,
+    staged_mmcspi_src: Path,
+    stage_dir: Path,
+    mod_bound: int,
+    bundle_bound: int,
+) -> tuple[list[VerifyTarget], list[dict[str, str]]]:
+    """Edition 1.1 パッケージ構成の rv32x_dev 検証ターゲット群を構築する。"""
+    stdlib_fifo = (repo_root / "stdlib" / "fifo" / "src" / "fifo.nsx",)
+    core_srcs = _load_manifest_sources(rv32x_dir / "core")
+    integ_srcs = _load_manifest_sources(rv32x_dir / "integration")
+    mmcspi_srcs = tuple(sorted(staged_mmcspi_src.glob("*.nsl")))
+    sim_top_src = (rv32x_dir / "simulation" / "rv32x_simulation.nsx",)
+    bram_srcs = (
+        rv32x_dir / "FPGA" / "bram" / "bootrom_bram.nsx",
+        rv32x_dir / "FPGA" / "bram" / "mainmem.nsx",
+    )
+    pll_srcs = (rv32x_dir / "FPGA" / "pll" / "pll.nsx",)
+
+    base_11 = ("--edition", "1.1", "--reset-polarity", "active-low")
+    core_flags = (*base_11, "-DSIM", *_pkg_flags(core_srcs, "rv32x_core"))
+    soc_srcs = (*mmcspi_srcs, *stdlib_fifo, *core_srcs, *integ_srcs)
+    soc_flags = (
+        *base_11,
+        "-DSIM",
+        f"-I{staged_mmcspi_src}",
+        *_pkg_flags(mmcspi_srcs, "mmcspi", "1.0"),
+        *_pkg_flags(stdlib_fifo, "nsx_std_fifo"),
+        *_pkg_flags(core_srcs, "rv32x_core"),
+        *_pkg_flags(integ_srcs, "rv32x_integration"),
+    )
+
+    tlb_srcs = (rv32x_dir / "core" / "isa.nsx", rv32x_dir / "core" / "tlb.nsx")
+    tlb_flags = (*base_11, "-DSIM", *_pkg_flags(tlb_srcs, "rv32x_core"))
+
+    targets: list[VerifyTarget] = [
+        VerifyTarget(
+            submodule="rv32x",
+            label="core:Tlb",
+            kind="module",
+            sources=tlb_srcs,
+            flags=(*tlb_flags, "--top", "Tlb"),
+            bound=mod_bound,
+            cwd=stage_dir,
+        )
+    ]
+    for mod in (
+        "reg32",
+        "mul32",
+        "div32",
+        "munit32",
+        "btb",
+        "iqueue",
+        "ptw",
+        "cache",
+        "ifetch_unit",
+        "load_store_unit",
+        "csr32",
+        "rv32x5p",
+    ):
+        targets.append(
+            VerifyTarget(
+                submodule="rv32x",
+                label=f"core:{mod}",
+                kind="module",
+                sources=core_srcs,
+                flags=(*core_flags, "--top", mod),
+                bound=mod_bound,
+                cwd=stage_dir,
+            )
+        )
+    for mod in ("bootrom", "clint", "plic", "mmio_dev"):
+        targets.append(
+            VerifyTarget(
+                submodule="rv32x",
+                label=f"integration:{mod}",
+                kind="module",
+                sources=soc_srcs,
+                flags=(*soc_flags, "--top", mod),
+                bound=mod_bound,
+                cwd=stage_dir,
+            )
+        )
+    for src in mmcspi_srcs:
+        targets.append(
+            VerifyTarget(
+                submodule="rv32x",
+                label=f"integration/mmcspi/src/{src.name}",
+                kind="module",
+                sources=(src,),
+                flags=("--reset-polarity", "active-low", f"-I{staged_mmcspi_src}"),
+                bound=mod_bound,
+                cwd=stage_dir,
+            )
+        )
+
+    fpga_bram_top = (
+        rv32x_dir / "FPGA" / "debug_display.nsx",
+        rv32x_dir / "FPGA" / "top_bram.nsx",
+        rv32x_dir / "FPGA" / "top.nsx",
+    )
+    fpga_common = (
+        *base_11,
+        f"-I{staged_mmcspi_src}",
+        "-DCV",
+        "-DDE10_lite",
+        "-DCPU_FREQ=40000000",
+        "-DPLL_DIV=5",
+        "-DPLL_MUL=4",
+        *_pkg_flags(mmcspi_srcs, "mmcspi", "1.0"),
+        *_pkg_flags(stdlib_fifo, "nsx_std_fifo"),
+        *_pkg_flags(core_srcs, "rv32x_core"),
+        *_pkg_flags(bram_srcs, "fpga_bram"),
+        *_pkg_flags(pll_srcs, "fpga_pll"),
+        *_pkg_flags(integ_srcs, "rv32x_integration"),
+    )
+
+    bundles: list[tuple[str, tuple[str, ...], tuple[Path, ...]]] = [
+        ("bundle:rv32x_core", (*core_flags, "--top", "rv32x_core"), core_srcs),
+        (
+            "bundle:rv32x_integration",
+            (*soc_flags, "--top", "rv32x_integration"),
+            soc_srcs,
+        ),
+        (
+            "bundle:rv32x_simulation",
+            (
+                *soc_flags,
+                *_pkg_flags(sim_top_src, "rv32x_simulation"),
+                "--target",
+                "sim",
+                "--top",
+                "rv32x_simulation",
+            ),
+            (*soc_srcs, *sim_top_src),
+        ),
+        (
+            "bundle:fpga_top_bram",
+            (
+                *fpga_common,
+                *_pkg_flags(fpga_bram_top, "rv32x_fpga"),
+                "-DBRAM",
+                "--top",
+                "top",
+            ),
+            (*mmcspi_srcs, *stdlib_fifo, *core_srcs, *bram_srcs, *pll_srcs, *integ_srcs, *fpga_bram_top),
+        ),
+    ]
+
+    skipped = [
+        {
+            "submodule": "rv32x",
+            "file": "FPGA/sim/topsd_sim.nsx",
+            "reason": "upstream scratch testbench includes non-existent mmcspi_slave.h",
+        }
+    ]
+    sdram_srcs = _stage_rv32x_sdram_ctrl(rv32x_dir, stage_dir)
+    if sdram_srcs:
+        fpga_sdram_top = (
+            rv32x_dir / "FPGA" / "debug_display.nsx",
+            rv32x_dir / "FPGA" / "top_sdram.nsx",
+            rv32x_dir / "FPGA" / "top.nsx",
+        )
+        bundles.append(
+            (
+                "bundle:fpga_top_sdram",
+                (
+                    *fpga_common,
+                    f"-I{stage_dir / 'sdram_ctrl'}",
+                    *_pkg_flags(sdram_srcs, "sdram_ctrl", "1.0"),
+                    *_pkg_flags(fpga_sdram_top, "rv32x_fpga"),
+                    "-DSDRAM",
+                    "--top",
+                    "top",
+                ),
+                (
+                    *mmcspi_srcs,
+                    *sdram_srcs,
+                    *stdlib_fifo,
+                    *core_srcs,
+                    *bram_srcs,
+                    *pll_srcs,
+                    *integ_srcs,
+                    *fpga_sdram_top,
+                ),
+            )
+        )
+
+    for label, bflags, bsrcs in bundles:
+        targets.append(
+            VerifyTarget(
+                submodule="rv32x",
+                label=label,
+                kind="bundle",
+                sources=bsrcs,
+                flags=bflags,
+                bound=bundle_bound,
+                cwd=stage_dir,
+            )
+        )
+    return targets, skipped
+
+
 def collect_rv32x_targets(
     repo_root: Path,
     stage_dir: Path,
@@ -225,6 +469,15 @@ def collect_rv32x_targets(
         )
 
     staged_mmcspi_src = stage_rv32x_workspace(rv32x_dir, stage_dir)
+    if (rv32x_dir / "core" / "nsx.toml").is_file():
+        return _collect_rv32x_edition11_targets(
+            repo_root,
+            rv32x_dir,
+            staged_mmcspi_src,
+            stage_dir,
+            mod_bound,
+            bundle_bound,
+        )
     common_flags = (
         "--compat",
         "nsl",

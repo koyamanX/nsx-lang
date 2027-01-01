@@ -674,6 +674,42 @@ bool testEdition11Phase4PackagesAndImports() {
   return testEdition11PureNslRecompile(pureNsl, 1);
 }
 
+bool testEdition11MultiHopPackageRootInference() {
+  PreprocessorOptions pp;
+  pp.edition = LanguageEdition::V1_1;
+  pp.filePackages["leaf.nsx"] = "leaf_pkg";
+  pp.filePackages["mid.nsx"] = "mid_pkg";
+  pp.filePackages["top.nsx"] = "top_pkg";
+  DiagnosticEngine diag;
+  std::vector<std::string> reqs;
+  SourceUnitAST uLeaf = parseSingleSourceSyntax(
+      "leaf.nsx", "pub const BASE = 8'd5;\n", pp, diag, reqs);
+  SourceUnitAST uMid = parseSingleSourceSyntax(
+      "mid.nsx",
+      "import leaf_pkg::BASE;\n"
+      "pub const MID_VAL = BASE + 8'd2;\n",
+      pp, diag, reqs);
+  SourceUnitAST uTop = parseSingleSourceSyntax(
+      "top.nsx",
+      "import mid_pkg::MID_VAL;\n"
+      "declare TopGeneric<const BIAS = 1> { input x[8]; output y[8]; }\n"
+      "module TopGeneric<const BIAS = 1> { y = x + MID_VAL + 8'(BIAS); }\n",
+      pp, diag, reqs);
+  CHECK(!diag.hasError);
+  SourceUnitAST merged;
+  mergeSourceUnitInto(merged, std::move(uLeaf));
+  mergeSourceUnitInto(merged, std::move(uMid));
+  mergeSourceUnitInto(merged, std::move(uTop));
+
+  CompileConfig cfg;
+  cfg.edition = LanguageEdition::V1_1;
+  CoreProgram prog = elaborateAndCheck(merged, cfg, diag, reqs);
+  CHECK(!diag.hasError);
+  CHECK(prog.modules.size() == 1);
+  CHECK(prog.modules[0].name == "TopGeneric");
+  return true;
+}
+
 } // namespace
 
 int main() {
@@ -694,6 +730,8 @@ int main() {
   if (!testEdition11Phase3GenericsAndProtocols())
     return 1;
   if (!testEdition11Phase4PackagesAndImports())
+    return 1;
+  if (!testEdition11MultiHopPackageRootInference())
     return 1;
   std::cout << "nsx-unit-tests: all checks passed\n";
   return 0;

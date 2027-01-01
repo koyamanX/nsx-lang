@@ -207,8 +207,26 @@ private:
 };
 
 std::string Edition11PackageResolver::determineRootPackage() const {
-  if (!unit_.imports.empty() && !unit_.imports.front().packageName.empty())
-    return unit_.imports.front().packageName;
+  if (!unit_.imports.empty()) {
+    std::unordered_set<std::string> importedPkgs;
+    for (const auto &imp : unit_.imports) {
+      if (!imp.targetPackage.empty())
+        importedPkgs.insert(imp.targetPackage);
+    }
+    std::string unimportedImporter;
+    std::string lastImporter;
+    for (const auto &imp : unit_.imports) {
+      if (imp.packageName.empty())
+        continue;
+      lastImporter = imp.packageName;
+      if (importedPkgs.count(imp.packageName) == 0)
+        unimportedImporter = imp.packageName;
+    }
+    if (!unimportedImporter.empty())
+      return unimportedImporter;
+    if (!lastImporter.empty())
+      return lastImporter;
+  }
   std::string lastPkg;
   for (const auto &[kind, idx] : unit_.order) {
     std::string pkg;
