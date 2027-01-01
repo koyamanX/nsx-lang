@@ -736,6 +736,7 @@ NSX-8.10-001,1,cases/packages/imports/packages-import-pub-and-same-pkg.nsx,,
 NSX-8.10-002,2,cases/packages/imports/packages-import-pub-and-same-pkg.nsx / cases/packages/imports/packages-private-import-reject.nsx,,
 NSX-8.10-003,3,cases/packages/imports/packages-import-pub-and-same-pkg.nsx / cases/packages/imports/packages-private-import-reject.nsx / cases/packages/imports/packages-unknown-pkg-or-sym-reject.nsx,,
 NSX-8.10-004,2,cases/packages/imports/packages-import-conflict-reject.nsx / cases/packages/imports/packages-import-pub-and-same-pkg.nsx,,
+NSX-8.11-001,3,cases/control/procedures/proc-formal-direct-write-reject.nsx / cases/control/procedures/proc-formal-ownership-valid.nsx / cases/control/procedures/proc-formal-shared-reg-reject.nsx,,
 NSX-A.1-001,0,,適用範囲,本文または付録Aを適用する条件を定める。個々の構文・意味にはそれぞれのIDでケースを対応させた。
 NSX-A.1-002,0,,適用範囲,本文または付録Aを適用する条件を定める。個々の構文・意味にはそれぞれのIDでケースを対応させた。
 EBNF-031,4,cases/syntax/declarations/g15-emptyfile.nsx / cases/syntax/declarations/g15-normaltrail.nsx / cases/syntax/declarations/g15-trunc.nsx / cases/syntax/declarations/module-sequence.nsx,,

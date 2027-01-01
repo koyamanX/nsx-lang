@@ -163,7 +163,37 @@ void collectCalleeSymbolDeps(
 
 } // namespace
 
+void ModuleElaborator::checkProcFormalRegOwnership() {
+  if (procFormalOwner_.empty())
+    return;
+  std::set<std::tuple<std::string, unsigned, unsigned, std::string>> reported;
+  for (const auto &[regFq, ownerProcFq] : procFormalOwner_) {
+    auto wit = regWrites_.find(regFq);
+    if (wit == regWrites_.end())
+      continue;
+    for (const auto &w : wit->second) {
+      if (w.isProcFormalWrite)
+        continue;
+      auto key =
+          std::make_tuple(w.loc.file, w.loc.line, w.loc.column, ownerProcFq);
+      if (!reported.insert(key).second)
+        continue;
+      // @req NSX-8.11-001
+      addReq("NSX-8.11-001");
+      std::string regDisp = displayNameFor(regFq);
+      std::string ownerDisp = displayNameFor(ownerProcFq);
+      diag_.error("E4012", "sema", w.loc,
+                  "register '" + regDisp + "' is owned by 'proc_name " +
+                      ownerDisp +
+                      "' and cannot be written directly outside calling '" +
+                      ownerDisp + "'",
+                  "NSX-8.11-001");
+    }
+  }
+}
+
 void ModuleElaborator::checkWriteConflicts() {
+  checkProcFormalRegOwnership();
   // 4. Static parallel duplicate write checks (E4031, E4032, E4033) & comb cycles (E4030).
   // @req NSX-5.3-006
   addReqOnce("NSX-5.3-006");

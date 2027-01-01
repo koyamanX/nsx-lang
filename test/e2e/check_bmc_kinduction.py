@@ -315,6 +315,146 @@ module SafeAll {
     ), f"Expected 3-step k-induction proof on pipelined memory read: {rep_k4['properties']}"
 
 
+def check_proc_pipeline_houdini_and_onehot(
+    exe: Path, nsxc: Path | None, tmp: Path
+) -> None:
+    # Edition 1.1 multi-stage proc_name pipeline with monotonic boot flag,
+    # arbitrary-wait stage, multi-caller wb_stage(wb_reg), and shared func_self.
+    # Proves at k <= 1 via Houdini control-exclusion lemmas and lowers proc
+    # formal registers without 'bx/'hx conflict muxes in synth SV.
+    pipe_src = tmp / "proc_pipe_houdini.nsx"
+    pipe_src.write_text(
+        """\
+declare ProcPipeHoudini {
+    input ready;
+    input branch_en;
+    input din[8];
+    output bus_req;
+    output bus_addr_o[8];
+    output res_o[8];
+}
+module ProcPipeHoudini {
+    reg booted = 1'b0;
+    reg pc[8] = 8'd0;
+    reg wb_reg[8] = 8'd0;
+    reg out_r[8] = 8'd0;
+    proc_name fetch_stage(pc);
+    proc_name wait_stage();
+    proc_name wb_stage(wb_reg);
+    wire bus_addr[8];
+    func_self issue(bus_addr);
+
+    if (~booted) {
+        booted := 1'b1;
+        fetch_stage(8'd1);
+    }
+
+    proc fetch_stage {
+        issue(pc);
+        if (branch_en) {
+            wait_stage();
+        } else {
+            wb_stage(pc + din);
+        }
+    }
+
+    proc wait_stage {
+        issue(pc ^ 8'hFF);
+        if (ready) {
+            wb_stage(din);
+        }
+    }
+
+    proc wb_stage {
+        out_r := wb_reg;
+        fetch_stage(pc + 8'd1);
+    }
+
+    bus_req = issue;
+    bus_addr_o = if (issue) bus_addr else 8'd0;
+    res_o = out_r;
+}
+""",
+        encoding="utf-8",
+    )
+    rc, rep, diags, _ = run_verify(
+        exe,
+        [pipe_src],
+        tmp,
+        "proc_pipe_houdini",
+        bound=8,
+        prove=True,
+        extra_args=["--edition", "1.1"],
+    )
+    assert rc == 0, f"Expected PROVED on ProcPipeHoudini: {json.dumps(rep, indent=2)}"
+    assert rep["overall_status"] == "PROVED"
+    assert rep["passed"] is True
+    assert diags == []
+    kinds_seen = {p["kind"] for p in rep["properties"]}
+    assert "reg_write_conflict" in kinds_seen
+    assert "multi_driver_conflict" in kinds_seen
+    assert all(p["status"] == "PROVED" for p in rep["properties"])
+    assert all(p["bound_checked"] == 8 for p in rep["properties"])
+
+    if nsxc is not None and nsxc.is_file():
+        out_sv = tmp / "proc_pipe_houdini_synth.sv"
+        r_sv = subprocess.run(
+            [str(nsxc), "--edition", "1.1", "--output", str(out_sv), str(pipe_src)],
+            capture_output=True,
+            text=True,
+        )
+        assert r_sv.returncode == 0, r_sv.stderr
+        sv_text = out_sv.read_text(encoding="utf-8")
+        assert "wb_reg" in sv_text
+        assert "'bx" not in sv_text and "'hx" not in sv_text, (
+            "Expected 1-hot OR-tree lowering without 'x conflict mux for proc "
+            f"formal registers:\n{sv_text}"
+        )
+
+    # Concurrent .invoke collision on wb_stage(wb_reg) must still be caught!
+    bad_pipe_src = tmp / "proc_pipe_collide.nsx"
+    bad_pipe_src.write_text(
+        """\
+declare ProcPipeCollide {
+    input c1;
+    input c2;
+    input a[8];
+    input b[8];
+    output y[8];
+}
+module ProcPipeCollide {
+    reg wb_reg[8] = 8'd0;
+    proc_name wb_stage(wb_reg);
+    if (c1) wb_stage.invoke(a);
+    if (c2) wb_stage.invoke(b);
+    proc wb_stage {
+        finish();
+    }
+    y = wb_reg;
+}
+""",
+        encoding="utf-8",
+    )
+    rc_bad, rep_bad, diags_bad, _ = run_verify(
+        exe,
+        [bad_pipe_src],
+        tmp,
+        "proc_pipe_collide",
+        bound=4,
+        prove=True,
+        extra_args=["--edition", "1.1"],
+    )
+    assert rc_bad != 0
+    assert rep_bad["overall_status"] == "VIOLATED"
+    assert any(
+        p["kind"] == "reg_write_conflict"
+        and p["req_id"] == "NSX-3.2-018"
+        and p["status"] == "SAT"
+        for p in rep_bad["properties"]
+    )
+    assert any(d["code"] == "V6001" for d in diags_bad)
+
+
 def check_cli_edge_cases(
     standalone: Path | None, nsxc: Path | None, tmp: Path
 ) -> None:
@@ -432,6 +572,9 @@ def main() -> None:
             check_sim_runtime_hazards(exe, sub)
             check_reg_equal_val_and_delayed_cycle(exe, sub)
             check_multi_driver_and_safe_proofs(exe, sub)
+            check_proc_pipeline_houdini_and_onehot(
+                exe, args.nsxc if idx == 0 else None, sub
+            )
         check_cli_edge_cases(
             args.standalone if args.standalone.is_file() else None,
             args.nsxc,

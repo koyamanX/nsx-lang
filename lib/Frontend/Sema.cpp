@@ -446,6 +446,8 @@ void ModuleElaborator::flushCoreRegs(CoreModule &out, size_t &emittedRegIdx) {
     cr.hasReset = sym.hasReset;
     cr.powerOnZero = sym.powerOnZero;
     cr.isFsmState = sym.isFsmState;
+    cr.isProcActive = sym.isProcActive;
+    cr.isProcFormalReg = sym.isProcFormalReg;
     cr.displayName = sym.displayName;
     cr.fsmStateNames = sym.fsmStateNames;
     cr.rawFsmTransitions = sym.rawFsmTransitions;

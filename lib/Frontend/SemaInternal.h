@@ -134,6 +134,8 @@ struct SymbolEntry {
   bool hasSimReset = true;
   bool powerOnZero = false;
   bool isFsmState = false;
+  bool isProcActive = false;
+  bool isProcFormalReg = false;
   bool funcHasBody = false;
   bool procHasBody = false;
   bool stateHasBody = false;
@@ -161,6 +163,7 @@ struct RawGuardedStmt {
   std::vector<CondTerm> conds;
   GuardPathKey pathKey;
   bool dead = false;
+  bool isProcFormalWrite = false;
   const ExprAST *rhs = nullptr;
   unsigned rhsScopeId = 0;
   SourceLoc loc;
@@ -527,6 +530,7 @@ private:
   FsmOwner currentRegionOwner_ = FsmOwner::Module;
   std::map<std::string, ProcRuntimeInfo> procs_;
   std::vector<std::string> procOrder_;
+  std::unordered_map<std::string, std::string> procFormalOwner_;
   std::vector<SeqStepFFInfo> seqStepFFs_;
   std::vector<ProcWaitFFInfo> procWaitFFs_;
   SeqScopeCtx *activeSeqCtx_ = nullptr;
@@ -588,6 +592,15 @@ private:
            decl_.hasParseError;
   }
 
+  bool isEdition11Strict(unsigned scopeId) const {
+    const ModuleAST *m =
+        (scopeId < scopes_.size() && scopes_[scopeId].mod)
+            ? scopes_[scopeId].mod
+            : &mod_;
+    return m->edition == LanguageEdition::V1_1 &&
+           config_.compatMode != CompatMode::Nsl;
+  }
+
   bool isIndexingScope(unsigned scopeId) const {
     return index_ != nullptr && scopeId == indexingScopeId_;
   }
@@ -628,6 +641,7 @@ private:
   // Top-level phases orchestrated by run()
   void registerTopScopeAndPorts(CoreModule &out);
   void checkWriteConflicts();
+  void checkProcFormalRegOwnership();
   void buildFuncDrives(
       std::unordered_map<std::string, std::vector<CoreGuardedValue>> &funcDrives);
   void prepareOutputShadowsAndSortWires(
@@ -740,6 +754,9 @@ private:
                                unsigned depth, unsigned wordW,
                                SymbolEntry &entry);
   void registerProcNameDecl(const DeclItemAST &d, unsigned scopeId);
+  void bindProcFormalReg(const std::string &pnFq, const std::string &pn,
+                         const std::string &procName, const SourceLoc &ploc,
+                         unsigned scopeId);
   std::vector<std::string> collectProcFormalRegs(const ControlPortDeclAST &pr,
                                                  unsigned scopeId);
   void registerStateNameDecl(const DeclItemAST &d, unsigned scopeId);

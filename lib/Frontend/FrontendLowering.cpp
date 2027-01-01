@@ -3139,6 +3139,7 @@ void FrontendLowerer::processTopModule(const ModuleAST &m,
 
   ModuleAST outM;
   outM.name = m.name;
+  outM.edition = m.edition;
   outM.loc = m.loc;
   outM.endLoc = m.endLoc;
   outM.hasParseError = m.hasParseError;

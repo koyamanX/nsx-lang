@@ -134,6 +134,8 @@ struct CoreReg {
   bool initHasZ = false;
   bool powerOnZero = false;
   bool isFsmState = false;
+  bool isProcActive = false;
+  bool isProcFormalReg = false;
   std::string displayName;
   std::string clockSignal;
   std::string resetSignal;

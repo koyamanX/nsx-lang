@@ -1013,6 +1013,85 @@ bool pruneNonInductiveCandidates(
   return removedAny;
 }
 
+bool isMonotonicBootFlag(const CoreReg &r, bool &initZeroOut) {
+  if (r.isProcActive || r.isFsmState || r.width != 1U || !r.hasReset ||
+      !r.hasInit || r.initHasZ || r.writes.empty()) {
+    return false;
+  }
+  std::string initHex = canonicalLowerHex(r.initHexVal);
+  if (initHex != "0" && initHex != "1")
+    return false;
+  const char *targetVal = (initHex == "0") ? "1" : "0";
+  for (const auto &w : r.writes) {
+    if (!w.value || w.value->kind != CoreExpr::Kind::Const || w.value->hasX ||
+        w.value->hasZ || canonicalLowerHex(w.value->hexVal) != targetVal) {
+      return false;
+    }
+  }
+  initZeroOut = (initHex == "0");
+  return true;
+}
+
+EncodedProperty makeAuxLemma(SMTEncoder &enc, const CoreReg &regA,
+                             const CoreReg &regB, bool invertA) {
+  auto &tm = enc.termManager();
+  unsigned nCyc = enc.numCycles();
+  EncodedProperty p;
+  p.cycleBadTerms.reserve(nCyc);
+  for (unsigned c = 0; c < nCyc; ++c) {
+    DualBool nr = enc.getResetInactive(c, regA.resetSignal);
+    DualBool ba = enc.bv1ToBool(enc.getSignalDual(c, regA.name));
+    if (invertA) {
+      ba = {tm.mk_term(bitwuzla::Kind::NOT, {ba.term}),
+            "(not " + ba.smt2 + ")"};
+    }
+    DualBool bb = enc.bv1ToBool(enc.getSignalDual(c, regB.name));
+    p.cycleBadTerms.push_back(makeAnd(tm, nr, makeAnd(tm, ba, bb)).term);
+  }
+  return p;
+}
+
+std::vector<EncodedProperty>
+buildAuxControlMutexLemmas(const CoreModule &mod, SMTEncoder &enc) {
+  constexpr size_t kMaxAuxProcActRegs = 64U;
+  constexpr size_t kMaxAuxBootRegs = 16U;
+  std::vector<const CoreReg *> procActRegs;
+  std::vector<std::pair<const CoreReg *, bool>> bootFlags;
+  for (const auto &r : mod.registers) {
+    if (!enc.hasSignal(0, r.name))
+      continue;
+    if (r.isProcActive && r.width == 1U && r.hasReset && r.hasInit &&
+        !r.initHasZ && canonicalLowerHex(r.initHexVal) == "0") {
+      if (procActRegs.size() < kMaxAuxProcActRegs)
+        procActRegs.push_back(&r);
+      continue;
+    }
+    bool initZero = false;
+    if (bootFlags.size() < kMaxAuxBootRegs && isMonotonicBootFlag(r, initZero))
+      bootFlags.emplace_back(&r, initZero);
+  }
+  std::vector<EncodedProperty> aux;
+  for (size_t i = 0; i < procActRegs.size(); ++i) {
+    for (size_t j = i + 1U; j < procActRegs.size(); ++j) {
+      if (procActRegs[i]->clockSignal != procActRegs[j]->clockSignal ||
+          procActRegs[i]->resetSignal != procActRegs[j]->resetSignal) {
+        continue;
+      }
+      aux.push_back(makeAuxLemma(enc, *procActRegs[i], *procActRegs[j], false));
+    }
+  }
+  for (const auto &[bReg, initZero] : bootFlags) {
+    for (const CoreReg *actReg : procActRegs) {
+      if (bReg->clockSignal != actReg->clockSignal ||
+          bReg->resetSignal != actReg->resetSignal) {
+        continue;
+      }
+      aux.push_back(makeAuxLemma(enc, *bReg, *actReg, initZero));
+    }
+  }
+  return aux;
+}
+
 void runKInductionPhase(const CoreModule &mod, unsigned maxBound,
                         std::vector<PropertyVerificationResult> &results) {
   std::vector<size_t> pending;
@@ -1034,6 +1113,7 @@ void runKInductionPhase(const CoreModule &mod, unsigned maxBound,
   enc.unrollModule(mod, uOpts);
 
   auto encoded = buildAllSafetyProperties(mod, enc);
+  const size_t numUserProps = encoded.size();
   bitwuzla::Options bOpts;
   bitwuzla::Bitwuzla solver(tm, bOpts);
   for (const auto &c : enc.constraints())
@@ -1042,6 +1122,7 @@ void runKInductionPhase(const CoreModule &mod, unsigned maxBound,
   const bool hasState = !mod.registers.empty() || !mod.memories.empty();
   const unsigned maxK = hasState ? maxBound : 0U;
   std::vector<size_t> proved;
+  bool auxSeeded = false;
 
   for (unsigned k = 0; k <= maxK && !pending.empty(); ++k) {
     if (k > 0U && hasState) {
@@ -1049,11 +1130,23 @@ void runKInductionPhase(const CoreModule &mod, unsigned maxBound,
         solver.assert_formula(buildStateDistinctTerm(mod, enc, i, k));
     }
     std::vector<size_t> closedSet = pending;
+    if (k == 1U && !auxSeeded) {
+      auxSeeded = true;
+      auto aux = buildAuxControlMutexLemmas(mod, enc);
+      for (auto &lemma : aux) {
+        closedSet.push_back(encoded.size());
+        encoded.push_back(std::move(lemma));
+      }
+    }
     (void)pruneNonInductiveCandidates(tm, solver, encoded, k, proved,
                                       closedSet);
     if (closedSet.empty())
       continue;
     std::unordered_set<size_t> newlyProved(closedSet.begin(), closedSet.end());
+    for (size_t idx : closedSet) {
+      if (idx >= numUserProps)
+        proved.push_back(idx);
+    }
     std::vector<size_t> stillPending;
     for (size_t idx : pending) {
       if (newlyProved.count(idx) > 0U) {
@@ -1227,9 +1320,34 @@ ModuleVerificationResult verifyCoreModule(const CoreModule &mod,
   res.proveMode = opts.prove;
   res.bound = opts.bound;
 
-  runBmcPhase(mod, opts, res.properties, res.smt2);
-  if (opts.prove)
-    runKInductionPhase(mod, opts.bound, res.properties);
+  bool resolvedByFastPass = false;
+  if (opts.prove && !opts.emitSmt2 && opts.bound > 1U) {
+    VerifyOptions fastOpts = opts;
+    fastOpts.bound = 1U;
+    std::vector<PropertyVerificationResult> fastProps;
+    std::string unusedSmt2;
+    runBmcPhase(mod, fastOpts, fastProps, unusedSmt2);
+    runKInductionPhase(mod, 1U, fastProps);
+    bool anyFastInconclusive = false;
+    for (const auto &p : fastProps) {
+      if (p.status == PropertyStatus::Inconclusive) {
+        anyFastInconclusive = true;
+        break;
+      }
+    }
+    if (!anyFastInconclusive) {
+      for (auto &p : fastProps)
+        p.boundChecked = opts.bound;
+      res.properties = std::move(fastProps);
+      resolvedByFastPass = true;
+    }
+  }
+
+  if (!resolvedByFastPass) {
+    runBmcPhase(mod, opts, res.properties, res.smt2);
+    if (opts.prove)
+      runKInductionPhase(mod, opts.bound, res.properties);
+  }
 
   bool anyViolated = false;
   bool anyInconclusive = false;

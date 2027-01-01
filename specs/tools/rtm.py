@@ -112,7 +112,7 @@ def classify_id(item_id):
             or (section == "8.8" and seq == 4)
         ):
             return "D", 3
-        if section in {"8.2", "8.5", "8.6", "8.7", "8.8", "8.9", "8.10"}:
+        if section in {"8.2", "8.5", "8.6", "8.7", "8.8", "8.9", "8.10", "8.11"}:
             return "S", 4
         return "S", 2
 
