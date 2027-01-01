@@ -2,6 +2,7 @@
 import type { Theme } from 'vitepress';
 import DefaultTheme from 'vitepress/theme';
 import StudioLink from './components/StudioLink.vue';
+import DocStructureTable from './components/DocStructureTable.vue';
 import Layout from './Layout.vue';
 import './custom.css';
 
@@ -48,6 +49,7 @@ const theme: Theme = {
   Layout,
   enhanceApp({ app }) {
     app.component('StudioLink', StudioLink);
+    app.component('DocStructureTable', DocStructureTable);
     installLocaleSwitcherPersistence();
   },
 };

@@ -30,7 +30,6 @@ export interface StudioChromeCopy {
   tabWaveform: string;
   tabVisual: string;
   tabSv: string;
-  tabSplit: string;
   svHeader: string;
   diagEmpty: string;
   verifyEmpty: string;
@@ -70,7 +69,6 @@ export const STUDIO_CHROME_COPY: Record<StudioLocale, StudioChromeCopy> = {
     tabWaveform: '波形',
     tabVisual: '図 + 波形',
     tabSv: 'SystemVerilog (-O0)',
-    tabSplit: '分割表示',
     svHeader: '1:1 可読 SystemVerilog 変換プレビュー (-O0 Debug)',
     diagEmpty: 'コンパイルエラーおよび Lint 品質警告（W5001〜W5005）はありません。',
     verifyEmpty:
@@ -110,7 +108,6 @@ export const STUDIO_CHROME_COPY: Record<StudioLocale, StudioChromeCopy> = {
     tabWaveform: 'Waveform',
     tabVisual: 'Diagram & Wave',
     tabSv: '-O0 SystemVerilog',
-    tabSplit: 'Split View',
     svHeader: '1:1 Readable SystemVerilog (-O0 Debug Preview)',
     diagEmpty: 'No compiler errors or W5xxx lint warnings.',
     verifyEmpty:
@@ -147,7 +144,6 @@ export const STUDIO_CHROME_COPY: Record<StudioLocale, StudioChromeCopy> = {
     tabWaveform: '波形',
     tabVisual: '图 + 波形',
     tabSv: 'SystemVerilog (-O0)',
-    tabSplit: '分屏视图',
     svHeader: '1:1 可读 SystemVerilog 转换预览 (-O0 Debug)',
     diagEmpty: '无编译错误或 W5001〜W5005 静态质量警告。',
     verifyEmpty:
@@ -201,6 +197,5 @@ export function applyStudioChromeLocale(
   setText(doc, 'nsx-right-tab-waveform', c.tabWaveform);
   setText(doc, 'nsx-right-tab-visual', c.tabVisual);
   setText(doc, 'nsx-right-tab-sv', c.tabSv);
-  setText(doc, 'nsx-right-tab-split', c.tabSplit);
   setText(doc, 'nsx-lbl-sv-header', c.svHeader);
 }

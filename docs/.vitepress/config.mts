@@ -7,6 +7,8 @@ import {
   buildAutoLocaleHeadScript,
   buildLocalesConfig,
   buildSearchLocales,
+  formatMajorMinorTitle,
+  isAtLeastV1_1,
 } from './locales.js';
 import { installStudioMarkdownPlugin } from './studioCodec.js';
 
@@ -15,6 +17,9 @@ const docsDir = resolve(hereDir, '..');
 const repoRoot = resolve(docsDir, '..');
 
 const repoVersionRaw = readFileSync(resolve(repoRoot, 'VERSION'), 'utf8').trim();
+const docVersionRaw =
+  (process.env.NSX_DOC_VERSION ?? '').trim() || repoVersionRaw;
+const showV1_1Docs = isAtLeastV1_1(docVersionRaw);
 
 const nsxGrammarRaw = JSON.parse(
   readFileSync(
@@ -47,14 +52,18 @@ const studioBaseUrl =
 
 export default defineConfig({
   base: pagesBase,
-  title: 'NSX 1.0',
+  title: formatMajorMinorTitle(docVersionRaw),
   ignoreDeadLinks: false,
   cleanUrls: false,
+  srcExclude: showV1_1Docs
+    ? []
+    : ['**/tutorial/riscv/**', '**/patterns/**', '**/stdlib/**'],
   head: [['script', {}, buildAutoLocaleHeadScript(pagesBase)]],
-  locales: buildLocalesConfig(repoVersionRaw, process.env.NSX_DOC_VERSIONS),
+  locales: buildLocalesConfig(docVersionRaw, process.env.NSX_DOC_VERSIONS),
   vite: {
     define: {
       __NSX_DEFAULT_STUDIO_URL__: JSON.stringify(studioBaseUrl),
+      __NSX_SHOW_V1_1_DOCS__: JSON.stringify(showV1_1Docs),
     },
   },
   markdown: {

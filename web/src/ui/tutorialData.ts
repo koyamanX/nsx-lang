@@ -94,7 +94,7 @@ export const QUICKSTART_TOUR_STEPS: readonly TutorialStepSpec[] = [
   {
     id: 'qs-1-overview',
     highlightIds: ['nsx-editor-host', 'nsx-right-content'],
-    enterView: { rightView: 'split', drawerTab: 'diagnostics', diagramKind: 'activity' },
+    enterView: { rightView: 'diagram', drawerTab: 'diagnostics', diagramKind: 'activity' },
     action: { kind: 'crossprobe-demo', rightView: 'diagram' },
     copy: {
       ja: {
@@ -214,7 +214,7 @@ export const QUICKSTART_TOUR_STEPS: readonly TutorialStepSpec[] = [
   {
     id: 'qs-6-crossprobe-share',
     highlightIds: ['nsx-visual-host', 'nsx-btn-share'],
-    enterView: { rightView: 'split' },
+    enterView: { rightView: 'visual' },
     action: { kind: 'share-demo' },
     copy: {
       ja: {

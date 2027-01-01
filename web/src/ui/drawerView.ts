@@ -65,7 +65,6 @@ export function setRightViewMode(
   refs.rightTabWaveform?.classList.toggle('nsx-active', mode === 'waveform');
   refs.rightTabVisual.classList.toggle('nsx-active', mode === 'visual');
   refs.rightTabSv.classList.toggle('nsx-active', mode === 'sv');
-  refs.rightTabSplit.classList.toggle('nsx-active', mode === 'split');
 }
 
 function createLocationButton(

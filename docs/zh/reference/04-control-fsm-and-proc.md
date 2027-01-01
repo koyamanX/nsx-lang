@@ -1,0 +1,105 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# 5. 控制端口、状态机（FSM）与过程（`proc`）
+
+本章介绍 `func` 与 `return`、有限状态机（`state_name` / `first_state` / `state` / `goto`）以及过程（`proc_name` / `proc` / `finish()`）。
+
+## 控制端口体 `func` 与 `return`
+
+- 使用 `func name { ... return expr; }` 实现 `func_in` / `func_self` 逻辑；调用支持位置实参和命名实参 `u.op(b = y, a = x)`。
+- 在表达式中读取控制端口名可得其 1 位激活状态；父模块可用 `func u.done { ... }` 响应子模块的 `func_out`。
+
+## 有限状态机（`state_name`、`first_state`、`state`、`goto`）
+
+```text
+state_name ST_IDLE;
+state_name ST_WAIT;
+first_state ST_IDLE;   // 省略时默认首个声明的状态
+
+state ST_IDLE {
+    if (start) {
+        goto ST_WAIT;  // 也等价于 ST_WAIT();
+    }
+}
+state ST_WAIT {
+    if (ack) {
+        goto ST_IDLE;
+    }
+}
+```
+
+- 同周期向不同状态发起多个 `goto` 会触发 `V6002`；不可达/死锁状态由 `W5004` 检查（含 `goto` 的分支请用 `if / else if / else`）。
+- FSM 可归属模块、`proc` 或 `func`（`EBNF-091`）。
+
+## 过程 `proc`（流水线级与多周期接力）
+
+```text
+reg work_reg[8] = 8'd0;
+proc_name Worker(work_reg);   // 形参须为 reg 或 Struct reg（NSX-5.3-027）
+
+Worker(req_val);              // 启动/接力（同 Worker.invoke(req_val);）
+busy = Worker;                // 1 位激活状态标志
+finish();                     // 结束当前过程（也支持 finish;、Worker.finish();、finish Worker;）
+```
+
+- **直接接力自动结束（`NSX-4.2-014`）**：在 `proc P` 本体中直接调用 `Q(...)` 会在周期末自动结束 `P`。在 `func` 体内调用不会结束调用方 `proc`，应由 `func_self` 仅返回计算结果并在 `proc` 本体内直接调用 `Q(...)` / `finish()`。
+
+## 示例：FSM 与 `proc` 协同（`FsmProcDemo`）
+
+<!-- nsx-doc-test: id=ref04 top=FsmProcDemo verify-prove -->
+```nsx
+// SPDX-License-Identifier: Apache-2.0
+declare FsmProcDemo {
+    input req_val[8];
+    input ack;
+    func_in start(req_val);
+    func_out done(res_out);
+    output res_out[8];
+    output busy;
+}
+
+module FsmProcDemo {
+    reg work_reg[8] = 8'd0;
+    wire nv_in[8];
+    wire nv_out[8];
+    func_self next_val(nv_in): nv_out;
+    proc_name Worker(work_reg);
+    state_name ST_IDLE;
+    state_name ST_WAIT;
+    first_state ST_IDLE;
+
+    func next_val {
+        return nv_in + 8'd1;
+    }
+
+    state ST_IDLE {
+        if (start) {
+            Worker(req_val);
+            goto ST_WAIT;
+        }
+    }
+
+    state ST_WAIT {
+        if (ack) {
+            goto ST_IDLE;
+        }
+    }
+
+    proc Worker {
+        if (ack) {
+            done(next_val(work_reg));
+            finish();
+        }
+    }
+
+    busy = Worker;
+}
+```
+
+<StudioLink target="ref04" title="Ref 5: FsmProcDemo（func / state FSM / proc）" top="FsmProcDemo" autorun="verify" />
+
+### 生成状态机与流程图
+
+```sh
+nsx diagram --kind fsm  --format mermaid --top FsmProcDemo
+nsx diagram --kind flow --format svg     --top FsmProcDemo --output flow.svg
+```

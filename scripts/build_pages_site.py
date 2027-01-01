@@ -7,6 +7,7 @@ import argparse
 from html.parser import HTMLParser
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-_CORE_DOC_HTMLS = (
+_BASE_DOC_HTMLS = (
     "index.html",
     "tutorial/00-hello-world.html",
     "tutorial/01-gates-and-combinational.html",
@@ -22,20 +23,59 @@ _CORE_DOC_HTMLS = (
     "tutorial/03-state-machines.html",
     "tutorial/04-proc-and-seq.html",
     "tutorial/05-formal-verification.html",
-    "tutorial/uart/index.html",
-    "tutorial/riscv/index.html",
-    "patterns/index.html",
-    "stdlib/index.html",
     "reference/index.html",
+    "reference/01-declarations-and-hierarchy.html",
+    "reference/02-values-and-expressions.html",
+    "reference/03-transfers-and-selection.html",
+    "reference/04-control-fsm-and-proc.html",
+    "reference/05-seq-loops-and-elaboration.html",
+    "reference/06-simulation-and-verification.html",
+    "reference/07-toolchain-and-cli.html",
     "developer-guide/index.html",
     "contact/index.html",
 )
 
-EXPECTED_DOC_HTMLS = tuple(
-    f"{locale_prefix}{rel}"
-    for locale_prefix in ("", "en/", "zh/")
-    for rel in _CORE_DOC_HTMLS
+_V1_1_DOC_HTMLS = (
+    "tutorial/riscv/index.html",
+    "patterns/index.html",
+    "stdlib/index.html",
 )
+
+_REMOVED_DOC_HTMLS = ("tutorial/uart/index.html",)
+
+
+def resolve_doc_version(raw_ver: str | None = None) -> str:
+    """Resolve the active documentation SemVer from argument, env, or repo VERSION."""
+    if raw_ver and raw_ver.strip():
+        return raw_ver.strip()
+    env_ver = os.environ.get("NSX_DOC_VERSION", "").strip()
+    if env_ver:
+        return env_ver
+    return (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+
+
+def is_at_least_v1_1(raw_ver: str) -> bool:
+    """Return True when SemVer (ignoring leading 'v' and '+build') is >= 1.1.0."""
+    cleaned = raw_ver.strip().lstrip("vV").split("+", 1)[0]
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", cleaned)
+    if not match:
+        return False
+    major, minor = int(match.group(1)), int(match.group(2))
+    return major > 1 or (major == 1 and minor >= 1)
+
+
+def expected_doc_htmls_for_version(raw_ver: str | None = None) -> tuple[str, ...]:
+    """Return expected built HTML relative paths across JA/EN/ZH for the target SemVer."""
+    ver = resolve_doc_version(raw_ver)
+    core = _BASE_DOC_HTMLS + (_V1_1_DOC_HTMLS if is_at_least_v1_1(ver) else ())
+    return tuple(
+        f"{locale_prefix}{rel}"
+        for locale_prefix in ("", "en/", "zh/")
+        for rel in core
+    )
+
+
+EXPECTED_DOC_HTMLS = expected_doc_htmls_for_version()
 
 EXPECTED_STUDIO_FILES = (
     "studio/index.html",
@@ -267,12 +307,34 @@ def _verify_page_references(
     return len(collector.studio_hrefs)
 
 
-def verify_assembled_site(out_dir: Path, base_path: str) -> tuple[int, int]:
-    """Verify required files, flat legal links, internal URLs, and all StudioLink hrefs."""
+def verify_assembled_site(
+    out_dir: Path, base_path: str, doc_version: str | None = None
+) -> tuple[int, int]:
+    """Verify required files, version-gated routes, flat legal links, internal URLs, and StudioLinks."""
     norm_base = normalize_base_path(base_path)
-    for req_rel in (".nojekyll", "LICENSE.md", "NOTICE.md", "THIRD_PARTY_NOTICES.md", *EXPECTED_DOC_HTMLS, *EXPECTED_STUDIO_FILES):
+    resolved_ver = resolve_doc_version(doc_version)
+    expected_docs = expected_doc_htmls_for_version(resolved_ver)
+    for req_rel in (
+        ".nojekyll",
+        "LICENSE.md",
+        "NOTICE.md",
+        "THIRD_PARTY_NOTICES.md",
+        *expected_docs,
+        *EXPECTED_STUDIO_FILES,
+    ):
         if not (out_dir / req_rel).is_file():
             raise AssertionError(f"Missing required Pages bundle file: {out_dir / req_rel}")
+
+    forbidden_rels = list(_REMOVED_DOC_HTMLS)
+    if not is_at_least_v1_1(resolved_ver):
+        forbidden_rels.extend(_V1_1_DOC_HTMLS)
+    for locale_prefix in ("", "en/", "zh/"):
+        for rel in forbidden_rels:
+            leaked = out_dir / f"{locale_prefix}{rel}"
+            if leaked.exists():
+                raise AssertionError(
+                    f"Unexpected HTML page emitted for version {resolved_ver!r}: {leaked}"
+                )
 
     for notice_rel in ("THIRD_PARTY_NOTICES.md", "studio/THIRD_PARTY_NOTICES.md"):
         notice_txt = (out_dir / notice_rel).read_text(encoding="utf-8")

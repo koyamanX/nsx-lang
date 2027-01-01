@@ -222,7 +222,6 @@ const STUDIO_REQUIRED_IDS: Array<[string, string]> = [
   ['nsx-right-tab-waveform', 'button'],
   ['nsx-right-tab-visual', 'button'],
   ['nsx-right-tab-sv', 'button'],
-  ['nsx-right-tab-split', 'button'],
   ['nsx-active-top-label', 'span'],
   ['nsx-right-content', 'div'],
   ['nsx-visual-host', 'div'],

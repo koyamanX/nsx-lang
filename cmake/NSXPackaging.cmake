@@ -64,6 +64,24 @@ install(DIRECTORY
   PATTERN ".DS_Store" EXCLUDE
 )
 
+install(DIRECTORY
+  "${CMAKE_SOURCE_DIR}/.skills/nsx-design"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/skills"
+  PATTERN ".DS_Store" EXCLUDE
+)
+
+install(DIRECTORY
+  "${CMAKE_SOURCE_DIR}/packaging/ai/plugins/nsx/"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/plugins/nsx"
+  PATTERN ".DS_Store" EXCLUDE
+)
+
+install(DIRECTORY
+  "${CMAKE_SOURCE_DIR}/.skills/nsx-design"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/plugins/nsx/skills"
+  PATTERN ".DS_Store" EXCLUDE
+)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(_nsx_os "linux")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

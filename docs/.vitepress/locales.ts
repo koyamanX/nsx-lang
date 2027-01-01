@@ -26,6 +26,19 @@ export function parseSemverIgnoringBuild(raw: string): NormalizedSemver | null {
   return { major, minor, patch, prerelease, tag };
 }
 
+export function isAtLeastV1_1(raw: string): boolean {
+  const parsed = parseSemverIgnoringBuild(raw);
+  if (!parsed) {
+    return false;
+  }
+  return parsed.major > 1 || (parsed.major === 1 && parsed.minor >= 1);
+}
+
+export function formatMajorMinorTitle(raw: string): string {
+  const parsed = parseSemverIgnoringBuild(raw);
+  return parsed ? `NSX ${parsed.major}.${parsed.minor}` : 'NSX 1.0';
+}
+
 function comparePrereleaseIdentifiers(a: string, b: string): number {
   const aNum = /^\d+$/.test(a);
   const bNum = /^\d+$/.test(b);
@@ -102,11 +115,11 @@ interface LocaleTextPack {
   };
   tutorialTracks: {
     basics: string;
-    uart: string;
     riscv: string;
   };
   sidebarIntro: { section: string; home: string };
   tutorials: [string, string, string, string, string, string];
+  references: [string, string, string, string, string, string, string, string];
   wipLabel: string;
   communitySection: string;
   ui: {
@@ -135,100 +148,129 @@ const TUTORIAL_SLUGS = [
   '05-formal-verification',
 ] as const;
 
+const REFERENCE_SLUGS = [
+  'index',
+  '01-declarations-and-hierarchy',
+  '02-values-and-expressions',
+  '03-transfers-and-selection',
+  '04-control-fsm-and-proc',
+  '05-seq-loops-and-elaboration',
+  '06-simulation-and-verification',
+  '07-toolchain-and-cli',
+] as const;
+
 function buildLocaleSpecificConfig(
   pack: LocaleTextPack,
   versionNav: DefaultTheme.NavItemWithChildren,
+  showV1_1Docs: boolean,
+  siteMajorMinorTitle: string,
 ): LocaleSpecificConfig<DefaultTheme.Config> & { label: string; link?: string } {
   const p = pack.prefix === '/' ? '' : pack.prefix.slice(0, -1);
   const wip = (title: string) => `${title} (${pack.wipLabel})`;
+  const tutorialNav: DefaultTheme.NavItem = showV1_1Docs
+    ? {
+        text: pack.nav.tutorial,
+        activeMatch: `${p}/tutorial/`,
+        items: [
+          {
+            text: pack.tutorialTracks.basics,
+            link: `${p}/tutorial/00-hello-world`,
+          },
+          { text: wip(pack.tutorialTracks.riscv), link: `${p}/tutorial/riscv/` },
+        ],
+      }
+    : {
+        text: pack.nav.tutorial,
+        link: `${p}/tutorial/00-hello-world`,
+        activeMatch: `${p}/tutorial/`,
+      };
+
+  const navItems: DefaultTheme.NavItem[] = [
+    { text: pack.nav.home, link: `${p}/` },
+    tutorialNav,
+    ...(showV1_1Docs
+      ? [
+          { text: pack.nav.patterns, link: `${p}/patterns/`, activeMatch: `${p}/patterns/` },
+          { text: pack.nav.stdlib, link: `${p}/stdlib/`, activeMatch: `${p}/stdlib/` },
+        ]
+      : []),
+    { text: pack.nav.reference, link: `${p}/reference/`, activeMatch: `${p}/reference/` },
+    {
+      text: pack.nav.devGuide,
+      link: `${p}/developer-guide/`,
+      activeMatch: `${p}/developer-guide/`,
+    },
+    { text: pack.nav.contact, link: `${p}/contact/`, activeMatch: `${p}/contact/` },
+    versionNav,
+  ];
+
+  const sidebarItems: DefaultTheme.SidebarItem[] = [
+    {
+      text: pack.sidebarIntro.section,
+      items: [{ text: pack.sidebarIntro.home, link: `${p}/` }],
+    },
+    {
+      text: `${pack.nav.tutorial}: ${pack.tutorialTracks.basics}`,
+      collapsed: false,
+      items: TUTORIAL_SLUGS.map((slug, idx) => ({
+        text: pack.tutorials[idx]!,
+        link: `${p}/tutorial/${slug}`,
+      })),
+    },
+    ...(showV1_1Docs
+      ? [
+          {
+            text: `${pack.nav.tutorial}: ${pack.tutorialTracks.riscv}`,
+            collapsed: false,
+            items: [
+              { text: wip(pack.tutorialTracks.riscv), link: `${p}/tutorial/riscv/` },
+            ],
+          },
+          {
+            text: pack.nav.patterns,
+            items: [{ text: wip(pack.nav.patterns), link: `${p}/patterns/` }],
+          },
+          {
+            text: pack.nav.stdlib,
+            items: [{ text: wip(pack.nav.stdlib), link: `${p}/stdlib/` }],
+          },
+        ]
+      : []),
+    {
+      text: pack.nav.reference,
+      collapsed: false,
+      items: REFERENCE_SLUGS.map((slug, idx) => ({
+        text: pack.references[idx]!,
+        link: slug === 'index' ? `${p}/reference/` : `${p}/reference/${slug}`,
+      })),
+    },
+    {
+      text: pack.nav.devGuide,
+      items: [{ text: pack.nav.devGuide, link: `${p}/developer-guide/` }],
+    },
+    {
+      text: pack.communitySection,
+      items: [
+        {
+          text: 'GitHub Discussions',
+          link: 'https://github.com/koyamanX/nsx-lang/discussions',
+        },
+        { text: wip(pack.nav.contact), link: `${p}/contact/` },
+      ],
+    },
+  ];
+
   return {
     label: pack.label,
     lang: pack.lang,
     ...(p ? { link: `${p}/` } : {}),
-    title: 'NSX 1.0',
+    title: siteMajorMinorTitle,
     description: pack.description,
     themeConfig: {
       siteTitle: pack.siteTitle,
       langMenuLabel: pack.langMenuLabel,
-      nav: [
-        { text: pack.nav.home, link: `${p}/` },
-        {
-          text: pack.nav.tutorial,
-          activeMatch: `${p}/tutorial/`,
-          items: [
-            {
-              text: pack.tutorialTracks.basics,
-              link: `${p}/tutorial/00-hello-world`,
-            },
-            { text: wip(pack.tutorialTracks.uart), link: `${p}/tutorial/uart/` },
-            { text: wip(pack.tutorialTracks.riscv), link: `${p}/tutorial/riscv/` },
-          ],
-        },
-        { text: pack.nav.patterns, link: `${p}/patterns/`, activeMatch: `${p}/patterns/` },
-        { text: pack.nav.stdlib, link: `${p}/stdlib/`, activeMatch: `${p}/stdlib/` },
-        { text: pack.nav.reference, link: `${p}/reference/`, activeMatch: `${p}/reference/` },
-        {
-          text: pack.nav.devGuide,
-          link: `${p}/developer-guide/`,
-          activeMatch: `${p}/developer-guide/`,
-        },
-        { text: pack.nav.contact, link: `${p}/contact/`, activeMatch: `${p}/contact/` },
-        versionNav,
-      ],
-      sidebar: [
-        {
-          text: pack.sidebarIntro.section,
-          items: [{ text: pack.sidebarIntro.home, link: `${p}/` }],
-        },
-        {
-          text: `${pack.nav.tutorial}: ${pack.tutorialTracks.basics}`,
-          collapsed: false,
-          items: TUTORIAL_SLUGS.map((slug, idx) => ({
-            text: pack.tutorials[idx]!,
-            link: `${p}/tutorial/${slug}`,
-          })),
-        },
-        {
-          text: `${pack.nav.tutorial}: ${pack.tutorialTracks.uart}`,
-          collapsed: false,
-          items: [
-            { text: wip(pack.tutorialTracks.uart), link: `${p}/tutorial/uart/` },
-          ],
-        },
-        {
-          text: `${pack.nav.tutorial}: ${pack.tutorialTracks.riscv}`,
-          collapsed: false,
-          items: [
-            { text: wip(pack.tutorialTracks.riscv), link: `${p}/tutorial/riscv/` },
-          ],
-        },
-        {
-          text: pack.nav.patterns,
-          items: [{ text: wip(pack.nav.patterns), link: `${p}/patterns/` }],
-        },
-        {
-          text: pack.nav.stdlib,
-          items: [{ text: wip(pack.nav.stdlib), link: `${p}/stdlib/` }],
-        },
-        {
-          text: pack.nav.reference,
-          items: [{ text: wip(pack.nav.reference), link: `${p}/reference/` }],
-        },
-        {
-          text: pack.nav.devGuide,
-          items: [{ text: wip(pack.nav.devGuide), link: `${p}/developer-guide/` }],
-        },
-        {
-          text: pack.communitySection,
-          items: [
-            {
-              text: 'GitHub Discussions',
-              link: 'https://github.com/koyamanX/nsx-lang/discussions',
-            },
-            { text: wip(pack.nav.contact), link: `${p}/contact/` },
-          ],
-        },
-      ],
+      nav: navItems,
+      sidebar: sidebarItems,
       outline: { level: [2, 3], label: pack.ui.outline },
       docFooter: { prev: pack.ui.prev, next: pack.ui.next },
       returnToTopLabel: pack.ui.top,
@@ -261,7 +303,6 @@ const JA_PACK: LocaleTextPack = {
   },
   tutorialTracks: {
     basics: 'NSX 基礎',
-    uart: 'UART 16550',
     riscv: 'RISC-V',
   },
   sidebarIntro: { section: 'はじめに', home: 'NSX 概要・クイックスタート' },
@@ -272,6 +313,16 @@ const JA_PACK: LocaleTextPack = {
     '3. 状態機械 FSM（LED 点灯モード切替）',
     '4. 手続き proc と seq（発光パターン再生）',
     '5. SMT 形式検証（タイマと消灯の競合）',
+  ],
+  references: [
+    '1. 全体像・字句・プリプロセッサ・モジュールと端子',
+    '2. 内部宣言・記憶素子・構造体・階層化',
+    '3. 値・リテラル・ビット幅・演算子',
+    '4. 転送・並列ブロック・分岐と競合回避',
+    '5. 制御端子・状態機械（FSM）・手続き（proc）',
+    '6. 逐次動作（seq）・反復・構造展開（generate）',
+    '7. テストベンチ（simulation）と組込み関数',
+    '8. ツールチェーンと nsx.toml',
   ],
   wipLabel: '準備中',
   communitySection: 'コミュニティ & お問い合わせ',
@@ -312,7 +363,6 @@ const EN_PACK: LocaleTextPack = {
   },
   tutorialTracks: {
     basics: 'NSX Basics',
-    uart: 'UART 16550',
     riscv: 'RISC-V',
   },
   sidebarIntro: { section: 'Getting Started', home: 'NSX Overview & Quickstart' },
@@ -323,6 +373,16 @@ const EN_PACK: LocaleTextPack = {
     '3. State Machines (LED Mode Switch)',
     '4. Procedures & seq (Blink Sequencer)',
     '5. SMT Proofs (Timer vs. Off Conflict)',
+  ],
+  references: [
+    '1. Overview, Lexicon, Modules & Ports',
+    '2. Declarations, Storage, Structs & Hierarchy',
+    '3. Values, Literals, Widths & Operators',
+    '4. Transfers, Parallel Blocks & Selection',
+    '5. Control Ports, FSMs & Procedures',
+    '6. Sequential seq, Loops & generate',
+    '7. Testbenches (simulation) & Built-ins',
+    '8. Toolchain CLI & nsx.toml',
   ],
   wipLabel: 'Coming Soon',
   communitySection: 'Community & Contact',
@@ -363,7 +423,6 @@ const ZH_PACK: LocaleTextPack = {
   },
   tutorialTracks: {
     basics: 'NSX 基础',
-    uart: 'UART 16550',
     riscv: 'RISC-V',
   },
   sidebarIntro: { section: '快速入门', home: 'NSX 概览与快速开始' },
@@ -374,6 +433,16 @@ const ZH_PACK: LocaleTextPack = {
     '3. 有限状态机 FSM（点灯模式切换）',
     '4. 过程 proc 与 seq（闪烁序列播放）',
     '5. SMT 形式化验证（定时与关灯冲突）',
+  ],
+  references: [
+    '1. 概览、词法、预处理、模块与端口',
+    '2. 内部声明、存储元件、结构体与层次化',
+    '3. 值、字面量、位宽与运算符',
+    '4. 传输、并行块、分支与冲突规避',
+    '5. 控制端口、状态机（FSM）与过程（proc）',
+    '6. 顺序块（seq）、循环与 generate 展开',
+    '7. 测试平台（simulation）与仿真内建',
+    '8. 工具链 CLI 与 nsx.toml',
   ],
   wipLabel: '准备中',
   communitySection: '社区与联系我们',
@@ -399,18 +468,26 @@ export function buildLocalesConfig(
   currentVersionRaw: string,
   extraVersionsRaw: string | undefined,
 ) {
+  const showV1_1Docs = isAtLeastV1_1(currentVersionRaw);
+  const titleText = formatMajorMinorTitle(currentVersionRaw);
   return {
     root: buildLocaleSpecificConfig(
       JA_PACK,
       buildVersionSwitcherNav(currentVersionRaw, extraVersionsRaw, '/'),
+      showV1_1Docs,
+      titleText,
     ),
     en: buildLocaleSpecificConfig(
       EN_PACK,
       buildVersionSwitcherNav(currentVersionRaw, extraVersionsRaw, '/en/'),
+      showV1_1Docs,
+      titleText,
     ),
     zh: buildLocaleSpecificConfig(
       ZH_PACK,
       buildVersionSwitcherNav(currentVersionRaw, extraVersionsRaw, '/zh/'),
+      showV1_1Docs,
+      titleText,
     ),
   };
 }

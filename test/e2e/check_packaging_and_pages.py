@@ -343,10 +343,24 @@ def _verify_installed_files(
         raise AssertionError(f"Missing bundled firtool binary: {bin_dir / f'firtool{exe_sfx}'}")
 
     _verify_installed_stdlib_tree(layout.stdlib_dir(prefix))
-    editors_dir = layout.stdlib_dir(prefix).parent / "editors"
+    nsx_share = layout.stdlib_dir(prefix).parent
+    editors_dir = nsx_share / "editors"
     for rel_editor in ("vim/syntax/nsx.vim", "emacs/nsx-mode.el"):
         if not (editors_dir / rel_editor).is_file():
             raise AssertionError(f"Missing packaged editor integration file: {editors_dir / rel_editor}")
+    for rel_ai in (
+        "skills/nsx-design/SKILL.md",
+        "skills/nsx-design/references/syntax-and-patterns.md",
+        "skills/nsx-design/references/diagnostics-and-mcp.md",
+        "plugins/nsx/plugin.json",
+        "plugins/nsx/.claude-plugin/plugin.json",
+        "plugins/nsx/mcp_config.json",
+        "plugins/nsx/skills/nsx-design/SKILL.md",
+        "plugins/nsx/skills/nsx-design/references/syntax-and-patterns.md",
+        "plugins/nsx/skills/nsx-design/references/diagnostics-and-mcp.md",
+    ):
+        if not (nsx_share / rel_ai).is_file():
+            raise AssertionError(f"Missing packaged AI integration file: {nsx_share / rel_ai}")
 
     doc_dir = layout.doc_dir(prefix)
     missing_docs = [
@@ -608,6 +622,22 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
         pages, links = build_pages_site.verify_assembled_site(site, "/nsx-lang/")
         expected_n = len(build_pages_site.EXPECTED_DOC_HTMLS)
         assert pages == expected_n and links == expected_n
+
+        # Version gating guard: v1.0.x hides RISC-V/patterns/stdlib (51 pages); v1.1+ exposes them (60 pages).
+        assert len(build_pages_site.expected_doc_htmls_for_version("1.0.0")) == 51
+        assert len(build_pages_site.expected_doc_htmls_for_version("1.1.0")) == 60
+        leaked_riscv = site / "tutorial" / "riscv" / "index.html"
+        leaked_riscv.parent.mkdir(parents=True, exist_ok=True)
+        leaked_riscv.write_text("<html><body>leaked</body></html>\n", encoding="utf-8")
+        leaked_caught = False
+        try:
+            build_pages_site.verify_assembled_site(site, "/nsx-lang/", doc_version="1.0.0")
+        except AssertionError:
+            leaked_caught = True
+        finally:
+            leaked_riscv.unlink(missing_ok=True)
+        if not leaked_caught:
+            raise AssertionError("verify_assembled_site failed to reject v1.1-only page on 1.0.0")
 
         # Regression guard: '../studio/' on root index.html escapes '/nsx-lang/' and MUST fail!
         (site / "index.html").write_text(

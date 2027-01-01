@@ -1,0 +1,6 @@
+{
+  "name": "nsx",
+  "description": "NSX Hardware Description Language MCP server (nsx mcp) and RTL design skill (nsx-design)",
+  "homepage": "https://koyamanx.github.io/nsx-lang/",
+  "repository": "https://github.com/koyamanX/nsx-lang"
+}

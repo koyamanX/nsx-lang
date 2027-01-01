@@ -259,8 +259,44 @@ ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx
 
 ## AI Agent Integration (Skills / MCP)
 
-> [!NOTE]
-> Coming soon.
+Connect the built-in MCP server (`nsx mcp`) and the packaged RTL design skill (`nsx-design`) to your AI coding agent with a single command:
+
+::: code-group
+
+```sh [Claude Code]
+# Register nsx mcp server and install the nsx-design skill (one-liner)
+claude mcp add --scope user nsx -- nsx mcp && mkdir -p ~/.claude/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.claude/skills/nsx-design
+# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (Windows PowerShell: claude mcp add --scope user nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.claude\skills\nsx-design")
+```
+
+```sh [Codex]
+# Register nsx mcp server and install the nsx-design skill (one-liner)
+codex mcp add nsx -- nsx mcp && mkdir -p ~/.agents/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.agents/skills/nsx-design
+# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (Windows PowerShell: codex mcp add nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.agents\skills\nsx-design")
+```
+
+```sh [Antigravity (agy)]
+# Enable both nsx mcp and the nsx-design skill together via the bundled plugin (one-liner)
+mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemini/config/plugins/nsx
+# (Homebrew: /opt/homebrew/share/nsx/plugins/nsx | .tar.gz in ~/.local: ~/.local/share/nsx/plugins/nsx)
+# (Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\plugins\nsx" "$HOME\.gemini\config\plugins\nsx")
+```
+
+:::
+
+::: details 7 Built-In Tools Exposed by `nsx mcp`
+`nsx mcp` runs a zero-dependency JSON-RPC 2.0 (stdio) MCP server exposing 7 hardware design tools:
+
+- **`nsx_spec_lookup`**: Zero-hallucination search across all 898 NSX language, EBNF, and CLI specification rules
+- **`nsx_check`**: Syntax, semantic, bit-width, and unconditional conflict checking with `spec_id` & Fix-it hints
+- **`nsx_lint`**: Static quality analysis (`W5001`–`W5005`) with structured Fix-its
+- **`nsx_verify`**: Built-in Bitwuzla BMC & k-induction safety proofs with counterexample reports
+- **`nsx_test`**: In-process 4-state simulation testbench runner with coverage metrics
+- **`nsx_diagram`**: Block (`block`), state machine (`fsm`), and procedural flow (`flow`) diagram generator
+- **`nsx_ppa`**: Pre-synthesis gate area, FF/memory bit count, and critical-path depth estimation via Yosys
+:::
 
 ## CLI Quickstart
 
@@ -377,16 +413,7 @@ Runs all `declare ... simulation` testbenches in parallel on the built-in 4-stat
 
 ## Documentation Structure
 
-| Section | Description |
-| --- | --- |
-| [Tutorial: NSX Basics](./tutorial/00-hello-world.md) | Start from Hello World (LED Blink) and learn combinational logic, automatic timers, FSMs, `proc`/`seq`, and SMT formal verification across 6 executable chapters (Chapters 0–5) with 1-click Web Studio links. |
-| [Tutorial: UART 16550](./tutorial/uart/index.md) | Coming Soon |
-| [Tutorial: RISC-V](./tutorial/riscv/index.md) | Coming Soon |
-| [Design Patterns](./patterns/index.md) | Coming Soon |
-| [Standard Library](./stdlib/index.md) | Coming Soon |
-| [Reference](./reference/index.md) | Coming Soon |
-| [Developer Guide](./developer-guide/index.md) | Coming Soon |
-| [Contact](./contact/index.md) | GitHub Discussions & Contact Form (Coming Soon) |
+<DocStructureTable />
 
 ## Community & Contact
 

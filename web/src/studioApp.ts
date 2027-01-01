@@ -519,7 +519,7 @@ export class NsxStudioApp {
     act: TutorialStepAction,
   ): Promise<void> {
     if (act.kind === 'crossprobe-demo') {
-      this.switchRightView(act.rightView ?? 'split');
+      this.switchRightView(act.rightView ?? 'diagram');
       const activeFile = this.workspaceModels.getActiveFilePath();
       if (activeFile) {
         this.revealMonacoLocationInEditor(activeFile, 14, 5, false);
@@ -678,9 +678,6 @@ export class NsxStudioApp {
     this.refs.rightTabSv.addEventListener('click', () =>
       this.switchRightView('sv'),
     );
-    this.refs.rightTabSplit.addEventListener('click', () =>
-      this.switchRightView('split'),
-    );
   }
 
   private getRightViewMode(): RightViewMode {
@@ -689,12 +686,11 @@ export class NsxStudioApp {
       attr === 'diagram' ||
       attr === 'waveform' ||
       attr === 'visual' ||
-      attr === 'sv' ||
-      attr === 'split'
+      attr === 'sv'
     ) {
       return attr;
     }
-    return 'split';
+    return 'diagram';
   }
 
   private revealWaveformViewIfHidden(preferred?: RightViewMode): void {

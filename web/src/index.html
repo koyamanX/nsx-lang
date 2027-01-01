@@ -219,7 +219,7 @@
               <button
                 id="nsx-right-tab-diagram"
                 type="button"
-                class="nsx-right-tab"
+                class="nsx-right-tab nsx-active"
                 data-right-view="diagram"
                 data-testid="tab-diagram"
               >
@@ -252,20 +252,11 @@
               >
                 -O0 SystemVerilog
               </button>
-              <button
-                id="nsx-right-tab-split"
-                type="button"
-                class="nsx-right-tab nsx-active"
-                data-right-view="split"
-                data-testid="tab-split-view"
-              >
-                Split View
-              </button>
             </div>
             <span id="nsx-active-top-label" class="nsx-right-meta" data-testid="active-top-label"></span>
           </div>
 
-          <div id="nsx-right-content" class="nsx-right-content" data-view-mode="split">
+          <div id="nsx-right-content" class="nsx-right-content" data-view-mode="diagram">
             <div id="nsx-visual-host" class="nsx-visual-host" data-testid="visual-workspace"></div>
             <div id="nsx-sv-pane" class="nsx-sv-pane" data-testid="sv-preview-pane">
               <div class="nsx-sv-header">

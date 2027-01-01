@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export type DrawerTabId = 'diagnostics' | 'verify' | 'sim';
-export type RightViewMode = 'diagram' | 'waveform' | 'visual' | 'sv' | 'split';
+export type RightViewMode = 'diagram' | 'waveform' | 'visual' | 'sv';
 
 export interface StudioDomRefs {
   versionPill: HTMLElement;
@@ -37,7 +37,6 @@ export interface StudioDomRefs {
   rightTabWaveform: HTMLButtonElement | null;
   rightTabVisual: HTMLButtonElement;
   rightTabSv: HTMLButtonElement;
-  rightTabSplit: HTMLButtonElement;
   activeTopLabel: HTMLElement;
   rightContent: HTMLElement;
   visualHost: HTMLElement;
@@ -91,7 +90,6 @@ export function resolveStudioDomRefs(doc: Document): StudioDomRefs {
     rightTabWaveform: (doc.getElementById('nsx-right-tab-waveform') as HTMLButtonElement | null) ?? null,
     rightTabVisual: mustGet<HTMLButtonElement>(doc, 'nsx-right-tab-visual'),
     rightTabSv: mustGet<HTMLButtonElement>(doc, 'nsx-right-tab-sv'),
-    rightTabSplit: mustGet<HTMLButtonElement>(doc, 'nsx-right-tab-split'),
     activeTopLabel: mustGet(doc, 'nsx-active-top-label'),
     rightContent: mustGet(doc, 'nsx-right-content'),
     visualHost: mustGet(doc, 'nsx-visual-host'),

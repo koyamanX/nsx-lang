@@ -259,8 +259,44 @@ ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx
 
 ## AI 智能体集成（Skills / MCP）
 
-> [!NOTE]
-> 目前准备中。
+只需一行命令，即可将 `nsx` 二进制内置的 MCP 服务器（`nsx mcp`）与随包附带的 RTL 设计技能（`nsx-design`）接入主流 AI 编程智能体：
+
+::: code-group
+
+```sh [Claude Code]
+# 注册 nsx mcp 服务器并安装 nsx-design 技能（单行命令）
+claude mcp add --scope user nsx -- nsx mcp && mkdir -p ~/.claude/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.claude/skills/nsx-design
+# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz 解压至 ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (Windows PowerShell: claude mcp add --scope user nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.claude\skills\nsx-design")
+```
+
+```sh [Codex]
+# 注册 nsx mcp 服务器并安装 nsx-design 技能（单行命令）
+codex mcp add nsx -- nsx mcp && mkdir -p ~/.agents/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.agents/skills/nsx-design
+# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz 解压至 ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (Windows PowerShell: codex mcp add nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.agents\skills\nsx-design")
+```
+
+```sh [Antigravity (agy)]
+# 通过随包插件一次性同时启用 nsx mcp 与 nsx-design 技能（单行命令）
+mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemini/config/plugins/nsx
+# (Homebrew: /opt/homebrew/share/nsx/plugins/nsx | .tar.gz 解压至 ~/.local: ~/.local/share/nsx/plugins/nsx)
+# (Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\plugins\nsx" "$HOME\.gemini\config\plugins\nsx")
+```
+
+:::
+
+::: details `nsx mcp` 内置提供的 7 项工具
+`nsx mcp` 是零外部运行时依赖的 JSON-RPC 2.0（stdio）MCP 服务器，向 AI 智能体提供以下 7 项工具：
+
+- **`nsx_spec_lookup`**：无幻觉检索全部 898 条 NSX 语言、EBNF 与 CLI 规范
+- **`nsx_check`**：语法、语义、位宽与确定性冲突检查，返回 `spec_id` 与自动修复建议（Fix-it）
+- **`nsx_lint`**：静态质量检查（`W5001`〜`W5005`）与修复建议
+- **`nsx_verify`**：内置 Bitwuzla BMC / k-归纳法安全性证明与反例输出
+- **`nsx_test`**：内置四值仿真器运行测试平台并汇总覆盖率指标
+- **`nsx_diagram`**：生成结构框图（`block`）、状态转移图（`fsm`）与过程流程图（`flow`）
+- **`nsx_ppa`**：联动 Yosys 进行综合前门面积、触发器/存储位数与关键路径级数估算
+:::
 
 ## CLI 快速开始
 
@@ -377,16 +413,7 @@ module main {
 
 ## 文档结构
 
-| 章节 | 内容说明 |
-| --- | --- |
-| [教程：NSX 基础](./tutorial/00-hello-world.md) | 从 Hello World（LED 闪烁）起步，通过 6 章（第 0 章〜第 5 章）可执行电路与 Web Studio 一键链接，系统学习组合逻辑、自动定时器、FSM、`proc`/`seq` 与 SMT 形式化验证。 |
-| [教程：UART 16550](./tutorial/uart/index.md) | 准备中 |
-| [教程：RISC-V](./tutorial/riscv/index.md) | 准备中 |
-| [设计模式](./patterns/index.md) | 准备中 |
-| [标准库](./stdlib/index.md) | 准备中 |
-| [参考手册](./reference/index.md) | 准备中 |
-| [开发者指南](./developer-guide/index.md) | 准备中 |
-| [联系我们](./contact/index.md) | GitHub Discussions 社区与联系表单（准备中） |
+<DocStructureTable />
 
 ## 社区与联系我们
 

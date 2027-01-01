@@ -597,10 +597,6 @@ body {
   gap: 8px;
 }
 
-.nsx-right-content[data-view-mode='split'] {
-  grid-template-rows: minmax(260px, 62%) minmax(160px, 38%);
-}
-
 .nsx-right-content[data-view-mode='diagram'],
 .nsx-right-content[data-view-mode='waveform'],
 .nsx-right-content[data-view-mode='visual'],

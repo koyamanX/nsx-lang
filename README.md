@@ -135,6 +135,14 @@ module TbSaturatingCounter {
 - **Vim**: `mkdir -p ~/.vim/pack/nsx/start && ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx`
 - **Emacs**: `/usr/share/nsx/editors/emacs` の `nsx-mode.el` を読み込み `eglot-ensure` と連携（詳細: [editors/emacs/README.md](editors/emacs/README.md)）
 
+## AI エージェント連携（Skills / MCP）
+
+`nsx` バイナリ内蔵の MCP サーバ（`nsx mcp`：`nsx_spec_lookup` / `nsx_check` / `nsx_lint` / `nsx_verify` / `nsx_test` / `nsx_diagram` / `nsx_ppa` の7ツール）とパッケージ同梱の RTL 設計スキル（`nsx-design`）をワンライナーで導入できます（`.tar.gz` を `~/.local` へ展開した場合は `/usr/share/nsx` を `~/.local/share/nsx` に、Homebrew は `/opt/homebrew/share/nsx` に読み替えてください）。
+
+- **Claude Code**: `claude mcp add --scope user nsx -- nsx mcp && mkdir -p ~/.claude/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.claude/skills/nsx-design`
+- **Codex**: `codex mcp add nsx -- nsx mcp && mkdir -p ~/.agents/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.agents/skills/nsx-design`
+- **Antigravity (`agy`)**: `mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemini/config/plugins/nsx`（同梱プラグイン1本で `nsx mcp` と `nsx-design` を一括有効化）
+
 ## CLI クイックスタート
 
 ```sh

@@ -259,8 +259,44 @@ ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx
 
 ## AI エージェント連携（Skills / MCP）
 
-> [!NOTE]
-> 現在準備中です。
+`nsx` バイナリ内蔵の MCP サーバ（`nsx mcp`）と、パッケージ同梱の RTL 設計スキル（`nsx-design`）を主要 AI コーディングエージェントへワンライナーで導入できます。
+
+::: code-group
+
+```sh [Claude Code]
+# nsx mcp サーバの登録と nsx-design スキルの導入（ワンライナー）
+claude mcp add --scope user nsx -- nsx mcp && mkdir -p ~/.claude/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.claude/skills/nsx-design
+# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design / .tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/skills/nsx-design)
+# (Windows PowerShell: claude mcp add --scope user nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.claude\skills\nsx-design")
+```
+
+```sh [Codex]
+# nsx mcp サーバの登録と nsx-design スキルの導入（ワンライナー）
+codex mcp add nsx -- nsx mcp && mkdir -p ~/.agents/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.agents/skills/nsx-design
+# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design / .tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/skills/nsx-design)
+# (Windows PowerShell: codex mcp add nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.agents\skills\nsx-design")
+```
+
+```sh [Antigravity (agy)]
+# 同梱プラグイン1本で nsx mcp と nsx-design スキルを一括有効化（ワンライナー）
+mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemini/config/plugins/nsx
+# (Homebrew: /opt/homebrew/share/nsx/plugins/nsx / .tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/plugins/nsx)
+# (Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\plugins\nsx" "$HOME\.gemini\config\plugins\nsx")
+```
+
+:::
+
+::: details nsx mcp が提供する 7 つの内蔵ツール
+`nsx mcp` は外部ランタイム不要の JSON-RPC 2.0（stdio）MCP サーバとして以下の7ツールを AI エージェントへ提供します：
+
+- **`nsx_spec_lookup`**：全898項目の NSX 言語仕様・EBNF・CLI 仕様をハルシネーションなしで即時検索
+- **`nsx_check`**：構文・意味・ビット幅・確定競合を検査し、`spec_id` と自動修正候補（Fix-it）を返却
+- **`nsx_lint`**：静的品質警告（`W5001`〜`W5005`）と修正候補を返却
+- **`nsx_verify`**：内蔵 Bitwuzla による BMC / k-帰納法安全性証明と反例 JSON の生成
+- **`nsx_test`**：内蔵4値シミュレータでテストベンチを実行し、カバレッジ結果を返却
+- **`nsx_diagram`**：ブロック図（`block`）・状態遷移図（`fsm`）・手続きフロー図（`flow`）を生成
+- **`nsx_ppa`**：Yosys 連携による合成前のゲート面積・FF/メモリビット数・論理段数見積もり
+:::
 
 ## CLI クイックスタート
 
@@ -377,16 +413,7 @@ module main {
 
 ## ドキュメント構成
 
-| セクション | 内容 |
-| --- | --- |
-| [チュートリアル：NSX 基礎](./tutorial/00-hello-world.md) | Hello World（Lチカ）から組み合わせ回路・自動点滅タイマ・FSM・`proc`/`seq`・SMT形式検証までを全6章（第0章〜第5章）の実行可能な回路と Web Studio リンクで学びます。 |
-| [チュートリアル：UART 16550](./tutorial/uart/index.md) | 準備中 |
-| [チュートリアル：RISC-V](./tutorial/riscv/index.md) | 準備中 |
-| [デザインパターン](./patterns/index.md) | 準備中 |
-| [標準ライブラリ](./stdlib/index.md) | 準備中 |
-| [リファレンス](./reference/index.md) | 準備中 |
-| [開発者ガイド](./developer-guide/index.md) | 準備中 |
-| [お問い合わせ](./contact/index.md) | GitHub Discussions 案内・メールフォーム（準備中） |
+<DocStructureTable />
 
 ## コミュニティ & お問い合わせ
 
