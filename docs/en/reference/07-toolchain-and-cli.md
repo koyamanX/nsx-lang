@@ -113,6 +113,8 @@ Exposes `nsx_spec_lookup`, `nsx_check`, `nsx_lint`, `nsx_verify`, `nsx_test`, `n
 
 ## Diagnostic Codes & Fixes
 
+For the complete catalog of all 59 diagnostic and error codes (`E1000`–`E5003`, `W1010`/`I1010`/`H1010`, `W5001`–`W5005`, `V6000`–`V6203`), CLI exit codes, Diagnostic 1.0 JSON format, and runnable Before/After examples, see **[Chapter 9: Diagnostic & Error Codes](./08-diagnostics-and-error-codes.md)**.
+
 | Range | Stage | Meaning & Remediation |
 | --- | --- | --- |
 | `E1xxx` | Lex / Preprocess | Invalid literal or missing `#include` (check path / `-I`) |

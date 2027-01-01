@@ -639,9 +639,9 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
         expected_n = len(build_pages_site.EXPECTED_DOC_HTMLS)
         assert pages == expected_n and links == expected_n
 
-        # Version gating guard: v1.0.x hides RISC-V/patterns/stdlib (51 pages); v1.1+ exposes them (60 pages).
-        assert len(build_pages_site.expected_doc_htmls_for_version("1.0.0")) == 51
-        assert len(build_pages_site.expected_doc_htmls_for_version("1.1.0")) == 60
+        # Version gating guard: v1.0.x hides RISC-V/patterns/stdlib (54 pages); v1.1+ exposes them (63 pages).
+        assert len(build_pages_site.expected_doc_htmls_for_version("1.0.0")) == 54
+        assert len(build_pages_site.expected_doc_htmls_for_version("1.1.0")) == 63
         leaked_riscv = site / "tutorial" / "riscv" / "index.html"
         leaked_riscv.parent.mkdir(parents=True, exist_ok=True)
         leaked_riscv.write_text("<html><body>leaked</body></html>\n", encoding="utf-8")

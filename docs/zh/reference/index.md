@@ -16,7 +16,8 @@ NSX 采用 **行为主体 × 单相同步模型**：所有标准模块在同一�
 | 控制、FSM 与 `proc` | `func`、`return`、`state_name`、`first_state`、`state`、`goto`、`proc_name`、`proc`、`finish` | 握手控制、状态机与流水线过程 | [第 5 章](./04-control-fsm-and-proc.md) |
 | 顺序与展开 | `seq`、`label_name`、`for`、`while`、`integer`、`variable`、`generate` | 多周期步进、循环与编译期结构展开 | [第 6 章](./05-seq-loops-and-elaboration.md) |
 | 测试平台 | `simulation`、`_init`、`_delay`、`_display`、`_write`、`_monitor`、`_finish`、`_stop`、`_readmem*`、`_time`、`_random` | 四值周期自检仿真 | [第 7 章](./06-simulation-and-verification.md) |
-| 工具链与 CLI | `nsx.toml`、`nsx` 全子命令、`nsxc`、`nsxd`、`nsx mcp`、`E`/`W`/`V` 诊断代码 | 工程管理、形式化证明与综合构建 | [第 8 章](./07-toolchain-and-cli.md) |
+| 工具链与 CLI | `nsx.toml`、`nsx` 全子命令、`nsxc`、`nsxd`、`nsx mcp` | 工程管理、形式化证明与综合构建 | [第 8 章](./07-toolchain-and-cli.md) |
+| 诊断与错误代码 | `E1000`〜`E5003`、`W1010`/`I1010`/`H1010`、`W5001`〜`W5005`、`V6000`〜`V6203`、退出码 | 全部 59 个代码原因、修复方法与 JSON 格式 | [第 9 章](./08-diagnostics-and-error-codes.md) |
 
 ## 词法规则、注释与分号
 

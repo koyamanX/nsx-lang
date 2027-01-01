@@ -16,7 +16,8 @@ NSX は **動作主体（モジュール・制御端子・状態・手続き）�
 | 制御・FSM・手続き | `func`・`return`・`state_name`・`first_state`・`state`・`goto`・`proc_name`・`proc`・`finish` | ハンドシェイク・状態機械・パイプライン制御 | [第5章](./04-control-fsm-and-proc.md) |
 | 逐次・反復・展開 | `seq`・`label_name`・`for`・`while`・`integer`・`variable`・`generate` | 多サイクル手順・ループ・コンパイル時構造展開 | [第6章](./05-seq-loops-and-elaboration.md) |
 | テストベンチ | `simulation`・`_init`・`_delay`・`_display`・`_write`・`_monitor`・`_finish`・`_stop`・`_readmem*`・`_time`・`_random` | 4値サイクル検証・自己チェックテストベンチ | [第7章](./06-simulation-and-verification.md) |
-| ツールチェーン | `nsx.toml`・`nsx` 全サブコマンド・`nsxc`・`nsxd`・`nsx mcp`・診断コード `E`/`W`/`V` | プロジェクト管理・形式証明・テスト・合成ビルド | [第8章](./07-toolchain-and-cli.md) |
+| ツールチェーン | `nsx.toml`・`nsx` 全サブコマンド・`nsxc`・`nsxd`・`nsx mcp` | プロジェクト管理・形式証明・テスト・合成ビルド | [第8章](./07-toolchain-and-cli.md) |
+| 診断・エラーコード | `E1000`〜`E5003`・`W1010`/`I1010`/`H1010`・`W5001`〜`W5005`・`V6000`〜`V6203`・終了コード | 全 59 コードの原因・対処法・JSON 形式・修正例 | [第9章](./08-diagnostics-and-error-codes.md) |
 
 ## 字句要素・コメント・文の区切り
 

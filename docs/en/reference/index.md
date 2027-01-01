@@ -16,7 +16,8 @@ NSX follows a **behavior-centric × single-phase synchronous model**: every stan
 | Control, FSM & `proc` | `func`, `return`, `state_name`, `first_state`, `state`, `goto`, `proc_name`, `proc`, `finish` | Handshakes, FSMs & pipeline procedures | [Ch 5](./04-control-fsm-and-proc.md) |
 | Sequential & Elaboration | `seq`, `label_name`, `for`, `while`, `integer`, `variable`, `generate` | Multi-cycle steps, loops & static unrolling | [Ch 6](./05-seq-loops-and-elaboration.md) |
 | Testbenches | `simulation`, `_init`, `_delay`, `_display`, `_write`, `_monitor`, `_finish`, `_stop`, `_readmem*`, `_time`, `_random` | 4-state self-checking simulation | [Ch 7](./06-simulation-and-verification.md) |
-| Toolchain & CLI | `nsx.toml`, `nsx` subcommands, `nsxc`, `nsxd`, `nsx mcp`, `E`/`W`/`V` diagnostics | Project workflow, formal proofs & synthesis build | [Ch 8](./07-toolchain-and-cli.md) |
+| Toolchain & CLI | `nsx.toml`, `nsx` subcommands, `nsxc`, `nsxd`, `nsx mcp` | Project workflow, formal proofs & synthesis build | [Ch 8](./07-toolchain-and-cli.md) |
+| Diagnostic & Error Codes | `E1000`–`E5003`, `W1010`/`I1010`/`H1010`, `W5001`–`W5005`, `V6000`–`V6203`, exit codes | Complete 59-code catalog, JSON format & fixes | [Ch 9](./08-diagnostics-and-error-codes.md) |
 
 ## Lexical Rules, Comments & Semicolons
 

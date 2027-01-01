@@ -119,7 +119,7 @@ interface LocaleTextPack {
   };
   sidebarIntro: { section: string; home: string };
   tutorials: [string, string, string, string, string, string];
-  references: [string, string, string, string, string, string, string, string];
+  references: [string, string, string, string, string, string, string, string, string];
   wipLabel: string;
   communitySection: string;
   ui: {
@@ -157,6 +157,7 @@ const REFERENCE_SLUGS = [
   '05-seq-loops-and-elaboration',
   '06-simulation-and-verification',
   '07-toolchain-and-cli',
+  '08-diagnostics-and-error-codes',
 ] as const;
 
 function buildLocaleSpecificConfig(
@@ -323,6 +324,7 @@ const JA_PACK: LocaleTextPack = {
     '6. 逐次動作（seq）・反復・構造展開（generate）',
     '7. テストベンチ（simulation）と組込み関数',
     '8. ツールチェーンと nsx.toml',
+    '9. 診断コード・エラーコード一覧',
   ],
   wipLabel: '準備中',
   communitySection: 'コミュニティ & お問い合わせ',
@@ -383,6 +385,7 @@ const EN_PACK: LocaleTextPack = {
     '6. Sequential seq, Loops & generate',
     '7. Testbenches (simulation) & Built-ins',
     '8. Toolchain CLI & nsx.toml',
+    '9. Diagnostic & Error Codes',
   ],
   wipLabel: 'Coming Soon',
   communitySection: 'Community & Contact',
@@ -443,6 +446,7 @@ const ZH_PACK: LocaleTextPack = {
     '6. 顺序块（seq）、循环与 generate 展开',
     '7. 测试平台（simulation）与仿真内建',
     '8. 工具链 CLI 与 nsx.toml',
+    '9. 诊断与错误代码参考',
   ],
   wipLabel: '准备中',
   communitySection: '社区与联系我们',

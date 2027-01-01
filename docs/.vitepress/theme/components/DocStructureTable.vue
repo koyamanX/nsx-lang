@@ -38,7 +38,7 @@ const labels = computed(() => {
       stdlibTitle: 'Standard Library',
       referenceTitle: 'Reference',
       referenceDesc:
-        'Complete 8-chapter NSX 1.0 language and toolchain reference covering every construct, runnable examples, nsx.toml, nsx CLI, nsxc, nsxd, and nsx mcp.',
+        'Complete 9-chapter NSX 1.0 language, toolchain, and diagnostic/error code reference covering every construct, runnable examples, nsx.toml, nsx CLI, nsxc, nsxd, nsx mcp, and all 59 diagnostic codes.',
       devGuideTitle: 'Developer Guide',
       devGuideDesc:
         'Repository directory structure, branching workflow, and CONTRIBUTION.md sign-off / AI commit guidelines.',
@@ -60,7 +60,7 @@ const labels = computed(() => {
       stdlibTitle: '标准库',
       referenceTitle: '参考手册',
       referenceDesc:
-        '共 8 章完整涵盖 NSX 1.0 全部语言要素、可执行示例以及 nsx.toml / nsx / nsxc / nsxd / nsx mcp 工具链用法。',
+        '共 9 章完整涵盖 NSX 1.0 全部语言要素、可执行示例、nsx.toml / nsx / nsxc / nsxd / nsx mcp 工具链用法以及全部 59 个诊断与错误代码。',
       devGuideTitle: '开发者指南',
       devGuideDesc:
         '仓库目录结构、分支管理流程以及 CONTRIBUTION.md 签署与 AI 提交规范摘要。',
@@ -82,7 +82,7 @@ const labels = computed(() => {
     stdlibTitle: '標準ライブラリ',
     referenceTitle: 'リファレンス',
     referenceDesc:
-      'NSX 1.0 の全言語要素（宣言・演算子・転送・分岐・FSM・proc・seq・generate・テストベンチ）とツールチェーン（nsx.toml・nsx・nsxc・nsxd・nsx mcp）の使い方を実行例付きで全8章にまとめています。',
+      'NSX 1.0 の全言語要素（宣言・演算子・転送・分岐・FSM・proc・seq・generate・テストベンチ）、ツールチェーン（nsx.toml・nsx・nsxc・nsxd・nsx mcp）、および全 59 件の診断・エラーコードを実行例付きで全9章にまとめています。',
     devGuideTitle: '開発者ガイド',
     devGuideDesc:
       'リポジトリのディレクトリ構造、ブランチ運用、および CONTRIBUTION.md のサインオフ・AI コミット規約をまとめています。',

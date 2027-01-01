@@ -37,6 +37,7 @@ _CORE_DOC_PAGES = (
     "reference/05-seq-loops-and-elaboration.md",
     "reference/06-simulation-and-verification.md",
     "reference/07-toolchain-and-cli.md",
+    "reference/08-diagnostics-and-error-codes.md",
     "developer-guide/index.md",
     "contact/index.md",
 )

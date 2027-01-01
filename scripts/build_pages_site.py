@@ -31,6 +31,7 @@ _BASE_DOC_HTMLS = (
     "reference/05-seq-loops-and-elaboration.html",
     "reference/06-simulation-and-verification.html",
     "reference/07-toolchain-and-cli.html",
+    "reference/08-diagnostics-and-error-codes.html",
     "developer-guide/index.html",
     "contact/index.html",
 )
