@@ -130,18 +130,12 @@ bool matchesDeclareDefaults(const DeclareAST &decl,
   computeDeclareDefaults(decl, lexEnv, defInts, defStrs);
   for (const auto &[nm, iv] : key.intParams) {
     auto it = defInts.find(nm);
-    if (it == defInts.end())
-      return false;
-    const auto &defVal = it->second;
-    if (!defVal.has_value() || *defVal != iv)
+    if (it == defInts.end() || !it->second.has_value() || *it->second != iv)
       return false;
   }
   for (const auto &[nm, sv] : key.strParams) {
     auto it = defStrs.find(nm);
-    if (it == defStrs.end())
-      return false;
-    const auto &defVal = it->second;
-    if (!defVal.has_value() || *defVal != sv)
+    if (it == defStrs.end() || !it->second.has_value() || *it->second != sv)
       return false;
   }
   return true;
@@ -382,30 +376,20 @@ private:
       sp.loc = pr.loc;
       if (pr.isString) {
         auto it = sc.paramStrs.find(pr.name);
-        if (it != sc.paramStrs.end() && it->second.has_value()) {
-          const auto &val = it->second;
-          sp.strVal = *val;
-        }
+        sp.strVal =
+            (it != sc.paramStrs.end() && it->second.has_value()) ? *it->second
+                                                                 : "";
         auto dit = defStrs.find(pr.name);
-        bool matchesDef = false;
-        if (pr.hasDefault && dit != defStrs.end()) {
-          const auto &dval = dit->second;
-          matchesDef = dval.has_value() && *dval == sp.strVal;
-        }
-        sp.isOverridden = !matchesDef;
+        sp.isOverridden = !pr.hasDefault || dit == defStrs.end() ||
+                          !dit->second.has_value() || *dit->second != sp.strVal;
       } else {
         auto it = sc.paramInts.find(pr.name);
-        if (it != sc.paramInts.end() && it->second.has_value()) {
-          const auto &val = it->second;
-          sp.intVal = *val;
-        }
+        sp.intVal =
+            (it != sc.paramInts.end() && it->second.has_value()) ? *it->second
+                                                                 : 0;
         auto dit = defInts.find(pr.name);
-        bool matchesDef = false;
-        if (pr.hasDefault && dit != defInts.end()) {
-          const auto &dval = dit->second;
-          matchesDef = dval.has_value() && *dval == sp.intVal;
-        }
-        sp.isOverridden = !matchesDef;
+        sp.isOverridden = !pr.hasDefault || dit == defInts.end() ||
+                          !dit->second.has_value() || *dit->second != sp.intVal;
       }
       sm_.resolvedParams.push_back(std::move(sp));
     }
@@ -632,11 +616,9 @@ private:
     const std::string &actualStr = *optStr;
     if (pr.hasDefault) {
       auto dit = defStrs.find(pr.name);
-      if (dit != defStrs.end()) {
-        const auto &defOpt = dit->second;
-        if (defOpt.has_value() && *defOpt == actualStr)
-          return;
-      }
+      if (dit != defStrs.end() && dit->second.has_value() &&
+          *dit->second == actualStr)
+        return;
     }
     StructuredParam sp;
     sp.name = pr.name;
@@ -660,11 +642,9 @@ private:
     const int32_t actualInt = *optInt;
     if (pr.hasDefault) {
       auto dit = defInts.find(pr.name);
-      if (dit != defInts.end()) {
-        const auto &defOpt = dit->second;
-        if (defOpt.has_value() && *defOpt == actualInt)
-          return;
-      }
+      if (dit != defInts.end() && dit->second.has_value() &&
+          *dit->second == actualInt)
+        return;
     }
     StructuredParam sp;
     sp.name = pr.name;
