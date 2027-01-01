@@ -625,6 +625,88 @@ function populateFlowOverlay(
   }
 }
 
+function evaluateSimpleGuardAtCycle(
+  guardExpr: string,
+  lookup: Map<string, PresentedSignalRow>,
+  ctrlCtx: BlockControlMatchContext,
+  cycle: number,
+): boolean | null {
+  const clean = guardExpr.trim().replace(/^\((.*)\)$/, '$1').trim();
+  const negMatch = /^[~!]\s*([A-Za-z_][A-Za-z0-9_]*)$/.exec(clean);
+  const ident = negMatch ? negMatch[1]! : /^[A-Za-z_][A-Za-z0-9_]*$/.exec(clean)?.[0];
+  if (!ident) return null;
+
+  const row = lookup.get(ident);
+  let bitVal: boolean | null = null;
+  if (row && row.width === 1) {
+    const raw = row.cycleBinValues[cycle];
+    if (raw === '1') bitVal = true;
+    else if (raw === '0') bitVal = false;
+  } else if (isTopLevelControlActive(ident, ctrlCtx, cycle)) {
+    bitVal = true;
+  } else if (ctrlCtx.controlLookup.has(ident) || ctrlCtx.controlLookup.has(`__act_${ident}`)) {
+    bitVal = false;
+  }
+
+  if (bitVal === null) return null;
+  return negMatch ? !bitVal : bitVal;
+}
+
+function populateActivityOverlay(
+  graph: NormalizedDiagramGraph,
+  model: PresentedWaveformModel,
+  activeStates: Array<{ fsmName: string; stateName: string }>,
+  activeProcs: Set<string>,
+  cycle: number,
+  overlay: DiagramCycleOverlay,
+): void {
+  const lookup = buildRowLookup(model.rows);
+  const ctrlCtx = buildBlockControlMatchContext(graph, model, cycle);
+
+  for (const node of graph.nodes) {
+    if (node.kind === 'activity_trigger') {
+      const lk = node.properties['lane_kind'] ?? '';
+      if (lk === 'func') {
+        const ctrl = node.properties['control_name'] ?? '';
+        if (ctrl && isTopLevelControlActive(ctrl, ctrlCtx, cycle)) {
+          overlay.activeNodes[node.id] = {
+            nodeId: node.id,
+            badgeText: 'ACTIVE',
+            reason: 'control_active',
+          };
+        }
+      } else if (lk === 'state') {
+        const st = node.properties['state_name'] ?? '';
+        if (st && activeStates.some((item) => item.stateName === st)) {
+          overlay.activeNodes[node.id] = {
+            nodeId: node.id,
+            badgeText: 'ACTIVE',
+            reason: 'fsm_state',
+          };
+        }
+      } else if (lk === 'proc') {
+        const pr = node.properties['proc_name'] ?? '';
+        if (pr && activeProcs.has(pr)) {
+          overlay.activeNodes[node.id] = {
+            nodeId: node.id,
+            badgeText: 'ACTIVE',
+            reason: 'proc_active',
+          };
+        }
+      }
+    } else if (node.kind === 'activity_decision') {
+      const guard = node.properties['guard_expr'] ?? '';
+      if (guard && evaluateSimpleGuardAtCycle(guard, lookup, ctrlCtx, cycle) === true) {
+        overlay.activeNodes[node.id] = {
+          nodeId: node.id,
+          badgeText: 'TRUE',
+          reason: 'control_active',
+        };
+      }
+    }
+  }
+}
+
 export function computeDiagramCycleOverlay(
   graph: NormalizedDiagramGraph | null,
   model: PresentedWaveformModel | null,
@@ -646,7 +728,9 @@ export function computeDiagramCycleOverlay(
     activeNodes: Object.create(null) as Record<string, DiagramNodeLiveHighlight>,
   };
 
-  if (graph.kind === 'block') {
+  if (graph.kind === 'activity') {
+    populateActivityOverlay(graph, model, activeFsmPairs, activeProcs, clampedCycle, overlay);
+  } else if (graph.kind === 'block') {
     populateBlockOverlay(graph, model, clampedCycle, overlay);
   } else if (graph.kind === 'fsm') {
     populateFsmOverlay(graph, activeFsmPairs, overlay);

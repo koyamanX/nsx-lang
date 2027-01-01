@@ -343,6 +343,10 @@ def _verify_installed_files(
         raise AssertionError(f"Missing bundled firtool binary: {bin_dir / f'firtool{exe_sfx}'}")
 
     _verify_installed_stdlib_tree(layout.stdlib_dir(prefix))
+    editors_dir = layout.stdlib_dir(prefix).parent / "editors"
+    for rel_editor in ("vim/syntax/nsx.vim", "emacs/nsx-mode.el"):
+        if not (editors_dir / rel_editor).is_file():
+            raise AssertionError(f"Missing packaged editor integration file: {editors_dir / rel_editor}")
 
     doc_dir = layout.doc_dir(prefix)
     missing_docs = [
@@ -593,7 +597,8 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
         for doc_rel in build_pages_site.EXPECTED_DOC_HTMLS:
             html_p = site / doc_rel
             html_p.parent.mkdir(parents=True, exist_ok=True)
-            prefix = "../" if "/" in doc_rel else "./"
+            depth = doc_rel.count("/")
+            prefix = "../" * depth if depth > 0 else "./"
             html_p.write_text(
                 f'<html><body><a class="nsx-studio-btn" href="{prefix}studio/#project=abc">Open</a>'
                 f'<a href="/nsx-lang/index.html">Home</a></body></html>\n',
@@ -601,7 +606,8 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
             )
 
         pages, links = build_pages_site.verify_assembled_site(site, "/nsx-lang/")
-        assert pages == 15 and links == 15
+        expected_n = len(build_pages_site.EXPECTED_DOC_HTMLS)
+        assert pages == expected_n and links == expected_n
 
         # Regression guard: '../studio/' on root index.html escapes '/nsx-lang/' and MUST fail!
         (site / "index.html").write_text(

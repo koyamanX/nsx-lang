@@ -55,6 +55,15 @@ install(DIRECTORY "${CMAKE_SOURCE_DIR}/stdlib/"
   PATTERN ".DS_Store" EXCLUDE
 )
 
+install(DIRECTORY
+  "${CMAKE_SOURCE_DIR}/editors/vim"
+  "${CMAKE_SOURCE_DIR}/editors/emacs"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/editors"
+  PATTERN "__pycache__" EXCLUDE
+  PATTERN "*.elc" EXCLUDE
+  PATTERN ".DS_Store" EXCLUDE
+)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(_nsx_os "linux")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

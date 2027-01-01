@@ -18,7 +18,7 @@ export interface NormalizeDiagramOptions {
 }
 
 function parseKind(raw?: string): DiagramKind {
-  if (raw === 'fsm' || raw === 'flow') {
+  if (raw === 'activity' || raw === 'fsm' || raw === 'flow') {
     return raw;
   }
   return 'block';
@@ -97,7 +97,7 @@ function normalizeEdgeKind(
   if (graphKind === 'fsm') {
     return 'transition';
   }
-  if (graphKind === 'flow') {
+  if (graphKind === 'flow' || graphKind === 'activity') {
     return 'flow';
   }
   return 'data';

@@ -30,8 +30,8 @@ body {
 }
 
 .nsx-studio-shell {
-  display: grid;
-  grid-template-rows: auto 1fr auto;
+  display: flex;
+  flex-direction: column;
   width: 100vw;
   height: 100vh;
 }
@@ -178,10 +178,153 @@ body {
 }
 
 .nsx-studio-main {
+  flex: 1;
   display: grid;
   grid-template-columns: minmax(380px, 46%) minmax(420px, 54%);
   min-height: 0;
   overflow: hidden;
+}
+
+.nsx-docs-back-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-surface);
+  color: var(--studio-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.nsx-docs-back-link:hover {
+  color: var(--studio-fg);
+  border-color: var(--studio-accent);
+}
+
+.nsx-tutorial-cluster {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 116, 144, 0.18);
+}
+
+.nsx-tutorial-mode-select,
+.nsx-lang-select {
+  background: var(--studio-surface);
+  color: var(--studio-fg);
+  border: 1px solid var(--studio-border);
+  border-radius: 5px;
+  padding: 4px 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nsx-btn-guide.nsx-active {
+  background: #0369a1;
+  border-color: var(--studio-accent);
+}
+
+.nsx-tutorial-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 9px 14px;
+  background: linear-gradient(90deg, rgba(8, 47, 73, 0.92), rgba(15, 23, 42, 0.96));
+  border-bottom: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.nsx-tutorial-bar[hidden] {
+  display: none !important;
+}
+
+.nsx-tutorial-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nsx-tutorial-step-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nsx-tutorial-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nsx-tutorial-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-surface);
+  color: var(--studio-muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.nsx-tutorial-dot.nsx-active {
+  background: var(--studio-accent-strong);
+  border-color: var(--studio-accent);
+  color: #ffffff;
+}
+
+.nsx-tutorial-content {
+  flex: 1 1 360px;
+  min-width: 240px;
+}
+
+.nsx-tutorial-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #e0f2fe;
+  margin-bottom: 2px;
+}
+
+.nsx-tutorial-body {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.nsx-tutorial-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nsx-btn-tutorial-run {
+  background: #0284c7;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.nsx-btn-tutorial-run:hover {
+  background: #0369a1;
+}
+
+.nsx-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nsx-tutorial-highlight {
+  outline: 2px solid #f59e0b !important;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.35), 0 0 12px rgba(245, 158, 11, 0.28);
 }
 
 .nsx-left-column {
@@ -458,17 +601,39 @@ body {
   grid-template-rows: minmax(260px, 62%) minmax(160px, 38%);
 }
 
+.nsx-right-content[data-view-mode='diagram'],
+.nsx-right-content[data-view-mode='waveform'],
 .nsx-right-content[data-view-mode='visual'],
 .nsx-right-content[data-view-mode='sv'] {
   grid-template-rows: 1fr;
 }
 
+.nsx-right-content[data-view-mode='diagram'] .nsx-sv-pane,
+.nsx-right-content[data-view-mode='waveform'] .nsx-sv-pane,
 .nsx-right-content[data-view-mode='visual'] .nsx-sv-pane {
   display: none;
 }
 
 .nsx-right-content[data-view-mode='sv'] .nsx-visual-host {
   display: none;
+}
+
+.nsx-right-content[data-view-mode='diagram'] .nsx-ui-waveform-pane {
+  display: none !important;
+}
+
+.nsx-right-content[data-view-mode='diagram'] .nsx-visual-host .nsx-ui-panes {
+  grid-template-rows: 1fr;
+}
+
+.nsx-right-content[data-view-mode='waveform'] .nsx-ui-diagram-pane,
+.nsx-right-content[data-view-mode='waveform'] [data-toolbar-group='views'],
+.nsx-right-content[data-view-mode='waveform'] [data-toolbar-group='viewport'] {
+  display: none !important;
+}
+
+.nsx-right-content[data-view-mode='waveform'] .nsx-visual-host .nsx-ui-panes {
+  grid-template-rows: 1fr;
 }
 
 .nsx-visual-host {

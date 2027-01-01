@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  buildActivityDiagram,
+  type DiagramKind as UiDiagramKind,
+} from '@nsx/ui';
+import {
   NsxCancelledError,
   NsxWasmWorkerClient,
   type AnalyzeResult,
   type DebugSvResult,
   type DiagramGraphJson,
-  type DiagramKind,
   type NsxVirtualFile,
   type SemanticModuleInfo,
   type SimulateResult,
@@ -15,7 +18,7 @@ import {
 export interface LiveWorkspaceBundle {
   analysis: AnalyzeResult;
   resolvedTop: string;
-  diagrams: Partial<Record<DiagramKind, DiagramGraphJson>>;
+  diagrams: Partial<Record<UiDiagramKind, DiagramGraphJson>>;
   svPreview: DebugSvResult;
 }
 
@@ -164,7 +167,11 @@ export class StudioEngineCoordinator {
       ),
     ]);
 
-    const diagrams: Partial<Record<DiagramKind, DiagramGraphJson>> = {};
+    const diagrams: Partial<Record<UiDiagramKind, DiagramGraphJson>> = {};
+    const activityGraph = buildActivityDiagram(files, resolvedTop);
+    if (activityGraph && (activityGraph.nodes?.length ?? 0) > 0) {
+      diagrams.activity = activityGraph as DiagramGraphJson;
+    }
     for (const res of [blockRes, fsmRes, flowRes]) {
       const nodeCount =
         (res.graph?.children?.length ?? 0) + (res.graph?.nodes?.length ?? 0);

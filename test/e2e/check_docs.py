@@ -18,22 +18,28 @@ import zlib
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-REQUIRED_DOC_PAGES = (
+_CORE_DOC_PAGES = (
     "index.md",
+    "tutorial/00-hello-world.md",
     "tutorial/01-gates-and-combinational.md",
     "tutorial/02-registers-and-pipelines.md",
     "tutorial/03-state-machines.md",
     "tutorial/04-proc-and-seq.md",
     "tutorial/05-formal-verification.md",
     "tutorial/06-stdlib-uart-fifo.md",
-    "patterns/ready-valid-pipelines.md",
-    "patterns/conflict-free-design.md",
-    "patterns/structs-and-hierarchy.md",
-    "reference/language-spec.md",
-    "reference/cli-and-manifest.md",
-    "reference/nsl-migration.md",
-    "reference/stdlib.md",
-    "reference/editors-and-mcp.md",
+    "tutorial/uart/index.md",
+    "tutorial/riscv/index.md",
+    "patterns/index.md",
+    "stdlib/index.md",
+    "reference/index.md",
+    "developer-guide/index.md",
+    "contact/index.md",
+)
+
+REQUIRED_DOC_PAGES = tuple(
+    f"{locale_prefix}{rel}"
+    for locale_prefix in ("", "en/", "zh/")
+    for rel in _CORE_DOC_PAGES
 )
 
 STDLIB_PKG_MAP = {
@@ -404,10 +410,15 @@ def _verify_positive_unit(
             raise AssertionError(
                 f"nsxc --target sim --check 失敗 ({unit.md_file}:{unit.label}):\n{sim_chk.stderr}"
             )
-        test_res = run_tool([str(bins.nsx), "test", "--max-cycles", "5000"], mws.ws_dir)
+        sim_cmd = (
+            [str(bins.nsx), "test", "--max-cycles", "5000"]
+            if mws.synth_rel
+            else [str(bins.nsx), "sim", "--max-cycles", "5000", *top_args, *mws.all_abs]
+        )
+        test_res = run_tool(sim_cmd, mws.ws_dir)
         if test_res.returncode != 0:
             raise AssertionError(
-                f"nsx test 失敗 ({unit.md_file}:{unit.label}):\n{test_res.stdout}\n{test_res.stderr}"
+                f"nsx test/sim 失敗 ({unit.md_file}:{unit.label}):\n{test_res.stdout}\n{test_res.stderr}"
             )
 
     if unit.expect_verify_fail:
@@ -510,8 +521,23 @@ def _verify_single_studio_project(
             raise AssertionError(f"#project 内に .nsx/.nsl ファイルがありません ({context})")
         target_mode = "sim" if autorun == "sim" else "synth"
         top_args = ["--top", top_name] if top_name else []
+        sim_top_args = list(top_args)
+        if autorun == "sim" and top_name:
+            sim_mods = [
+                m.group(1)
+                for item in files
+                if isinstance(item, dict)
+                for m in SIM_DECL_RE.finditer(str(item.get("content", "")))
+            ]
+            if sim_mods and top_name not in sim_mods:
+                matched_tb = next(
+                    (s for s in sim_mods if s.lower() == f"tb{top_name.lower()}"),
+                    sim_mods[0],
+                )
+                sim_top_args = ["--top", matched_tb]
+        chk_top_args = sim_top_args if autorun == "sim" else top_args
         chk = run_tool(
-            [str(bins.nsxc), "--target", target_mode, "--check", *top_args, *entry_nsx],
+            [str(bins.nsxc), "--target", target_mode, "--check", *chk_top_args, *entry_nsx],
             ws_dir,
         )
         if chk.returncode != 0:
@@ -521,7 +547,7 @@ def _verify_single_studio_project(
             _check_studio_autorun_verify(bins, ws_dir, rec, top_args, entry_nsx, context)
         elif autorun == "sim":
             sim_res = run_tool(
-                [str(bins.nsx), "sim", *top_args, "--max-cycles", "5000", *entry_nsx],
+                [str(bins.nsx), "sim", *sim_top_args, "--max-cycles", "5000", *entry_nsx],
                 ws_dir,
             )
             if sim_res.returncode != 0:

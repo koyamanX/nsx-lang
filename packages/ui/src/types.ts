@@ -12,7 +12,7 @@ export interface SourceLocation {
 // Diagram Types (`nsx diagram --format json`, schema_version "1.0" + ELK JSON)
 // ============================================================================
 
-export type DiagramKind = 'block' | 'fsm' | 'flow';
+export type DiagramKind = 'activity' | 'block' | 'fsm' | 'flow';
 
 export interface DiagramLabelJson {
   text: string;

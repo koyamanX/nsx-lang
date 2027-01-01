@@ -15,19 +15,38 @@
     <div id="nsx-studio-app" class="nsx-studio-shell">
       <header class="nsx-studio-header" data-testid="studio-toolbar">
         <div class="nsx-brand-group">
+          <a id="nsx-docs-back-link" href="../" class="nsx-docs-back-link" data-testid="docs-back-link" title="Back to NSX Documentation">← Docs</a>
           <span class="nsx-brand-logo">NSX</span>
           <span class="nsx-brand-title">Web Studio</span>
           <span id="nsx-version-pill" class="nsx-pill" data-testid="version-pill">1.0</span>
         </div>
 
         <div class="nsx-toolbar-controls">
-          <label class="nsx-control-field">
-            <span>Sample</span>
+          <div class="nsx-action-cluster nsx-tutorial-cluster">
+            <select
+              id="nsx-tutorial-mode"
+              class="nsx-tutorial-mode-select"
+              data-testid="tutorial-mode-select"
+              aria-label="Tutorial Mode"
+            ></select>
+            <button
+              id="nsx-btn-tutorial-toggle"
+              type="button"
+              class="nsx-action-btn nsx-btn-guide"
+              data-testid="btn-tutorial-toggle"
+              title="Toggle interactive tutorial guide"
+            >
+              ? Guide
+            </button>
+          </div>
+
+          <label id="nsx-field-sample" class="nsx-control-field">
+            <span id="nsx-lbl-sample">Sample</span>
             <select id="nsx-sample-select" data-testid="sample-select" aria-label="Sample Gallery"></select>
           </label>
 
-          <label class="nsx-control-field">
-            <span>Top</span>
+          <label id="nsx-field-top" class="nsx-control-field">
+            <span id="nsx-lbl-top">Top</span>
             <select id="nsx-top-select" data-testid="top-select" aria-label="Top Module"></select>
           </label>
 
@@ -36,13 +55,13 @@
           </button>
 
           <div class="nsx-action-cluster">
-            <label class="nsx-inline-input" title="Bounded Model Checking cycle bound">
-              <span>Bound</span>
+            <label id="nsx-field-bound" class="nsx-inline-input" title="Bounded Model Checking cycle bound">
+              <span id="nsx-lbl-bound">Bound</span>
               <input id="nsx-verify-bound" data-testid="verify-bound" type="number" min="1" max="500" value="10" />
             </label>
-            <label class="nsx-inline-check" title="Run unbounded k-induction proof">
+            <label id="nsx-field-prove" class="nsx-inline-check" title="Run unbounded k-induction proof">
               <input id="nsx-verify-prove" data-testid="verify-prove" type="checkbox" />
-              <span>Prove</span>
+              <span id="nsx-lbl-prove">Prove</span>
             </label>
             <button id="nsx-btn-verify" type="button" class="nsx-action-btn nsx-btn-verify" data-testid="btn-verify">
               Verify (SMT)
@@ -50,8 +69,8 @@
           </div>
 
           <div class="nsx-action-cluster">
-            <label class="nsx-inline-input" title="Maximum 4-state simulation cycles">
-              <span>Cycles</span>
+            <label id="nsx-field-cycles" class="nsx-inline-input" title="Maximum 4-state simulation cycles">
+              <span id="nsx-lbl-cycles">Cycles</span>
               <input id="nsx-sim-cycles" data-testid="sim-cycles" type="number" min="1" max="100000" value="30" />
             </label>
             <button id="nsx-btn-simulate" type="button" class="nsx-action-btn nsx-btn-sim" data-testid="btn-simulate">
@@ -66,8 +85,64 @@
           <button id="nsx-btn-share" type="button" class="nsx-action-btn nsx-btn-share" data-testid="btn-share">
             Share URL
           </button>
+
+          <select
+            id="nsx-studio-lang"
+            class="nsx-lang-select"
+            data-testid="studio-lang-select"
+            aria-label="UI Language"
+          >
+            <option value="ja">JA</option>
+            <option value="en">EN</option>
+            <option value="zh">CN</option>
+          </select>
         </div>
       </header>
+
+      <section
+        id="nsx-tutorial-bar"
+        class="nsx-tutorial-bar"
+        data-testid="tutorial-bar"
+        aria-live="polite"
+        hidden
+      >
+        <div class="nsx-tutorial-progress">
+          <span id="nsx-tutorial-step-badge" class="nsx-tutorial-step-badge" data-testid="tutorial-step-badge"></span>
+          <div id="nsx-tutorial-dots" class="nsx-tutorial-dots" data-testid="tutorial-dots"></div>
+        </div>
+
+        <div class="nsx-tutorial-content">
+          <div id="nsx-tutorial-title" class="nsx-tutorial-title" data-testid="tutorial-title"></div>
+          <div id="nsx-tutorial-body" class="nsx-tutorial-body" data-testid="tutorial-body"></div>
+        </div>
+
+        <div class="nsx-tutorial-actions">
+          <button
+            id="nsx-btn-tutorial-action"
+            type="button"
+            class="nsx-action-btn nsx-btn-tutorial-run"
+            data-testid="btn-tutorial-action"
+          ></button>
+          <button
+            id="nsx-btn-tutorial-prev"
+            type="button"
+            class="nsx-action-btn nsx-btn-small"
+            data-testid="btn-tutorial-prev"
+          ></button>
+          <button
+            id="nsx-btn-tutorial-next"
+            type="button"
+            class="nsx-action-btn nsx-btn-small"
+            data-testid="btn-tutorial-next"
+          ></button>
+          <button
+            id="nsx-btn-tutorial-close"
+            type="button"
+            class="nsx-action-btn nsx-btn-small nsx-btn-tutorial-close"
+            data-testid="btn-tutorial-close"
+          ></button>
+        </div>
+      </section>
 
       <div id="nsx-toast" class="nsx-toast" data-testid="share-toast" hidden></div>
 
@@ -103,7 +178,7 @@
                 data-drawer-tab="diagnostics"
                 data-testid="drawer-tab-diagnostics"
               >
-                Diagnostics <span id="nsx-diag-count" class="nsx-count-badge" data-testid="diag-count">0</span>
+                <span id="nsx-lbl-drawer-diag">Diagnostics</span> <span id="nsx-diag-count" class="nsx-count-badge" data-testid="diag-count">0</span>
               </button>
               <button
                 id="nsx-drawer-tab-verify"
@@ -112,7 +187,7 @@
                 data-drawer-tab="verify"
                 data-testid="drawer-tab-verify"
               >
-                Verification <span id="nsx-verify-badge" class="nsx-verdict-badge" data-testid="verify-verdict-badge">IDLE</span>
+                <span id="nsx-lbl-drawer-verify">Verification</span> <span id="nsx-verify-badge" class="nsx-verdict-badge" data-testid="verify-verdict-badge">IDLE</span>
               </button>
               <button
                 id="nsx-drawer-tab-sim"
@@ -121,7 +196,7 @@
                 data-drawer-tab="sim"
                 data-testid="drawer-tab-sim"
               >
-                Simulation <span id="nsx-sim-badge" class="nsx-verdict-badge" data-testid="sim-status-badge">IDLE</span>
+                <span id="nsx-lbl-drawer-sim">Simulation</span> <span id="nsx-sim-badge" class="nsx-verdict-badge" data-testid="sim-status-badge">IDLE</span>
               </button>
             </div>
 
@@ -142,13 +217,31 @@
           <div class="nsx-right-tabs">
             <div class="nsx-right-tab-group" role="tablist">
               <button
+                id="nsx-right-tab-diagram"
+                type="button"
+                class="nsx-right-tab"
+                data-right-view="diagram"
+                data-testid="tab-diagram"
+              >
+                Diagram
+              </button>
+              <button
+                id="nsx-right-tab-waveform"
+                type="button"
+                class="nsx-right-tab"
+                data-right-view="waveform"
+                data-testid="tab-waveform"
+              >
+                Waveform
+              </button>
+              <button
                 id="nsx-right-tab-visual"
                 type="button"
                 class="nsx-right-tab"
                 data-right-view="visual"
                 data-testid="tab-visual"
               >
-                Diagram &amp; Waveform
+                Diagram &amp; Wave
               </button>
               <button
                 id="nsx-right-tab-sv"
@@ -157,7 +250,7 @@
                 data-right-view="sv"
                 data-testid="tab-sv-preview"
               >
-                -O0 SystemVerilog Preview
+                -O0 SystemVerilog
               </button>
               <button
                 id="nsx-right-tab-split"
@@ -176,7 +269,7 @@
             <div id="nsx-visual-host" class="nsx-visual-host" data-testid="visual-workspace"></div>
             <div id="nsx-sv-pane" class="nsx-sv-pane" data-testid="sv-preview-pane">
               <div class="nsx-sv-header">
-                <span>1:1 Readable SystemVerilog (-O0 Debug Preview)</span>
+                <span id="nsx-lbl-sv-header">1:1 Readable SystemVerilog (-O0 Debug Preview)</span>
                 <span id="nsx-sv-status" class="nsx-sv-status" data-testid="sv-status"></span>
               </div>
               <div id="nsx-sv-editor-host" class="nsx-sv-editor-host" data-testid="sv-editor"></div>

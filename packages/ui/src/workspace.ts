@@ -398,7 +398,7 @@ export function mountNsxWorkspace(
     const action = btn.getAttribute('data-toolbar-action');
     if (action === 'set-kind') {
       const k = btn.getAttribute('data-diagram-kind') as DiagramKind | null;
-      if (k === 'block' || k === 'fsm' || k === 'flow') {
+      if (k === 'activity' || k === 'block' || k === 'fsm' || k === 'flow') {
         store.setActiveDiagramKind(k);
       }
     } else if (action === 'zoom-in') {

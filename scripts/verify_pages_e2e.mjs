@@ -168,16 +168,21 @@ async function main() {
   });
 
   const telemetry = { externalRequests: [], httpErrors: [], pageErrors: [] };
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    locale: 'ja-JP',
+  });
   context.on('page', (p) => attachPageTelemetry(p, origin, telemetry));
 
   try {
     const docsPage = await context.newPage();
     await docsPage.goto(`${origin}${basePath}`, { waitUntil: 'networkidle' });
+    assert.equal(new URL(docsPage.url()).pathname, basePath);
     const homeTitle = await docsPage.title();
     assert.ok(homeTitle.includes('NSX 1.0'), `Unexpected docs home title: ${homeTitle}`);
+    assert.equal(await docsPage.locator('[data-testid="cn-mt-notice"]').count(), 0);
 
-    // 1. Click StudioLink on root index page -> opens <base>studio/#project=...
+    // 1. Click StudioLink on root JA index page -> opens <base>studio/#project=...
     await verifyStudioLaunchFromDocsPage(context, docsPage, origin, basePath, 'SaturatingCounter');
 
     // 2. Navigate to nested tutorial page -> click StudioLink -> opens <base>studio/#project=...
@@ -186,11 +191,49 @@ async function main() {
     });
     await verifyStudioLaunchFromDocsPage(context, docsPage, origin, basePath, '');
 
+    // 3. Verify browser-based auto-selection for English (en-US -> <base>en/)
+    const enCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: 'en-US',
+    });
+    enCtx.on('page', (p) => attachPageTelemetry(p, origin, telemetry));
+    try {
+      const enPage = await enCtx.newPage();
+      await enPage.goto(`${origin}${basePath}`, { waitUntil: 'networkidle' });
+      assert.equal(new URL(enPage.url()).pathname, `${basePath}en/`);
+      assert.equal(await enPage.locator('[data-testid="cn-mt-notice"]').count(), 0);
+    } finally {
+      await enCtx.close();
+    }
+
+    // 4. Verify browser-based auto-selection for Chinese (zh-CN -> <base>zh/),
+    //    CN unreviewed notice banner presence, and manual language switch back to JA.
+    const zhCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: 'zh-CN',
+    });
+    zhCtx.on('page', (p) => attachPageTelemetry(p, origin, telemetry));
+    try {
+      const zhPage = await zhCtx.newPage();
+      await zhPage.goto(`${origin}${basePath}`, { waitUntil: 'networkidle' });
+      assert.equal(new URL(zhPage.url()).pathname, `${basePath}zh/`);
+      await zhPage.locator('[data-testid="cn-mt-notice"]').first().waitFor();
+
+      await zhPage.locator('.VPNavBarTranslations').hover();
+      await zhPage.locator('.VPNavBarTranslations a', { hasText: '日本語' }).click();
+      await zhPage.waitForURL((u) => u.pathname === basePath || u.pathname === `${basePath}index.html`);
+      await zhPage.reload({ waitUntil: 'networkidle' });
+      const reloadedPath = new URL(zhPage.url()).pathname;
+      assert.ok(reloadedPath === basePath || reloadedPath === `${basePath}index.html`);
+    } finally {
+      await zhCtx.close();
+    }
+
     assert.deepEqual(telemetry.externalRequests, [], 'Expected zero external network requests');
     assert.deepEqual(telemetry.httpErrors, [], `Expected zero HTTP >= 400 responses, got: ${telemetry.httpErrors}`);
     assert.deepEqual(telemetry.pageErrors, [], `Expected zero uncaught page errors, got: ${telemetry.pageErrors}`);
     console.log(
-      `[verify-pages-e2e] OK: verified unified Docs + Web Studio bundle at ${basePath} (0 external requests, 0 HTTP errors)`,
+      `[verify-pages-e2e] OK: verified unified JA/EN/CN Docs + Web Studio bundle at ${basePath} (0 external requests, 0 HTTP errors)`,
     );
   } finally {
     await context.close();

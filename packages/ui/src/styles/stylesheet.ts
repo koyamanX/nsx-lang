@@ -11,6 +11,21 @@ export const DIAGRAM_SVG_CSS = `
 .nsx-node-control .nsx-node-shape { fill: #fdf4ff; stroke: #9333ea; stroke-dasharray: 5,3; }
 .nsx-node-state .nsx-node-shape { fill: #f0fdf4; stroke: #15803d; }
 .nsx-node-flow .nsx-node-shape { fill: #fffbeb; stroke: #b45309; }
+.nsx-node-act-start .nsx-node-shape { fill: #0f172a; stroke: #1e293b; }
+.nsx-node-act-start .nsx-label { fill: #f8fafc; font-weight: bold; }
+.nsx-node-act-fork .nsx-node-shape { fill: #334155; stroke: #0f172a; }
+.nsx-node-act-trigger-comb .nsx-node-shape { fill: #e0f2fe; stroke: #0284c7; }
+.nsx-node-act-trigger-func .nsx-node-shape { fill: #fdf4ff; stroke: #9333ea; }
+.nsx-node-act-trigger-state .nsx-node-shape { fill: #dcfce7; stroke: #15803d; }
+.nsx-node-act-trigger-proc .nsx-node-shape { fill: #fef3c7; stroke: #b45309; }
+.nsx-node-act-trigger-branch .nsx-node-shape { fill: #f1f5f9; stroke: #475569; }
+.nsx-node-act-decision .nsx-node-shape { fill: #fffbeb; stroke: #d97706; }
+.nsx-node-act-reg .nsx-node-shape { fill: #f0fdf4; stroke: #059669; }
+.nsx-node-act-comb .nsx-node-shape { fill: #f0f9ff; stroke: #0284c7; }
+.nsx-node-act-call .nsx-node-shape { fill: #faf5ff; stroke: #9333ea; }
+.nsx-act-tag { font-family: monospace, sans-serif; font-size: 9px; font-weight: bold; fill: #64748b; }
+.nsx-act-line { font-family: monospace, sans-serif; font-size: 11px; fill: #0f172a; }
+.nsx-edge-label-bg { fill: #ffffff; fill-opacity: 0.9; }
 .nsx-node.nsx-highlighted .nsx-node-shape { stroke: #f59e0b; stroke-width: 3; }
 .nsx-node.nsx-live-active-node .nsx-node-shape { stroke: #10b981; stroke-width: 3; fill: #ecfdf5; }
 .nsx-live-glow-ring { fill: none; stroke: #34d399; stroke-width: 4; stroke-opacity: 0.45; }

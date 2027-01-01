@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import { useData } from 'vitepress';
 import { computed } from 'vue';
 
 declare const __NSX_DEFAULT_STUDIO_URL__: string | undefined;
@@ -19,23 +20,59 @@ const props = withDefaults(
     title: '',
     top: '',
     autorun: undefined,
-    label: '▶ Web Studio で開く (Open in Web Studio)',
+    label: '',
     relPrefix: '',
     fileCount: 1,
     expectVerify: '',
   },
 );
 
+const { lang } = useData();
+
+const localeKey = computed<'ja' | 'en' | 'zh'>(() => {
+  const tag = (lang.value ?? '').toLowerCase();
+  if (tag.startsWith('en')) return 'en';
+  if (tag.startsWith('zh')) return 'zh';
+  return 'ja';
+});
+
+const defaultButtonLabel = computed(() => {
+  if (props.label) return props.label;
+  if (localeKey.value === 'en') return '▶ Open in Web Studio';
+  if (localeKey.value === 'zh') return '▶ 在 Web Studio 中打开';
+  return '▶ Web Studio で開く';
+});
+
+const fallbackTitle = computed(() => {
+  if (props.title) return props.title;
+  if (localeKey.value === 'en') return 'NSX Web Studio Project';
+  if (localeKey.value === 'zh') return 'NSX Web Studio 项目';
+  return 'NSX Web Studio プロジェクト';
+});
+
 const autorunBadge = computed(() => {
+  const l = localeKey.value;
   switch (props.autorun) {
     case 'diagram':
-      return '構造図 (Diagram)';
+      return l === 'en' ? 'Flow & Diagram' : l === 'zh' ? '流程图 (Diagram)' : '動作フロー図 (Diagram)';
     case 'sim':
-      return '4値波形シミュレーション (Sim)';
+      return l === 'en'
+        ? '4-State Sim'
+        : l === 'zh'
+          ? '四值波形仿真 (Sim)'
+          : '4値波形シミュレーション (Sim)';
     case 'verify':
-      return 'SMT 形式検証 (Verify)';
+      return l === 'en'
+        ? 'SMT Verify'
+        : l === 'zh'
+          ? 'SMT 形式化验证 (Verify)'
+          : 'SMT 形式検証 (Verify)';
     case 'analyze':
-      return '静的解析 (Analyze)';
+      return l === 'en'
+        ? 'Static Analyze'
+        : l === 'zh'
+          ? '静态分析 (Analyze)'
+          : '静的解析 (Analyze)';
     default:
       return 'Interactive';
   }
@@ -67,7 +104,7 @@ const studioHref = computed(() => {
 <template>
   <div class="nsx-studio-card">
     <div class="nsx-studio-meta">
-      <span class="nsx-studio-title">{{ title || 'NSX Web Studio プロジェクト' }}</span>
+      <span class="nsx-studio-title">{{ fallbackTitle }}</span>
       <span class="nsx-studio-badges">
         <span v-if="top" class="nsx-studio-badge nsx-studio-badge-top">
           top: {{ top }}
@@ -92,7 +129,7 @@ const studioHref = computed(() => {
       target="_blank"
       rel="noopener"
     >
-      {{ label }}
+      {{ defaultButtonLabel }}
     </a>
   </div>
 </template>

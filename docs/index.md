@@ -4,39 +4,38 @@ layout: home
 
 hero:
   name: "NSX 1.0"
-  text: "形式検証ファーストのハードウェア記述言語"
-  tagline: "制御とデータパスを統合した簡潔なRTL記述、Bitwuzla SMT によるテストベンチ不要の安全性証明、1対1デバッグSystemVerilog生成、ゼロインストール Web Studio、AIネイティブ MCP サーバを単一ツールチェーンに統合。"
+  text: "動作主体で書く、形式検証・AIネイティブ HDL"
+  tagline: "従来の「レジスタ主体」から「動作主体」の単相同期設計へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。"
   actions:
     - theme: brand
       text: "チュートリアルを始める →"
-      link: /tutorial/01-gates-and-combinational
+      link: /tutorial/00-hello-world
     - theme: alt
-      text: "言語仕様ガイド"
-      link: /reference/language-spec
-    - theme: alt
-      text: "CLI & マニフェスト"
-      link: /reference/cli-and-manifest
+      text: "インストール手順"
+      link: "#インストール"
 
 features:
-  - title: "テストベンチ不要の SMT 形式検証"
-    details: "Bitwuzla を静的内蔵した nsx verify / --prove により、レジスタ同時書き込み競合（V6001）・FSM遷移競合（V6002）・メモリ衝突/範囲外アクセス（V6003/V6004）・異値多重駆動（V6005）を k-帰納法で非有界証明し、違反時は最短反例波形を即時出力します。"
-  - title: "1:1 -O0 デバッグ SystemVerilog 生成"
-    details: "CIRCT 連携の高効率合成出力（-O2）に加え、-O0 --debug モードでは NSX の階層・信号・構造体メンバ・FSM状態を1対1で保持した可読 SystemVerilog とシンボルマップ（.debug.json）を出力します。"
-  - title: "4値ネイティブSim & 3ビュー構造図"
-    details: "4値（0/1/X/Z）サイクルシミュレータと階層ブロック図（block）・状態遷移図（fsm）・手続きフロー図（flow）を標準搭載。ソース行・構造図・波形の3方向クロスプローブで直感的にデバッグできます。"
-  - title: "ゼロインストール Web Studio"
-    details: "WebAssembly 版フロントエンド（@nsx/wasm）により、ブラウザだけで構文/意味検査・Lint・SMT形式検証・4値波形シミュレーション・構造図表示が完結。全チュートリアルを1クリックで起動できます。"
-  - title: "AIネイティブ nsx mcp サーバ"
-    details: "全898項目の言語・EBNF・CLI仕様をバイナリ内蔵した Model Context Protocol サーバ（nsx mcp）により、AIエージェントが仕様検索・静的検査・SMT証明・シミュレーション・PPA見積もりを自律実行できます。"
-  - title: "NSL 資産の段階的移行と LEC 証明"
-    details: "--compat=nsl 後方互換モードによる既存 NSL 回路の無改変コンパイルと、nsx lec <old.nsl> <new.nsx> --prove によるリファクタリング前後の数学的等価性証明を提供します。"
+  - title: "「動作主体 × 単相同期」の明快な RTL"
+    details: "クロック・リセットを自動管理する単相同期モデルの上で、「いつ・何を動かすか」を制御起動（func_in）・手続き（proc）・逐次動作（seq）で直感的に記述。組み合わせ（=）とレジスタ（:=）、優先（alt）と並列（any）も明確に分かれ、意図しないラッチを防ぎます。"
+  - title: "テストベンチ 0 行の形式証明"
+    details: "単相同期の厳密な意味モデルから5大安全性を自動抽出し、内蔵 Bitwuzla ソルバが書き込み競合やメモリ範囲外アクセスを無限サイクルまで証明。バグがあれば最短の反例波形を即座に出力します。"
+  - title: "1:1 デバッグ SV & 既存資産連携"
+    details: "階層・信号・FSM状態名を1対1で保つ読みやすい SystemVerilog（-O0 --debug）と高効率な合成出力（-O2）を両立。interface による既存 Verilog/SV IP 接続や、NSL 資産の等価証明付き移行も容易です。"
+  - title: "4値シミュレータ & 3ビュー構造図"
+    details: "4値（0/1/X/Z）サイクルシミュレータと、ブロック図・状態遷移図・手続きフロー図を標準搭載。ソース行・回路図・波形の3方向クロスプローブで動作の流れを直感的に追えます。"
+  - title: "仕様内蔵の AI ネイティブ MCP"
+    details: "全898項目の言語仕様と適合テストをバイナリに内蔵（nsx mcp）。動作主体の簡潔な構文と仕様ID付き JSON 診断により、AI がハルシネーションなく回路を設計・自己修復できます。"
+  - title: "単一バイナリで完結する高速ループ"
+    details: "整形・構文検査・Lint・形式証明・カバレッジ計測・合成前の面積/段数見積もり（PPA）までを1つのコマンドに統合。外部 EDA の起動待ちなしに高速に試行錯誤できます。"
 ---
 
 ## 1クリックで NSX 1.0 を体験する
 
-以下の回路は、制御入力端子 `func_in` とレジスタ同期書き込み `:=` を用いた8ビット飽和カウンタです。**「▶ Web Studio で開く」** をクリックすると、ブラウザ上の **NSX Web Studio** が起動し、階層ブロック図とリアルタイム解析をその場で操作できます。
+例題は、上限 `255`（`0xFF`）に達すると `0` に巻き戻らず **`255` で止まる（飽和する）8ビット飽和カウンタ**（音声・画像のクランプ処理や計測カウンタの基本回路）です。
 
-<!-- nsx-doc-test: id=home-quickstart path=src/main.nsx top=SaturatingCounter verify-prove -->
+**「▶ Web Studio で開く」** を押すと、インストール不要でブラウザ上から回路図・SMT 形式検証・波形をその場で操作できます。
+
+<!-- nsx-doc-test: group=home-quickstart path=src/main.nsx top=SaturatingCounter verify-prove -->
 ```nsx
 // SPDX-License-Identifier: Apache-2.0
 declare SaturatingCounter {
@@ -65,11 +64,207 @@ module SaturatingCounter {
 }
 ```
 
+::: details 同梱テストベンチ（tests/TbSaturatingCounter.nsx — Web Studio で波形実行可能）
+<!-- nsx-doc-test: group=home-quickstart path=tests/TbSaturatingCounter.nsx -->
+```nsx
+// SPDX-License-Identifier: Apache-2.0
+declare TbSaturatingCounter simulation {}
+
+module TbSaturatingCounter {
+    SaturatingCounter dut;
+
+    _init {
+        seq {
+            // 100 を3回加算 -> 100, 200, 255（0 に巻き戻らず 255 で飽和）-> clear で 0
+            dut.add_step(8'd100);
+            dut.add_step(8'd100);
+            dut.add_step(8'd100);
+            _delay(1);
+            _display("saturated=%d count=%d", dut.saturated, dut.count);
+            dut.clear();
+            _delay(1);
+            _display("after clear: count=%d", dut.count);
+            _finish;
+        }
+    }
+}
+```
+:::
+
 <StudioLink target="home-quickstart" title="NSX 1.0 クイックスタート: 8ビット飽和カウンタ" top="SaturatingCounter" autorun="diagram" />
+
+::: details 初めて HDL（ハードウェア記述言語）を触るソフトウェアエンジニアの方へ
+回路は上から1行ずつではなく、**全要素が1つのクロックに揃って毎サイクル並列に動作**（**単相同期**）します。NSX は配線ではなく「**どの操作を起動するか**（**動作主体**）」で書けるため、次の4点だけで読めます：
+
+- **`declare` / `module`**：外部公開ヘッダ（ピン `input` / `output` と操作端子 `func_in`）と内部実装。
+- **`wire` と `=`**：値を保持せず、そのサイクル中に即座に計算される信号線（`9'(...)` は桁上がり判定用の9ビット拡張）。
+- **`reg` と `:=`**：状態を保持するレジスタ。`:=` は「次のクロック立ち上がりで更新する」予約。
+- **`alt { ... }`**：`if / else if` に相当する優先分岐。`clear` と `add_step` が同時に来ても上の `clear` が優先され、二重書き込み競合を防ぎます。
+:::
+
+## インストール
+
+[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) からお使いの OS 向け配布パッケージをダウンロードして導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、標準ライブラリ `nsx-std`（`share/nsx/stdlib/`）、および Vim / Neovim / Emacs 用エディタプラグイン（`share/nsx/editors/`）が一式同梱されています。
+
+::: code-group
+
+```sh [Linux]
+# Ubuntu / Debian (.deb パッケージ)
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.deb
+sudo apt install ./nsx-1.0.0-linux-x86_64.deb
+
+# Fedora / RHEL / Rocky Linux (.rpm パッケージ)
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.rpm
+sudo dnf install ./nsx-1.0.0-linux-x86_64.rpm
+
+# 任意の Linux ディストリビューション (.tar.gz アーカイブ)
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.tar.gz
+mkdir -p ~/.local
+tar -xzf nsx-1.0.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+export PATH="$HOME/.local/bin:$PATH"
+
+nsx --version
+```
+
+```sh [macOS]
+# macOS (Apple Silicon / arm64)
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-macos-arm64.tar.gz
+mkdir -p ~/.local
+tar -xzf nsx-1.0.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
+export PATH="$HOME/.local/bin:$PATH"
+
+nsx --version
+```
+
+```powershell [Windows]
+# Windows (x86_64 / PowerShell)
+Invoke-WebRequest `
+  -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-windows-x86_64.zip" `
+  -OutFile "nsx-1.0.0-windows-x86_64.zip"
+
+Expand-Archive -Path "nsx-1.0.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
+New-Item -ItemType Directory -Force -Path "$HOME\nsx" | Out-Null
+Copy-Item -Path "$HOME\nsx-temp\nsx-1.0.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
+Remove-Item "$HOME\nsx-temp" -Recurse -Force
+
+$env:Path = "$HOME\nsx\bin;$env:Path"
+nsx --version
+```
+
+:::
+
+:::: details ソースコードからローカルビルドする場合
+CIRCT SDK（`firtool-1.164.0`）を配置して CMake + Ninja でビルドできます（Bitwuzla SMT ソルバは初回自動取得。詳細は [README.md](https://github.com/koyamanX/nsx-lang/blob/develop/README.md) を参照）：
+
+::: code-group
+
+```sh [Linux]
+# Ubuntu 22.04 / 24.04・Debian (x86_64)
+sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+  git ca-certificates curl tar xz-utils build-essential clang lld cmake ninja-build \
+  python3 verilator z3 libz3-dev zlib1g-dev libxml2-dev
+
+git clone https://github.com/koyamanX/nsx-lang.git && cd nsx-lang
+curl -fsSL -o /tmp/circt.tar.gz \
+  https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz && \
+mkdir -p .tools/circt && tar -xzf /tmp/circt.tar.gz -C .tools/circt && rm -f /tmp/circt.tar.gz
+
+source scripts/env.sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix ~/.local
+```
+
+```sh [macOS]
+# macOS (Apple Silicon / arm64, Xcode Command Line Tools + Homebrew)
+brew install git curl cmake ninja python verilator z3
+
+git clone https://github.com/koyamanX/nsx-lang.git && cd nsx-lang
+curl -fsSL -o /tmp/circt-static.tar.gz \
+  https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-macos-arm64.tar.gz && \
+mkdir -p .tools/circt && tar -xzf /tmp/circt-static.tar.gz -C .tools/circt && rm -f /tmp/circt-static.tar.gz
+
+source scripts/env.sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix ~/.local
+```
+
+```powershell [Windows]
+# Windows (x86_64 / Visual Studio 2022 C++ Build Tools + CMake + Ninja + 7-Zip)
+git clone https://github.com/koyamanX/nsx-lang.git; Set-Location nsx-lang
+Invoke-WebRequest -Uri "https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-windows-x64.zip" -OutFile "$env:TEMP\circt.zip"
+New-Item -ItemType Directory -Path ".tools/circt" -Force | Out-Null
+& "C:\Program Files\7-Zip\7z.exe" x "$env:TEMP\circt.zip" "-o.tools/circt" -y
+
+$vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+& "$vsPath\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+$env:PATH = "$PWD\.tools\circt\firtool-1.164.0\bin;$env:PATH"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_PREFIX_PATH="$PWD/.tools/circt/firtool-1.164.0"
+cmake --build build --target nsx nsxc nsxd nsx-opt
+cmake --install build --prefix "$HOME\nsx"
+```
+
+:::
+::::
+
+## エディタサポート
+
+ツールチェーンに同梱される Language Server **`nsxd`** により、主要エディタでリアルタイム構文/意味診断・Lint 警告・解決済みビット幅ホバー表示・定義ジャンプ・参照検索・シンボルリネーム・保存時コード整形（`nsx fmt`）を利用できます。さらに **VS Code 拡張（`vscode-nsx`）** では、1クリック検証/シミュレーション CodeLens、対話型ブロック図/FSM/フロー図・4値波形ビューア、および3方向クロスプローブがエディタ内に統合されます。
+
+::: code-group
+
+```sh [VS Code]
+# GitHub Releases から .vsix をダウンロードして VS Code に導入
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/vscode-nsx-1.0.0.vsix
+code --install-extension ./vscode-nsx-1.0.0.vsix
+```
+
+```lua [Neovim (lazy.nvim)]
+-- lua/plugins/nsx.lua (lazy.nvim + Neovim 0.11+ vim.lsp.config)
+return {
+  dir = "/usr/share/nsx/editors/vim",
+  -- (.tar.gz を ~/.local に展開した場合: dir = vim.fn.expand("~/.local/share/nsx/editors/vim"),)
+  name = "nsx.vim",
+  ft = { "nsx" },
+  config = function()
+    vim.lsp.config("nsxd", {
+      cmd = { "nsxd", "--stdio" },
+      filetypes = { "nsx" },
+      root_markers = { "nsx.toml", ".git" },
+    })
+    vim.lsp.enable("nsxd")
+  end,
+}
+```
+
+```sh [Vim]
+# パッケージ同梱の Vim プラグインを ~/.vim/pack にシンボリックリンク
+mkdir -p ~/.vim/pack/nsx/start
+ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx
+# (.tar.gz を ~/.local に展開した場合: ln -s ~/.local/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx)
+```
+
+```elisp [Emacs]
+;; パッケージ同梱の nsx-mode.el を読み込み eglot (nsxd --stdio) と連携
+(use-package nsx-mode
+  :load-path "/usr/share/nsx/editors/emacs"
+  ;; (.tar.gz を ~/.local に展開した場合: :load-path "~/.local/share/nsx/editors/emacs")
+  :mode ("\\.nsx\\'" "\\.nsl\\'")
+  :hook (nsx-mode . eglot-ensure))
+```
+
+:::
+
+## AI エージェント連携（Skills / MCP）
+
+> [!NOTE]
+> 現在準備中です。
 
 ## CLI クイックスタート
 
-ローカル環境に `nsx` および `nsxc` を導入すると、プロジェクト作成から静的品質検査、非有界 SMT 安全性証明、テスト実行、SystemVerilog 生成までを一貫したコマンド体系で実行できます。
+インストールが完了したら、プロジェクト作成から静的品質検査、非有界 SMT 安全性証明、テスト実行、SystemVerilog 生成までを一貫したコマンド体系で実行できます。
 
 ```sh
 # 1. 新規プロジェクトの作成（nsx.toml と src/main.nsx を生成）
@@ -91,24 +286,109 @@ nsx test --coverage
 nsx build
 ```
 
-## アーキテクチャ概要
+::: details nsx コマンドの使い方（サブコマンド一覧）
+`nsx <サブコマンド> [オプション]` で実行します（`nsx.toml` プロジェクト内、または単体 `.nsx` / `.nsl` ファイルを直接指定）：
 
-```mermaid
-flowchart LR
-    Src["NSX / NSL ソース (.nsx / .nsl)"] --> FE["NSXFrontend (構文・意味解析 / 幅決定 T・V・S)"]
-    FE --> CoreIR["CoreIR & StructuredIR"]
-    CoreIR --> Verify["NSXVerify (Bitwuzla BMC / k-帰納法 / LEC)"]
-    CoreIR --> Sim["NSXSim (4値サイクルSim & カバレッジ)"]
-    CoreIR --> Diag["NSXDiagram (Block / FSM / Flow 図)"]
-    CoreIR --> CodeGen["NSXCodeGen (CIRCT / -O0 Debug SV)"]
-    CodeGen --> SV["SystemVerilog (.sv + .debug.json)"]
-    SV --> PPA["nsx ppa (Yosys 面積・論理段数見積もり)"]
+| サブコマンド | 用途・主なオプション |
+| --- | --- |
+| `nsx new <NAME>` | 新規プロジェクト（`nsx.toml`・`src/main.nsx`）を作成 |
+| `nsx fmt` | コードを標準スタイルに整形（`--check` で差分検査） |
+| `nsx check` | コード生成なしで構文・意味・幅・確定競合を高速検査 |
+| `nsx lint` | 静的品質検査 `W5001`〜`W5005`（`--deny-warnings` で厳格化） |
+| `nsx verify` | SMT 形式検証（`--prove` で k-帰納法証明、`--wave` で反例波形出力） |
+| `nsx sim` | 4値（`0/1/X/Z`）シミュレーション実行（`--wave` 波形、`--fast` Verilator 高速実行） |
+| `nsx test` | `simulation` テストベンチを並列実行（`--coverage` カバレッジ計測） |
+| `nsx build` | SystemVerilog を `target/<name>.sv` に生成（`-O2` 合成 / `-O0 --debug` 1:1 デバッグ） |
+| `nsx diagram` | 回路構造図を出力（`--kind block\|fsm\|flow`、`--format svg\|mermaid\|json`） |
+| `nsx lec` | 2回路（`<old> <new>`）の論理等価性証明、または生成 SV の翻訳検証（`--codegen`） |
+| `nsx ppa` | Yosys 連携で合成前のゲート面積・FF/メモリビット数・論理段数を見積もり |
+| `nsx mcp` | AI エージェント連携用の MCP（JSON-RPC 2.0 / stdio）サーバを起動 |
+:::
+
+::: details nsx new で生成されるプロジェクト構成
+`nsx new my_counter` で最小構成のディレクトリと雛形ファイルが生成されます：
+
+```text
+my_counter/
+├── nsx.toml       # パッケージ設定・対象ソース・依存ライブラリ定義
+├── src/main.nsx   # 合成対象の初期 RTL モジュール
+├── (tests/)       # nsx test 用の simulation テストベンチ置場（任意）
+└── (target/)      # nsx build 実行時の SystemVerilog 出力先
 ```
+
+```toml
+# nsx.toml
+[package]
+name = "my_counter"
+
+[build]
+sources = ["src/main.nsx"]
+```
+
+```text
+// src/main.nsx
+declare main {
+    input a[8];
+    output y[8];
+}
+module main {
+    y = a;
+}
+```
+:::
+
+::: details 構文・意味検査（nsx check）と診断コードの見方
+コード生成を行わずにフロントエンド検査を高速実行します（`cargo check` に相当）。診断コードの先頭文字は種類（**`E`** = エラー / **`W`** = Lint 警告 / **`V`** = 形式検証違反）、千の位は検査段階を表します：
+
+- **`E1xxx`（字句・プリプロセス）**：不正リテラル、`#include` 未検出、マクロ展開エラー
+- **`E2xxx`（構文解析）**：EBNF 文法違反（括弧・セミコロン・宣言順序の誤り）
+- **`E3xxx`（`generate` 展開）**：ループ上限超過（`E3001`）や条件への実行時信号混入（`E3002`）
+- **`E4xxx`（意味・幅・確定二重書き込み）**：重複宣言（`E4020`）・未宣言参照（`E4021`）・ビット幅不整合、および条件分岐なしの確定二重書き込み（**`E4031`**：`wire`/`output`、**`E4032`**：`reg`、**`E4033`**：同一メモリアドレス）
+:::
+
+::: details 静的品質検査（nsx lint）とは？
+論理合成や実機で問題になりやすい5項目を静的検査します（`--deny-warnings` で CI 品質ゲート化可能）：
+
+- **`W5001`（未使用シンボル）**：一度も参照されない `wire`・`reg`・`mem`・`proc_name`・`state_name` 等
+- **`W5002`（未駆動・未書き込み）**：駆動されない `wire` / `output`、または更新（`:=`）されない `reg`
+- **`W5003`（暗黙の幅切り捨て・符号混在）**：広い幅から狭い信号への暗黙切り捨てや符号付き/なしの混在
+- **`W5004`（FSM の到達不能・脱出不能状態）**：初期状態から到達できない状態、または遷移先のないデッドロック状態
+- **`W5005`（組み合わせ論理ループ）**：レジスタを介さず信号が自身へ循環する組み合わせループ
+:::
+
+::: details SMT 安全性証明（nsx verify --prove）とは？
+内蔵 Bitwuzla ソルバで「起こり得る全入力の組み合わせ」を数理検査します。既定は指定サイクルまでの有界検査（BMC）、`--prove` は **k-帰納法** によりテストベンチ 0 行で**無限サイクル先まで**次の5項目を証明します（違反時は最短の反例波形を出力）：
+
+- **`V6001`（レジスタ同時書き込み）**：同サイクルに同じ `reg` へ複数の書き込み条件が同時成立しないこと
+- **`V6002`（FSM 二重遷移）**：同サイクルに異なる状態への複数の `goto` が同時成立しないこと
+- **`V6003`（メモリ書き込み衝突）**：同サイクルに同一メモリアドレスへ複数書き込みしないこと
+- **`V6004`（メモリ範囲外アクセス）**：深さ以上のアドレス（`addr >= depth`）にアクセスしないこと
+- **`V6005`（組み合わせ多重駆動）**：同じ `wire` / `output` に異なる値を駆動する複数条件が同時成立しないこと
+:::
+
+::: details 並列テスト & カバレッジ計測（nsx test --coverage）とは？
+`declare ... simulation` の全テストベンチを内蔵 4値（`0/1/X/Z`）シミュレータで並列実行（`_finish` で PASS、`_stop` や上限超過で FAIL）し、`--coverage` 指定時は次の4指標を集約します（`--coverage-json` で JSON 出力可）：
+
+- **行カバレッジ（Line）**：各動作行が1回以上実行されたか（未到達行も特定）
+- **条件ガードカバレッジ（Guard）**：`if`・`alt`・`any`・`func`・`proc` の各条件が真になった回数
+- **FSM 状態カバレッジ（State）**：全 `state_name` の訪問済み・未訪問状態
+- **FSM 遷移カバレッジ（Transition）**：各状態遷移辺（`from -> to`）の通過回数
+:::
 
 ## ドキュメント構成
 
 | セクション | 内容 |
 | --- | --- |
-| [段階的チュートリアル](./tutorial/01-gates-and-combinational.md) | 組み合わせ回路・レジスタ・`func_in`・FSM・`proc`/`seq`・SMT形式検証・標準IP連携までを全6章の実行可能な回路と Web Studio リンクで学びます。 |
-| [デザインパターン集](./patterns/ready-valid-pipelines.md) | Ready/Valid Skid Buffer、Verify & Lint 完全準拠の競合フリー設計、`struct`・パラメータ階層・`-O0 --debug` 観測性の実践定石を解説します。 |
-| [リファレンス & NSL 移行](./reference/language-spec.md) | 言語仕様全章マップ、CLI 12サブコマンド & `nsx.toml`、`--compat=nsl` 移行ガイド、`nsx-std 1.0` 標準IP API、VS Code / Vim / Emacs / `nsx mcp` 設定を網羅します。 |
+| [チュートリアル：NSX 基礎](./tutorial/00-hello-world.md) | Hello World（Lチカ）から組み合わせ回路・レジスタ・`func_in`・FSM・`proc`/`seq`・SMT形式検証・標準IP連携までを全7章の実行可能な回路と Web Studio リンクで学びます。 |
+| [チュートリアル：UART 16550](./tutorial/uart/index.md) | 準備中 |
+| [チュートリアル：RISC-V](./tutorial/riscv/index.md) | 準備中 |
+| [デザインパターン](./patterns/index.md) | 準備中 |
+| [標準ライブラリ](./stdlib/index.md) | 準備中 |
+| [リファレンス](./reference/index.md) | 準備中 |
+| [開発者ガイド](./developer-guide/index.md) | 準備中 |
+| [お問い合わせ](./contact/index.md) | GitHub Discussions 案内・メールフォーム（準備中） |
+
+## コミュニティ & お問い合わせ
+
+- **ディスカッション・質問・提案**：NSX の使い方に関する質問、設計の相談、機能要望やフィードバックは **[GitHub Discussions](https://github.com/koyamanX/nsx-lang/discussions)** へお寄せください。
+- **メールフォーム（個別のお問い合わせ）**：[お問い合わせページ](./contact/index.md)（現在準備中）

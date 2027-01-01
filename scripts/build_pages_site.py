@@ -14,22 +14,28 @@ from urllib.parse import urljoin, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-EXPECTED_DOC_HTMLS = (
+_CORE_DOC_HTMLS = (
     "index.html",
+    "tutorial/00-hello-world.html",
     "tutorial/01-gates-and-combinational.html",
     "tutorial/02-registers-and-pipelines.html",
     "tutorial/03-state-machines.html",
     "tutorial/04-proc-and-seq.html",
     "tutorial/05-formal-verification.html",
     "tutorial/06-stdlib-uart-fifo.html",
-    "patterns/ready-valid-pipelines.html",
-    "patterns/conflict-free-design.html",
-    "patterns/structs-and-hierarchy.html",
-    "reference/language-spec.html",
-    "reference/cli-and-manifest.html",
-    "reference/nsl-migration.html",
-    "reference/stdlib.html",
-    "reference/editors-and-mcp.html",
+    "tutorial/uart/index.html",
+    "tutorial/riscv/index.html",
+    "patterns/index.html",
+    "stdlib/index.html",
+    "reference/index.html",
+    "developer-guide/index.html",
+    "contact/index.html",
+)
+
+EXPECTED_DOC_HTMLS = tuple(
+    f"{locale_prefix}{rel}"
+    for locale_prefix in ("", "en/", "zh/")
+    for rel in _CORE_DOC_HTMLS
 )
 
 EXPECTED_STUDIO_FILES = (
@@ -49,14 +55,18 @@ SKIP_SCHEMES = ("http://", "https://", "mailto:", "tel:", "data:", "blob:", "jav
 
 
 class PageReferenceCollector(HTMLParser):
-    """Collect href/src references and #project= Studio links from a built HTML page."""
+    """Collect href/src references, #project= Studio links, and unrendered bold markers."""
 
     def __init__(self) -> None:
         super().__init__()
         self.refs: list[str] = []
         self.studio_hrefs: list[str] = []
+        self._code_depth = 0
+        self.unrendered_bolds: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("code", "pre", "script", "style"):
+            self._code_depth += 1
         attr_map = {k: (v or "") for k, v in attrs}
         if tag in ("a", "link") and attr_map.get("href"):
             href = attr_map["href"]
@@ -65,6 +75,14 @@ class PageReferenceCollector(HTMLParser):
                 self.studio_hrefs.append(href)
         elif tag in ("script", "img") and attr_map.get("src"):
             self.refs.append(attr_map["src"])
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("code", "pre", "script", "style") and self._code_depth > 0:
+            self._code_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._code_depth == 0 and "**" in data:
+            self.unrendered_bolds.append(data.strip())
 
 
 def normalize_base_path(raw: str | None) -> str:
@@ -208,6 +226,10 @@ def _verify_page_references(
     page_url = f"https://pages.local{base_path}{rel_posix}"
     collector = PageReferenceCollector()
     collector.feed(html_file.read_text(encoding="utf-8"))
+    if collector.unrendered_bolds:
+        raise AssertionError(
+            f"Unrendered '**' Markdown bold in {rel_posix}: {collector.unrendered_bolds[0]!r}"
+        )
 
     for raw_ref in collector.refs:
         trimmed = raw_ref.strip()
@@ -233,7 +255,15 @@ def _verify_page_references(
         if not parsed.fragment.startswith("project=") or len(parsed.fragment) <= len("project="):
             raise AssertionError(f"Empty #project= payload in {rel_posix}: {studio_href!r}")
 
-    if (rel_posix == "index.html" or rel_posix.startswith("tutorial/")) and not collector.studio_hrefs:
+    local_rel = rel_posix
+    for loc_prefix in ("en/", "zh/"):
+        if local_rel.startswith(loc_prefix):
+            local_rel = local_rel[len(loc_prefix) :]
+            break
+    expects_studio = local_rel == "index.html" or (
+        local_rel.startswith("tutorial/0") and local_rel.endswith(".html")
+    )
+    if expects_studio and not collector.studio_hrefs:
         raise AssertionError(f"Expected at least one <StudioLink> #project= anchor in {rel_posix}")
     return len(collector.studio_hrefs)
 

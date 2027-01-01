@@ -49,8 +49,19 @@ function stripSignalWidth(label: string): string {
   return label.replace(/\[\d+(?::\d+)?\]$/, '').trim();
 }
 
+const ALL_DIAGRAM_KINDS: readonly DiagramKind[] = ['activity', 'block', 'fsm', 'flow'];
+
 function extractNodeSymbols(node: NormalizedDiagramNode): string[] {
   const out: string[] = [];
+  if (node.properties['symbols']) {
+    for (const sym of node.properties['symbols'].split(',')) {
+      const trimmed = sym.trim();
+      if (trimmed) out.push(trimmed);
+    }
+  }
+  if (node.properties['control_name']) {
+    out.push(node.properties['control_name']);
+  }
   if (node.properties['port_name']) {
     out.push(node.properties['port_name']);
   }
@@ -152,7 +163,7 @@ export class CrossProbeController {
     }
 
     if (options.diagrams) {
-      for (const kind of ['block', 'fsm', 'flow'] as const) {
+      for (const kind of ALL_DIAGRAM_KINDS) {
         const g = options.diagrams[kind];
         if (g) {
           this.diagrams[kind] = normalizeDiagramGraph(g);
@@ -169,9 +180,11 @@ export class CrossProbeController {
     if (options.activeDiagramKind && this.diagrams[options.activeDiagramKind]) {
       this.activeDiagramKind = options.activeDiagramKind;
     } else {
-      const firstAvail = (['block', 'fsm', 'flow'] as const).find((k) => Boolean(this.diagrams[k]));
+      const firstAvail = ALL_DIAGRAM_KINDS.find((k) => Boolean(this.diagrams[k]));
       if (firstAvail) {
         this.activeDiagramKind = firstAvail;
+      } else if (options.activeDiagramKind) {
+        this.activeDiagramKind = options.activeDiagramKind;
       }
     }
 
@@ -199,7 +212,7 @@ export class CrossProbeController {
   }
 
   public getAvailableDiagramKinds(): DiagramKind[] {
-    return (['block', 'fsm', 'flow'] as const).filter((k) => Boolean(this.diagrams[k]));
+    return ALL_DIAGRAM_KINDS.filter((k) => Boolean(this.diagrams[k]));
   }
 
   public getPresentedWaveform(): PresentedWaveformModel | null {
@@ -247,11 +260,11 @@ export class CrossProbeController {
     diagrams: Partial<Record<DiagramKind, DiagramGraphJson | NormalizedDiagramGraph | string>>,
     preferredActiveKind?: DiagramKind,
   ): CrossProbeSnapshot {
-    for (const kind of ['block', 'fsm', 'flow'] as const) {
+    for (const kind of ALL_DIAGRAM_KINDS) {
       delete this.diagrams[kind];
     }
     let firstAvail: DiagramKind | null = null;
-    for (const kind of ['block', 'fsm', 'flow'] as const) {
+    for (const kind of ALL_DIAGRAM_KINDS) {
       const graph = diagrams[kind];
       if (graph) {
         this.diagrams[kind] = normalizeDiagramGraph(graph);

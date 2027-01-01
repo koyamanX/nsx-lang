@@ -1,126 +1,137 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# 第6章：標準ライブラリ連携（`SyncFifo` + `UartTx`）
+# 第6章：標準ライブラリ連携（コマンドキュー＆UART 通知付き LED コントローラ）
 
-NSX 1.0 には、すべて `nsx lint --deny-warnings` と `nsx verify --prove`（k-帰納法による非有界安全性証明）を通過した標準コア IP ライブラリ **`nsx-std 1.0`（`stdlib/`）** が同梱されています。本章では、`nsx_std_fifo` の同期 FIFO（`SyncFifo`）と `nsx_std_io` の 8N1 シリアル送信器（`UartTx`）を組み合わせて、バースト書き込みを受け付けるバッファ付き UART トランスミッタを構築します。
+「Lチカを育てる」チュートリアルの最終章では、これまで1つのモジュール内で作ってきた LED 回路を **階層設計**（複数モジュールの接続）へと広げます。
+
+NSX 1.0 には、すべて `nsx lint --deny-warnings` と `nsx verify --prove`（安全性証明）を通過した標準コア IP ライブラリ **`nsx-std 1.0`（`stdlib/`）** が同梱されています。ここでは標準の同期 FIFO **`SyncFifo`** とシリアル送信器 **`UartTx`** を組み合わせて、**「ホストから連続で送られてくる点灯パターンコマンドを FIFO に蓄え、4ビット LED を更新しながら適用結果を UART でシリアル通知する `SmartLedController`」** を構築します。
 
 ## 1. `nsx.toml` での標準パッケージ参照
 
-ローカルプロジェクトから `stdlib/` を利用する場合は、プロジェクト直下に `stdlib/`（使用するパッケージ群、またはシンボリックリンク）を配置した以下のディレクトリ構成を前提として、`nsx.toml` の `[dependencies]` テーブルと `#include` パスを揃えます（`CLI-1.1-008`、`CLI-1.1-009`）。
+ローカルプロジェクトから `stdlib/` を使う場合は、`nsx.toml` の `[dependencies]` に使用する標準パッケージを指定し、`#include` でヘッダファイル（`.nsxh`）を読み込みます。
 
 ```text
-buffered_uart/
+smart_led/
 ├── nsx.toml
 ├── stdlib/
 │   ├── fifo/
 │   └── io/
 ├── src/
-│   └── BufferedUartTx.nsx
+│   └── SmartLedController.nsx
 └── tests/
-    └── tb_buffered_uart.nsx
+    └── tb_smart_led.nsx
 ```
 
 ```toml
 [package]
-name = "buffered_uart"
+name = "smart_led"
 version = "0.1.0"
 edition = "1.0"
 
 [build]
-sources = ["src/BufferedUartTx.nsx"]
-top = "BufferedUartTx"
+sources = ["src/SmartLedController.nsx"]
+top = "SmartLedController"
 
 [test]
-sources = ["tests/tb_buffered_uart.nsx"]
+sources = ["tests/tb_smart_led.nsx"]
 
 [dependencies]
 nsx_std_fifo = { path = "stdlib/fifo" }
 nsx_std_io = { path = "stdlib/io" }
 ```
 
-## 2. `SyncFifo` と `UartTx` の接続設計
+## 2. `SyncFifo` と `UartTx` を使ったスマート LED コントローラ
 
-組み合わせる2つの標準モジュールのインターフェースは次のとおりです（詳細は[標準コア IP ライブラリ リファレンス](../reference/stdlib.md)を参照）：
+接続する2つの標準部品の役割は次のとおりです（一覧は[標準ライブラリ](../stdlib/index.md)を参照）：
 
-- **`SyncFifo(DATA_W = 8, ADDR_W = 2)`**：深さ `1 << ADDR_W = 4` 語の First-Word-Fall-Through（FWFT / Show-ahead）同期 FIFO。`empty == 0` のサイクルには先頭データがすでに `rdata` に現れており、`deq == 1` でポップされます。
-- **`UartTx(CLKS_PER_BIT = 2, DIV_W = 4)`**：アイドル High・スタート1ビット・LSBファースト8データビット・ストップ1ビットの 8N1 送信器。`busy == 0` のサイクルに `start == 1` と `tx_data` を与えると送信を開始します。
+- **`SyncFifo(DATA_W = 8, ADDR_W = 2)`**：最大4件の8ビットコマンドを蓄える First-Word-Fall-Through（先頭データ常時出力）方式の同期 FIFO です。`empty == 0` なら先頭コマンドがすでに `rdata` に出ており、`deq = 1` で取り出せます。
+- **`UartTx(CLKS_PER_BIT = 2, DIV_W = 4)`**：8N1 形式の UART シリアル送信器です。待機中（`busy == 0`）に `start = 1` と `tx_data` を与えると1バイトずつシリアル送信します。
 
-FWFT 方式の `SyncFifo` であるため、**`~tx_q.empty & ~phy.busy` が成立した同じサイクルに `tx_q.deq` と `phy.start` を同時に `1` に駆動するだけ**で、余分な中継レジスタなしにゼロレイテンシで FIFO から UART PHY へ1バイトを引き渡せます。
+`~cmd_q.empty & ~status_tx.busy`（キューにコマンドがあり、かつ UART が送信待機中）が成立したサイクルに、**① FIFO からコマンドを取り出し、② 下位4ビットで `leds_r` を更新し、③ 同時に UART で適用完了ログ文字を送出** します。
 
-<!-- nsx-doc-test: group=ch06-uart path=src/BufferedUartTx.nsx stdlib=fifo,io top=BufferedUartTx verify-prove -->
-```nsx [src/BufferedUartTx.nsx]
+<!-- nsx-doc-test: group=ch06-smart-led path=src/SmartLedController.nsx stdlib=fifo,io top=SmartLedController verify-prove -->
+```nsx [src/SmartLedController.nsx]
 // SPDX-License-Identifier: Apache-2.0
 #include "../stdlib/fifo/include/fifo.nsxh"
 #include "../stdlib/io/include/io.nsxh"
 
-declare BufferedUartTx {
-    input push;
-    input push_data[8];
-    output tx;
-    output fifo_full, fifo_empty, tx_busy, byte_done;
+declare SmartLedController {
+    input cmd_push;
+    input cmd_byte[8];
+    output leds[4];
+    output uart_tx;
+    output fifo_full, fifo_empty, tx_busy, ack_done;
     output queued_count[3];
 }
 
-module BufferedUartTx {
-    wire launch_byte;
-    SyncFifo tx_q(DATA_W = 8, ADDR_W = 2);
-    UartTx phy(CLKS_PER_BIT = 2, DIV_W = 4);
+module SmartLedController {
+    reg leds_r[4] = 4'b0000;
+    wire apply_cmd;
+    SyncFifo cmd_q(DATA_W = 8, ADDR_W = 2);
+    UartTx status_tx(CLKS_PER_BIT = 2, DIV_W = 4);
 
-    // FIFO にデータがあり、かつ UART PHY が待機中なら即座に1バイト送出＆デキュー
-    launch_byte = ~tx_q.empty & ~phy.busy;
+    // キューにコマンドがあり、UART 送信器が空いていれば即座に次の点灯コマンドを適用
+    apply_cmd = ~cmd_q.empty & ~status_tx.busy;
 
-    tx_q.enq = push;
-    tx_q.deq = launch_byte;
-    tx_q.wdata = push_data;
+    if (apply_cmd) {
+        leds_r := cmd_q.rdata[3:0];
+    }
 
-    phy.start = launch_byte;
-    phy.tx_data = tx_q.rdata;
+    cmd_q.enq = cmd_push;
+    cmd_q.deq = apply_cmd;
+    cmd_q.wdata = cmd_byte;
 
-    tx = phy.tx;
-    fifo_full = tx_q.full;
-    fifo_empty = tx_q.empty;
-    tx_busy = phy.busy;
-    byte_done = phy.done;
-    queued_count = tx_q.count;
+    status_tx.start = apply_cmd;
+    status_tx.tx_data = cmd_q.rdata;
+
+    leds = leds_r;
+    uart_tx = status_tx.tx;
+    fifo_full = cmd_q.full;
+    fifo_empty = cmd_q.empty;
+    tx_busy = status_tx.busy;
+    ack_done = status_tx.done;
+    queued_count = cmd_q.count;
 }
 ```
 
-## 3. シミュレーション用テストベンチ
+## 3. 連続コマンド投入テストベンチ
 
-続いて、2バイト（`'N' = 8'h4E`、`'X' = 8'h58`）を連続バースト投入し、FIFO から UART へ自動送出されて両フレームの `byte_done` が完了するまでを検証する `simulation` テストベンチを記述します。
+2つの点灯コマンド（`'A' = 8'h41` → 下位4ビット `0001` 点灯、続いて `'F' = 8'h46` → 下位4ビット `0110` 点灯）を2クロック連続でバースト送信し、LED パターンが順番に切り替わりながら2フレーム分の UART シリアル応答が完了するまでをシミュレーションします。
 
-<!-- nsx-doc-test: group=ch06-uart path=tests/tb_buffered_uart.nsx -->
-```nsx [tests/tb_buffered_uart.nsx]
+::: details 同梱テストベンチ（tests/tb_smart_led.nsx）
+<!-- nsx-doc-test: group=ch06-smart-led path=tests/tb_smart_led.nsx -->
+```nsx [tests/tb_smart_led.nsx]
 // SPDX-License-Identifier: Apache-2.0
-declare TbBufferedUartTx simulation {}
+declare TbSmartLedController simulation {}
 
-module TbBufferedUartTx {
+module TbSmartLedController {
     reg push_r = 1'b0;
-    reg data_r[8] = 8'h00;
-    reg done_frames[2] = 2'd0;
-    BufferedUartTx dut;
+    reg cmd_r[8] = 8'h00;
+    reg ack_cnt[2] = 2'd0;
+    SmartLedController dut;
 
-    dut.push = push_r;
-    dut.push_data = data_r;
+    dut.cmd_push = push_r;
+    dut.cmd_byte = cmd_r;
 
-    if (dut.byte_done) {
-        done_frames := done_frames + 2'd1;
+    if (dut.ack_done) {
+        ack_cnt := ack_cnt + 2'd1;
+        _display("UART ack #%d done -> leds=%b", ack_cnt + 2'd1, dut.leds);
     }
 
     _init {
         seq {
-            // 2サイクル連続で 'N' (0x4E) と 'X' (0x58) を FIFO にバースト書き込み
-            { push_r := 1'b1; data_r := 8'h4E; }
-            { push_r := 1'b1; data_r := 8'h58; }
-            { push_r := 1'b0; data_r := 8'h00; }
-            // 2フレーム分の 8N1 シリアル送信完了（約 2 * (10 * 2 + 1) = 42 サイクル）を待機
+            // 2サイクル連続で 'A' (0x41 -> LED 0001) と 'F' (0x46 -> LED 0110) をバースト投入
+            { push_r := 1'b1; cmd_r := 8'h41; }
+            { push_r := 1'b1; cmd_r := 8'h46; }
+            { push_r := 1'b0; cmd_r := 8'h00; }
+            // 2フレーム分の 8N1 UART シリアル送信完了まで待機
             _delay(50);
             _display(
-                "done_frames=%d fifo_empty=%d tx=%d",
-                done_frames,
-                dut.fifo_empty,
-                dut.tx
+                "final leds=%b ack_cnt=%d fifo_empty=%b",
+                dut.leds,
+                ack_cnt,
+                dut.fifo_empty
             );
-            if ((done_frames == 2'd2) & dut.fifo_empty) {
+            if ((ack_cnt == 2'd2) & dut.fifo_empty & (dut.leds == 4'b0110)) {
                 _finish;
             } else {
                 _stop;
@@ -129,13 +140,14 @@ module TbBufferedUartTx {
     }
 }
 ```
+:::
 
-## 4. Web Studio でマルチファイル標準 IP プロジェクトを実行する
+## 4. Web Studio で階層ブロック図・SMT 証明・UART 波形を確認する
 
-以下の Web Studio リンクには、`stdlib/fifo`（`fifo.nsxh` / `fifo.nsx`）と `stdlib/io`（`io.nsxh` / `io.nsx`）の実コードを含む全ファイルがバンドルされており、クリック一つでブラウザ上での階層ブロック図確認・k-帰納法 SMT 検証・シリアル波形シミュレーションを実行できます。
+以下のリンクには `stdlib/fifo` と `stdlib/io` の全ファイルが同梱されています。Web Studio を開いて図上部の **BLOCK** ボタンを押すと、親モジュール内部で `cmd_q : SyncFifo` から `status_tx : UartTx` へ信号がつながる**階層ブロック図**も確認できます。
 
-<StudioLink target="ch06-uart" exclude-tests="true" title="第6章-A: BufferedUartTx + SyncFifo + UartTx の階層 SMT 形式検証" top="BufferedUartTx" active-file="src/BufferedUartTx.nsx" autorun="verify" expect-verify="PROVED" label="▶ Web Studio で階層全体の SMT 検証を実行" />
+<StudioLink target="ch06-smart-led" title="第6章-A: SmartLedController + SyncFifo + UartTx の階層 SMT 安全性証明" top="SmartLedController" active-file="src/SmartLedController.nsx" autorun="verify" expect-verify="PROVED" label="▶ Web Studio で階層全体の SMT 証明を実行" />
 
-<StudioLink target="ch06-uart" title="第6章-B: BufferedUartTx の2バイト連続送信シミュレーション波形" top="TbBufferedUartTx" active-file="src/BufferedUartTx.nsx" autorun="sim" label="▶ Web Studio で UART シリアル送信波形を確認" />
+<StudioLink target="ch06-smart-led" title="第6章-B: SmartLedController の LED 切替＆UART シリアル送信波形" top="SmartLedController" active-file="src/SmartLedController.nsx" autorun="sim" label="▶ Web Studio で LED 切替＆UART 波形を確認" />
 
-以上で全6章の段階的チュートリアルは完了です。続いて、[デザインパターン集](../patterns/ready-valid-pipelines.md)で実践的なパイプライン・競合フリー設計・構造体階層の定石を確認しましょう。
+お疲れさまでした！最小の 1ビット Lチカから出発して、組み合わせ回路・分周タイマ・モード切替 FSM・発光シーケンサ・SMT 形式証明・標準 IP 連携まで、「NSX 基礎」の全7章（第0章〜第6章）が完了です。

@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Third-Party Notices
 
-Binary, editor extension, standard library, and static web distributions of **nsx-lang** (`nsx`, `nsxc`, `nsxd`, `nsx-opt`, the bundled `firtool` executable, packaged standard library sources `share/nsx/stdlib/`, `vscode-nsx` `.vsix`, `@nsx/wasm`, `@nsx/ui`, **NSX Web Studio** `web/dist/`, and the static **NSX 1.0 Documentation** site `docs/.vitepress/dist/`) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
+Binary, editor extension, standard library, and static web distributions of **nsx-lang** (`nsx`, `nsxc`, `nsxd`, `nsx-opt`, the bundled `firtool` executable, packaged standard library sources `share/nsx/stdlib/`, packaged Vim/Neovim & Emacs support `share/nsx/editors/`, `vscode-nsx` `.vsix`, `@nsx/wasm`, `@nsx/ui`, **NSX Web Studio** `web/dist/`, and the static **NSX 1.0 Documentation** site `docs/.vitepress/dist/`) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
 
-> Note: `share/nsx/stdlib/`, `@nsx/ui`, and the `vscode-nsx` (`.vsix`) extension archive consist solely of first-party **nsx-lang** code distributed under [LICENSE.md](../LICENSE.md) (`Apache-2.0`) and [NOTICE.md](../NOTICE.md), with zero bundled third-party runtime libraries.
+> Note: `share/nsx/stdlib/`, `share/nsx/editors/`, `@nsx/ui`, and the `vscode-nsx` (`.vsix`) extension archive consist solely of first-party **nsx-lang** code distributed under [LICENSE.md](../LICENSE.md) (`Apache-2.0`) and [NOTICE.md](../NOTICE.md), with zero bundled third-party runtime libraries.
 
 ---
 
@@ -269,4 +269,59 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+---
+
+## 9. Emscripten C/C++ Runtime and musl libc
+
+- **Components**: [emscripten-core/emscripten](https://github.com/emscripten-core/emscripten) JS loader/runtime glue, `musl` C standard library, and LLVM `libc++` / `libc++abi` (`Apache-2.0 WITH LLVM-exception`, see Section 1) statically linked into `@nsx/wasm` (`nsx_frontend.js` / `nsx_frontend.wasm`) and **NSX Web Studio** (`web/dist/wasm/`)
+- **License**: MIT License / University of Illinois/NCSA Open Source License (Emscripten) and MIT License (`musl` libc)
+
+```text
+Emscripten (MIT / University of Illinois/NCSA Open Source License)
+
+Copyright (c) 2010-2025 Emscripten authors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+----------------------------------------------------------------------
+musl libc (MIT License)
+
+Copyright (c) 2005-2020 Rich Felker, et al.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```

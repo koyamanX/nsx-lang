@@ -486,6 +486,20 @@ describe('Verify drawer verdicts: INCONCLUSIVE vs SAFE and ERROR vs VIOLATED (#1
     assert.equal(refs.verifyBadge.textContent, 'ERROR');
     assert.notEqual(refs.verifyBadge.textContent, 'VIOLATED');
     assert.ok(refs.panelVerify.textContent.includes('E2001'));
+
+    // Regression guard: SAFE/PROVED properties carrying default violation_cycle: 0
+    // in the JSON schema must NEVER display '@ cycle 0' as if a conflict occurred.
+    const safeCounterVerify = engine.verify({
+      filename: 'sat.nsx',
+      source:
+        'declare S { input a[4]; output y[4]; func_in add(a); func_in clr(); }\n' +
+        "module S { reg r[4] = 4'd0; alt { clr: r := 4'd0; add: r := r + a; } y = r; }\n",
+    }, { prove: true });
+    assert.equal(safeCounterVerify.ok, true);
+    assert.equal(safeCounterVerify.overallStatus, 'PROVED');
+    renderVerifyDrawer(refs, safeCounterVerify, () => {}, 'ja');
+    assert.equal(refs.panelVerify.textContent.includes('@ cycle'), false);
+    assert.ok(refs.panelVerify.textContent.includes('違反なし'));
   });
 });
 
@@ -933,7 +947,7 @@ function assertSampleVerifyAndSim(
     `[${sample.id}] verify engine error: ${verifyRes.errorMessage}`,
   );
 
-  if (sample.id === 'smt-conflict') {
+  if (sample.expectVerifyStatus === 'VIOLATED') {
     assert.equal(verifyRes.passed, false);
     assert.equal(verifyRes.overallStatus, 'VIOLATED');
     assert.ok(verifyRes.waveform !== null);

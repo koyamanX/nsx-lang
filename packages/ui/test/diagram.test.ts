@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   DiagramViewportController,
+  buildActivityDiagram,
   buildPresentedWaveform,
   computeDiagramCycleOverlay,
   normalizeDiagramGraph,
@@ -638,4 +639,89 @@ $end
   const ly = Number(lblEl.attrs['y']);
   assert.ok(lx >= 0 && lx <= vbW!, `Self-loop label x=${lx} outside [0, ${vbW}]`);
   assert.ok(ly >= 0 && ly <= vbH!, `Self-loop label y=${ly} outside [0, ${vbH}]`);
+});
+
+test('Activity diagram builds top-down flowchart with decision diamonds, parallel fork bars, alt priority cascades, any forks, and cycle overlays', () => {
+  const activityGraph = buildActivityDiagram(
+    [
+      {
+        path: 'src/SaturatingCounter.nsx',
+        content: [
+          '// SPDX-License-Identifier: Apache-2.0',
+          'declare SaturatingCounter {',
+          '    input step[8];',
+          '    output count[8];',
+          '    func_in add_step(step);',
+          '    func_in clear();',
+          '}',
+          'module SaturatingCounter {',
+          "    reg acc[8] = 8'd0;",
+          '    wire wide_sum[9];',
+          '    wire sat_next[8];',
+          "    wide_sum = 9'(acc) + 9'(step);",
+          "    sat_next = if (wide_sum[8]) 8'hFF else wide_sum[7:0];",
+          '    count = acc;',
+          '    alt {',
+          "        clear : acc := 8'd0;",
+          '        add_step : acc := sat_next;',
+          '    }',
+          '    any {',
+          "        clear : count = 8'd0;",
+          '        else : count = acc;',
+          '    }',
+          '}',
+        ].join('\n'),
+      },
+    ],
+    'SaturatingCounter',
+  );
+
+  assert.ok(activityGraph);
+  assert.equal(activityGraph.kind, 'activity');
+  assert.equal(activityGraph.module, 'SaturatingCounter');
+
+  const svg = renderDiagramSvg(activityGraph);
+  const root = parseStrictSvg(svg);
+  assert.equal(root.attrs['data-diagram-kind'], 'activity');
+  assert.equal(root.attrs['data-module'], 'SaturatingCounter');
+
+  const startNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_start');
+  const forkNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_fork');
+  const decisionNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_decision');
+  const regNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_reg');
+  const combNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_comb');
+
+  assert.equal(startNodes.length, 1);
+  assert.ok(forkNodes.length >= 2, 'Expected module parallel fork bar and inner any parallel fork bar');
+  assert.ok(decisionNodes.length >= 3, 'Expected decision diamonds for alt and any guards');
+  assert.equal(regNodes.length, 2, 'Expected two := register action boxes');
+  assert.ok(combNodes.length >= 1, 'Expected combinational = action boxes');
+
+  // Verify decision nodes render true SVG diamond <polygon> shapes
+  const firstDiamondPoly = decisionNodes[0]!.children.find((c) => c.tag === 'polygon');
+  assert.ok(firstDiamondPoly, 'activity_decision must render a diamond <polygon>');
+
+  // Verify live cycle overlay marks guard TRUE when control `clear` fires
+  const simModel = buildPresentedWaveform(
+    parseWaveform({
+      module: 'SaturatingCounter',
+      num_samples: 2,
+      signals: [
+        { name: 'm_clock', kind: 'clock', width: 1, values_bin: ['1', '1'] },
+        { name: 'clear', kind: 'control', width: 1, is_control: true, values_bin: ['1', '0'], fired_cycles: [0] },
+      ],
+      control_activity: [
+        { cycle: 0, active_guards: 1, total_guards: 2, fired_controls: ['clear'] },
+        { cycle: 1, active_guards: 0, total_guards: 2, fired_controls: [] },
+      ],
+    }),
+  );
+  const normAct = normalizeDiagramGraph(activityGraph);
+  const ov0 = computeDiagramCycleOverlay(normAct, simModel, 0)!;
+  assert.ok(
+    Object.values(ov0.activeNodes).some((h) => h.badgeText === 'TRUE'),
+    'Expected clear ? decision diamond to highlight TRUE on cycle 0',
+  );
+  const ov1 = computeDiagramCycleOverlay(normAct, simModel, 1)!;
+  assert.equal(Object.keys(ov1.activeNodes).length, 0);
 });
