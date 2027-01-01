@@ -379,7 +379,7 @@ Runs all `declare ... simulation` testbenches in parallel on the built-in 4-stat
 
 | Section | Description |
 | --- | --- |
-| [Tutorial: NSX Basics](./tutorial/00-hello-world.md) | Start from Hello World (LED Blink) and learn combinational logic, registers, `func_in`, FSMs, `proc`/`seq`, SMT formal verification, and standard IP integration across 7 executable chapters with 1-click Web Studio links. |
+| [Tutorial: NSX Basics](./tutorial/00-hello-world.md) | Start from Hello World (LED Blink) and learn combinational logic, automatic timers, FSMs, `proc`/`seq`, and SMT formal verification across 6 executable chapters (Chapters 0–5) with 1-click Web Studio links. |
 | [Tutorial: UART 16550](./tutorial/uart/index.md) | Coming Soon |
 | [Tutorial: RISC-V](./tutorial/riscv/index.md) | Coming Soon |
 | [Design Patterns](./patterns/index.md) | Coming Soon |

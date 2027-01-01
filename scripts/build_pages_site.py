@@ -22,7 +22,6 @@ _CORE_DOC_HTMLS = (
     "tutorial/03-state-machines.html",
     "tutorial/04-proc-and-seq.html",
     "tutorial/05-formal-verification.html",
-    "tutorial/06-stdlib-uart-fifo.html",
     "tutorial/uart/index.html",
     "tutorial/riscv/index.html",
     "patterns/index.html",

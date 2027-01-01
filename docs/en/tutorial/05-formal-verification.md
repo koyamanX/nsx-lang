@@ -185,4 +185,4 @@ nsx verify --prove --top BlinkTimerSafe src/BlinkTimerSafe.nsx
 # => nsx verify: module 'BlinkTimerSafe' PROVED (mode=k-induction, bound=20, properties=2)
 ```
 
-In our final chapter (Chapter 6), we connect **`nsx-std` (`SyncFifo` and `UartTx`)** to complete a **Smart LED Controller** that buffers burst commands and sends UART acknowledgments!
+Congratulations! Starting from a minimal 1-bit LED blinker, you have completed all 6 chapters (Chapters 0–5) of the NSX Basics tutorial—covering combinational logic, automatic timers, mode-switching FSMs, blink sequencers, and SMT formal safety proofs.

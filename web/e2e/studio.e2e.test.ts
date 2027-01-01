@@ -399,10 +399,10 @@ describe('NSX Web Studio 1.0 Serverless Playwright E2E', () => {
         return badge?.textContent?.trim() === 'PROVED';
       });
 
-      // 5. Switch Tutorial Mode to NSX Basics Hands-On (7 lessons starting with Lesson 0 Hello World) and jump to FSM UART
+      // 5. Switch Tutorial Mode to NSX Basics Hands-On (6 lessons starting with Lesson 0 Hello World) and jump to FSM LED
       await page.selectOption('[data-testid="tutorial-mode-select"]', 'nsx-basics');
       const basicsBadge = await page.locator('[data-testid="tutorial-step-badge"]').textContent();
-      assert.ok(basicsBadge?.includes('1 / 7'), `Expected lesson 1 / 7, got: ${basicsBadge}`);
+      assert.ok(basicsBadge?.includes('1 / 6'), `Expected lesson 1 / 6, got: ${basicsBadge}`);
       await page.waitForFunction(() => {
         const sampleSel = document.querySelector<HTMLSelectElement>('[data-testid="sample-select"]');
         return sampleSel?.value === 'hello-blink';

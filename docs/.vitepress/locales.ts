@@ -106,7 +106,7 @@ interface LocaleTextPack {
     riscv: string;
   };
   sidebarIntro: { section: string; home: string };
-  tutorials: [string, string, string, string, string, string, string];
+  tutorials: [string, string, string, string, string, string];
   wipLabel: string;
   communitySection: string;
   ui: {
@@ -133,7 +133,6 @@ const TUTORIAL_SLUGS = [
   '03-state-machines',
   '04-proc-and-seq',
   '05-formal-verification',
-  '06-stdlib-uart-fifo',
 ] as const;
 
 function buildLocaleSpecificConfig(
@@ -273,7 +272,6 @@ const JA_PACK: LocaleTextPack = {
     '3. 状態機械 FSM（LED 点灯モード切替）',
     '4. 手続き proc と seq（発光パターン再生）',
     '5. SMT 形式検証（タイマと消灯の競合）',
-    '6. 標準ライブラリ連携（コマンドキュー LED）',
   ],
   wipLabel: '準備中',
   communitySection: 'コミュニティ & お問い合わせ',
@@ -325,7 +323,6 @@ const EN_PACK: LocaleTextPack = {
     '3. State Machines (LED Mode Switch)',
     '4. Procedures & seq (Blink Sequencer)',
     '5. SMT Proofs (Timer vs. Off Conflict)',
-    '6. Stdlib Integration (Queued Smart LED)',
   ],
   wipLabel: 'Coming Soon',
   communitySection: 'Community & Contact',
@@ -377,7 +374,6 @@ const ZH_PACK: LocaleTextPack = {
     '3. 有限状态机 FSM（点灯模式切换）',
     '4. 过程 proc 与 seq（闪烁序列播放）',
     '5. SMT 形式化验证（定时与关灯冲突）',
-    '6. 标准库集成（命令队列智能 LED）',
   ],
   wipLabel: '准备中',
   communitySection: '社区与联系我们',

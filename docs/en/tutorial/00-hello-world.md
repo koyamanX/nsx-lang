@@ -119,4 +119,4 @@ nsx verify --prove --top BlinkLed
 nsx build
 ```
 
-Now that you have run your first NSX circuit, we will **progressively grow this 1-bit LED Blinker chapter by chapter** into a complete Smart LED Controller—adding multi-LED combinational patterns (`alt` / `any`), an automatic blink timer, a 4-mode FSM, a blink pattern sequencer (`proc` / `seq`), SMT conflict proofs, and standard library (`SyncFifo` + `UartTx`) integration!
+Now that you have run your first NSX circuit, we will **progressively grow this 1-bit LED Blinker chapter by chapter** into a complete LED Controller—adding multi-LED combinational patterns (`alt` / `any`), an automatic blink timer, a 4-mode FSM, a blink pattern sequencer (`proc` / `seq`), and SMT conflict proofs!

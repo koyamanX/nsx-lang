@@ -185,4 +185,4 @@ nsx verify --prove --top BlinkTimerSafe src/BlinkTimerSafe.nsx
 # => nsx verify: module 'BlinkTimerSafe' PROVED (mode=k-induction, bound=20, properties=2)
 ```
 
-最后一章（第 6 章）将连接标准核心 IP 库 **`nsx-std`（`SyncFifo` 与 `UartTx`）**，完成支持突发命令缓冲与串口回执的**智能 LED 控制器**！
+恭喜！从最简 1 位 LED 闪烁电路出发，你已完成“NSX 基础”全部 6 章（第 0 章〜第 5 章：组合逻辑、自动闪烁定时器、模式切换 FSM、闪烁序列播放器与 SMT 安全性证明）的学习。

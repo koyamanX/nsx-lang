@@ -379,7 +379,7 @@ module main {
 
 | 章节 | 内容说明 |
 | --- | --- |
-| [教程：NSX 基础](./tutorial/00-hello-world.md) | 从 Hello World（LED 闪烁）起步，通过 7 章可执行电路与 Web Studio 一键链接，系统学习组合逻辑、寄存器、`func_in`、FSM、`proc`/`seq`、SMT 形式化验证与标准 IP 集成。 |
+| [教程：NSX 基础](./tutorial/00-hello-world.md) | 从 Hello World（LED 闪烁）起步，通过 6 章（第 0 章〜第 5 章）可执行电路与 Web Studio 一键链接，系统学习组合逻辑、自动定时器、FSM、`proc`/`seq` 与 SMT 形式化验证。 |
 | [教程：UART 16550](./tutorial/uart/index.md) | 准备中 |
 | [教程：RISC-V](./tutorial/riscv/index.md) | 准备中 |
 | [设计模式](./patterns/index.md) | 准备中 |

@@ -26,7 +26,6 @@ _CORE_DOC_PAGES = (
     "tutorial/03-state-machines.md",
     "tutorial/04-proc-and-seq.md",
     "tutorial/05-formal-verification.md",
-    "tutorial/06-stdlib-uart-fifo.md",
     "tutorial/uart/index.md",
     "tutorial/riscv/index.md",
     "patterns/index.md",

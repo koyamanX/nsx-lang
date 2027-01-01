@@ -187,4 +187,4 @@ nsx verify --prove --top BlinkTimerSafe src/BlinkTimerSafe.nsx
 # => nsx verify: module 'BlinkTimerSafe' PROVED (mode=k-induction, bound=20, properties=2)
 ```
 
-いよいよ最終章（第6章）では、形式証明済みの標準ライブラリ **`nsx-std`（`SyncFifo` と `UartTx`）** を接続して、連続コマンドを受け付けてシリアル応答を返す **スマート LED コントローラ** を完成させます！
+お疲れさまでした！最小の1ビット Lチカから出発して、組み合わせ回路・自動点滅タイマ・モード切替 FSM・発光シーケンサ・SMT 安全性証明まで、「NSX 基礎」の全6章（第0章〜第5章）が完了です。

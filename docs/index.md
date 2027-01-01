@@ -379,7 +379,7 @@ module main {
 
 | セクション | 内容 |
 | --- | --- |
-| [チュートリアル：NSX 基礎](./tutorial/00-hello-world.md) | Hello World（Lチカ）から組み合わせ回路・レジスタ・`func_in`・FSM・`proc`/`seq`・SMT形式検証・標準IP連携までを全7章の実行可能な回路と Web Studio リンクで学びます。 |
+| [チュートリアル：NSX 基礎](./tutorial/00-hello-world.md) | Hello World（Lチカ）から組み合わせ回路・自動点滅タイマ・FSM・`proc`/`seq`・SMT形式検証までを全6章（第0章〜第5章）の実行可能な回路と Web Studio リンクで学びます。 |
 | [チュートリアル：UART 16550](./tutorial/uart/index.md) | 準備中 |
 | [チュートリアル：RISC-V](./tutorial/riscv/index.md) | 準備中 |
 | [デザインパターン](./patterns/index.md) | 準備中 |
