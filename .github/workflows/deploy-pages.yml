@@ -21,6 +21,9 @@ on:
       - 'VERSION'
       - 'scripts/build_pages_site.py'
       - 'scripts/verify_pages_e2e.mjs'
+      - 'scripts/ci_docker_run.sh'
+      - 'docker/ci.Dockerfile'
+      - '.github/actions/setup-ci-container/**'
       - '.github/workflows/deploy-pages.yml'
   pull_request:
     paths:
@@ -29,17 +32,16 @@ on:
       - 'wasm/**'
       - 'packages/ui/**'
       - 'editors/vscode/syntaxes/**'
-      - 'stdlib/**'
-      - 'include/nsx/**'
-      - 'lib/**'
       - 'tools/nsx-wasm/**'
       - 'packaging/THIRD_PARTY_NOTICES.md'
       - 'LICENSE.md'
       - 'NOTICE.md'
-      - 'CMakeLists.txt'
       - 'VERSION'
       - 'scripts/build_pages_site.py'
       - 'scripts/verify_pages_e2e.mjs'
+      - 'scripts/ci_docker_run.sh'
+      - 'docker/ci.Dockerfile'
+      - '.github/actions/setup-ci-container/**'
       - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
     inputs:
@@ -63,31 +65,9 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-ci-container
         with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: |
-            packages/ui/package-lock.json
-            wasm/package-lock.json
-            web/package-lock.json
-            docs/package-lock.json
-      - uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: '4.0.6'
-          actions-cache-folder: 'emsdk-cache'
-      - name: Install CMake and Ninja
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake
-      - name: Install Web Studio dependencies and Playwright Chromium
-        working-directory: web
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+          target: web
       - name: Build unified Pages bundle and run Playwright E2E check
         env:
           REPO_FULL: ${{ github.repository }}
@@ -95,13 +75,15 @@ jobs:
         run: |
           set -euo pipefail
           DEFAULT_BASE="/${REPO_FULL#*/}/"
-          PAGES_BASE="${INPUT_BASE_PATH:-${DEFAULT_BASE}}"
-          python3 scripts/build_pages_site.py \
-            --install-npm \
-            --base "${PAGES_BASE}" \
-            --out-dir build-pages/_site \
-            --verify-playwright \
-            -j "$(nproc)"
+          export PAGES_BASE="${INPUT_BASE_PATH:-${DEFAULT_BASE}}"
+          ./scripts/ci_docker_run.sh bash -ec '
+            python3 scripts/build_pages_site.py \
+              --install-npm \
+              --base "${PAGES_BASE}" \
+              --out-dir build-pages/_site \
+              --verify-playwright \
+              -j "$(nproc)"
+          '
       - name: Upload GitHub Pages artifact
         if: >-
           github.event_name == 'workflow_dispatch' ||

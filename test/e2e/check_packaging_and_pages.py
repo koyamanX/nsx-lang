@@ -450,6 +450,7 @@ def verify_installed_prefix(
     require_firtool: bool = False,
     can_build_sv: bool = False,
     layout: InstallLayout = InstallLayout(),
+    startup_only: bool = False,
 ) -> None:
     """Verify an installed NSX prefix end-to-end in an isolated clean environment."""
     exe_sfx = ".exe" if os.name == "nt" else ""
@@ -459,6 +460,7 @@ def verify_installed_prefix(
     nsx_exe = bin_dir / f"nsx{exe_sfx}"
     nsxc_exe = bin_dir / f"nsxc{exe_sfx}"
     nsxd_exe = bin_dir / f"nsxd{exe_sfx}"
+    nsx_opt_exe = bin_dir / f"nsx-opt{exe_sfx}"
     firtool_exe = bin_dir / f"firtool{exe_sfx}"
     stdlib_dir = layout.stdlib_dir(prefix)
 
@@ -472,6 +474,20 @@ def verify_installed_prefix(
                 raise AssertionError(
                     f"Unexpected {tool_name} --version: {ver_out!r} != '{tool_name} {expected_version}'"
                 )
+        run_cmd([str(nsx_opt_exe), "--help"], work_dir, env=env)
+        if require_firtool or (has_bundled_firtool and startup_only):
+            run_cmd([str(firtool_exe), "--version"], work_dir, env=env)
+
+        if startup_only:
+            verify_lsp_session(
+                [str(nsxd_exe), "--stdio"],
+                expected_version=expected_version,
+                cwd=work_dir,
+                env=env,
+                probe_hover=False,
+                timeout_sec=layout.lsp_timeout_sec,
+            )
+            return
 
         run_cmd([str(nsx_exe), "new", "demo"], work_dir, env=env)
         demo_dir = work_dir / "demo"
@@ -680,6 +696,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--docdir", default="share/doc/nsx-lang", help="Configured CMAKE_INSTALL_DOCDIR")
     ap.add_argument("--lsp-timeout", type=float, default=DEFAULT_LSP_TIMEOUT_SEC, help="LSP session timeout in seconds")
     ap.add_argument("--require-firtool", action="store_true", help="Require bundled firtool in bindir")
+    ap.add_argument(
+        "--startup-only",
+        action="store_true",
+        help="Verify installed layout, binary --version/--help startup, and nsxd LSP handshake only",
+    )
     ap.add_argument("--verify-vsix", default="", help="Path to vscode-nsx .vsix archive to verify")
     ap.add_argument("--expected-version", default="", help="Expected NSX package version string")
     ap.add_argument(
@@ -726,6 +747,7 @@ def main(argv: list[str] | None = None) -> int:
             require_firtool=args.require_firtool,
             can_build_sv=args.require_firtool,
             layout=layout,
+            startup_only=args.startup_only,
         )
         print(f"[packaging-e2e] OK: verified installed package prefix {pfx}")
         ran_any = True

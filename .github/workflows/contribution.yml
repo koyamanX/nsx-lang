@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 name: Contribution policy
 
 on:
@@ -11,8 +12,8 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: nsx-contribution-${{ github.event.pull_request.number }}-${{ github.sha }}
-  cancel-in-progress: true
+  group: nsx-contribution-${{ github.event.pull_request.number }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   contribution:

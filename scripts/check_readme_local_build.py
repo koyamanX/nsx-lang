@@ -183,6 +183,7 @@ def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list
         "scripts/env.sh",
         "CMakeLists.txt",
         "Dockerfile",
+        "docker/ci.Dockerfile",
         ".github/workflows/build-and-test.yml",
         ".github/workflows/package-and-release.yml",
         ".github/workflows/local-build.yml",
@@ -191,11 +192,15 @@ def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list
         if found_tags and found_tags != [tag]:
             errors.append(f"{rel}: CIRCT tag {found_tags} != README {tag}")
 
-    bat = _read_repo_text(".github/workflows/build-and-test.yml")
-    if not _has_exact_token(bat, linux_url):
-        errors.append(f"build-and-test.yml missing README Linux CIRCT URL {linux_url}")
-    if not _has_exact_token(bat, linux_sha):
-        errors.append(f"build-and-test.yml missing README Linux CIRCT SHA-256 {linux_sha}")
+    ci_docker = _read_repo_text("docker/ci.Dockerfile")
+    ci_shared_url_tpl = (
+        "https://github.com/llvm/circt/releases/download/"
+        "${CIRCT_TAG}/circt-full-shared-linux-x64.tar.gz"
+    )
+    if not (_has_exact_token(ci_docker, linux_url) or ci_shared_url_tpl in ci_docker):
+        errors.append(f"docker/ci.Dockerfile missing Linux CIRCT shared URL for {linux_url}")
+    if not _has_exact_token(ci_docker, linux_sha):
+        errors.append(f"docker/ci.Dockerfile missing README Linux CIRCT SHA-256 {linux_sha}")
 
     pkg = _read_repo_text(".github/workflows/package-and-release.yml")
     macos_sha = _require_match(
@@ -230,32 +235,32 @@ def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list
 
 
 def _check_toolchain_versions(readme: str, specs: dict[str, object], errors: list[str]) -> None:
-    bat = _read_repo_text(".github/workflows/build-and-test.yml")
-    spec_wf = _read_repo_text(".github/workflows/specification.yml")
+    ci_docker = _read_repo_text("docker/ci.Dockerfile")
     bitwuzla_cmake = _read_repo_text("cmake/Bitwuzla.cmake")
     lean_tc = _read_repo_text("specs/lean/lean-toolchain").strip()
+    web_lock = json.loads(_read_repo_text("web/package-lock.json"))
+    pw_ver = web_lock["packages"]["node_modules/playwright"]["version"]
 
-    quint_pkg = _require_match(r"@informalsystems/quint@[0-9.]+", bat, "Quint npm version").group(0)
+    quint_pkg = _require_match(r"@informalsystems/quint@[0-9.]+", ci_docker, "Quint npm version").group(0)
     quint_eval_url = _require_match(
         r"https://github\.com/quint-co/quint/releases/download/evaluator/v[0-9.]+/"
         r"quint_evaluator-x86_64-unknown-linux-gnu\.tar\.gz",
-        bat,
+        ci_docker,
         "Quint evaluator URL",
     ).group(0)
     quint_eval_sha = _require_match(
-        r'echo "([0-9a-f]{64})\s+/tmp/quint_evaluator\.tar\.gz"',
-        bat,
+        r"QUINT_EVAL_SHA256=([0-9a-f]{64})",
+        ci_docker,
         "Quint evaluator SHA-256",
     ).group(1)
-    lizard_pkg = _require_match(r"lizard==[0-9.]+", bat, "lizard version").group(0)
-    jscpd_pkg = _require_match(r"jscpd@[0-9.]+", bat, "jscpd version").group(0)
+    lizard_pkg = _require_match(r"lizard==[0-9.]+", ci_docker, "lizard version").group(0)
+    jscpd_pkg = _require_match(r"jscpd@[0-9.]+", ci_docker, "jscpd version").group(0)
     emsdk_ver = _require_match(
-        r"setup-emsdk@v\d+\s+with:\s+version:\s*'([0-9.]+)'",
-        bat,
+        r"EMSDK_VERSION=([0-9.]+)",
+        ci_docker,
         "emsdk version",
-        re.DOTALL,
     ).group(1)
-    lark_pkg = _require_match(r"lark==[0-9.]+", spec_wf, "lark version").group(0)
+    lark_pkg = _require_match(r"lark==[0-9.]+", ci_docker, "lark version").group(0)
     bzla_ver = _require_match(
         r"bitwuzla/archive/refs/tags/([0-9.]+)\.tar\.gz",
         bitwuzla_cmake,
@@ -266,6 +271,11 @@ def _check_toolchain_versions(readme: str, specs: dict[str, object], errors: lis
         bitwuzla_cmake,
         "CaDiCaL version",
     ).group(1)
+
+    if f"LEAN_TOOLCHAIN={lean_tc}" not in ci_docker:
+        errors.append(f"docker/ci.Dockerfile LEAN_TOOLCHAIN out of sync with specs/lean/lean-toolchain ({lean_tc})")
+    if f"PLAYWRIGHT_VERSION={pw_ver}" not in ci_docker:
+        errors.append(f"docker/ci.Dockerfile PLAYWRIGHT_VERSION out of sync with web/package-lock.json ({pw_ver})")
 
     expected_tokens = [
         ("Quint npm package", quint_pkg),
