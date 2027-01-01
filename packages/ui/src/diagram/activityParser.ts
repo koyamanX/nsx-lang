@@ -81,12 +81,15 @@ const NSX_KEYWORDS = new Set([
   'func_out',
   'func_self',
   'func',
+  'return',
   'reg',
   'wire',
   'mem',
   'integer',
+  'variable',
   'genvar',
   'param_int',
+  'param_str',
   'struct',
   'state_name',
   'first_state',
@@ -95,6 +98,9 @@ const NSX_KEYWORDS = new Set([
   'proc_name',
   'proc',
   'seq',
+  'label_name',
+  'label',
+  'generate',
   'invoke',
   'finish',
   'if',
@@ -107,9 +113,19 @@ const NSX_KEYWORDS = new Set([
   '_init',
   '_delay',
   '_display',
+  '_write',
+  '_monitor',
   '_finish',
+  '_stop',
   '_assert',
+  '_readmemh',
+  '_readmemb',
+  '_time',
+  '_random',
 ]);
+
+const PREPROCESSOR_LINE_RE =
+  /^[ \t]*#\s*(?:include|define|undef|ifdef|ifndef|if|elif|else|endif|pragma|line|error|warning)\b/;
 
 interface SourceCursor {
   readonly file: string;
@@ -119,58 +135,77 @@ interface SourceCursor {
   pos: number;
 }
 
+interface ModuleMeta {
+  funcSigs: Map<string, string>;
+  procSigs: Map<string, string>;
+  states: string[];
+  firstState: string;
+  isSimulation: boolean;
+}
+
+function blankSpanPreservingNewlines(raw: string, out: string[], start: number, end: number): void {
+  for (let i = start; i < end; i += 1) {
+    out[i] = raw.charCodeAt(i) === 10 ? '\n' : ' ';
+  }
+}
+
+function scanStringEnd(raw: string, start: number): number {
+  let i = start + 1;
+  while (i < raw.length && raw[i] !== '"') {
+    i += raw[i] === '\\' && i + 1 < raw.length ? 2 : 1;
+  }
+  return i < raw.length ? i + 1 : raw.length;
+}
+
+function scanLineEnd(raw: string, start: number): number {
+  const nl = raw.indexOf('\n', start);
+  return nl >= 0 ? nl : raw.length;
+}
+
+function scanBlockCommentEnd(raw: string, start: number): number {
+  const endIdx = raw.indexOf('*/', start + 2);
+  return endIdx >= 0 ? endIdx + 2 : raw.length;
+}
+
 function stripCommentsAndDirectives(raw: string): string {
-  const chars = [...raw];
-  const len = chars.length;
+  const len = raw.length;
+  const out = new Array<string>(len);
   let i = 0;
+  let atLineStart = true;
+
   while (i < len) {
-    const ch = chars[i];
-    const next = chars[i + 1];
+    if (atLineStart && PREPROCESSOR_LINE_RE.test(raw.slice(i, Math.min(len, i + 64)))) {
+      const end = scanLineEnd(raw, i);
+      blankSpanPreservingNewlines(raw, out, i, end);
+      i = end;
+      atLineStart = false;
+      continue;
+    }
+
+    const ch = raw[i]!;
+    const next = raw[i + 1];
     if (ch === '"') {
-      chars[i] = ' ';
-      i += 1;
-      while (i < len && chars[i] !== '"') {
-        if (chars[i] === '\\' && i + 1 < len) {
-          if (chars[i + 1] !== '\n') chars[i + 1] = ' ';
-          chars[i] = ' ';
-          i += 2;
-          continue;
-        }
-        if (chars[i] !== '\n') chars[i] = ' ';
-        i += 1;
-      }
-      if (i < len) {
-        chars[i] = ' ';
-        i += 1;
-      }
+      const end = scanStringEnd(raw, i);
+      blankSpanPreservingNewlines(raw, out, i, end);
+      i = end;
+      atLineStart = false;
     } else if (ch === '/' && next === '/') {
-      while (i < len && chars[i] !== '\n') {
-        chars[i] = ' ';
-        i += 1;
-      }
+      const end = scanLineEnd(raw, i);
+      blankSpanPreservingNewlines(raw, out, i, end);
+      i = end;
+      atLineStart = false;
     } else if (ch === '/' && next === '*') {
-      chars[i] = ' ';
-      chars[i + 1] = ' ';
-      i += 2;
-      while (i < len && !(chars[i] === '*' && chars[i + 1] === '/')) {
-        if (chars[i] !== '\n') chars[i] = ' ';
-        i += 1;
-      }
-      if (i + 1 < len) {
-        chars[i] = ' ';
-        chars[i + 1] = ' ';
-        i += 2;
-      }
-    } else if (ch === '#' && (i === 0 || chars[i - 1] === '\n')) {
-      while (i < len && chars[i] !== '\n') {
-        chars[i] = ' ';
-        i += 1;
-      }
+      const end = scanBlockCommentEnd(raw, i);
+      blankSpanPreservingNewlines(raw, out, i, end);
+      i = end;
+      atLineStart = false;
     } else {
+      out[i] = ch;
+      atLineStart = ch === '\n';
       i += 1;
     }
   }
-  return chars.join('');
+  return out.join('');
 }
 
 function buildLineOffsets(text: string): number[] {
@@ -208,7 +243,9 @@ function offsetToLoc(cur: SourceCursor, startOffset: number, endOffset?: number)
 }
 
 function extractIdentifiers(expr: string): string[] {
-  const cleaned = expr.replace(/\d+'[bBdDhHoO][0-9a-fA-FxXzZ_]+/g, ' ');
+  const cleaned = expr
+    .replace(/\d+'[sS]?[bBdDhHoO][0-9a-fA-FxXzZ_]+/g, ' ')
+    .replace(/\b0[bB][01xXzZ_]+\b|\b0[xX][0-9a-fA-FxXzZ_]+\b/g, ' ');
   const matches = cleaned.match(/[A-Za-z_][A-Za-z0-9_.]*/g) ?? [];
   const out = new Set<string>();
   for (const rawTok of matches) {
@@ -231,17 +268,37 @@ function skipWs(cur: SourceCursor, endLimit: number): void {
   }
 }
 
-function findMatchingDelim(text: string, openPos: number, openCh: string, closeCh: string): number {
+function findMatchingDelim(
+  text: string,
+  openPos: number,
+  openCh: string,
+  closeCh: string,
+  endLimit = text.length,
+): number {
+  const limit = Math.min(text.length, endLimit);
   let depth = 0;
-  for (let i = openPos; i < text.length; i += 1) {
+  let braceDepth = 0;
+  const trackBraces = openCh === '(';
+  for (let i = openPos; i < limit; i += 1) {
     const c = text[i];
+    if (trackBraces) {
+      if (c === '{') {
+        braceDepth += 1;
+        continue;
+      }
+      if (c === '}') {
+        if (braceDepth === 0) return Math.max(openPos, i - 1);
+        braceDepth -= 1;
+        continue;
+      }
+    }
     if (c === openCh) depth += 1;
     else if (c === closeCh) {
       depth -= 1;
       if (depth === 0) return i;
     }
   }
-  return text.length - 1;
+  return Math.max(openPos, limit - 1);
 }
 
 function readWordAt(text: string, pos: number): { word: string; nextPos: number } | null {
@@ -261,7 +318,10 @@ function readUntilSemicolon(cur: SourceCursor, endLimit: number): { start: numbe
     else if (c === ')') paren = Math.max(0, paren - 1);
     else if (c === '{') brace += 1;
     else if (c === '}') {
-      if (brace === 0) break;
+      if (brace === 0) {
+        if (cur.pos === start) cur.pos += 1;
+        break;
+      }
       brace -= 1;
     } else if (c === ';' && paren === 0 && brace === 0) {
       const end = cur.pos;
@@ -274,12 +334,59 @@ function readUntilSemicolon(cur: SourceCursor, endLimit: number): { start: numbe
   return { start, end, text: compactWhitespace(cur.raw.slice(start, end)) };
 }
 
-interface ModuleMeta {
-  funcSigs: Map<string, string>;
-  procSigs: Map<string, string>;
-  states: string[];
-  firstState: string;
-  isSimulation: boolean;
+function splitTopLevelCommas(raw: string): string[] {
+  const parts: string[] = [];
+  let paren = 0;
+  let bracket = 0;
+  let start = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw[i]!;
+    if (c === '(') paren += 1;
+    else if (c === ')') paren = Math.max(0, paren - 1);
+    else if (c === '[') bracket += 1;
+    else if (c === ']') bracket = Math.max(0, bracket - 1);
+    else if (c === ',' && paren === 0 && bracket === 0) {
+      parts.push(raw.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(raw.slice(start));
+  return parts;
+}
+
+function hasTopLevelCombAssign(stmtText: string): boolean {
+  let paren = 0;
+  let bracket = 0;
+  let inStr = false;
+  for (let i = 0; i < stmtText.length; i += 1) {
+    const ch = stmtText[i]!;
+    if (inStr) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '(') paren += 1;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket += 1;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (ch === '=' && paren === 0 && bracket === 0) {
+      const prev = stmtText[i - 1];
+      const next = stmtText[i + 1];
+      if (prev !== ':' && prev !== '!' && prev !== '<' && prev !== '>' && prev !== '=' && next !== '=') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isPureSubmoduleInstantiation(stmtText: string): boolean {
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*\[[^\]]+\])?(?:\s*\([\s\S]*\))?$/.exec(
+    stmtText,
+  );
+  if (!m) return false;
+  return !NSX_KEYWORDS.has(m[1]!);
 }
 
 function scanDeclarationsInFiles(files: readonly ActivitySourceFile[]): Map<string, ModuleMeta> {
@@ -316,42 +423,56 @@ function scanDeclarationsInFiles(files: readonly ActivitySourceFile[]): Map<stri
   return metaByMod;
 }
 
-function classifyLeafStatement(
-  stmtText: string,
-  loc: SourceLocation,
-  meta: ModuleMeta,
-): ActivityLeafItem | null {
-  if (!stmtText) return null;
-
+function recordDeclarationMeta(stmtText: string, meta: ModuleMeta, isTopModuleScope: boolean): boolean {
   const firstStateMatch = /^first_state\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(stmtText);
   if (firstStateMatch) {
-    meta.firstState = firstStateMatch[1]!;
-    return null;
+    if (isTopModuleScope) meta.firstState = firstStateMatch[1]!;
+    return true;
   }
   const stateNameMatch = /^state_name\s+(.+)$/.exec(stmtText);
   if (stateNameMatch) {
-    for (const part of stateNameMatch[1]!.split(',')) {
-      const st = part.trim();
-      if (st && !meta.states.includes(st)) meta.states.push(st);
+    if (isTopModuleScope) {
+      for (const part of splitTopLevelCommas(stateNameMatch[1]!)) {
+        const st = part.trim();
+        if (st && !meta.states.includes(st)) meta.states.push(st);
+      }
     }
-    return null;
+    return true;
   }
   const procNameMatch = /^proc_name\s+(.+)$/.exec(stmtText);
   if (procNameMatch) {
-    for (const part of procNameMatch[1]!.split(/\)\s*,/)) {
-      const cleaned = part.includes('(') && !part.endsWith(')') ? `${part})` : part;
-      const pm = /^([A-Za-z_][A-Za-z0-9_]*)\s*(\([^)]*\))?/.exec(cleaned.trim());
+    for (const part of splitTopLevelCommas(procNameMatch[1]!)) {
+      const pm = /^([A-Za-z_][A-Za-z0-9_]*)\s*(\([^)]*\))?/.exec(part.trim());
       if (pm?.[1]) {
         meta.procSigs.set(pm[1], `${pm[1]}${pm[2] ? compactWhitespace(pm[2]) : ''}`);
       }
     }
-    return null;
+    return true;
   }
+  const funcSelfMatch = /^func_self\s+([A-Za-z_][A-Za-z0-9_]*)(\s*\([^)]*\))?/.exec(stmtText);
+  if (funcSelfMatch?.[1]) {
+    const args = funcSelfMatch[2] ? compactWhitespace(funcSelfMatch[2]) : '';
+    meta.funcSigs.set(funcSelfMatch[1], `${funcSelfMatch[1]}${args}`);
+    return true;
+  }
+  return false;
+}
 
-  if (/^(?:reg|mem|integer|genvar|param_int|func_self|func_in|func_out|input|output|inout)\b/.test(stmtText)) {
-    return null;
-  }
-  if (/^[A-Za-z_][A-Za-z0-9_]*\s+reg\b/.test(stmtText)) {
+function classifyLeafStatement(
+  stmtText: string,
+  loc: SourceLocation,
+  meta: ModuleMeta,
+  isTopModuleScope: boolean,
+): ActivityLeafItem | null {
+  if (!stmtText) return null;
+  if (recordDeclarationMeta(stmtText, meta, isTopModuleScope)) return null;
+
+  if (
+    /^(?:reg|mem|integer|variable|genvar|param_int|param_str|label_name|struct|func_self|func_in|func_out|input|output|inout)\b/.test(
+      stmtText,
+    ) ||
+    /^[A-Za-z_][A-Za-z0-9_]*\s+(?:reg|mem|variable)\b/.test(stmtText)
+  ) {
     return null;
   }
 
@@ -362,40 +483,31 @@ function classifyLeafStatement(
     const cleanAssign = `${inlineWireMatch[1]} = ${inlineWireMatch[2]}`;
     return { kind: 'comb', text: cleanAssign, symbols: extractIdentifiers(cleanAssign), loc };
   }
-  if (/^(?:[A-Za-z_][A-Za-z0-9_]*\s+)?wire\b/.test(stmtText)) {
-    return null;
-  }
+  if (/^(?:[A-Za-z_][A-Za-z0-9_]*\s+)?wire\b/.test(stmtText)) return null;
 
   if (stmtText.includes(':=')) {
     return { kind: 'reg', text: stmtText, symbols: extractIdentifiers(stmtText), loc };
   }
-
-  // Pure submodule instantiation `SubMod u0(PARAM = 8);` or `SubMod u0[4];`
-  if (/^[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])?(?:\s*\([^)]*\))?$/.test(stmtText)) {
-    return null;
-  }
-
-  if (
-    /^(?:goto|invoke|finish|_finish|_delay|_display|_assert)\b/.test(stmtText) ||
-    (!stmtText.includes('=') && /\([^)]*\)$/.test(stmtText))
-  ) {
+  if (isPureSubmoduleInstantiation(stmtText)) return null;
+  if (/^(?:goto|invoke|finish|return|_finish|_stop|_delay|_display|_write|_monitor|_assert)\b/.test(stmtText)) {
     return { kind: 'call', text: stmtText, symbols: extractIdentifiers(stmtText), loc };
   }
-
-  if (/=/.test(stmtText)) {
+  if (hasTopLevelCombAssign(stmtText)) {
     return { kind: 'comb', text: stmtText, symbols: extractIdentifiers(stmtText), loc };
   }
-
   return { kind: 'call', text: stmtText, symbols: extractIdentifiers(stmtText), loc };
 }
 
 function appendLeafToNodes(nodes: ActivityStmtNode[], leaf: ActivityLeafItem): void {
   const prev = nodes[nodes.length - 1];
+  const prevEndLine = prev ? (prev.loc.endLine ?? prev.loc.line) : -1;
+  const isAdjacentLine = prev !== undefined && prev.loc.file === leaf.loc.file && leaf.loc.line <= prevEndLine + 1;
   if (
     prev &&
     prev.type === 'basic_block' &&
     prev.leafKind === leaf.kind &&
     leaf.kind !== 'call' &&
+    isAdjacentLine &&
     prev.items.length < 4
   ) {
     prev.items.push(leaf);
@@ -422,40 +534,45 @@ function parseSingleOrBlockBody(
   cur: SourceCursor,
   endLimit: number,
   meta: ModuleMeta,
+  isTopModuleScope = false,
 ): ActivityStmtNode[] {
   skipWs(cur, endLimit);
   if (cur.pos < endLimit && cur.clean[cur.pos] === '{') {
-    const closeBrace = findMatchingDelim(cur.clean, cur.pos, '{', '}');
+    const closeBrace = findMatchingDelim(cur.clean, cur.pos, '{', '}', endLimit);
     cur.pos += 1;
-    const inner = parseStmtList(cur, closeBrace, meta);
-    cur.pos = closeBrace + 1;
+    const inner = parseStmtList(cur, closeBrace, meta, isTopModuleScope);
+    cur.pos = Math.min(endLimit, closeBrace + 1);
     return inner;
   }
-  const single = parseOneStmt(cur, endLimit, meta);
-  return single ? [single] : [];
+  return parseNextStmts(cur, endLimit, meta, isTopModuleScope);
 }
 
-function parseIfChain(cur: SourceCursor, endLimit: number, meta: ModuleMeta): ActivityStmtNode {
+function parseIfChain(
+  cur: SourceCursor,
+  endLimit: number,
+  meta: ModuleMeta,
+  isTopModuleScope = false,
+): ActivityStmtNode {
   const startOff = cur.pos;
   const arms: ActivityBranchArm[] = [];
   let elseBody: ActivityStmtNode[] = [];
 
   while (cur.pos < endLimit) {
-    const armStart = cur.pos;
+    const iterStart = cur.pos;
     const kw = readWordAt(cur.clean, cur.pos);
     if (!kw || kw.word !== 'if') break;
     cur.pos = kw.nextPos;
     skipWs(cur, endLimit);
     let guard = 'cond';
     let guardEnd = cur.pos;
-    if (cur.clean[cur.pos] === '(') {
-      const closeParen = findMatchingDelim(cur.clean, cur.pos, '(', ')');
+    if (cur.pos < endLimit && cur.clean[cur.pos] === '(') {
+      const closeParen = findMatchingDelim(cur.clean, cur.pos, '(', ')', endLimit);
       guard = compactWhitespace(cur.raw.slice(cur.pos + 1, closeParen));
       guardEnd = closeParen;
-      cur.pos = closeParen + 1;
+      cur.pos = Math.min(endLimit, closeParen + 1);
     }
-    const armLoc = offsetToLoc(cur, armStart, guardEnd);
-    const body = parseSingleOrBlockBody(cur, endLimit, meta);
+    const armLoc = offsetToLoc(cur, iterStart, guardEnd);
+    const body = parseSingleOrBlockBody(cur, endLimit, meta, isTopModuleScope);
     arms.push({ guard, symbols: extractIdentifiers(guard), loc: armLoc, body });
 
     const saved = cur.pos;
@@ -469,9 +586,10 @@ function parseIfChain(cur: SourceCursor, endLimit: number, meta: ModuleMeta): Ac
     skipWs(cur, endLimit);
     const afterElse = readWordAt(cur.clean, cur.pos);
     if (afterElse && afterElse.word === 'if') {
+      if (cur.pos <= iterStart) cur.pos = iterStart + 1;
       continue;
     }
-    elseBody = parseSingleOrBlockBody(cur, endLimit, meta);
+    elseBody = parseSingleOrBlockBody(cur, endLimit, meta, isTopModuleScope);
     break;
   }
 
@@ -482,6 +600,22 @@ function parseIfChain(cur: SourceCursor, endLimit: number, meta: ModuleMeta): Ac
     elseBody,
     loc: arms[0]?.loc ?? offsetToLoc(cur, startOff),
   };
+}
+
+function findTopLevelColon(clean: string, start: number, endLimit: number): number {
+  let paren = 0;
+  let bracket = 0;
+  for (let i = start; i < endLimit; i += 1) {
+    const ch = clean[i]!;
+    if (ch === '(') paren += 1;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket += 1;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (ch === ':' && clean[i + 1] !== '=' && clean[i - 1] !== ':' && paren === 0 && bracket === 0) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 function parseAltOrAnyBlock(
@@ -497,39 +631,31 @@ function parseAltOrAnyBlock(
   const arms: ActivityBranchArm[] = [];
   let elseBody: ActivityStmtNode[] = [];
 
-  if (cur.clean[cur.pos] !== '{') {
+  if (cur.pos >= endLimit || cur.clean[cur.pos] !== '{') {
     return { type: 'decision', mode: 'alt', arms, elseBody, loc: offsetToLoc(cur, startOff) };
   }
-  const closeBrace = findMatchingDelim(cur.clean, cur.pos, '{', '}');
+  const closeBrace = findMatchingDelim(cur.clean, cur.pos, '{', '}', endLimit);
   cur.pos += 1;
 
   while (cur.pos < closeBrace) {
+    const iterStart = cur.pos;
     skipWs(cur, closeBrace);
     if (cur.pos >= closeBrace) break;
     const armStart = cur.pos;
-    let paren = 0;
-    let colonPos = -1;
-    for (let i = cur.pos; i < closeBrace; i += 1) {
-      const ch = cur.clean[i]!;
-      if (ch === '(') paren += 1;
-      else if (ch === ')') paren = Math.max(0, paren - 1);
-      else if (ch === ':' && cur.clean[i + 1] !== '=' && cur.clean[i - 1] !== ':' && paren === 0) {
-        colonPos = i;
-        break;
-      }
-    }
+    const colonPos = findTopLevelColon(cur.clean, cur.pos, closeBrace);
     if (colonPos < 0) break;
     const rawGuard = compactWhitespace(cur.raw.slice(armStart, colonPos));
     const armLoc = offsetToLoc(cur, armStart, colonPos);
     cur.pos = colonPos + 1;
-    const body = parseSingleOrBlockBody(cur, closeBrace, meta);
+    const body = parseSingleOrBlockBody(cur, closeBrace, meta, false);
     if (rawGuard === 'else') {
       elseBody = body;
     } else {
       arms.push({ guard: rawGuard, symbols: extractIdentifiers(rawGuard), loc: armLoc, body });
     }
+    if (cur.pos <= iterStart) cur.pos = iterStart + 1;
   }
-  cur.pos = closeBrace + 1;
+  cur.pos = Math.min(endLimit, closeBrace + 1);
 
   const headLoc = offsetToLoc(cur, startOff, startOff + 3);
   if (mode === 'any') {
@@ -549,25 +675,38 @@ function parseSeqBlock(cur: SourceCursor, endLimit: number, meta: ModuleMeta): A
     skipWs(cur, endLimit);
   }
   const stages: Array<{ label: string; body: ActivityStmtNode[]; loc: SourceLocation }> = [];
-  if (cur.clean[cur.pos] !== '{') {
+  if (cur.pos >= endLimit || cur.clean[cur.pos] !== '{') {
     return { type: 'seq_chain', stages, loc: offsetToLoc(cur, startOff) };
   }
-  const closeBrace = findMatchingDelim(cur.clean, cur.pos, '{', '}');
+  const closeBrace = findMatchingDelim(cur.clean, cur.pos, '{', '}', endLimit);
   cur.pos += 1;
 
   let stepIdx = 1;
   while (cur.pos < closeBrace) {
+    const iterStart = cur.pos;
     skipWs(cur, closeBrace);
     if (cur.pos >= closeBrace) break;
     const stgStart = cur.pos;
     const stgLoc = offsetToLoc(cur, stgStart);
-    const body = parseSingleOrBlockBody(cur, closeBrace, meta);
+    if (cur.clean[cur.pos] === ';') {
+      cur.pos += 1;
+      const waitLeaf: ActivityLeafItem = { kind: 'call', text: '; (wait 1 clk)', symbols: [], loc: stgLoc };
+      stages.push({
+        label: `Step ${stepIdx}`,
+        body: [{ type: 'basic_block', leafKind: 'call', items: [waitLeaf], symbols: [], loc: stgLoc }],
+        loc: stgLoc,
+      });
+      stepIdx += 1;
+      continue;
+    }
+    const body = parseSingleOrBlockBody(cur, closeBrace, meta, false);
     if (body.length > 0) {
       stages.push({ label: `Step ${stepIdx}`, body, loc: body[0]?.loc ?? stgLoc });
       stepIdx += 1;
     }
+    if (cur.pos <= iterStart) cur.pos = iterStart + 1;
   }
-  cur.pos = closeBrace + 1;
+  cur.pos = Math.min(endLimit, closeBrace + 1);
   return { type: 'seq_chain', stages, loc: offsetToLoc(cur, startOff, startOff + 3) };
 }
 
@@ -576,6 +715,7 @@ function parseWhileOrFor(
   endLimit: number,
   kwName: 'while' | 'for',
   meta: ModuleMeta,
+  isTopModuleScope = false,
 ): ActivityStmtNode {
   const startOff = cur.pos;
   const kw = readWordAt(cur.clean, cur.pos);
@@ -583,14 +723,14 @@ function parseWhileOrFor(
   skipWs(cur, endLimit);
   let header: string = kwName;
   let headEnd = cur.pos;
-  if (cur.clean[cur.pos] === '(') {
-    const closeParen = findMatchingDelim(cur.clean, cur.pos, '(', ')');
+  if (cur.pos < endLimit && cur.clean[cur.pos] === '(') {
+    const closeParen = findMatchingDelim(cur.clean, cur.pos, '(', ')', endLimit);
     header = compactWhitespace(cur.raw.slice(cur.pos + 1, closeParen));
     headEnd = closeParen;
-    cur.pos = closeParen + 1;
+    cur.pos = Math.min(endLimit, closeParen + 1);
   }
   const loc = offsetToLoc(cur, startOff, headEnd);
-  const body = parseSingleOrBlockBody(cur, endLimit, meta);
+  const body = parseSingleOrBlockBody(cur, endLimit, meta, isTopModuleScope);
   return {
     type: 'decision',
     mode: 'if',
@@ -600,65 +740,112 @@ function parseWhileOrFor(
   };
 }
 
-function parseOneStmt(
+function parseLocalStateBlock(cur: SourceCursor, endLimit: number, meta: ModuleMeta): ActivityStmtNode {
+  const startOff = cur.pos;
+  const kw = readWordAt(cur.clean, cur.pos);
+  if (kw) cur.pos = kw.nextPos;
+  skipWs(cur, endLimit);
+  const nm = readWordAt(cur.clean, cur.pos);
+  const stName = nm ? nm.word : 'state';
+  if (nm) cur.pos = nm.nextPos;
+  const loc = offsetToLoc(cur, startOff, cur.pos);
+  const body = parseSingleOrBlockBody(cur, endLimit, meta, false);
+  return {
+    type: 'decision',
+    mode: 'if',
+    arms: [{ guard: `state ${stName}`, symbols: [stName], loc, body }],
+    elseBody: [],
+    loc,
+  };
+}
+
+function tryConsumeStatementLabel(cur: SourceCursor, endLimit: number, word: string, nextPos: number): boolean {
+  if (NSX_KEYWORDS.has(word)) return false;
+  let p = nextPos;
+  while (p < endLimit && /\s/.test(cur.clean[p]!)) p += 1;
+  if (p < endLimit && cur.clean[p] === ':' && cur.clean[p + 1] !== '=' && cur.clean[p + 1] !== ':') {
+    cur.pos = p + 1;
+    return true;
+  }
+  return false;
+}
+
+function parseNextStmts(
   cur: SourceCursor,
   endLimit: number,
   meta: ModuleMeta,
-): ActivityStmtNode | null {
+  isTopModuleScope = false,
+): ActivityStmtNode[] {
   skipWs(cur, endLimit);
-  if (cur.pos >= endLimit) return null;
+  if (cur.pos >= endLimit) return [];
 
   if (cur.clean[cur.pos] === ';') {
     cur.pos += 1;
-    return null;
+    return [];
   }
   if (cur.clean[cur.pos] === '{') {
-    const closeBrace = findMatchingDelim(cur.clean, cur.pos, '{', '}');
+    const closeBrace = findMatchingDelim(cur.clean, cur.pos, '{', '}', endLimit);
     cur.pos += 1;
-    const nested = parseStmtList(cur, closeBrace, meta);
-    cur.pos = closeBrace + 1;
-    return nested[0] ?? null;
+    const nested = parseStmtList(cur, closeBrace, meta, isTopModuleScope);
+    cur.pos = Math.min(endLimit, closeBrace + 1);
+    return nested;
   }
 
   const kw = readWordAt(cur.clean, cur.pos);
-  if (kw?.word === 'if') return parseIfChain(cur, endLimit, meta);
-  if (kw?.word === 'alt') return parseAltOrAnyBlock(cur, endLimit, 'alt', meta);
-  if (kw?.word === 'any') return parseAltOrAnyBlock(cur, endLimit, 'any', meta);
-  if (kw?.word === 'seq') return parseSeqBlock(cur, endLimit, meta);
+  if (kw && tryConsumeStatementLabel(cur, endLimit, kw.word, kw.nextPos)) {
+    return parseNextStmts(cur, endLimit, meta, isTopModuleScope);
+  }
+  if (kw?.word === 'generate') {
+    cur.pos = kw.nextPos;
+    return parseSingleOrBlockBody(cur, endLimit, meta, isTopModuleScope);
+  }
+  if (kw?.word === 'state' && !isTopModuleScope) {
+    return [parseLocalStateBlock(cur, endLimit, meta)];
+  }
+  if (kw?.word === 'if') return [parseIfChain(cur, endLimit, meta, isTopModuleScope)];
+  if (kw?.word === 'alt') return [parseAltOrAnyBlock(cur, endLimit, 'alt', meta)];
+  if (kw?.word === 'any') return [parseAltOrAnyBlock(cur, endLimit, 'any', meta)];
+  if (kw?.word === 'seq') return [parseSeqBlock(cur, endLimit, meta)];
   if (kw?.word === 'while' || kw?.word === 'for') {
-    return parseWhileOrFor(cur, endLimit, kw.word, meta);
+    return [parseWhileOrFor(cur, endLimit, kw.word, meta, isTopModuleScope)];
   }
 
   const rawStmt = readUntilSemicolon(cur, endLimit);
   const loc = offsetToLoc(cur, rawStmt.start, rawStmt.end);
-  const leaf = classifyLeafStatement(rawStmt.text, loc, meta);
-  if (!leaf) return null;
-  return {
-    type: 'basic_block',
-    leafKind: leaf.kind,
-    items: [leaf],
-    symbols: [...leaf.symbols],
-    loc,
-  };
+  const leaf = classifyLeafStatement(rawStmt.text, loc, meta, isTopModuleScope);
+  if (!leaf) return [];
+  return [
+    {
+      type: 'basic_block',
+      leafKind: leaf.kind,
+      items: [leaf],
+      symbols: [...leaf.symbols],
+      loc,
+    },
+  ];
 }
 
 function parseStmtList(
   cur: SourceCursor,
   endLimit: number,
   meta: ModuleMeta,
+  isTopModuleScope = false,
 ): ActivityStmtNode[] {
   const nodes: ActivityStmtNode[] = [];
   while (cur.pos < endLimit) {
+    const iterStart = cur.pos;
     skipWs(cur, endLimit);
     if (cur.pos >= endLimit) break;
-    const stmt = parseOneStmt(cur, endLimit, meta);
-    if (!stmt) continue;
-    const firstLeaf = stmt.type === 'basic_block' ? stmt.items[0] : undefined;
-    if (stmt.type === 'basic_block' && stmt.items.length === 1 && firstLeaf) {
-      appendLeafToNodes(nodes, firstLeaf);
-    } else {
-      nodes.push(stmt);
+    const stmts = parseNextStmts(cur, endLimit, meta, isTopModuleScope);
+    for (const stmt of stmts) {
+      const firstLeaf = stmt.type === 'basic_block' ? stmt.items[0] : undefined;
+      if (stmt.type === 'basic_block' && stmt.items.length === 1 && firstLeaf) {
+        appendLeafToNodes(nodes, firstLeaf);
+      } else {
+        nodes.push(stmt);
+      }
     }
+    if (cur.pos <= iterStart) cur.pos = iterStart + 1;
   }
   return nodes;
 }
@@ -684,14 +871,14 @@ function parseNamedHandlerLane(
       cur.pos = nm.nextPos;
     }
     skipWs(cur, endLimit);
-    if (cur.clean[cur.pos] === '(') {
-      cur.pos = findMatchingDelim(cur.clean, cur.pos, '(', ')') + 1;
+    if (cur.pos < endLimit && cur.clean[cur.pos] === '(') {
+      cur.pos = Math.min(endLimit, findMatchingDelim(cur.clean, cur.pos, '(', ')', endLimit) + 1);
       skipWs(cur, endLimit);
     }
   }
 
   const headLoc = offsetToLoc(cur, startOff, Math.max(startOff, cur.pos - 1));
-  const body = parseSingleOrBlockBody(cur, endLimit, meta);
+  const body = parseSingleOrBlockBody(cur, endLimit, meta, false);
   const sig =
     laneKind === 'func'
       ? (meta.funcSigs.get(handlerName) ?? handlerName)
@@ -722,6 +909,13 @@ function parseNamedHandlerLane(
   };
 }
 
+function makeBranchLaneTitle(stmt: ActivityStmtNode, branchIdx: number): string {
+  if (stmt.type === 'decision' && stmt.mode === 'alt') return `alt priority #${branchIdx}`;
+  if (stmt.type === 'any_parallel') return `any parallel #${branchIdx}`;
+  if (stmt.type === 'seq_chain') return `seq #${branchIdx}`;
+  return `parallel logic #${branchIdx}`;
+}
+
 function parseModuleBodyIntoLanes(
   cur: SourceCursor,
   bodyEnd: number,
@@ -732,6 +926,7 @@ function parseModuleBodyIntoLanes(
   let branchIdx = 1;
 
   while (cur.pos < bodyEnd) {
+    const iterStart = cur.pos;
     skipWs(cur, bodyEnd);
     if (cur.pos >= bodyEnd) break;
     const kw = readWordAt(cur.clean, cur.pos);
@@ -744,35 +939,29 @@ function parseModuleBodyIntoLanes(
         otherLanes.length,
       );
       if (lane) otherLanes.push(lane);
+      if (cur.pos <= iterStart) cur.pos = iterStart + 1;
       continue;
     }
 
-    const stmt = parseOneStmt(cur, bodyEnd, meta);
-    if (!stmt) continue;
-
-    if (stmt.type === 'basic_block' && stmt.leafKind === 'comb') {
-      combLeaves.push(...stmt.items);
-    } else {
-      const branchTitle =
-        stmt.type === 'decision' && stmt.mode === 'alt'
-          ? `alt priority #${branchIdx}`
-          : stmt.type === 'any_parallel'
-            ? `any parallel #${branchIdx}`
-            : stmt.type === 'seq_chain'
-              ? `seq #${branchIdx}`
-              : `parallel logic #${branchIdx}`;
-      otherLanes.push({
-        id: `lane_branch_${branchIdx}`,
-        laneKind: 'branch',
-        title: branchTitle,
-        triggerName: '',
-        isInitial: false,
-        symbols: [],
-        loc: { file: stmt.loc.file, line: stmt.loc.line, column: stmt.loc.column },
-        body: [stmt],
-      });
-      branchIdx += 1;
+    const stmts = parseNextStmts(cur, bodyEnd, meta, true);
+    for (const stmt of stmts) {
+      if (stmt.type === 'basic_block' && stmt.leafKind === 'comb') {
+        combLeaves.push(...stmt.items);
+      } else {
+        otherLanes.push({
+          id: `lane_branch_${branchIdx}`,
+          laneKind: 'branch',
+          title: makeBranchLaneTitle(stmt, branchIdx),
+          triggerName: '',
+          isInitial: false,
+          symbols: [],
+          loc: { file: stmt.loc.file, line: stmt.loc.line, column: stmt.loc.column },
+          body: [stmt],
+        });
+        branchIdx += 1;
+      }
     }
+    if (cur.pos <= iterStart) cur.pos = iterStart + 1;
   }
 
   const lanes: ActivityLaneAst[] = [];
@@ -849,10 +1038,11 @@ export function parseModuleActivityFromFiles(
   }
 
   if (candidates.length === 0) return null;
-  const chosen =
-    (targetModule ? candidates.find((c) => c.name === targetModule) : undefined) ??
-    candidates.find((c) => !c.meta.isSimulation) ??
-    candidates[0]!;
+  const explicitTarget = targetModule?.trim() ?? '';
+  const chosen = explicitTarget
+    ? candidates.find((c) => c.name === explicitTarget)
+    : (candidates.find((c) => !c.meta.isSimulation) ?? candidates[0]);
+  if (!chosen) return null;
 
   chosen.cur.pos = chosen.bodyOpen + 1;
   const lanes = parseModuleBodyIntoLanes(chosen.cur, chosen.bodyClose, chosen.meta);

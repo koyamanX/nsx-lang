@@ -628,11 +628,13 @@ def verify_built_dist_links(bins: ToolBins, dist_dir: Path) -> int:
 
     records: list[StudioLinkRecord] = []
     shiki_pages = 0
-    tutorial_htmls = sorted((dist_dir / "tutorial").glob("*.html"))
-    if len(tutorial_htmls) < 6:
-        raise AssertionError(
-            f"チュートリアル HTML 生成数が不足しています (期待 >= 6, 実際 {len(tutorial_htmls)})"
-        )
+    for loc_prefix in ("", "en", "zh"):
+        tut_dir = dist_dir / loc_prefix / "tutorial" if loc_prefix else dist_dir / "tutorial"
+        tutorial_htmls = sorted(tut_dir.glob("*.html"))
+        if len(tutorial_htmls) < 6:
+            raise AssertionError(
+                f"チュートリアル HTML 生成数が不足しています ({tut_dir}: 期待 >= 6, 実際 {len(tutorial_htmls)})"
+            )
 
     for html_path in html_files:
         parser = StudioAnchorExtractor()
@@ -642,7 +644,7 @@ def verify_built_dist_links(bins: ToolBins, dist_dir: Path) -> int:
         if html_path.parent.name == "tutorial" and not parser.links:
             raise AssertionError(f"チュートリアルページに #project= リンクがありません: {html_path}")
         for href, expect_ver in parser.links:
-            payload_b64 = href.split("#project=", 1)[1]
+            payload_b64 = href.split("#project=", 1)[1].split("&", 1)[0]
             records.append(
                 StudioLinkRecord(
                     html_file=html_path,
@@ -659,6 +661,10 @@ def verify_built_dist_links(bins: ToolBins, dist_dir: Path) -> int:
 
     for rec in records:
         payload = decode_studio_payload(rec.payload_b64, str(rec.html_file))
+        if rec.expect_verify == "PROVED" and payload.get("prove") is not True:
+            raise AssertionError(
+                f"expect-verify='PROVED' の StudioLink に prove=true が未設定です ({rec.html_file})"
+            )
         _verify_single_studio_project(bins, rec, payload)
     return len(records)
 

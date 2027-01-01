@@ -13,14 +13,18 @@ on:
       - 'test/**'
       - 'cmake/**'
       - 'packaging/**'
+      - '.skills/nsx-design/**'
       - 'stdlib/**'
       - 'packages/ui/**'
-      - 'editors/vscode/**'
+      - 'editors/**'
       - 'scripts/run_nslsamples_suite.py'
       - 'scripts/test_package_nslsamples.sh'
       - 'scripts/ci_docker_run.sh'
       - 'CMakeLists.txt'
       - 'VERSION'
+      - 'LICENSE.md'
+      - 'NOTICE.md'
+      - 'README.md'
       - 'Dockerfile'
       - 'docker/ci.Dockerfile'
       - '.dockerignore'
@@ -80,6 +84,9 @@ jobs:
           EXACT_PATHS = {
               "CMakeLists.txt",
               "VERSION",
+              "LICENSE.md",
+              "NOTICE.md",
+              "README.md",
               "Dockerfile",
               "docker/ci.Dockerfile",
               ".dockerignore",
@@ -97,9 +104,10 @@ jobs:
               "test/",
               "cmake/",
               "packaging/",
+              ".skills/nsx-design/",
               "stdlib/",
               "packages/ui/",
-              "editors/vscode/",
+              "editors/",
           )
 
           def is_relevant(path):
@@ -211,8 +219,8 @@ jobs:
                 echo "Missing shared library for $b"
                 exit 1
               fi
-              if readelf -d "/tmp/nsx-tgz-smoke/bin/$b" 2>/dev/null | grep -E "RPATH|RUNPATH" | grep -q "/home/runner"; then
-                echo "Runner RPATH leaked into $b"
+              if readelf -d "/tmp/nsx-tgz-smoke/bin/$b" 2>/dev/null | grep -E "RPATH|RUNPATH" | grep -qE "(/home/runner|/home/ci|/opt/|/build)"; then
+                echo "Build/container RPATH leaked into $b"
                 exit 1
               fi
             done

@@ -59,6 +59,58 @@ function buildRowLookup(rows: readonly PresentedSignalRow[]): Map<string, Presen
   return lookup;
 }
 
+function resolveDutInstancePrefix(
+  graph: NormalizedDiagramGraph,
+  model: PresentedWaveformModel,
+): string {
+  if (!graph.moduleName || !model.waveform.moduleName || graph.moduleName === model.waveform.moduleName) {
+    return '';
+  }
+  const scopes = new Set<string>();
+  const allRows = [...model.rows, ...(model.hiddenControlRows ?? [])];
+  for (const row of allRows) {
+    if (row.scopePath.length >= 2 && row.scopePath[1]) {
+      scopes.add(row.scopePath[1]);
+    }
+  }
+  if (scopes.size === 1) {
+    return [...scopes][0]!;
+  }
+  if (scopes.has('dut')) {
+    return 'dut';
+  }
+  return '';
+}
+
+function buildScopedRowLookup(
+  rows: readonly PresentedSignalRow[],
+  dutScope: string,
+): Map<string, PresentedSignalRow> {
+  const lookup = buildRowLookup(rows);
+  if (!dutScope) {
+    return lookup;
+  }
+  const sanDut = sanitizeInstanceToken(dutScope);
+  const prefixes = dutScope === sanDut ? [`${dutScope}.`, `${dutScope}__`] : [`${dutScope}.`, `${dutScope}__`, `${sanDut}.`, `${sanDut}__`];
+  for (const row of rows) {
+    if (row.scopePath.length < 2 || row.scopePath[1] !== dutScope) {
+      continue;
+    }
+    const relFromScope = row.scopePath.slice(2).concat(row.shortLabel).filter(Boolean).join('.');
+    if (relFromScope) {
+      lookup.set(relFromScope, row);
+    }
+    for (const key of [row.logicalName, row.rawName, ...row.aliases]) {
+      for (const pfx of prefixes) {
+        if (key && key.startsWith(pfx) && key.length > pfx.length) {
+          lookup.set(key.slice(pfx.length), row);
+        }
+      }
+    }
+  }
+  return lookup;
+}
+
 function formatRowAtCycle(row: PresentedSignalRow, cycle: number): { formatted: string; rawBin: string; health: LiveValueHealth } {
   const rawBin = row.cycleBinValues[cycle] ?? '0';
   const formatted = formatWaveformValue(rawBin, row.width, row.defaultRadix, {
@@ -87,6 +139,7 @@ interface BlockControlMatchContext {
   firedEntries: ParsedFiredControl[];
   controlLookup: Map<string, PresentedSignalRow>;
   controlEndpointCounts: Map<string, number>;
+  dutScope: string;
 }
 
 function sanitizeInstanceToken(instName: string): string {
@@ -163,14 +216,16 @@ function buildBlockControlMatchContext(
     }
   }
 
+  const dutScope = resolveDutInstancePrefix(graph, model);
   return {
     firedEntries: parseFiredControlEntries(
       model.waveform.firedControlsByCycle[cycle] ?? [],
       model.waveform.moduleName,
       [...instSet],
     ),
-    controlLookup: buildRowLookup(allControlCapableRows),
+    controlLookup: buildScopedRowLookup(allControlCapableRows, dutScope),
     controlEndpointCounts,
+    dutScope,
   };
 }
 
@@ -209,17 +264,41 @@ function isTopLevelControlActive(
   ctx: BlockControlMatchContext,
   cycle: number,
 ): boolean {
+  const matchesScope = (scope: string): boolean =>
+    scope === '' || (ctx.dutScope !== '' && scopeMatchesInstance(scope, ctx.dutScope));
   if (
     ctx.firedEntries.some(
-      (entry) => entry.scope === '' && leafMatchesControlName(entry.leaf, ctrlName),
+      (entry) => matchesScope(entry.scope) && leafMatchesControlName(entry.leaf, ctrlName),
     )
   ) {
     return true;
   }
   for (const key of [ctrlName, `__act_${ctrlName}`, `__func_${ctrlName}`]) {
     const row = ctx.controlLookup.get(key);
-    if (row && row.scopePath.length <= 1 && isRowActiveAtCycle(row, cycle)) {
+    if (
+      row &&
+      (row.scopePath.length <= 1 || (ctx.dutScope !== '' && row.scopePath[1] === ctx.dutScope)) &&
+      isRowActiveAtCycle(row, cycle)
+    ) {
       return true;
+    }
+  }
+  if (ctx.dutScope) {
+    const san = sanitizeInstanceToken(ctx.dutScope);
+    const prefixes = ctx.dutScope === san ? [ctx.dutScope] : [ctx.dutScope, san];
+    for (const pfx of prefixes) {
+      for (const cand of [
+        `${pfx}.${ctrlName}`,
+        `${pfx}__${ctrlName}`,
+        `${pfx}.__act_${ctrlName}`,
+        `${pfx}____act_${ctrlName}`,
+        `${pfx}.__func_${ctrlName}`,
+        `${pfx}____func_${ctrlName}`,
+      ]) {
+        if (isRowActiveAtCycle(ctx.controlLookup.get(cand), cycle)) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -464,8 +543,8 @@ function populateBlockOverlay(
   cycle: number,
   overlay: DiagramCycleOverlay,
 ): void {
-  const lookup = buildRowLookup(model.rows);
   const ctrlCtx = buildBlockControlMatchContext(graph, model, cycle);
+  const lookup = buildScopedRowLookup(model.rows, ctrlCtx.dutScope);
   const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
 
   for (const node of graph.nodes) {
@@ -625,6 +704,23 @@ function populateFlowOverlay(
   }
 }
 
+function hasKnownControlSignal(ident: string, ctrlCtx: BlockControlMatchContext): boolean {
+  if (
+    ctrlCtx.controlLookup.has(ident) ||
+    ctrlCtx.controlLookup.has(`__act_${ident}`) ||
+    ctrlCtx.controlLookup.has(`__func_${ident}`)
+  ) {
+    return true;
+  }
+  if (!ctrlCtx.dutScope) return false;
+  const pfx = ctrlCtx.dutScope;
+  return (
+    ctrlCtx.controlLookup.has(`${pfx}.${ident}`) ||
+    ctrlCtx.controlLookup.has(`${pfx}.__act_${ident}`) ||
+    ctrlCtx.controlLookup.has(`${pfx}.__func_${ident}`)
+  );
+}
+
 function evaluateSimpleGuardAtCycle(
   guardExpr: string,
   lookup: Map<string, PresentedSignalRow>,
@@ -632,8 +728,8 @@ function evaluateSimpleGuardAtCycle(
   cycle: number,
 ): boolean | null {
   const clean = guardExpr.trim().replace(/^\((.*)\)$/, '$1').trim();
-  const negMatch = /^[~!]\s*([A-Za-z_][A-Za-z0-9_]*)$/.exec(clean);
-  const ident = negMatch ? negMatch[1]! : /^[A-Za-z_][A-Za-z0-9_]*$/.exec(clean)?.[0];
+  const negMatch = /^[~!]\s*([A-Za-z_][A-Za-z0-9_.]*)$/.exec(clean);
+  const ident = negMatch ? negMatch[1]! : /^[A-Za-z_][A-Za-z0-9_.]*$/.exec(clean)?.[0];
   if (!ident) return null;
 
   const row = lookup.get(ident);
@@ -644,12 +740,39 @@ function evaluateSimpleGuardAtCycle(
     else if (raw === '0') bitVal = false;
   } else if (isTopLevelControlActive(ident, ctrlCtx, cycle)) {
     bitVal = true;
-  } else if (ctrlCtx.controlLookup.has(ident) || ctrlCtx.controlLookup.has(`__act_${ident}`)) {
+  } else if (hasKnownControlSignal(ident, ctrlCtx)) {
     bitVal = false;
   }
 
   if (bitVal === null) return null;
   return negMatch ? !bitVal : bitVal;
+}
+
+function evaluateActivityTriggerNode(
+  node: NormalizedDiagramNode,
+  activeStates: Array<{ fsmName: string; stateName: string }>,
+  activeProcs: Set<string>,
+  ctrlCtx: BlockControlMatchContext,
+  cycle: number,
+): DiagramNodeLiveHighlight | null {
+  const lk = node.properties['lane_kind'] ?? '';
+  if (lk === 'func') {
+    const ctrl = node.properties['control_name'] ?? '';
+    if (ctrl && isTopLevelControlActive(ctrl, ctrlCtx, cycle)) {
+      return { nodeId: node.id, badgeText: 'ACTIVE', reason: 'control_active' };
+    }
+  } else if (lk === 'state') {
+    const st = node.properties['state_name'] ?? '';
+    if (st && activeStates.some((item) => item.stateName === st)) {
+      return { nodeId: node.id, badgeText: 'ACTIVE', reason: 'fsm_state' };
+    }
+  } else if (lk === 'proc') {
+    const pr = node.properties['proc_name'] ?? '';
+    if (pr && activeProcs.has(pr)) {
+      return { nodeId: node.id, badgeText: 'ACTIVE', reason: 'proc_active' };
+    }
+  }
+  return null;
 }
 
 function populateActivityOverlay(
@@ -660,49 +783,45 @@ function populateActivityOverlay(
   cycle: number,
   overlay: DiagramCycleOverlay,
 ): void {
-  const lookup = buildRowLookup(model.rows);
   const ctrlCtx = buildBlockControlMatchContext(graph, model, cycle);
+  const lookup = buildScopedRowLookup(model.rows, ctrlCtx.dutScope);
+  const activeLaneIds = new Set<string>();
 
   for (const node of graph.nodes) {
-    if (node.kind === 'activity_trigger') {
-      const lk = node.properties['lane_kind'] ?? '';
-      if (lk === 'func') {
-        const ctrl = node.properties['control_name'] ?? '';
-        if (ctrl && isTopLevelControlActive(ctrl, ctrlCtx, cycle)) {
-          overlay.activeNodes[node.id] = {
-            nodeId: node.id,
-            badgeText: 'ACTIVE',
-            reason: 'control_active',
-          };
-        }
-      } else if (lk === 'state') {
-        const st = node.properties['state_name'] ?? '';
-        if (st && activeStates.some((item) => item.stateName === st)) {
-          overlay.activeNodes[node.id] = {
-            nodeId: node.id,
-            badgeText: 'ACTIVE',
-            reason: 'fsm_state',
-          };
-        }
-      } else if (lk === 'proc') {
-        const pr = node.properties['proc_name'] ?? '';
-        if (pr && activeProcs.has(pr)) {
-          overlay.activeNodes[node.id] = {
-            nodeId: node.id,
-            badgeText: 'ACTIVE',
-            reason: 'proc_active',
-          };
-        }
-      }
-    } else if (node.kind === 'activity_decision') {
-      const guard = node.properties['guard_expr'] ?? '';
-      if (guard && evaluateSimpleGuardAtCycle(guard, lookup, ctrlCtx, cycle) === true) {
-        overlay.activeNodes[node.id] = {
-          nodeId: node.id,
-          badgeText: 'TRUE',
-          reason: 'control_active',
-        };
-      }
+    if (node.kind !== 'activity_trigger') continue;
+    const laneId = node.properties['lane_id'] ?? '';
+    const lk = node.properties['lane_kind'] ?? '';
+    if (lk === 'comb' || lk === 'branch' || (lk === 'init' && cycle === 0)) {
+      if (laneId) activeLaneIds.add(laneId);
+      continue;
+    }
+    const hl = evaluateActivityTriggerNode(node, activeStates, activeProcs, ctrlCtx, cycle);
+    if (hl) {
+      overlay.activeNodes[node.id] = hl;
+      if (laneId) activeLaneIds.add(laneId);
+    }
+  }
+
+  const blockedCascades = new Set<string>();
+  for (const node of graph.nodes) {
+    if (node.kind !== 'activity_decision') continue;
+    const laneId = node.properties['lane_id'] ?? '';
+    if (laneId && !activeLaneIds.has(laneId)) continue;
+    const cascadeId = node.properties['cascade_id'] ?? '';
+    if (cascadeId && blockedCascades.has(cascadeId)) continue;
+
+    const guard = node.properties['guard_expr'] ?? '';
+    if (!guard) continue;
+    const evalResult = evaluateSimpleGuardAtCycle(guard, lookup, ctrlCtx, cycle);
+    if (evalResult === true) {
+      overlay.activeNodes[node.id] = {
+        nodeId: node.id,
+        badgeText: 'TRUE',
+        reason: 'control_active',
+      };
+      if (cascadeId) blockedCascades.add(cascadeId);
+    } else if (evalResult === null && cascadeId) {
+      blockedCascades.add(cascadeId);
     }
   }
 }

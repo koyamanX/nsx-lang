@@ -22,7 +22,9 @@ export interface StudioChromeCopy {
   cancelBtn: string;
   shareBtn: string;
   shareTip: string;
+  guideToggleTip: string;
   addFileBtn: string;
+  addFileTip: string;
   drawerDiag: string;
   drawerVerify: string;
   drawerSim: string;
@@ -61,7 +63,9 @@ export const STUDIO_CHROME_COPY: Record<StudioLocale, StudioChromeCopy> = {
     cancelBtn: '中止',
     shareBtn: 'URL共有',
     shareTip: '現在の全ファイルを圧縮してアドレスバーの URL に埋め込み、共有リンクを作成します',
+    guideToggleTip: 'インタラクティブチュートリアルガイドを表示／非表示',
     addFileBtn: '+ ファイル',
+    addFileTip: '仮想ソースファイルを追加',
     drawerDiag: '構文・Lint診断',
     drawerVerify: '形式検証 (SMT)',
     drawerSim: 'シミュレーション',
@@ -100,7 +104,9 @@ export const STUDIO_CHROME_COPY: Record<StudioLocale, StudioChromeCopy> = {
     cancelBtn: 'Cancel',
     shareBtn: 'Share URL',
     shareTip: 'Compress all virtual files into a shareable serverless #project= URL',
+    guideToggleTip: 'Toggle interactive tutorial guide',
     addFileBtn: '+ File',
+    addFileTip: 'Add virtual file',
     drawerDiag: 'Diagnostics',
     drawerVerify: 'Verification (SMT)',
     drawerSim: 'Simulation',
@@ -136,7 +142,9 @@ export const STUDIO_CHROME_COPY: Record<StudioLocale, StudioChromeCopy> = {
     cancelBtn: '取消',
     shareBtn: '分享链接',
     shareTip: '将当前全部文件压缩编码至地址栏 URL 以便直接分享',
+    guideToggleTip: '显示 / 隐藏交互式教程向导',
     addFileBtn: '+ 文件',
+    addFileTip: '新建虚拟源文件',
     drawerDiag: '语法与 Lint',
     drawerVerify: '形式验证 (SMT)',
     drawerSim: '波形仿真',
@@ -147,7 +155,7 @@ export const STUDIO_CHROME_COPY: Record<StudioLocale, StudioChromeCopy> = {
     svHeader: '1:1 可读 SystemVerilog 转换预览 (-O0 Debug)',
     diagEmpty: '无编译错误或 W5001〜W5005 静态质量警告。',
     verifyEmpty:
-      '【什么是形式验证 (SMT)？】无需编写测试激励，内置 Bitwuzla 求解器会自动穷举所有可能输入组合，检验是否存在双重写冲突或存储越界。勾选“无界证明”并点击“形式验证 (SMT)”即可体验（发现缺陷时将自动切换至反例波形视图）。',
+      '【什么是形式验证 (SMT)？】无需编写测试激励，内置 Bitwuzla 求解器会自动穷举所有可能输入组合，检验是否存在双重写冲突或存储越界。勾选“证明”并点击“形式验证 (SMT)”即可体验（发现缺陷时将自动切换至反例波形视图）。',
     simEmpty:
       '【什么是波形仿真 (Sim)？】逐周期运行 simulation 测试平台，输出四值（0/1/X/Z）信号波形与 _display 日志。点击“波形仿真 (Sim)”将自动切换至波形视图。',
   },
@@ -174,7 +182,11 @@ export function applyStudioChromeLocale(
   locale: StudioLocale,
 ): void {
   const c = STUDIO_CHROME_COPY[locale];
+  if (doc.documentElement) {
+    doc.documentElement.lang = locale === 'zh' ? 'zh-CN' : locale;
+  }
   setText(doc, 'nsx-docs-back-link', c.docsBack, c.docsBackTip);
+  setTip(doc, 'nsx-btn-tutorial-toggle', c.guideToggleTip);
   setText(doc, 'nsx-lbl-sample', c.sampleLabel);
   setText(doc, 'nsx-lbl-top', c.topLabel);
   setTip(doc, 'nsx-field-top', c.topTip);
@@ -189,7 +201,7 @@ export function applyStudioChromeLocale(
   setText(doc, 'nsx-btn-simulate', c.simBtn, c.simTip);
   setText(doc, 'nsx-btn-cancel', c.cancelBtn);
   setText(doc, 'nsx-btn-share', c.shareBtn, c.shareTip);
-  setText(doc, 'nsx-btn-add-file', c.addFileBtn);
+  setText(doc, 'nsx-btn-add-file', c.addFileBtn, c.addFileTip);
   setText(doc, 'nsx-lbl-drawer-diag', c.drawerDiag);
   setText(doc, 'nsx-lbl-drawer-verify', c.drawerVerify);
   setText(doc, 'nsx-lbl-drawer-sim', c.drawerSim);

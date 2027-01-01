@@ -73,6 +73,7 @@ export class FakeElement {
   readonly classList = new FakeClassList();
   readonly children: FakeElement[] = [];
   id = '';
+  lang = 'en';
   type = '';
   title = '';
   value = '';
@@ -246,8 +247,10 @@ const STUDIO_REQUIRED_IDS: Array<[string, string]> = [
 
 export class FakeDocument {
   private readonly byId = new Map<string, FakeElement>();
+  readonly documentElement: FakeElement;
 
   constructor() {
+    this.documentElement = new FakeElement(this, 'html');
     for (const [id, tag] of STUDIO_REQUIRED_IDS) {
       const el = new FakeElement(this, tag);
       el.id = id;

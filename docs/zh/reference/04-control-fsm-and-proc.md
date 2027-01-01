@@ -36,12 +36,13 @@ state ST_WAIT {
 reg work_reg[8] = 8'd0;
 proc_name Worker(work_reg);   // 形参须为 reg 或 Struct reg（NSX-5.3-027）
 
-Worker(req_val);              // 启动/接力（同 Worker.invoke(req_val);）
+Worker(req_val);              // 启动；在 proc 内部调用时同时结束调用方 proc（控制接力）
+Worker.invoke(req_val);       // 并行派生：在 proc 内部启动 Worker 且不结束调用方 proc（顺序 func 中亦须使用）
 busy = Worker;                // 1 位激活状态标志
 finish();                     // 结束当前过程（也支持 finish;、Worker.finish();、finish Worker;）
 ```
 
-- **直接接力自动结束（`NSX-4.2-014`）**：在 `proc P` 本体中直接调用 `Q(...)` 会在周期末自动结束 `P`。在 `func` 体内调用不会结束调用方 `proc`，应由 `func_self` 仅返回计算结果并在 `proc` 本体内直接调用 `Q(...)` / `finish()`。
+- **接力（`Q(x);`）与并行派生（`Q.invoke(x);`）的区别（`NSX-4.2-014`〜`017`、`NSX-4.2-030`）**：在 `proc P` 本体内直接调用 `Q(...)` 会在下拍启动 `Q` 并于周期末**自动结束 `P`**；使用 `Q.invoke(...)` 则可在**不结束 `P`** 的前提下并行派生 `Q`（在顺序 `func` 内启动 `proc` 时也必须使用 `.invoke`）。在 `func` 体内调用不会结束调用方 `proc`，应由 `func_self` 仅返回计算结果并在 `proc` 本体内直接调用 `Q(...)` / `finish()`。
 
 ## 示例：FSM 与 `proc` 协同（`FsmProcDemo`）
 

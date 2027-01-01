@@ -12,7 +12,7 @@ export interface NormalizedSemver {
 export function parseSemverIgnoringBuild(raw: string): NormalizedSemver | null {
   const cleaned = raw.trim().replace(/^v/i, '').split('+', 1)[0] ?? '';
   const match =
-    /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?:-([0-9A-Za-z.-]+))?$/.exec(cleaned);
+    /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?:-([0-9A-Za-z._-]+))?$/.exec(cleaned);
   if (!match) {
     return null;
   }
@@ -88,12 +88,23 @@ export function buildVersionSwitcherNav(
   }
   const sorted = [...byTag.values()].sort(compareSemverDesc);
   const subPath = localePrefix === '/' ? '' : localePrefix.replace(/^\/+/, '');
+  const rawBase = (process.env.NSX_PAGES_BASE ?? '/').trim();
+  const normalizedBase =
+    !rawBase || rawBase === '/'
+      ? '/'
+      : `/${rawBase.replace(/^\/+|\/+$/g, '')}/`;
+  const versionRootBase = normalizedBase.replace(/v\d+\.\d+\.\d+[^/]*\/$/, '');
   return {
     text: current.tag,
-    items: sorted.map((ver) => ({
-      text: ver.tag,
-      link: ver.tag === current.tag ? localePrefix : `/${ver.tag}/${subPath}`,
-    })),
+    items: sorted.map((ver) =>
+      ver.tag === current.tag
+        ? { text: ver.tag, link: localePrefix }
+        : {
+            text: ver.tag,
+            link: `${versionRootBase}${ver.tag}/${subPath}`,
+            target: '_self',
+          },
+    ),
   };
 }
 

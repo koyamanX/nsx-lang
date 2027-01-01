@@ -29,6 +29,8 @@ WORKSPACE_PACKAGE_JSONS = (
     "editors/vscode/package.json",
     "web/package.json",
     "docs/package.json",
+    "packaging/ai/plugins/nsx/plugin.json",
+    "packaging/ai/plugins/nsx/.claude-plugin/plugin.json",
 )
 STDLIB_PACKAGES = ("arbiter", "fifo", "io", "sram", "sync")
 LEGAL_COMPLIANCE_FILES = (

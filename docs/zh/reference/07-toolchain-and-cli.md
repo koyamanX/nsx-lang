@@ -11,7 +11,7 @@
 | `package.version` / `edition` | 字符串（可选） | 版本（默认 `"0.1.0"`）/ 语言版本（默认 `"1.0"`） |
 | `build.sources` | 字符串数组（必填） | 可综合 `.nsx` 源码列表（按顺序编译） |
 | `build.top` | 字符串（可选） | 默认顶层模块名 |
-| `build.options` | 字符串数组（可选） | 允许 7 项电路选项：`--clock-edge`、`--reset-polarity`、`--reset-mode`、`--clock-name`、`--reset-name`、`--target`、`--compat` |
+| `build.options` | 字符串数组（可选） | 允许 9 项电路与构建选项：`--clock-edge`、`--reset-polarity`、`--reset-mode`、`--clock-name`、`--reset-name`、`--target`、`--compat`、`-O0`/`-O1`/`-O2`、`--debug` |
 | `test.sources` | 字符串数组（可选） | 测试平台 `.nsx` 源码列表 |
 | `dependencies.<pkg>` | 内联表（可选） | `{ path = "../dir" }` 或 `{ git = "URL", tag = "v1.0.0" }` / `{ git = "URL", rev = "SHA" }` |
 

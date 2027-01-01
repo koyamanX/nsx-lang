@@ -16,7 +16,7 @@ This chapter documents the `nsx.toml` manifest format, all `nsx` project command
 | `package.edition` | string (optional) | Language edition (default `"1.0"`) |
 | `build.sources` | string[] (required) | Synthesizable `.nsx` files in compilation order |
 | `build.top` | string (optional) | Default top module name |
-| `build.options` | string[] (optional) | Circuit configuration options (limited to the 7 flags below) |
+| `build.options` | string[] (optional) | Circuit and build configuration options (limited to the 9 flags below) |
 | `test.sources` | string[] (optional) | Testbench `.nsx` files (included in `fmt`/`sim`/`test`, excluded from `build`) |
 | `dependencies.<pkg>` | inline table (optional) | `{ path = "../dir" }` or `{ git = "URL", tag = "v1.0.0" }` / `{ git = "URL", rev = "SHA" }` |
 
@@ -31,6 +31,8 @@ This chapter documents the `nsx.toml` manifest format, all `nsx` project command
 | `--reset-name` | valid identifier | `p_reset` | Implicit reset port name |
 | `--target` | `synth` \| `sim` | `synth` | Synthesis vs. simulation target |
 | `--compat` | `strict` \| `nsl` | `strict` | Strict NSX vs. NSL compatibility mode |
+| `-O0` / `-O1` / `-O2` | optimization level | `-O2` | SystemVerilog emission optimization level (`-O0` emits 1:1 debug SV) |
+| `--debug` | flag | off | Preserve debug visibility and debug map metadata |
 
 ### Example `nsx.toml`
 

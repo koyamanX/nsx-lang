@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Multi-stage Linux CI toolchain image for NSX GitHub Actions workflows.
 # Stages:
-#   - base      : Ubuntu 24.04 + Clang/CMake/Ninja/Python/zsh + shared CIRCT SDK
+#   - base      : Ubuntu 26.04 + Clang/CMake/Ninja/Python/zsh + shared CIRCT SDK
 #   - analysis  : base + clang-tidy, clang-tools, cppcheck, iwyu, lark, lizard, jscpd
 #   - formal    : base + Verilator, Yosys, Z3, Temurin JRE 21, Quint + evaluator, Lean 4
 #   - web       : base + Node 22, Emscripten 4.0.6, Playwright Chromium, Vim, Emacs
 #   - riscv     : base + Verilator + RISC-V 64/32 cross toolchain & Linux build tools
 #   - pkg-linux : Clean Ubuntu 24.04 + static CIRCT SDK + firtool + rpm/dpkg-dev + simulators
 
-FROM ubuntu:24.04 AS node-provider
+FROM ubuntu:26.04 AS node-provider
 
 ARG NODE_VERSION=v22.14.0
 ARG NODE_LINUX_X64_SHA256=69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec
@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -f /tmp/node.tar.xz
 
 # ------------------------------------------------------------------------------
-FROM ubuntu:24.04 AS base
+FROM ubuntu:26.04 AS base
 
 ARG CIRCT_TAG=firtool-1.164.0
 ARG CIRCT_SHARED_LINUX_X64_SHA256=8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e
@@ -167,7 +167,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=node-provider /opt/node /opt/node
 
-RUN git clone --depth 1 https://github.com/emscripten-core/emsdk.git /opt/emsdk \
+RUN git clone --depth 1 --branch "${EMSDK_VERSION}" https://github.com/emscripten-core/emsdk.git /opt/emsdk \
   && /opt/emsdk/emsdk install "${EMSDK_VERSION}" \
   && /opt/emsdk/emsdk activate "${EMSDK_VERSION}" \
   && rm -rf /opt/emsdk/.git
@@ -187,7 +187,7 @@ RUN npm install --cache /tmp/npm-build-cache --prefix /opt/playwright --no-audit
   && /opt/playwright/node_modules/.bin/playwright install --with-deps chromium \
   && rm -rf /tmp/npm-build-cache /var/lib/apt/lists/* \
   && mkdir -p /opt/ms-playwright \
-  && chmod -R 0777 /opt/ms-playwright
+  && chmod -R a+rX /opt/ms-playwright
 
 # ------------------------------------------------------------------------------
 FROM base AS riscv

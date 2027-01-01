@@ -38,12 +38,13 @@ state ST_WAIT {
 reg work_reg[8] = 8'd0;
 proc_name Worker(work_reg);   // Formal args must be reg or Struct reg (NSX-5.3-027)
 
-Worker(req_val);              // Launch/relay (same as Worker.invoke(req_val);)
+Worker(req_val);              // Launch; inside a proc, relays control and auto-finishes caller proc
+Worker.invoke(req_val);       // Parallel fork: launches Worker without terminating caller proc (required in sequential func)
 busy = Worker;                // 1-bit active status flag
 finish();                     // End current proc (also finish;, Worker.finish();, finish Worker;)
 ```
 
-- **Auto-Termination on Direct Relay (`NSX-4.2-014`)**: Launching another procedure `Q(...)` directly inside `proc P` automatically finishes `P` at cycle end. Because a `func` body detaches from the caller `proc` context, return computed values from `func_self` and invoke `Q(...)` / `finish()` directly inside `proc`.
+- **Relay (`Q(x);`) vs. Parallel Fork (`Q.invoke(x);`) (`NSX-4.2-014`–`017`, `NSX-4.2-030`)**: Calling `Q(...)` directly inside `proc P` launches `Q` on the next clock edge and **automatically finishes `P`** at cycle end. Using `Q.invoke(...)` forks `Q` **without terminating `P`** (and is required when launching a `proc` from a sequential `func`). Because a `func` body detaches from the caller `proc` context, return computed values from `func_self` and call `Q(...)` / `finish()` directly inside `proc`.
 
 ## Example: FSM & `proc` Coordination (`FsmProcDemo`)
 

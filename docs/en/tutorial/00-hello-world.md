@@ -101,7 +101,7 @@ Once inside Web Studio, try these three views as well:
 
 ## 3. Running Locally with the `nsx` CLI
 
-If you have installed `nsx` locally, five commands take you from a new project to formal proof and SystemVerilog generation:
+If you have installed `nsx` locally, the commands below take you from a new project to formal proof and SystemVerilog generation:
 
 ```sh
 # 1. Create a new NSX project

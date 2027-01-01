@@ -354,6 +354,7 @@ def _verify_installed_files(
         "skills/nsx-design/references/diagnostics-and-mcp.md",
         "plugins/nsx/plugin.json",
         "plugins/nsx/.claude-plugin/plugin.json",
+        "plugins/nsx/.mcp.json",
         "plugins/nsx/mcp_config.json",
         "plugins/nsx/skills/nsx-design/SKILL.md",
         "plugins/nsx/skills/nsx-design/references/syntax-and-patterns.md",
@@ -643,15 +644,20 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
         assert len(build_pages_site.expected_doc_htmls_for_version("1.0.0")) == 54
         assert len(build_pages_site.expected_doc_htmls_for_version("1.1.0")) == 63
         leaked_riscv = site / "tutorial" / "riscv" / "index.html"
+        saved_riscv = leaked_riscv.read_text(encoding="utf-8") if leaked_riscv.is_file() else None
         leaked_riscv.parent.mkdir(parents=True, exist_ok=True)
         leaked_riscv.write_text("<html><body>leaked</body></html>\n", encoding="utf-8")
         leaked_caught = False
         try:
             build_pages_site.verify_assembled_site(site, "/nsx-lang/", doc_version="1.0.0")
-        except AssertionError:
+        except AssertionError as exc:
+            assert "tutorial/riscv/index.html" in str(exc), f"Unexpected leak error: {exc}"
             leaked_caught = True
         finally:
-            leaked_riscv.unlink(missing_ok=True)
+            if saved_riscv is not None:
+                leaked_riscv.write_text(saved_riscv, encoding="utf-8")
+            else:
+                leaked_riscv.unlink(missing_ok=True)
         if not leaked_caught:
             raise AssertionError("verify_assembled_site failed to reject v1.1-only page on 1.0.0")
 
@@ -663,7 +669,10 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
         caught = False
         try:
             build_pages_site.verify_assembled_site(site, "/nsx-lang/")
-        except AssertionError:
+        except AssertionError as exc:
+            assert "StudioLink in index.html resolved to" in str(exc) or "Broken internal link" in str(exc), (
+                f"Unexpected base-escape error: {exc}"
+            )
             caught = True
         if not caught:
             raise AssertionError("verify_assembled_site failed to catch root '../studio/' base-escape bug")

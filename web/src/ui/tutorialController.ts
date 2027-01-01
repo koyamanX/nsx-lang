@@ -30,15 +30,36 @@ export interface TutorialDomElements {
 
 export interface TutorialHostCallbacks {
   onSelectSample(sampleId: string): void;
+  getCurrentSampleId?(): string;
   onApplyViewPreset(preset: TutorialViewPreset): void;
   onExecuteAction(action: TutorialStepAction): void;
   onLocaleChanged(locale: StudioLocale): void;
   onLayoutChanged(): void;
 }
 
+function extractLocaleFromUrl(
+  loc?: { hash?: string; search?: string },
+): StudioLocale | null {
+  const sources = [loc?.hash ?? '', loc?.search ?? ''];
+  for (const raw of sources) {
+    const m = /(?:^|[#?&])lang=(ja|en|zh)(?:&|$)/i.exec(raw);
+    if (m?.[1]) {
+      return m[1].toLowerCase() as StudioLocale;
+    }
+  }
+  return null;
+}
+
 export function detectInitialStudioLocale(
-  win: { navigator?: { languages?: readonly string[]; language?: string } },
+  win: {
+    location?: { hash?: string; search?: string };
+    navigator?: { languages?: readonly string[]; language?: string };
+  },
 ): StudioLocale {
+  const fromUrl = extractLocaleFromUrl(win.location);
+  if (fromUrl) {
+    return fromUrl;
+  }
   try {
     const saved = globalThis.localStorage?.getItem(LOCALE_STORAGE_KEY)?.toLowerCase();
     if (saved === 'ja' || saved === 'en' || saved === 'zh') {
@@ -57,7 +78,7 @@ export function detectInitialStudioLocale(
     if (tag.startsWith('zh')) return 'zh';
     if (tag.startsWith('en')) return 'en';
   }
-  return 'ja';
+  return 'en';
 }
 
 function resolveOptionalTutorialDom(doc: Document): TutorialDomElements | null {
@@ -115,6 +136,10 @@ export class StudioTutorialController {
   private mode: TutorialModeId = 'off';
   private stepIndex = 0;
   private lastActiveMode: Exclude<TutorialModeId, 'off'> = 'quickstart';
+  private readonly savedStepByMode: Record<Exclude<TutorialModeId, 'off'>, number> = {
+    quickstart: 0,
+    'nsx-basics': 0,
+  };
   private highlightedEls: HTMLElement[] = [];
 
   constructor(
@@ -140,22 +165,39 @@ export class StudioTutorialController {
   }
 
   initializeForEntryHash(rawHash: string): void {
-    if (!this.els) return;
-    const trimmed = rawHash.trim();
-    const hasDeepLink =
-      trimmed.startsWith('#project=') || trimmed.startsWith('#sample=');
-    this.setMode(hasDeepLink ? 'off' : 'quickstart', false);
+    const hasDeepLink = /(?:^|[#&])(?:project|sample)=/.test(rawHash.trim());
+    this.syncForParsedHash(hasDeepLink, true);
   }
 
-  setMode(nextMode: TutorialModeId, triggerStepEnter = true): void {
+  syncForParsedHash(hasDeepLink: boolean, initialEntry: boolean): void {
+    if (!this.els) return;
+    if (hasDeepLink) {
+      this.setMode('off', false);
+    } else if (initialEntry) {
+      this.setMode('quickstart', false);
+    }
+  }
+
+  setMode(
+    nextMode: TutorialModeId,
+    triggerStepEnter = true,
+    preserveStep = false,
+  ): void {
+    if (this.mode !== 'off') {
+      this.savedStepByMode[this.mode] = this.stepIndex;
+    }
     this.mode = nextMode;
-    this.stepIndex = 0;
     if (nextMode !== 'off') {
       this.lastActiveMode = nextMode;
+      const steps = getStepsForMode(nextMode);
+      const restored = preserveStep ? this.savedStepByMode[nextMode] : 0;
+      this.stepIndex = Math.max(0, Math.min(Math.max(0, steps.length - 1), restored));
+    } else if (!preserveStep) {
+      this.stepIndex = 0;
     }
     this.render();
     if (triggerStepEnter) {
-      this.applyStepSideEffects();
+      this.applyStepSideEffects(!preserveStep);
     }
     this.callbacks.onLayoutChanged();
   }
@@ -196,14 +238,14 @@ export class StudioTutorialController {
     });
     this.els.btnToggle.addEventListener('click', () => {
       if (this.mode === 'off') {
-        this.setMode(this.lastActiveMode, true);
+        this.setMode(this.lastActiveMode, true, true);
       } else {
-        this.setMode('off', false);
+        this.setMode('off', false, true);
       }
     });
     this.els.btnPrev.addEventListener('click', () => this.goToStep(this.stepIndex - 1));
     this.els.btnNext.addEventListener('click', () => this.goToStep(this.stepIndex + 1));
-    this.els.btnClose.addEventListener('click', () => this.setMode('off', false));
+    this.els.btnClose.addEventListener('click', () => this.setMode('off', false, true));
     this.els.btnAction.addEventListener('click', () => {
       const step = this.getCurrentStep();
       if (step) {
@@ -218,15 +260,21 @@ export class StudioTutorialController {
     const clamped = Math.max(0, Math.min(steps.length - 1, targetIdx));
     if (clamped === this.stepIndex) return;
     this.stepIndex = clamped;
+    if (this.mode !== 'off') {
+      this.savedStepByMode[this.mode] = clamped;
+    }
     this.render();
-    this.applyStepSideEffects();
+    this.applyStepSideEffects(true);
   }
 
-  private applyStepSideEffects(): void {
+  private applyStepSideEffects(allowSampleReload = true): void {
     const step = this.getCurrentStep();
     if (!step) return;
-    if (step.autoLoadSampleId) {
-      this.callbacks.onSelectSample(step.autoLoadSampleId);
+    if (step.autoLoadSampleId && allowSampleReload) {
+      const currentId = this.callbacks.getCurrentSampleId?.();
+      if (currentId !== step.autoLoadSampleId) {
+        this.callbacks.onSelectSample(step.autoLoadSampleId);
+      }
     }
     if (step.enterView) {
       this.callbacks.onApplyViewPreset(step.enterView);

@@ -1027,3 +1027,65 @@ describe('Sample Gallery end-to-end validation against @nsx/wasm NsxWasmEngine',
     assert.ok(marker.fixits.length >= 1);
   });
 });
+
+describe('Review regression guards: prove payload, autorun diagram, locale/hash sync, and tutorial preservation (H-5, H-6, M-1, M-2, L-2)', () => {
+  it('round-trips prove: true and &lang= hash params, resets custom workspace verify controls, and runs autorun diagram in full diagram mode', async () => {
+    const payload = await encodeProjectPayload({
+      v: 1,
+      title: 'Proved Demo',
+      top: 'Top',
+      activeFile: 'src/Top.nsx',
+      autorun: 'diagram',
+      prove: true,
+      files: [{ path: 'src/Top.nsx', content: 'declare Top { input a; output y; }\nmodule Top { y = a; }\n' }],
+    });
+    const parsed = await parseStudioLocationHash(`#project=${payload}&lang=en`);
+    assert.equal(parsed.kind, 'project');
+    if (parsed.kind === 'project') {
+      assert.equal(parsed.project.prove, true);
+      assert.equal(parsed.locale, 'en');
+    }
+
+    const doc = new FakeDocument();
+    const harness = createFakeMonacoHarness();
+    const win = createFakeWindow(`#project=${payload}&lang=en`);
+    const app = new NsxStudioApp(doc as unknown as Document, harness.monacoApi, {
+      coordinator: createStubCoordinator(),
+      windowTarget: win,
+      mountVisual: noopMountVisual,
+    });
+    await app.start();
+    await flushMicrotasks();
+
+    assert.equal(doc.getElementById('nsx-verify-prove')?.checked, true);
+    assert.equal(doc.getElementById('nsx-right-content')?.getAttribute('data-view-mode'), 'diagram');
+    assert.equal(doc.documentElement.lang, 'en');
+    assert.equal(doc.getElementById('nsx-tutorial-bar')?.hidden, true);
+  });
+
+  it('hides tutorial bar for out-of-order #autorun=verify&sample=counter and preserves step index across ? Guide toggles', async () => {
+    const doc = new FakeDocument();
+    const harness = createFakeMonacoHarness();
+    const win = createFakeWindow('#autorun=verify&sample=counter');
+    const app = new NsxStudioApp(doc as unknown as Document, harness.monacoApi, {
+      coordinator: createStubCoordinator(),
+      windowTarget: win,
+      mountVisual: noopMountVisual,
+    });
+    await app.start();
+    await flushMicrotasks();
+
+    assert.equal(doc.getElementById('nsx-tutorial-bar')?.hidden, true);
+
+    // Toggle Guide open -> advance to step 2 -> toggle closed -> toggle open -> stays on step 2
+    doc.getElementById('nsx-btn-tutorial-toggle')?.click();
+    assert.equal(doc.getElementById('nsx-tutorial-bar')?.hidden, false);
+    doc.getElementById('nsx-btn-tutorial-next')?.click();
+    assert.ok(doc.getElementById('nsx-tutorial-step-badge')?.textContent.includes('2 / 6'));
+    doc.getElementById('nsx-btn-tutorial-toggle')?.click();
+    assert.equal(doc.getElementById('nsx-tutorial-bar')?.hidden, true);
+    doc.getElementById('nsx-btn-tutorial-toggle')?.click();
+    assert.equal(doc.getElementById('nsx-tutorial-bar')?.hidden, false);
+    assert.ok(doc.getElementById('nsx-tutorial-step-badge')?.textContent.includes('2 / 6'));
+  });
+});

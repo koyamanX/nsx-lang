@@ -29,11 +29,11 @@ Every diagnostic code follows **`<Prefix><4-digit number>`**, where the prefix i
 | --- | --- | --- |
 | `0` | Success / Pass | No errors, `fmt --check` clean, `lint` pass, `verify`/`lec` safe or proved, `sim`/`test` pass |
 | `1` | Check Failed / Violation | Compile error, `fmt --check` diff, `lint --deny-warnings` warning, `verify`/`lec` violation or inconclusive, `sim`/`test` failure (`_stop`, timeout, memory hazard) |
-| `2` | Tool / Environment Error | Invalid CLI flag, malformed/missing `nsx.toml`, dependency resolution error, I/O error, missing external tool (`firtool`, `verilator`, `yosys`, `nsx-tv`) |
+| `2` | Tool / Environment Error | Invalid CLI flag, malformed/missing `nsx.toml`, I/O error, or missing external tool in `fmt`/`lint`/`verify`/`sim`/`test`/`lec`/`diagram`/`ppa`/`mcp` (`new`/`check`/`build`/`nsxc` exit with `1` on CLI/environment errors) |
 
 ### Diagnostic 1.0 JSON & Report Status Values
 
-`nsxc --diagnostics-json FILE`, `nsx lint --diagnostics-json FILE`, embedded `diagnostics` arrays in `--json` reports, and `nsx mcp` emit the unified `schema_version: "1.0"` structure:
+`nsxc --diagnostics-json FILE`, `nsx lint --diagnostics-json FILE`, embedded `diagnostics` arrays in `--json` reports, and `nsx mcp` emit the unified `schema_version: "1.0"` structure (in `nsx mcp` tool responses, `schema_version` sits at the top level and each diagnostic object also includes `spec_id` and `message`):
 
 ```json
 [
@@ -98,7 +98,7 @@ Every diagnostic code follows **`<Prefix><4-digit number>`**, where the prefix i
 
 | Code | Severity | Stage | Cause | Remediation |
 | --- | --- | --- | --- | --- |
-| `E3001` | Error | `sema` | `generate` loop exceeded the `10,000`-iteration limit (`NSX-4.6-009`) | Fix loop termination condition and step direction |
+| `E3001` | Error | `sema` | `generate` loop exceeded the `10,000`-iteration limit (`NSX-5.3-010`) | Fix loop termination condition and step direction |
 | `E3002` | Error | `sema` | Runtime signal inside `generate` condition or non-`integer`/invalid loop update target | Restrict `generate` guards and updates to `integer`, `param_int`, and constant expressions |
 | `E3015` | Error | `sema` | RHS of an `integer` assignment is not an elaboration-time integer constant | Assign only compile-time constant integer expressions |
 | `E3016` | Error | `sema` | Reading an unassigned `integer` variable | Initialize or assign the `integer` before reading it |

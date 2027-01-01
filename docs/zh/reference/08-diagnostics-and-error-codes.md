@@ -29,11 +29,11 @@
 | --- | --- | --- |
 | `0` | 成功 / 通过 | 无错误、`fmt --check` 无差异、`lint` 通过、`verify`/`lec` 安全或已证明、`sim`/`test` 通过 |
 | `1` | 检查不通过 / 检出违例 | 编译错误、`fmt --check` 有差异、`lint --deny-warnings` 检出警告、`verify`/`lec` 违例或未定、`sim`/`test` 失败（`_stop`、超时、存储写冲突） |
-| `2` | 无法执行 / 环境错误 | 非法 CLI 选项、`nsx.toml` 错误或缺失、依赖解析失败、文件 I/O 错误、外部工具（`firtool`/`verilator`/`yosys`/`nsx-tv`）缺失 |
+| `2` | 无法执行 / 环境错误 | `fmt`/`lint`/`verify`/`sim`/`test`/`lec`/`diagram`/`ppa`/`mcp` 中的非法 CLI 选项、`nsx.toml` 错误/缺失、I/O 错误或外部工具缺失（`new`/`check`/`build`/`nsxc` 在 CLI/环境错误时返回 `1`） |
 
 ### Diagnostic 1.0 JSON 与报告状态值
 
-`--diagnostics-json FILE`、各 `--json` 报告的 `diagnostics` 字段与 `nsx mcp` 统一输出 `schema_version: "1.0"` 结构：
+`--diagnostics-json FILE`、各 `--json` 报告的 `diagnostics` 字段与 `nsx mcp` 统一输出 `schema_version: "1.0"` 结构（`nsx mcp` 响应将 `schema_version` 置于顶层，且每条诊断还包含 `spec_id` 与 `message` 字段）：
 
 ```json
 [
@@ -98,7 +98,7 @@
 
 | 代码 | 严重级别 | 阶段 | 触发原因 | 修复方法 |
 | --- | --- | --- | --- | --- |
-| `E3001` | Error | `sema` | `generate` 循环超过 `10,000` 次迭代上限（`NSX-4.6-009`） | 检查循环终止条件与自增/自减方向 |
+| `E3001` | Error | `sema` | `generate` 循环超过 `10,000` 次迭代上限（`NSX-5.3-010`） | 检查循环终止条件与自增/自减方向 |
 | `E3002` | Error | `sema` | `generate` 条件包含运行期信号，或循环更新目标非 `integer`/更新式非法 | 条件与更新仅使用 `integer`、`param_int` 和编译期常量表达式 |
 | `E3015` | Error | `sema` | `integer` 赋值右侧不是展开期整数常量 | 右侧仅使用编译期可求值的整数常量表达式 |
 | `E3016` | Error | `sema` | 读取了尚未赋值的 `integer` 变量 | 在读取前为该 `integer` 提供初值或赋值语句 |

@@ -214,12 +214,14 @@ sources = ["tests/tb_sat_accum.nsx"]
 
 ## 5. Edition 1.0 と Edition 1.1 の構文対照表
 
-| 目的 | Edition 1.0（`edition = "1.0"`） | Edition 1.1（`edition = "1.1"`） |
+> **NSX 1.0.x 環境の注意**: `nsx --version` が `1.0.*` のツールチェーンは **`Edition 1.0` 列（`edition = "1.0"`）のみをサポート**します。`Edition 1.1` 列の構文は NSX 1.1+ かつ `edition = "1.1"` のプロジェクトでのみ使用してください。
+
+| 目的 | Edition 1.0（`edition = "1.0"`） | Edition 1.1（`edition = "1.1"` / NSX 1.1+） |
 | --- | --- | --- |
 | モジュールパラメータ | `declare M { param_int W = 32; ... }`、`M u(W = 16);` | `declare M<const W = 32> { ... }`、`M<16> u;` |
 | 型付きビット幅・メモリ | `reg r[W] = 0;`、`mem m[D][W];` | `bit<W> reg r = 0;`、`T mem m[D];` |
 | 幅導出・コンパイル時定数 | `param_int` + 定数式（`1 << ADDR_W` 等） | `const PTR_W = if (DEPTH > 1) _clog2(DEPTH) else 1;` |
-| 純粋組合せ関数 | 戻り値付き `func_self f(a): r;` または中間 `wire` | `const func f(x: bit<W>) -> bit<W> { bit<W> variable t = x; ... }` |
+| 純粋組合せ関数 | 戻り値付き `func_self f(a): r;` または中間 `wire` | `const func f(bit<W> x) : bit<W> { bit<W> variable t = x; ... }` |
 | 列挙型・網羅分岐 | 定数 + `alt` / `any` / `if-else` | `enum Op : bit<2> { ... }` + `match (op) { ... }` |
 | 宣言の共有・名前空間 | `#include "pkg.nsxh"` | `pub` 宣言 + `import pkg::Sym;` |
-| 純粋 NSL 出力 | N/A（そのまま NSL 互換サブセット） | `nsx build --emit-nsl` / `nsxc --emit-nsl` |
+| 純粋 NSL 出力 | N/A（そのまま NSL 互換サブセット） | `nsx build --emit-nsl` / `nsxc --emit-nsl out.nsl <input.nsx>` |

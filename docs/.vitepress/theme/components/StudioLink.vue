@@ -97,8 +97,16 @@ const studioHref = computed(() => {
       : configured;
   const prefixed = isRelative ? `${props.relPrefix}${relTarget}` : configured;
   const base = prefixed.split('#')[0] ?? './studio/';
-  return `${base}#project=${props.payload}`;
+  return `${base}#project=${props.payload}&lang=${localeKey.value}`;
 });
+
+function persistLocalePreference(): void {
+  try {
+    window.localStorage.setItem('nsx-preferred-locale', localeKey.value);
+  } catch {
+    // Ignore storage errors in restricted browsing contexts.
+  }
+}
 </script>
 
 <template>
@@ -128,6 +136,7 @@ const studioHref = computed(() => {
       :data-expect-verify="expectVerify || undefined"
       target="_blank"
       rel="noopener"
+      @click="persistLocalePreference"
     >
       {{ defaultButtonLabel }}
     </a>

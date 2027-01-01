@@ -16,7 +16,7 @@
 | `package.edition` | 文字列（任意） | 言語エディション（既定 `"1.0"`） |
 | `build.sources` | 文字列配列（必須） | 合成対象 `.nsx` ファイル一覧（配列順がコンパイル順） |
 | `build.top` | 文字列（任意） | 既定のトップモジュール名 |
-| `build.options` | 文字列配列（任意） | 回路設定フラグ（下表の7項目のみ許可） |
+| `build.options` | 文字列配列（任意） | 回路・ビルド設定フラグ（下表の9項目のみ許可） |
 | `test.sources` | 文字列配列（任意） | テストベンチ `.nsx` ファイル一覧（`nsx build` からは分離、`nsx fmt` / `nsx sim` / `nsx test` に含む） |
 | `dependencies.<pkg>` | インラインテーブル（任意） | `{ path = "../dir" }` または `{ git = "URL", tag = "v1.0.0" }` / `{ git = "URL", rev = "SHA" }` |
 
@@ -31,6 +31,8 @@
 | `--reset-name` | 任意の識別子 | `p_reset` | 暗黙リセット端子名 |
 | `--target` | `synth` \| `sim` | `synth` | 合成向け / シミュレーション向け |
 | `--compat` | `strict` \| `nsl` | `strict` | NSX 厳格モード / NSL 後方互換モード |
+| `-O0` / `-O1` / `-O2` | 最適化レベル | `-O2` | SystemVerilog 生成の最適化レベル（`-O0` は 1:1 デバッグ SV） |
+| `--debug` | フラグ | オフ | 最適化時もデバッグ可視性・マップ情報を保持 |
 
 ### `nsx.toml` 記述例
 

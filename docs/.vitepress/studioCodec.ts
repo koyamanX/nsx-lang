@@ -17,6 +17,7 @@ export interface StudioProjectPayload {
   top: string;
   activeFile: string;
   autorun?: StudioAutorun;
+  prove?: boolean;
   files: StudioVirtualFile[];
 }
 
@@ -24,6 +25,7 @@ interface SnippetEntry {
   path: string;
   content: string;
   stdlib: string[];
+  verifyProve: boolean;
 }
 
 const STDLIB_PACKAGES: Readonly<Record<string, readonly string[]>> = {
@@ -148,6 +150,7 @@ function collectPageTargets(
       path: posix.normalize(meta.path ?? defaultPath),
       content: tok.content,
       stdlib: splitCsv(meta.stdlib),
+      verifyProve: meta['verify-prove'] === 'true',
     };
     list.push(entry);
     targets.set(key, list);
@@ -192,12 +195,20 @@ function buildPayloadFromAttrs(
   const files = [...stdlibFiles, ...userFiles];
   const activeFile = attrs['active-file'] ?? userFiles[0]?.path ?? 'src/main.nsx';
   const autorun = attrs.autorun as StudioAutorun | undefined;
+  const expectVerify = attrs['expect-verify'] ?? '';
+  const prove =
+    attrs.prove === 'true' ||
+    expectVerify === 'PROVED' ||
+    (attrs.prove !== 'false' &&
+      !expectVerify &&
+      filtered.some((e) => e.verifyProve));
   return {
     v: 1,
     title: attrs.title ?? targetKey,
     top: attrs.top ?? '',
     activeFile,
     ...(autorun ? { autorun } : {}),
+    ...(prove ? { prove: true } : {}),
     files,
   };
 }

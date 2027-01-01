@@ -8,7 +8,7 @@ description: NSX（Edition 1.0 / 1.1）でCPU・バス・ペリフェラル・�
 
 ## 1. 仕様照会ファーストとエディション確認
 
-- **作業開始時に `edition` を確認する**: `nsx.toml` の `edition`（省略時は `"1.0"`）と既存ソースを必ず確認する。`const func`、`<const W = 32>` ジェネリクス、`bit<W>`、`enum` / `match`、`pub` / `import`、`_clog2` などの **Edition 1.1 構文は `edition = "1.1"` のプロジェクトでのみ使う**。
+- **作業開始時に `nsx --version` と `edition` を確認する**: `nsx.toml` の `edition`（省略時は `"1.0"`）と既存ソースを必ず確認する。**NSX 1.0.x（`nsx --version` が `1.0.*`）は `edition = "1.0"` のみをサポートし、`edition = "1.1"` はエラーで拒否される**。`const func`、`<const W = 32>` ジェネリクス、`bit<W>`、`enum` / `match`、`pub` / `import`、`_clog2` などの Edition 1.1 構文は **NSX 1.1+ かつ `edition = "1.1"` のプロジェクトでのみ使う**（NSX 1.0.x では必ず `edition = "1.0"` の `param_int`・`#include`・`func_self` を用いる）。
 - **推測で書かず `nsx_spec_lookup` で照会する**: 構文・組み込み関数・診断コード（`E1xxx`〜`E4xxx`、`W5001`〜`W5005`、`V6001`〜`V6005`）に迷ったら、`nsx mcp` の `nsx_spec_lookup` を先に呼んで仕様原文と EBNF を確認する。
 
 ## 2. 基本モデル（動作主体 × 単相同期）と構文の急所
@@ -47,8 +47,8 @@ description: NSX（Edition 1.0 / 1.1）でCPU・バス・ペリフェラル・�
 
 ## 6. パラメータ化（Edition 1.0 / Edition 1.1）
 
-- **Edition 1.0（`edition = "1.0"`）**: `declare` 内に `param_int W = 32;` を宣言し、`Child u(W = 16);` でインスタンス化する。宣言の共有には `#include "child.nsxh"` を使う。
-- **Edition 1.1（`edition = "1.1"`）**: `declare` / `module` / `const func` / `struct` に `<const W = 32, const DEPTH = 16>`（および `<T, M : Proto>`）のデフォルト値付きジェネリクスを与える。幅は `const PTR_W = if (DEPTH > 1) _clog2(DEPTH) else 1;`、`const CNT_W = _clog2(W + 1);` で導出し、リテラルは `W'(0)`、`CNT_W'(1)`、`~W'(0)` のように生成する。公開・参照には `pub` / `import` を使う。
+- **Edition 1.0（`edition = "1.0"` — NSX 1.0.x の既定・唯一対応）**: `declare` 内に `param_int W = 32;` を宣言し、`Child u(W = 16);` でインスタンス化する。宣言の共有には `#include "child.nsxh"` を使う。
+- **Edition 1.1（`edition = "1.1"` — NSX 1.1+ 専用、1.0.x では未対応）**: `declare` / `module` / `const func` / `struct` に `<const W = 32, const DEPTH = 16>`（および `<T, M : Proto>`）のデフォルト値付きジェネリクスを与える。幅は `const PTR_W = if (DEPTH > 1) _clog2(DEPTH) else 1;`、`const CNT_W = _clog2(W + 1);` で導出し、リテラルは `W'(0)`、`CNT_W'(1)`、`~W'(0)` のように生成する。公開・参照には `pub` / `import` を使う。
 - いずれのエディションでも、テストベンチで **非デフォルトパラメータでのインスタンス化** が通ることを確認する。
 
 ## 7. 論理合成（Fmax・面積）を意識した設計

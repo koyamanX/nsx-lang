@@ -19,8 +19,35 @@ CI_INFRA_EXACT = frozenset({
 WORKFLOW_RULES: dict[str, dict[str, tuple[frozenset[str], tuple[str, ...]]]] = {
     "build-and-test": {
         "core": (
-            frozenset({"CMakeLists.txt", "VERSION", ".jscpd.json", ".github/workflows/build-and-test.yml"}) | CI_INFRA_EXACT,
-            ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/", "stdlib/", "wasm/"),
+            frozenset({
+                "CMakeLists.txt",
+                "VERSION",
+                "LICENSE.md",
+                "NOTICE.md",
+                "README.md",
+                "Dockerfile",
+                ".jscpd.json",
+                "packages/ui/package.json",
+                "editors/vscode/package.json",
+                "web/package.json",
+                "docs/package.json",
+                ".github/workflows/build-and-test.yml",
+                ".github/workflows/package-and-release.yml",
+            }) | CI_INFRA_EXACT,
+            (
+                "include/",
+                "lib/",
+                "tools/",
+                "test/",
+                "specs/",
+                "scripts/",
+                "cmake/",
+                "packaging/",
+                ".skills/nsx-design/",
+                "editors/",
+                "stdlib/",
+                "wasm/",
+            ),
         ),
         "cpp": (
             frozenset({"CMakeLists.txt", "VERSION", ".clang-tidy", ".jscpd.json", ".github/workflows/build-and-test.yml"}) | CI_INFRA_EXACT,
@@ -43,12 +70,23 @@ WORKFLOW_RULES: dict[str, dict[str, tuple[frozenset[str], tuple[str, ...]]]] = {
             ("docs/", "stdlib/", "specs/"),
         ),
         "web": (
-            frozenset({"CMakeLists.txt", "VERSION", "specs/reserved-words.csv", ".github/workflows/build-and-test.yml"}) | CI_INFRA_EXACT,
+            frozenset({
+                "CMakeLists.txt",
+                "VERSION",
+                "LICENSE.md",
+                "NOTICE.md",
+                "packaging/THIRD_PARTY_NOTICES.md",
+                "specs/reserved-words.csv",
+                ".github/workflows/build-and-test.yml",
+            }) | CI_INFRA_EXACT,
             (
                 "web/",
                 "wasm/",
                 "packages/ui/",
+                "cmake/",
                 "tools/nsx-wasm/",
+                "lib/Driver/",
+                "include/nsx/Driver/",
                 "lib/Frontend/",
                 "include/nsx/Frontend/",
                 "lib/Diagram/",
@@ -168,6 +206,13 @@ def run_self_test() -> int:
     assert evaluate_workflow("local-build", ["web/package-lock.json"]) == {"build": False, "docs": True}
     assert evaluate_workflow("local-build", ["README.md"]) == {"build": True, "docs": True}
     assert evaluate_workflow("local-build", ["docker/ci.Dockerfile"]) == {"build": True, "docs": True}
+    assert evaluate_workflow("build-and-test", [".skills/nsx-design/SKILL.md"])["core"] is True
+    assert evaluate_workflow("build-and-test", ["packaging/ai/plugins/nsx/plugin.json"])["core"] is True
+    assert evaluate_workflow("build-and-test", ["LICENSE.md"])["core"] is True
+    assert evaluate_workflow("build-and-test", ["LICENSE.md"])["web"] is True
+    assert evaluate_workflow("build-and-test", ["editors/vim/syntax/nsx.vim"])["core"] is True
+    assert evaluate_workflow("build-and-test", ["lib/Driver/Manifest.cpp"])["web"] is True
+    assert evaluate_workflow("build-and-test", ["docs/package.json"])["core"] is True
     print("[ci_detect_changes] self-test passed")
     return 0
 

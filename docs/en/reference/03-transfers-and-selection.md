@@ -44,6 +44,8 @@ ram[waddr] := wdata;       // Synchronous memory write
 | `alt { c1: s1 c2: s2 else: s3 }` | **Ordered priority arbiter** (first true branch only) | Arbitrating overlapping updates to shared registers (`V6001`-free) |
 | `any { c1: s1 c2: s2 else: s3 }` | **Parallel independent guards** (`else:` when all false) | Mutually exclusive / one-hot decoders without priority cascade delay |
 
+- **Multi-bit guard semantics**: `if (x)` tests non-zero (`x != 0`), whereas `alt` / `any` guards test the LSB (`x[0]`, `NSX-3.3-004`). Always write explicit 1-bit comparisons (e.g., `mode == 2'd1` or `|mask`) for multi-bit values.
+
 ### Idiomatic Pattern: `func_self` + Single Bottom `alt` Aggregator
 
 To prevent `V6001` write conflicts when multiple `proc`s or states update a shared register, fire `func_self` events from each producer and centralize all `:=` updates into one priority-ordered `alt { ... }` block at the bottom of the module.

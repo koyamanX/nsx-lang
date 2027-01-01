@@ -6,6 +6,7 @@ import {
   type DiagramGraphJson as UiDiagramGraphJson,
   type DiagramKind as UiDiagramKind,
   type MountedNsxWorkspace,
+  type SourceLocation as UiSourceLocation,
 } from '@nsx/ui';
 import {
   NsxCancelledError,
@@ -118,7 +119,7 @@ export interface StudioCoordinatorLike {
 }
 
 export interface StudioWindowLike {
-  location: { hash: string; href: string };
+  location: { hash: string; href: string; search?: string };
   addEventListener(type: 'hashchange', listener: () => void): void;
   navigator?: {
     clipboard?: { writeText?: (text: string) => Promise<void> };
@@ -173,9 +174,12 @@ export class NsxStudioApp {
   private readonly crossProbeStore: CrossProbeController;
   private readonly mountedVisual: MountedNsxWorkspace;
   private readonly probeDecorations: Monaco.editor.IEditorDecorationsCollection;
+  private readonly svProbeDecorations: Monaco.editor.IEditorDecorationsCollection;
   private readonly tutorial: StudioTutorialController;
 
   private latestAnalysis: AnalyzeResult | null = null;
+  private latestVerifyResult: VerifyResult | null = null;
+  private latestSimResult: SimulateResult | null = null;
   private analysisRevision = -1;
   private latestMarkers: FormattedMarkerDescriptor[] = [];
   private selectedTop = '';
@@ -209,6 +213,7 @@ export class NsxStudioApp {
     const sv = this.createSvPreviewEditor();
     this.svModel = sv.model;
     this.svEditor = sv.editor;
+    this.svProbeDecorations = this.svEditor.createDecorationsCollection();
 
     this.workspaceModels = new WorkspaceModelManager(
       monacoApi,
@@ -227,6 +232,7 @@ export class NsxStudioApp {
       },
       onSelectionChange: (snap) => {
         updateCrossProbeStatus(this.refs, snap);
+        this.syncSvPreviewHighlight(snap.activeSource);
       },
     });
     const mountFn = options?.mountVisual ?? mountNsxWorkspace;
@@ -246,6 +252,7 @@ export class NsxStudioApp {
           this.loadSample(sampleId);
           void this.refreshLiveWorkspace();
         },
+        getCurrentSampleId: () => this.refs.sampleSelect.value,
         onApplyViewPreset: (preset) => {
           this.applyTutorialViewPreset(preset);
         },
@@ -253,7 +260,7 @@ export class NsxStudioApp {
           void this.executeTutorialStepAction(act);
         },
         onLocaleChanged: (loc) => {
-          this.refreshIdleDrawerMessages(loc);
+          this.refreshLocalizedDrawers(loc);
         },
         onLayoutChanged: () => {
           this.mountedVisual.render();
@@ -315,11 +322,17 @@ export class NsxStudioApp {
       void this.onExternalHashChange();
     });
 
-    const initialAutorun = await this.hydrateFromLocationHash(
+    const hydrated = await this.hydrateFromLocationHash(
       this.win.location.hash,
       navEpoch,
     );
-    this.tutorial.initializeForEntryHash(this.win.location.hash);
+    if (navEpoch !== this.navigationEpoch) {
+      return;
+    }
+    if (hydrated.locale) {
+      this.tutorial.setLocale(hydrated.locale);
+    }
+    this.tutorial.syncForParsedHash(hydrated.hasDeepLink, true);
 
     try {
       const ver = await this.coordinator.initEngine();
@@ -341,26 +354,30 @@ export class NsxStudioApp {
     if (!refreshed || navEpoch !== this.navigationEpoch) {
       return;
     }
-    if (initialAutorun) {
-      await this.executeAutorun(initialAutorun);
+    if (hydrated.autorun) {
+      await this.executeAutorun(hydrated.autorun);
     }
   }
 
   private async onExternalHashChange(): Promise<void> {
     const navEpoch = ++this.navigationEpoch;
-    const autorun = await this.hydrateFromLocationHash(
+    const hydrated = await this.hydrateFromLocationHash(
       this.win.location.hash,
       navEpoch,
     );
     if (navEpoch !== this.navigationEpoch) {
       return;
     }
+    if (hydrated.locale) {
+      this.tutorial.setLocale(hydrated.locale);
+    }
+    this.tutorial.syncForParsedHash(hydrated.hasDeepLink, false);
     const refreshed = await this.refreshLiveWorkspace();
     if (!refreshed || navEpoch !== this.navigationEpoch) {
       return;
     }
-    if (autorun) {
-      await this.executeAutorun(autorun);
+    if (hydrated.autorun) {
+      await this.executeAutorun(hydrated.autorun);
     }
   }
 
@@ -399,6 +416,8 @@ export class NsxStudioApp {
     this.workspaceRevision += 1;
     this.abortActiveActionForWorkspaceChange();
     this.latestAnalysis = null;
+    this.latestVerifyResult = null;
+    this.latestSimResult = null;
     this.analysisRevision = -1;
     this.latestMarkers = [];
 
@@ -406,10 +425,14 @@ export class NsxStudioApp {
     this.selectedTop = project.top ?? '';
     if (markCustom) {
       this.refs.sampleSelect.value = CUSTOM_PROJECT_OPTION;
+      this.refs.verifyBoundInput.value = '10';
+      this.refs.verifyProveInput.checked = Boolean(project.prove);
+      this.refs.simCyclesInput.value = '30';
     }
     this.crossProbeStore.setActiveDiagramKind('activity');
     this.crossProbeStore.setWaveform(null);
     this.probeDecorations.clear();
+    this.svProbeDecorations.clear();
     if (this.getRightViewMode() === 'waveform') {
       this.switchRightView('diagram');
     }
@@ -423,26 +446,38 @@ export class NsxStudioApp {
     renderSimDrawer(this.refs, null, loc);
   }
 
-  private handleInvalidHashRecovery(message: string): undefined {
+  private handleInvalidHashRecovery(message: string): {
+    hasDeepLink: boolean;
+    autorun?: StudioAutorunAction;
+    locale?: StudioLocale;
+  } {
     this.showToast(`Invalid shared URL payload: ${message}`);
     if (this.workspaceModels.getVirtualFiles().length === 0) {
       this.loadSample(DEFAULT_SAMPLE_ID);
     }
-    return undefined;
+    return { hasDeepLink: false };
   }
 
   private async hydrateFromLocationHash(
     hash: string,
     navEpoch: number,
-  ): Promise<StudioAutorunAction | undefined> {
+  ): Promise<{
+    hasDeepLink: boolean;
+    autorun?: StudioAutorunAction;
+    locale?: StudioLocale;
+  }> {
     const parsed = await this.parseHashFn(hash);
     if (navEpoch !== this.navigationEpoch) {
-      return undefined;
+      return { hasDeepLink: false };
     }
     if (parsed.kind === 'project') {
       try {
         this.applyProjectToWorkspace(parsed.project, true);
-        return parsed.autorun;
+        return {
+          hasDeepLink: true,
+          ...(parsed.autorun ? { autorun: parsed.autorun } : {}),
+          ...(parsed.locale ? { locale: parsed.locale } : {}),
+        };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return this.handleInvalidHashRecovery(msg);
@@ -454,13 +489,20 @@ export class NsxStudioApp {
         this.showToast(`Unknown sample '${parsed.sampleId}'; loaded default.`);
       }
       this.loadSample(hit?.id ?? DEFAULT_SAMPLE_ID);
-      return parsed.autorun;
+      return {
+        hasDeepLink: true,
+        ...(parsed.autorun ? { autorun: parsed.autorun } : {}),
+        ...(parsed.locale ? { locale: parsed.locale } : {}),
+      };
     }
     if (parsed.kind === 'error') {
       return this.handleInvalidHashRecovery(parsed.message);
     }
     this.loadSample(DEFAULT_SAMPLE_ID);
-    return undefined;
+    return {
+      hasDeepLink: false,
+      ...(parsed.locale ? { locale: parsed.locale } : {}),
+    };
   }
 
   private async executeAutorun(action: StudioAutorunAction): Promise<void> {
@@ -469,7 +511,7 @@ export class NsxStudioApp {
     } else if (action === 'sim') {
       await this.handleSimulateClick();
     } else if (action === 'diagram') {
-      this.switchRightView('visual');
+      this.switchRightView('diagram');
       this.mountedVisual.render();
     } else if (action === 'analyze') {
       setActiveDrawerTab(this.refs, 'diagnostics');
@@ -488,7 +530,7 @@ export class NsxStudioApp {
     }
   }
 
-  private refreshIdleDrawerMessages(loc: StudioLocale): void {
+  private refreshLocalizedDrawers(loc: StudioLocale): void {
     if (this.latestMarkers.length === 0) {
       renderDiagnosticsDrawer(
         this.refs,
@@ -502,17 +544,48 @@ export class NsxStudioApp {
         loc,
       );
     }
-    if (this.refs.verifyBadge.textContent === 'IDLE') {
-      renderVerifyDrawer(
-        this.refs,
-        null,
-        (f, l, c) => this.revealNsxLocationInEditor(f, l, c, false),
-        loc,
-      );
+    renderVerifyDrawer(
+      this.refs,
+      this.latestVerifyResult,
+      (f, l, c) => this.revealNsxLocationInEditor(f, l, c, false),
+      loc,
+    );
+    renderSimDrawer(this.refs, this.latestSimResult, loc);
+  }
+
+  private syncSvPreviewHighlight(loc: UiSourceLocation | null): void {
+    if (!loc || !loc.file || loc.line <= 0) {
+      this.svProbeDecorations.clear();
+      return;
     }
-    if (this.refs.simBadge.textContent === 'IDLE') {
-      renderSimDrawer(this.refs, null, loc);
+    const base = normalizeStudioPath(loc.file).split('/').pop() ?? '';
+    if (!base) {
+      this.svProbeDecorations.clear();
+      return;
     }
+    const marker = `// ${base}:${loc.line}`;
+    const lineCount = this.svModel.getLineCount();
+    const matchedLines: number[] = [];
+    for (let ln = 1; ln <= lineCount; ln += 1) {
+      const text = this.svModel.getLineContent(ln);
+      if (text.trimEnd().endsWith(marker)) {
+        matchedLines.push(ln);
+      }
+    }
+    if (matchedLines.length === 0) {
+      this.svProbeDecorations.clear();
+      return;
+    }
+    this.svProbeDecorations.set(
+      matchedLines.map((ln) => ({
+        range: new this.monacoApi.Range(ln, 1, ln, 1),
+        options: {
+          isWholeLine: true,
+          className: 'nsx-crossprobe-line-highlight',
+        },
+      })),
+    );
+    this.svEditor.revealLineInCenter(matchedLines[0]!);
   }
 
   private async executeTutorialStepAction(
@@ -983,6 +1056,7 @@ export class NsxStudioApp {
       if (rev !== this.workspaceRevision) {
         return;
       }
+      this.latestVerifyResult = res;
       renderVerifyDrawer(
         this.refs,
         res,
@@ -997,8 +1071,12 @@ export class NsxStudioApp {
         }
         this.revealWaveformViewIfHidden(preferredRightView);
       } else {
-        this.crossProbeStore.setActiveDiagramKind('activity');
-    this.crossProbeStore.setWaveform(null);
+        this.crossProbeStore.setWaveform(null);
+        if (preferredRightView) {
+          this.switchRightView(preferredRightView);
+        } else if (this.getRightViewMode() === 'waveform') {
+          this.switchRightView('diagram');
+        }
       }
     } catch (err) {
       this.handleActionFailure(action, err);
@@ -1073,6 +1151,7 @@ export class NsxStudioApp {
       if (rev !== this.workspaceRevision) {
         return;
       }
+      this.latestSimResult = simResult;
       renderSimDrawer(this.refs, simResult, this.tutorial.getLocale());
       setActiveDrawerTab(this.refs, 'sim');
       if (simDebugSv.ok && simDebugSv.debugMap) {
@@ -1093,6 +1172,7 @@ export class NsxStudioApp {
       title: this.projectTitle,
       ...(this.selectedTop ? { top: this.selectedTop } : {}),
       activeFile: this.workspaceModels.getActiveFilePath(),
+      ...(this.refs.verifyProveInput.checked ? { prove: true } : {}),
       files: this.workspaceModels.getVirtualFiles(),
     };
     const hash = await formatProjectHash(project);

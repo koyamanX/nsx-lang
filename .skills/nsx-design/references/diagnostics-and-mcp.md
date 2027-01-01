@@ -5,7 +5,7 @@
 
 ### 共通ソース指定引数
 
-`nsx_check`、`nsx_lint`、`nsx_verify`、`nsx_test`、`nsx_diagram`、`nsx_ppa` はいずれも以下の入力モードをサポートする。
+`nsx_check`、`nsx_lint`、`nsx_verify`、`nsx_test`、`nsx_diagram`、`nsx_ppa` はいずれも以下の入力モードをサポートする（`manifest_dir`・`path`・`source`・`files` は**排他指定**であり、複数同時指定すると JSON-RPC `-32602` エラーとなる）。
 
 | 引数 | 型 | 用途 |
 | --- | --- | --- |
@@ -14,7 +14,7 @@
 | `source` / `filename` | `string` | 単一インメモリバッファを検査（試作や最小再現に有用） |
 | `files` | `Array<{path, content}>` | 複数仮想ファイル（ヘッダ・RTL・TB）をまとめてインメモリ検査 |
 | `top` | `string` | 対象トップモジュール名を明示指定 |
-| `compat` | `string` | NSL 互換モードが必要な場合に指定 |
+| `compat` | `"strict" \| "nsl"` | 互換モード指定（省略時は `"strict"`、NSL 互換時は `"nsl"` のみ受理） |
 
 ### ツール別固有引数
 
@@ -38,7 +38,7 @@
 | `E4031` | 同じ `wire` / `output` への無条件二重駆動 | 条件を排他化するか、末尾の `alt` / `if-else` 1箇所へ集約 |
 | `E4032` | 同じ `reg` への無条件二重書き込み | `func_self` イベント + モジュール末尾 `alt { ... }` に優先順位付き集約 |
 | `E4033` | 同じメモリアドレスへの無条件二重書き込み | 書き込みポートを `alt` / `if-else` で調停 |
-| `E4035` | Edition 1.1 の `alt` / ループガードに実行時 `const func` を直接記述 | 事前に `wire cond = my_fn(...);` へ束縛するか `if / else` を使う |
+| `E4035` | Edition 1.1（NSX 1.1+）の `alt` / ループガードに実行時 `const func` を直接記述 | ブロック先頭で `wire cond;` を宣言し、`cond = my_fn(...);` と分離して束縛するか `if / else` を使う（`wire` の宣言時 `=` 初期化は `NSX-1.4-024` で不可） |
 | `NSX-1.3-019` | `func_self` 引数・戻り値に構造体メンバや外部端子を指定 | 自モジュール直下に平坦な `wire` を宣言してバインドする |
 | `NSX-4.2-014` | `func` 内で次段 `proc(...)` を呼んだため呼び出し元 `proc` が終了しない | `func_self` は値を `return` するだけにし、`proc(...)` / `finish()` は `proc` 本体で直接呼ぶ |
 | `NSX-5.3-027` | `proc_name` 仮引数に `wire` を指定 | `reg` または `Struct reg` に変更する |

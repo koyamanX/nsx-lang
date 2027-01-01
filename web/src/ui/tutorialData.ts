@@ -94,6 +94,7 @@ export const QUICKSTART_TOUR_STEPS: readonly TutorialStepSpec[] = [
   {
     id: 'qs-1-overview',
     highlightIds: ['nsx-editor-host', 'nsx-right-content'],
+    autoLoadSampleId: 'counter',
     enterView: { rightView: 'diagram', drawerTab: 'diagnostics', diagramKind: 'activity' },
     action: { kind: 'crossprobe-demo', rightView: 'diagram' },
     copy: {
@@ -117,6 +118,7 @@ export const QUICKSTART_TOUR_STEPS: readonly TutorialStepSpec[] = [
   {
     id: 'qs-2-sv',
     highlightIds: ['nsx-right-tab-sv', 'nsx-sv-pane'],
+    autoLoadSampleId: 'counter',
     enterView: { rightView: 'sv' },
     action: { kind: 'crossprobe-demo', rightView: 'sv' },
     copy: {
@@ -287,9 +289,9 @@ export const NSX_BASICS_HANDSON_STEPS: readonly TutorialStepSpec[] = [
   },
   {
     id: 'basics-2-timer',
-    highlightIds: ['nsx-editor-host', 'nsx-btn-verify'],
+    highlightIds: ['nsx-editor-host', 'nsx-btn-simulate'],
     autoLoadSampleId: 'led-timer',
-    enterView: { rightView: 'diagram', diagramKind: 'activity', drawerTab: 'verify' },
+    enterView: { rightView: 'diagram', diagramKind: 'activity', drawerTab: 'sim' },
     action: { kind: 'run-sim', sampleId: 'led-timer', diagramKind: 'activity', rightViewAfter: 'visual' },
     copy: {
       ja: {
@@ -366,17 +368,17 @@ export const NSX_BASICS_HANDSON_STEPS: readonly TutorialStepSpec[] = [
     copy: {
       ja: {
         title: '第5章：SMT 形式検証 — 自動反転タイマと消灯ボタンの同時発火バグを捕まえる',
-        body: 'フロー図を見ると「タイマ満了 if」と「消灯ボタン if」が並列に分かれて両方 led_r := を更新しています。形式検証を実行して4サイクル目の衝突反例波形を見つけ、2つ目の if を else if に直して SAFE にしてみましょう！',
+        body: 'フロー図を見ると「タイマ満了 if」と「消灯ボタン if」が並列に分かれて両方 led_r := を更新しています。形式検証を実行して Cycle 3 の衝突反例波形を見つけ、2つの更新を alt { off_btn: ... }（消灯ボタン最優先）にまとめて SAFE にしてみましょう！',
         actionLabel: '▶ Lチカ競合バグを検出して反例波形へ遷移',
       },
       en: {
         title: 'Chapter 5: SMT Verification — Catch Timer Wrap vs. Off Button Conflict',
-        body: 'Notice in the ACTIVITY flowchart that the timer wrap if and off_btn if run in parallel lanes both writing led_r :=. Click below to catch the V6001 counterexample waveform!',
+        body: 'Notice in the ACTIVITY flowchart that the timer wrap if and off_btn if run in parallel lanes both writing led_r :=. Click below to catch the Cycle 3 V6001 counterexample waveform and fix it with alt { off_btn: ... }!',
         actionLabel: '▶ Catch Conflict & Open Counterexample Wave',
       },
       zh: {
         title: '第 5 章：SMT 形式验证 — 捕获定时翻转与灭灯按钮写冲突',
-        body: '在行为流程图中可见定时器 if 与灭灯 if 处于两条并行分支且同时写入 led_r :=。点击下方自动捕获第 4 周期冲突反例波形！',
+        body: '在行为流程图中可见定时器 if 与灭灯 if 处于两条并行分支且同时写入 led_r :=。点击下方自动捕获 Cycle 3 冲突反例波形，并改用 alt { off_btn: ... }（灭灯优先）消除冲突！',
         actionLabel: '▶ 检测冲突并跳转反例波形',
       },
     },

@@ -129,7 +129,7 @@ verify_prefix_layout() {
   done
   if [[ -z "$exe_ext" ]]; then
     if command -v ldd >/dev/null 2>&1; then
-      for tool in nsx nsxc nsx-opt firtool; do
+      for tool in nsx nsxc nsxd nsx-opt firtool; do
         if ldd "${pfx}/bin/${tool}" 2>&1 | grep -q "not found"; then
           echo "error: missing shared library dependency for ${pfx}/bin/${tool}:" >&2
           ldd "${pfx}/bin/${tool}" >&2 || true
@@ -138,9 +138,9 @@ verify_prefix_layout() {
       done
     fi
     if command -v readelf >/dev/null 2>&1; then
-      for tool in nsx nsxc nsx-opt; do
-        if readelf -d "${pfx}/bin/${tool}" 2>/dev/null | grep -E '(RPATH|RUNPATH)' | grep -qE '(/home/runner|/build)'; then
-          echo "error: embedded runner/build-tree RPATH detected in ${pfx}/bin/${tool}" >&2
+      for tool in nsx nsxc nsxd nsx-opt; do
+        if readelf -d "${pfx}/bin/${tool}" 2>/dev/null | grep -E '(RPATH|RUNPATH)' | grep -qE '(/home/runner|/home/ci|/opt/|/build)'; then
+          echo "error: embedded build/container RPATH detected in ${pfx}/bin/${tool}" >&2
           exit 1
         fi
       done

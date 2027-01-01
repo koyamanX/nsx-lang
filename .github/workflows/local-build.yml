@@ -75,7 +75,7 @@ jobs:
             python3 scripts/check_readme_local_build.py --check
             CIRCT_TAG="$(python3 scripts/check_readme_local_build.py --print-circt-tag)"
             mkdir -p ".tools/circt/${CIRCT_TAG}/bin" .tools/node/bin .tools/jre/bin
-            CIRCT_TAG="${CIRCT_TAG}" bash -ec '\''
+            NSX_IN_CI_CONTAINER=0 CIRCT_TAG="${CIRCT_TAG}" bash -ec '\''
               source scripts/env.sh
               test "${CIRCT_SDK_DIR}" = "$PWD/.tools/circt/${CIRCT_TAG}"
               test "${JAVA_HOME}" = "$PWD/.tools/jre"
@@ -83,7 +83,7 @@ jobs:
               case ":$PATH:" in *":$PWD/.tools/node/bin:"*) ;; *) exit 1 ;; esac
               case ":$PATH:" in *":$PWD/.tools/jre/bin:"*) ;; *) exit 1 ;; esac
             '\''
-            CIRCT_TAG="${CIRCT_TAG}" zsh -ec '\''
+            NSX_IN_CI_CONTAINER=0 CIRCT_TAG="${CIRCT_TAG}" zsh -ec '\''
               source scripts/env.sh
               test "${CIRCT_SDK_DIR}" = "$PWD/.tools/circt/${CIRCT_TAG}"
               test "${JAVA_HOME}" = "$PWD/.tools/jre"

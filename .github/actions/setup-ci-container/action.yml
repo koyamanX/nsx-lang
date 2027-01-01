@@ -20,9 +20,7 @@ runs:
         target: ${{ inputs.target }}
         load: true
         tags: nsx-ci:${{ inputs.target }}
-        cache-from: |
-          type=gha,scope=nsx-ci-base
-          type=gha,scope=nsx-ci-${{ inputs.target }}
+        cache-from: type=gha,scope=nsx-ci-${{ inputs.target }}
         cache-to: type=gha,mode=max,scope=nsx-ci-${{ inputs.target }}
     - name: Export NSX_CI_IMAGE
       shell: bash

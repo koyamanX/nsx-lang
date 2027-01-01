@@ -16,11 +16,18 @@ import {
   type ActivityStmtNode,
 } from './activityParser.js';
 
+interface BoxExit {
+  nodeId: string;
+  point: DiagramPoint;
+  leadPoints?: DiagramPoint[];
+  label?: string;
+}
+
 interface LayoutBox {
   width: number;
   height: number;
   entryX: number;
-  exits: DiagramPoint[];
+  exits: BoxExit[];
   nodes: DiagramNodeJson[];
   edges: DiagramEdgeJson[];
 }
@@ -51,13 +58,21 @@ function shiftSection(sec: DiagramEdgeSectionJson, dx: number, dy: number): Diag
   };
 }
 
+function shiftPoint(p: DiagramPoint, dx: number, dy: number): DiagramPoint {
+  return { x: p.x + dx, y: p.y + dy };
+}
+
 function translateBox(box: LayoutBox, dx: number, dy: number): LayoutBox {
   if (dx === 0 && dy === 0) return box;
   return {
     width: box.width,
     height: box.height,
     entryX: box.entryX + dx,
-    exits: box.exits.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+    exits: box.exits.map((ex) => ({
+      ...ex,
+      point: shiftPoint(ex.point, dx, dy),
+      ...(ex.leadPoints ? { leadPoints: ex.leadPoints.map((p) => shiftPoint(p, dx, dy)) } : {}),
+    })),
     nodes: box.nodes.map((n) => ({
       ...n,
       x: (n.x ?? 0) + dx,
@@ -109,10 +124,6 @@ function firstTopNodeId(box: LayoutBox): string {
   return box.nodes[0]?.id ?? '';
 }
 
-function lastBottomNodeId(box: LayoutBox): string {
-  return box.nodes[box.nodes.length - 1]?.id ?? firstTopNodeId(box);
-}
-
 function leafNodeKind(kind: ActivityLeafKind): string {
   if (kind === 'reg') return 'activity_reg';
   if (kind === 'comb') return 'activity_comb';
@@ -157,7 +168,7 @@ function layoutBasicBlock(
     width,
     height,
     entryX: width * 0.5,
-    exits: [{ x: width * 0.5, y: height }],
+    exits: [{ nodeId: id, point: { x: width * 0.5, y: height } }],
     nodes: [node],
     edges: [],
   };
@@ -166,6 +177,7 @@ function layoutBasicBlock(
 function createDecisionDiamondNode(
   arm: ActivityBranchArm,
   ids: IdGen,
+  cascadeMeta?: { cascadeId: string; armIndex: number },
 ): { node: DiagramNodeJson; width: number; height: number } {
   const cleanGuard = clipText(arm.guard, 28);
   const label = `${cleanGuard} ?`;
@@ -186,6 +198,12 @@ function createDecisionDiamondNode(
       properties: {
         guard_expr: arm.guard,
         symbols: arm.symbols.join(','),
+        ...(cascadeMeta
+          ? {
+              cascade_id: cascadeMeta.cascadeId,
+              arm_index: String(cascadeMeta.armIndex),
+            }
+          : {}),
       },
       loc: arm.loc,
     },
@@ -200,7 +218,7 @@ function layoutEmptyPlaceholder(loc: SourceLocation, ids: IdGen, text = '(no-op)
     width,
     height,
     entryX: width * 0.5,
-    exits: [{ x: width * 0.5, y: height }],
+    exits: [{ nodeId: id, point: { x: width * 0.5, y: height } }],
     nodes: [
       {
         id,
@@ -222,7 +240,10 @@ function layoutSingleGuardIf(
   arm: ActivityBranchArm,
   ids: IdGen,
 ): LayoutBox {
-  const diamond = createDecisionDiamondNode(arm, ids);
+  const diamond = createDecisionDiamondNode(arm, ids, {
+    cascadeId: ids.next('act_casc'),
+    armIndex: 0,
+  });
   const bodyBox =
     arm.body.length > 0
       ? layoutStmtSequence(arm.body, ids)
@@ -249,11 +270,22 @@ function layoutSingleGuardIf(
     { label: 'Yes', edgeKind: 'transition' },
   );
 
+  const bypassX = width + 16;
+  const noBypassExit: BoxExit = {
+    nodeId: placedDiamond.id,
+    leadPoints: [
+      { x: dxDiamond + diamond.width, y: diamond.height * 0.5 },
+      { x: bypassX, y: diamond.height * 0.5 },
+    ],
+    point: { x: bypassX, y: height },
+    label: 'No',
+  };
+
   return {
     width,
     height,
     entryX: spineX,
-    exits: placedBody.exits,
+    exits: [...placedBody.exits, noBypassExit],
     nodes: [placedDiamond, ...placedBody.nodes],
     edges: [yesEdge, ...placedBody.edges],
   };
@@ -264,7 +296,10 @@ function layoutBinaryIfElse(
   elseBody: ActivityStmtNode[],
   ids: IdGen,
 ): LayoutBox {
-  const diamond = createDecisionDiamondNode(arm, ids);
+  const diamond = createDecisionDiamondNode(arm, ids, {
+    cascadeId: ids.next('act_casc'),
+    armIndex: 0,
+  });
   const rawLeft =
     arm.body.length > 0 ? layoutStmtSequence(arm.body, ids) : layoutEmptyPlaceholder(arm.loc, ids);
   const rawRight = layoutStmtSequence(elseBody, ids);
@@ -344,7 +379,10 @@ function layoutPriorityCascade(
       : layoutEmptyPlaceholder(loc, ids);
   }
 
-  const diamonds = arms.map((a) => createDecisionDiamondNode(a, ids));
+  const cascadeId = ids.next('act_casc');
+  const diamonds = arms.map((a, idx) =>
+    createDecisionDiamondNode(a, ids, { cascadeId, armIndex: idx }),
+  );
   const armBoxes = arms.map((a) =>
     a.body.length > 0 ? layoutStmtSequence(a.body, ids) : layoutEmptyPlaceholder(a.loc, ids),
   );
@@ -357,7 +395,7 @@ function layoutPriorityCascade(
 
   const allNodes: DiagramNodeJson[] = [];
   const allEdges: DiagramEdgeJson[] = [];
-  const exits: DiagramPoint[] = [];
+  const exits: BoxExit[] = [];
   const placedDiamondIds: string[] = [];
   const diamondBottomYs: number[] = [];
   const diamondTopYs: number[] = [];
@@ -444,8 +482,13 @@ function layoutPriorityCascade(
     );
     curY += elseBox.height;
   } else {
-    const lastBottom = diamondBottomYs[diamondBottomYs.length - 1] ?? curY;
-    exits.push({ x: spineX, y: lastBottom });
+    const lastIdx = placedDiamondIds.length - 1;
+    const lastBottom = diamondBottomYs[lastIdx] ?? curY;
+    exits.push({
+      nodeId: placedDiamondIds[lastIdx]!,
+      point: { x: spineX, y: lastBottom },
+      label: 'No',
+    });
     curY -= rowGap;
   }
 
@@ -573,6 +616,26 @@ function layoutStmtNode(stmt: ActivityStmtNode, ids: IdGen): LayoutBox {
   return layoutPriorityCascade(stmt.arms, stmt.elseBody, stmt.loc, ids);
 }
 
+function buildExitMergePoints(
+  ex: BoxExit,
+  spineX: number,
+  mergeY: number,
+  targetY: number,
+): DiagramPoint[] {
+  const pts: DiagramPoint[] = [...(ex.leadPoints ?? []), ex.point];
+  if (Math.abs(ex.point.x - spineX) < 0.5) {
+    pts.push({ x: spineX, y: targetY });
+    return pts;
+  }
+  const elbowY = Math.max(ex.point.y, mergeY);
+  pts.push(
+    { x: ex.point.x, y: elbowY },
+    { x: spineX, y: elbowY },
+    { x: spineX, y: targetY },
+  );
+  return pts;
+}
+
 function stackBoxesVertically(
   boxes: LayoutBox[],
   fallbackLoc: SourceLocation,
@@ -587,7 +650,7 @@ function stackBoxesVertically(
   }
 
   const spineX = boxes.reduce((m, b) => Math.max(m, b.entryX), 0);
-  const vGap = stepLabel ? 28 : 22;
+  const vGap = stepLabel ? 28 : 24;
   const nodes: DiagramNodeJson[] = [];
   const edges: DiagramEdgeJson[] = [];
   const placedBoxes: LayoutBox[] = [];
@@ -605,25 +668,23 @@ function stackBoxesVertically(
 
     if (i > 0) {
       const prev = placedBoxes[i - 1]!;
-      const prevId = lastBottomNodeId(prev);
       const nextId = firstTopNodeId(placed);
-      const prevBottomY = curY - vGap;
-      edges.push(
-        makeOrthogonalEdge(
-          ids,
-          prevId,
-          nextId,
-          [
-            { x: spineX, y: prevBottomY },
-            { x: spineX, y: curY },
-          ],
-          placed.nodes[0]?.loc ?? fallbackLoc,
-          {
-            ...(stepLabel ? { label: stepLabel, style: 'dashed' } : {}),
+      const mergeY = curY - Math.round(vGap * 0.5);
+      const targetLoc = placed.nodes[0]?.loc ?? fallbackLoc;
+      for (const ex of prev.exits) {
+        const pts = buildExitMergePoints(ex, spineX, mergeY, curY);
+        for (const p of pts) {
+          maxW = Math.max(maxW, p.x + 8);
+        }
+        const edgeLabel = stepLabel ?? ex.label;
+        edges.push(
+          makeOrthogonalEdge(ids, ex.nodeId, nextId, pts, targetLoc, {
+            ...(edgeLabel ? { label: edgeLabel } : {}),
+            ...(stepLabel ? { style: 'dashed' } : {}),
             edgeKind: 'flow',
-          },
-        ),
-      );
+          }),
+        );
+      }
     }
 
     curY += b.height + vGap;
@@ -653,6 +714,7 @@ function layoutSwimlane(lane: ActivityLaneAst, ids: IdGen): LayoutBox {
   const headId = ids.next('act_trig');
 
   const props: Record<string, string> = {
+    lane_id: lane.id,
     lane_kind: lane.laneKind,
     ...(lane.symbols.length > 0 ? { symbols: lane.symbols.join(',') } : {}),
   };
@@ -669,7 +731,7 @@ function layoutSwimlane(lane: ActivityLaneAst, ids: IdGen): LayoutBox {
     width: headW,
     height: headH,
     entryX: headW * 0.5,
-    exits: [{ x: headW * 0.5, y: headH }],
+    exits: [{ nodeId: headId, point: { x: headW * 0.5, y: headH } }],
     nodes: [
       {
         id: headId,
@@ -691,6 +753,13 @@ function layoutSwimlane(lane: ActivityLaneAst, ids: IdGen): LayoutBox {
     lane.body.length > 0
       ? layoutStmtSequence(lane.body, ids)
       : layoutEmptyPlaceholder(lane.loc, ids);
+  for (const node of bodyBox.nodes) {
+    node.properties = {
+      ...(node.properties ?? {}),
+      lane_id: lane.id,
+      lane_kind: lane.laneKind,
+    };
+  }
   return stackBoxesVertically([headBox, bodyBox], lane.loc, ids);
 }
 

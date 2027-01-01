@@ -14,6 +14,7 @@ This chapter covers NSX's 4-state logic model, literal syntax, slicing, concaten
 | --- | --- | --- |
 | Unsized decimal | `0`, `42` | Compile-time integer or context-sized constant (not allowed bare in `{ ... }`) |
 | Sized radix | `8'd255`, `8'hFF`, `8'o377`, `8'b1010_0101` | Radices `'b`/`'o`/`'d`/`'h` with optional `_` separators |
+| Prefix bit-string | `0b0011`, `0xFF`, `0b10_x0` | Fixed width determined by digit count including leading zeros (`0b`: 1 bit/digit, `0x`: 4 bits/digit; `NSX-2.1-013`–`015`) |
 | Signed radix | `8'sd12`, `8'shF0`, `8'sb1111_1100` | Signed interpretation via `'sb`/`'so`/`'sd`/`'sh` |
 | 4-state literals | `4'b10x0`, `4'hZ`, `1'bx` | Unknown `x`/`X` and high-Z `z`/`Z` |
 | Real literals | `2.0`, `7.5`, `1.25e2` | Compile-time constant math functions only |

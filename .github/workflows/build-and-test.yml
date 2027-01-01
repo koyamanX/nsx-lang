@@ -12,6 +12,8 @@ on:
       - 'specs/**'
       - 'scripts/**'
       - 'cmake/**'
+      - 'packaging/**'
+      - '.skills/nsx-design/**'
       - 'stdlib/**'
       - 'packages/ui/**'
       - 'editors/**'
@@ -24,9 +26,14 @@ on:
       - '.gitmodules'
       - 'CMakeLists.txt'
       - 'VERSION'
+      - 'LICENSE.md'
+      - 'NOTICE.md'
+      - 'README.md'
+      - 'Dockerfile'
       - 'docker/ci.Dockerfile'
       - '.github/actions/setup-ci-container/**'
       - '.github/workflows/build-and-test.yml'
+      - '.github/workflows/package-and-release.yml'
   pull_request:
   workflow_dispatch:
 
@@ -157,9 +164,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: specs/lean/.lake
-          key: lean-u2404-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain', 'specs/lean/lakefile.toml', 'specs/lean/**/*.lean') }}
+          key: lean-u2604-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain', 'specs/lean/lakefile.toml', 'specs/lean/**/*.lean') }}
           restore-keys: |
-            lean-u2404-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain') }}-
+            lean-u2604-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain') }}-
       - name: Build Lean 4 proofs, compiler, and run CTest + Quint unit tests
         run: |
           ./scripts/ci_docker_run.sh bash -ec '
@@ -178,9 +185,9 @@ jobs:
           path: |
             build/tv-cache
             build/quint-tmp
-          key: compliance-cache-u2404-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
+          key: compliance-cache-u2604-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
           restore-keys: |
-            compliance-cache-u2404-${{ runner.os }}-
+            compliance-cache-u2604-${{ runner.os }}-
       - name: Run triple-adapter compliance suite (-O2 and -O0) and trace RTM check
         run: |
           ./scripts/ci_docker_run.sh bash -ec '
@@ -222,9 +229,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: /tmp/rv32-musl
-          key: rv32-musl-u2404-v3-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
+          key: rv32-musl-u2604-v4-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
           restore-keys: |
-            rv32-musl-u2404-v3-${{ runner.os }}-${{ matrix.submodule }}-
+            rv32-musl-u2604-v4-${{ runner.os }}-${{ matrix.submodule }}-
       - name: Cache rv32x Linux, OpenSBI, and BusyBox build artifacts
         if: matrix.submodule == 'rv32x'
         uses: actions/cache@v5
@@ -234,7 +241,7 @@ jobs:
             /tmp/linux_build/linux
             /tmp/linux_build/opensbi
             /tmp/linux_build/rv32xsoc.dtb
-          key: rv32x-linux-build-u2404-v4-${{ runner.os }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/rv32x_dev/scripts/nsx/build_and_run_linux.sh', 'third_party/rv32x_dev/scripts/nsx/patches/opensbi-rv32xsoc.patch', 'third_party/rv32x_dev/software/bootrom/rv32xsoc.dts') }}
+          key: rv32x-linux-build-u2604-v5-${{ runner.os }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/rv32x_dev/scripts/nsx/build_and_run_linux.sh', 'third_party/rv32x_dev/scripts/nsx/patches/opensbi-rv32xsoc.patch', 'third_party/rv32x_dev/software/bootrom/rv32xsoc.dts') }}
       - name: Build nsxc, run submodule regression suite (-O2 and -O0), and run formal sweep
         env:
           NSX_SUBMODULE: ${{ matrix.submodule }}

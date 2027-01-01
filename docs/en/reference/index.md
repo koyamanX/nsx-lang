@@ -21,7 +21,7 @@ NSX follows a **behavior-centric × single-phase synchronous model**: every stan
 
 ## Lexical Rules, Comments & Semicolons
 
-- **Identifiers**: Case-sensitive names beginning with a letter or `_`, followed by letters, digits, or `_`. Reserved words cannot be used as identifiers (`E2002`).
+- **Identifiers**: In `strict` mode, user-defined identifiers are case-sensitive names that **must start with an ASCII letter (`[A-Za-z]`)**, followed by letters, digits, or single `_` (`NSX-A.2-002`). Leading `_` is reserved for built-ins (`E1004`), consecutive `__` is forbidden (`E1003`), and reserved words cannot be used (`E2002`).
 - **Comments**: Line comments `// ...` and non-nested block comments `/* ... */`.
 - **Semicolons**: Declarations and simple statements end with `;`. `declare { ... }`, `module { ... }`, and `{ ... }` blocks do not take trailing semicolons; only `struct Name { ... };` requires a trailing `;`.
 

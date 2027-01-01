@@ -74,7 +74,7 @@ module TbLedLevelBar {
 ### Key Rules for Bit-Widths and Combinational `=`
 
 - **Combinational drive `dst = expr;`** updates `dst` in the same clock cycle as soon as inputs change.
-- **Numeric literals** use `width'radixValue` syntax such as `4'b0011` (binary), `8'hFF` (hex), `3'd3` (decimal), or inferred prefixes like `0b0011` / `0xFF`.
+- **Numeric literals** use `width'radixValue` syntax such as `4'b0011` (binary), `8'hFF` (hex), `3'd3` (decimal), or digit-sized bit-string prefixes like `0b0011` (4 bits, 1 bit/digit) / `0xFF` (8 bits, 4 bits/digit).
 - **Internal `wire` signals** store no state. Always cover all cases (including `else`) so output pins never float to unknown `X`.
 
 ## 2. Priority Selection `alt` vs. Parallel Selection `any`

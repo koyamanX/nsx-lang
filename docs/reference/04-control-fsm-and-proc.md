@@ -42,7 +42,8 @@ reg work_reg[8] = 8'd0;
 proc_name Worker(work_reg);   // 仮引数は reg または Struct reg（wire は禁止: NSX-5.3-027）
 
 // 起動（次サイクルから活性になり、同時に work_reg := req_val が取り込まれる）
-Worker(req_val);              // Worker.invoke(req_val); も同義（EBNF-067）
+Worker(req_val);              // モジュール直下・並列 func では起動、proc 内では自 proc 終了を伴う制御リレー
+Worker.invoke(req_val);       // proc 内でも呼び出し元 proc を終了せずに並列フォーク起動（逐次 func からの起動にも必須）
 
 // 活性状態の参照（1ビット信号）
 busy = Worker;
@@ -52,7 +53,9 @@ finish();                     // 実行中の自手続きを終了（finish; も
 Worker.finish();              // 指定手続きを外部から終了（finish Worker; も同義）
 ```
 
-- **次段リレーの自動終了規則（`NSX-4.2-014`）**: 手続き `P` の本体から別手続き `Q(next_reg);` を直接起動すると、サイクル末尾に `P` が自動終了して `Q` へ処理が引き継がれます。
+- **リレー（`Q(x);`）と並列フォーク（`Q.invoke(x);`）の違い（`NSX-4.2-014`〜`017`・`NSX-4.2-030`）**:
+  - 手続き `P` の本体から別手続きを **`Q(next_reg);`** で直接呼ぶと、次サイクルに `Q` を起動しつつサイクル末尾で **`P` が自動終了（制御リレー）** します。
+  - **`Q.invoke(next_reg);`** を使うと、`P` を終了させずに `Q` を **並列フォーク起動** できます（逐次 `func` からの `proc` 起動でも `.invoke(...)` を使用します）。
 - **`func` 経由の注意点**: `func` 本体の中では呼び出し元 `proc` の文脈が切れるため、`func_self` 内で `Q(...)` を呼んでも `P` は終了しません。`func_self` は次値を `return` するだけにとどめ、`Q(...)` / `finish()` は必ず `proc` 本体から直接呼び出してください。
 
 ## 実行例：FSM と `proc` パイプラインの連携（`FsmProcDemo`）

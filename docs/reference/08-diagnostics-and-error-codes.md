@@ -29,11 +29,11 @@
 | --- | --- | --- |
 | `0` | 正常完了・合格 | 検査エラーなし、`fmt --check` 差分なし、`lint` 合格、`verify`/`lec` 安全または証明済、`sim`/`test` 合格 |
 | `1` | 検査不合格・違反検出 | コンパイルエラー、`fmt --check` 差分あり、`lint --deny-warnings` 警告あり、`verify`/`lec` 違反または未確定、`sim`/`test` 失敗（`_stop`・タイムアウト・メモリハザード） |
-| `2` | 実行不能・環境エラー | 不正な CLI オプション、`nsx.toml` 構文エラー/欠落、依存解決失敗、ファイル I/O エラー、`firtool`・`verilator`・`yosys`・`nsx-tv` 等外部ツールの未検出 |
+| `2` | 実行不能・環境エラー | `fmt`/`lint`/`verify`/`sim`/`test`/`lec`/`diagram`/`ppa`/`mcp` での不正 CLI オプション・`nsx.toml` エラー/欠落・I/O エラー・外部ツール未検出（`new`/`check`/`build`/`nsxc` は CLI・環境エラーでも `1` を返します） |
 
 ### JSON 診断形式（Diagnostic 1.0）とレポートステータス
 
-`nsxc --diagnostics-json FILE`・`nsx lint --diagnostics-json FILE`・各 `--json` レポートの `diagnostics` 配列・`nsx mcp` は統一スキーマ（`schema_version: "1.0"`）を返します。
+`nsxc --diagnostics-json FILE`・`nsx lint --diagnostics-json FILE`・各 `--json` レポートの `diagnostics` 配列・`nsx mcp` は統一スキーマ（`schema_version: "1.0"`）を返します（`nsx mcp` の応答では `schema_version` がトップレベルに置かれ、各診断オブジェクトに `spec_id`・`message` フィールドも付与されます）。
 
 ```json
 [
@@ -98,7 +98,7 @@
 
 | コード | 重要度 | 段階 | 発生原因 | 対処方法 |
 | --- | --- | --- | --- | --- |
-| `E3001` | Error | `sema` | `generate` ループの反復回数が上限（`10,000` 回）を超過（`NSX-4.6-009`） | ループ終了条件と `i++` / `i--` の更新方向を見直し、有限回で終了させる |
+| `E3001` | Error | `sema` | `generate` ループの反復回数が上限（`10,000` 回）を超過（`NSX-5.3-010`） | ループ終了条件と `i++` / `i--` の更新方向を見直し、有限回で終了させる |
 | `E3002` | Error | `sema` | `generate` 条件に実行時信号が混入、またはループ更新対象が `integer` でない／更新式不正 | `integer`・`param_int`・定数式のみで構成し、更新対象を宣言済み `integer` にする |
 | `E3015` | Error | `sema` | `integer` 変数への代入右辺が展開時定数整数でない | 展開時に確定する整数定数式（`param_int`・リテラル・他 `integer` の演算）のみを代入する |
 | `E3016` | Error | `sema` | 未代入の `integer` 変数を参照した | 参照するより前に初期値または代入文で値を設定する |
