@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # nsx-lang — NSX 1.1
 
+![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/koyamanX/nsx-lang?utm_source=oss&utm_medium=github&utm_campaign=koyamanX%2Fnsx-lang&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
+
 **動作主体で書く、形式検証・AIネイティブ HDL（Next Synthesis eXtended）**
 
 従来の「レジスタ主体」から **「動作主体」の単相同期設計** へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。従来の NSX / NSL 構文との完全互換を保ちつつ、**モダン NSX** では `bit<W>`・`enum`・`#[exhaustive] match`・`const func`・`const if`/`const for`・ジェネリクス＆プロトコル適合・`pub`/`import` パッケージ・純粋 NSL 出力（`--emit-nsl`）を提供します。
