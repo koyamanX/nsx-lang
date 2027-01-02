@@ -6,7 +6,6 @@
 
 namespace mlir {
 class Pass;
-class PassRegistry;
 } // namespace mlir
 
 namespace nsx {

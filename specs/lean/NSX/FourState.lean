@@ -397,6 +397,76 @@ def resolve (d1 d2 : Vec4) (w : Nat) : Vec4 :=
     (resolve d1 d2 w).length = w := by
   simp [resolve]
 
+def udiv (a b : Vec4) (w : Nat) : Vec4 :=
+  match (resizeUnsigned a w).toNat?, (resizeUnsigned b w).toNat? with
+  | some x, some y => if y == 0 then allX w else ofNat w ((x / y) % (1 <<< w))
+  | _, _ => allX w
+
+def umod (a b : Vec4) (w : Nat) : Vec4 :=
+  match (resizeUnsigned a w).toNat?, (resizeUnsigned b w).toNat? with
+  | some x, some y => if y == 0 then allX w else ofNat w ((x % y) % (1 <<< w))
+  | _, _ => allX w
+
+def toSignedInt? (v : Vec4) : Option Int :=
+  match v.toNat? with
+  | some x =>
+    let w := v.length
+    if w == 0 then some 0
+    else if x >= (1 <<< (w - 1)) then some (Int.ofNat x - Int.ofNat (1 <<< w))
+    else some (Int.ofNat x)
+  | none => none
+
+def cmpSigned (pred : String) (a b : Vec4) : Vec4 :=
+  let w := Nat.max a.length b.length
+  let a' := resizeSigned a w
+  let b' := resizeSigned b w
+  match toSignedInt? a', toSignedInt? b' with
+  | some x, some y =>
+    let res := match pred with
+      | "slt" => x < y
+      | "sle" => x <= y
+      | "sgt" => x > y
+      | "sge" => x >= y
+      | _ => false
+    [Bit4.ofBool res]
+  | _, _ => [Bit4.BX]
+
+def ofSignedInt (w : Nat) (z : Int) : Vec4 :=
+  if w == 0 then []
+  else
+    let m : Int := Int.ofNat (1 <<< w)
+    ofNat w (Int.toNat (z.emod m))
+
+def sdiv (a b : Vec4) (w : Nat) : Vec4 :=
+  match toSignedInt? (resizeSigned a w), toSignedInt? (resizeSigned b w) with
+  | some x, some y =>
+    if y == 0 then allX w
+    else ofSignedInt w (Int.tdiv x y)
+  | _, _ => allX w
+
+def smod (a b : Vec4) (w : Nat) : Vec4 :=
+  match toSignedInt? (resizeSigned a w), toSignedInt? (resizeSigned b w) with
+  | some x, some y =>
+    if y == 0 then allX w
+    else ofSignedInt w (Int.tmod x y)
+  | _, _ => allX w
+
+def ashr (a b : Vec4) (w : Nat) : Vec4 :=
+  let a' := resizeSigned a w
+  match toSignedInt? a', b.toNat? with
+  | some _, some sh =>
+    let signBit := a'.getLastD Bit4.B0
+    (List.range w).map fun i =>
+      if i + sh < w then a'.getD (i + sh) signBit else signBit
+  | _, _ => allX w
+
+def bitSelectSigned (v idx : Vec4) : Vec4 :=
+  match toSignedInt? idx with
+  | some z =>
+    if z < 0 then [Bit4.BX]
+    else [v.getD z.toNat Bit4.BX]
+  | none => [Bit4.BX]
+
 end Vec4
 
 end NSX

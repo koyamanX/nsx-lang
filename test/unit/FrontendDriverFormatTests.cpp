@@ -2,11 +2,13 @@
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
+#include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 
-#include <cstdlib>
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -29,11 +31,15 @@ using namespace nsx::format;
 
 namespace {
 
+fs::path makeTempDirPath(const std::string &name) {
+  std::error_code ec;
+  return fs::temp_directory_path(ec) / name;
+}
+
 struct TempDirGuard {
   fs::path dir;
-  explicit TempDirGuard(const std::string &name) {
+  explicit TempDirGuard(const std::string &name) : dir(makeTempDirPath(name)) {
     std::error_code ec;
-    dir = fs::temp_directory_path(ec) / name;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
   }
@@ -44,40 +50,38 @@ struct TempDirGuard {
 };
 
 bool hasDiagCode(const DiagnosticEngine &diag, const std::string &code) {
-  for (const auto &d : diag.diags) {
-    if (d.code == code)
-      return true;
-  }
-  return false;
+  return std::any_of(diag.diags.begin(), diag.diags.end(),
+                     [&code](const auto &d) { return d.code == code; });
 }
 
-bool testPreprocessorAndDriver() {
-  TempDirGuard tmp("nsx_unit_pp_driver");
-  std::string err;
-  CHECK(writeTextFile(tmp.dir / "defs.h", "#define WIDTH 8\n", err));
-
+bool testIncludeLocationRemapping(const fs::path &dir,
+                                  const PreprocessorOptions &ppOpts) {
   // Verify location remapping across #include back to main file line.
+  std::string err;
   std::string badSrc =
       "#include \"defs.h\"\n"
       "declare M {\n"
       "    input a[WIDTH];\n"
       "}\n"
       "/* unterminated\n";
-  fs::path badPath = tmp.dir / "bad.nsx";
+  fs::path badPath = dir / "bad.nsx";
   CHECK(writeTextFile(badPath, badSrc, err));
 
   DiagnosticEngine badDiag;
   std::vector<std::string> reqIds;
-  PreprocessorOptions ppOpts;
-  ppOpts.includeDirs.push_back(tmp.dir.string());
   (void)preprocessAndTokenizeSource(badPath.string(), badSrc, ppOpts, badDiag,
                                     reqIds);
   CHECK(badDiag.hasError);
   CHECK(!badDiag.diags.empty());
   CHECK(badDiag.diags.front().loc.file == badPath.string());
   CHECK(badDiag.diags.front().loc.line == 5);
+  return true;
+}
 
+bool testMultiFileParsingAndMacroIsolation(const fs::path &dir,
+                                           const PreprocessorOptions &ppOpts) {
   // Verify multi-file parsing and macro isolation across translation units.
+  std::string err;
   std::string unitA =
       "#define LOCAL_MACRO 1\n"
       "#include \"defs.h\"\n"
@@ -90,12 +94,13 @@ bool testPreprocessorAndDriver() {
       "#include \"defs.h\"\n"
       "declare Top { input a[WIDTH]; output y[WIDTH]; }\n"
       "module Top { Leaf u; u.a = a; y = u.y; }\n";
-  fs::path pA = tmp.dir / "leaf.nsx";
-  fs::path pB = tmp.dir / "top.nsx";
+  fs::path pA = dir / "leaf.nsx";
+  fs::path pB = dir / "top.nsx";
   CHECK(writeTextFile(pA, unitA, err));
   CHECK(writeTextFile(pB, unitB, err));
 
   DiagnosticEngine okDiag;
+  std::vector<std::string> reqIds;
   SourceUnitAST ast;
   CHECK(parseSourceFiles({pA.string(), pB.string()}, ppOpts, okDiag, reqIds,
                          ast, err));
@@ -105,7 +110,19 @@ bool testPreprocessorAndDriver() {
   return true;
 }
 
-bool testSemaWidthHierarchyControlAndChecks() {
+bool testPreprocessorAndDriver() {
+  TempDirGuard tmp("nsx_unit_pp_driver");
+  std::string err;
+  CHECK(writeTextFile(tmp.dir / "defs.h", "#define WIDTH 8\n", err));
+
+  PreprocessorOptions ppOpts;
+  ppOpts.includeDirs.push_back(tmp.dir.string());
+  CHECK(testIncludeLocationRemapping(tmp.dir, ppOpts));
+  CHECK(testMultiFileParsingAndMacroIsolation(tmp.dir, ppOpts));
+  return true;
+}
+
+bool testSemaWidthHierarchyAndControl() {
   // 1. Width inference, hierarchy param override, and control automata.
   std::string goodSrc =
       "declare Child {\n"
@@ -121,20 +138,28 @@ bool testSemaWidthHierarchyControlAndChecks() {
       "    input din[8];\n"
       "    output dout[8];\n"
       "    output st[2];\n"
+      "    func_in kick(din);\n"
+      "    func_in reset_call();\n"
       "}\n"
       "module Parent {\n"
       "    Child c(W=8);\n"
       "    reg acc[8] = 8'd0;\n"
-      "    state_name S0, S1;\n"
+      "    state_name S0, S1, S2;\n"
       "    first_state S0;\n"
       "    c.x = din;\n"
       "    dout = acc + c.y;\n"
+      "    func kick { acc := din; goto S1; }\n"
+      "    func reset_call { S0(); }\n"
       "    state S0 {\n"
       "        st = 2'd0;\n"
-      "        if (go) { acc := din; goto S1; }\n"
+      "        if (go) { acc := din; goto S2; }\n"
       "    }\n"
       "    state S1 {\n"
       "        st = 2'd1;\n"
+      "        goto S2;\n"
+      "    }\n"
+      "    state S2 {\n"
+      "        st = 2'd2;\n"
       "        goto S0;\n"
       "    }\n"
       "}\n";
@@ -150,45 +175,159 @@ bool testSemaWidthHierarchyControlAndChecks() {
   CHECK(!diag.hasError);
   CHECK(prog.modules.size() == 2);
   const CoreModule &parent = prog.modules.back();
-  CHECK(parent.name == "Parent");
+  auto fsmIt = std::find_if(parent.registers.begin(), parent.registers.end(),
+                            [](const CoreReg &r) { return r.isFsmState; });
   std::string json = coreModuleToJson(parent);
-  CHECK(json.find("\"Parent\"") != std::string::npos);
+  const bool parentOk = parent.name == "Parent" &&
+                        fsmIt != parent.registers.end() &&
+                        fsmIt->writes.size() == 3 &&
+                        json.find("\"Parent\"") != std::string::npos;
+  CHECK(parentOk);
+
+  const std::vector<std::string> badFsmCases = {
+      "declare M { func_in f(); }\n"
+      "module M { state_name S0, S1; state S0 {} state S1 {}\n"
+      "  func f { state_name F0; state F0 { goto S0; } } }\n",
+      "declare M { func_in f(); }\n"
+      "module M { proc_name p(); proc p { state_name P0; state P0 {} }\n"
+      "  func f { goto P0; } }\n",
+      "declare M { func_in f(); func_in g(); }\n"
+      "module M { func f { state_name F0; state F0 {} }\n"
+      "  func g { goto F0; } }\n",
+      "declare M { func_in f(); }\n"
+      "module M { state_name S0, S1; state S0 {}\n"
+      "  func f { state S1 {} } }\n",
+  };
+  const bool allRejected = std::all_of(
+      badFsmCases.begin(), badFsmCases.end(), [&](const std::string &badSrc) {
+        DiagnosticEngine badFsmDiag;
+        std::vector<std::string> badReqs;
+        SourceUnitAST badAst = parseSingleSourceSyntax(
+            "bad_fsm.nsx", badSrc, ppOpts, badFsmDiag, badReqs);
+        if (badFsmDiag.hasError)
+          return false;
+        (void)elaborateAndCheck(badAst, cfg, badFsmDiag, badReqs);
+        return badFsmDiag.hasError && hasDiagCode(badFsmDiag, "E4021");
+      });
+  CHECK(allRejected);
+  return true;
+}
+
+bool expectSemaDiagnosticCode(const std::string &fileName,
+                              const std::string &src,
+                              const std::string &expectedCode) {
+  DiagnosticEngine diag;
+  std::vector<std::string> reqIds;
+  PreprocessorOptions ppOpts;
+  CompileConfig cfg;
+  SourceUnitAST ast =
+      parseSingleSourceSyntax(fileName, src, ppOpts, diag, reqIds);
+  CHECK(!diag.hasError);
+  (void)elaborateAndCheck(ast, cfg, diag, reqIds);
+  CHECK(diag.hasError);
+  CHECK(hasDiagCode(diag, expectedCode));
+  return true;
+}
+
+bool testSemaWidthHierarchyControlAndChecks() {
+  CHECK(testSemaWidthHierarchyAndControl());
 
   // 2. Combinational feedback loop (E4030).
   std::string loopSrc =
       "declare Loop { output y[4]; }\n"
       "module Loop { wire a[4], b[4]; a = b; b = a; y = a; }\n";
-  DiagnosticEngine loopDiag;
-  SourceUnitAST loopAst =
-      parseSingleSourceSyntax("loop.nsx", loopSrc, ppOpts, loopDiag, reqIds);
-  CHECK(!loopDiag.hasError);
-  (void)elaborateAndCheck(loopAst, cfg, loopDiag, reqIds);
-  CHECK(loopDiag.hasError);
-  CHECK(hasDiagCode(loopDiag, "E4030"));
+  CHECK(expectSemaDiagnosticCode("loop.nsx", loopSrc, "E4030"));
 
   // 3. Combinational multi-driver conflict (E4031).
   std::string combConfSrc =
       "declare CombConf { input a, b; output y; }\n"
       "module CombConf { y = a; y = b; }\n";
-  DiagnosticEngine combDiag;
-  SourceUnitAST combAst = parseSingleSourceSyntax("comb.nsx", combConfSrc,
-                                                  ppOpts, combDiag, reqIds);
-  CHECK(!combDiag.hasError);
-  (void)elaborateAndCheck(combAst, cfg, combDiag, reqIds);
-  CHECK(combDiag.hasError);
-  CHECK(hasDiagCode(combDiag, "E4031"));
+  CHECK(expectSemaDiagnosticCode("comb.nsx", combConfSrc, "E4031"));
 
   // 4. Unconditional parallel register write conflict (E4032).
   std::string regConfSrc =
       "declare RegConf { input a, b; output y; }\n"
       "module RegConf { reg r = 1'b0; r := a; r := b; y = r; }\n";
-  DiagnosticEngine regDiag;
-  SourceUnitAST regAst = parseSingleSourceSyntax("reg.nsx", regConfSrc,
-                                                 ppOpts, regDiag, reqIds);
-  CHECK(!regDiag.hasError);
-  (void)elaborateAndCheck(regAst, cfg, regDiag, reqIds);
-  CHECK(regDiag.hasError);
-  CHECK(hasDiagCode(regDiag, "E4032"));
+  CHECK(expectSemaDiagnosticCode("reg.nsx", regConfSrc, "E4032"));
+
+  // 5. IEEE-754 32/64-bit constant real folding in struct/reg initializers.
+  {
+    const std::string realInitSrc =
+        "#define A 1.5\n"
+        "#define B 2.0\n"
+        "struct Fp32 { sign[1]; exp[8]; frac[23]; };\n"
+        "struct Fp64 { sign[1]; exp[11]; frac[52]; };\n"
+        "declare RealInit { output y32[32]; output y64[64]; }\n"
+        "module RealInit {\n"
+        "  Fp32 reg rLit = A, rNeg = -A, rPos = +B,\n"
+        "           rAdd = (A + B), rSub = (B - A),\n"
+        "           rMul = (A * B), rDiv = (A / B),\n"
+        "           rMix = (A * 4 - 1);\n"
+        "  Fp64 reg rDp = (-A * B);\n"
+        "  y32 = rLit ^ rNeg ^ rPos ^ rAdd ^ rSub ^ rMul ^ rDiv ^ rMix;\n"
+        "  y64 = rDp;\n"
+        "}\n";
+    DiagnosticEngine realDiag;
+    std::vector<std::string> realReqs;
+    PreprocessorOptions realPp;
+    CompileConfig realCfg;
+    SourceUnitAST realAst = parseSingleSourceSyntax(
+        "real_init.nsx", realInitSrc, realPp, realDiag, realReqs);
+    CoreProgram realProg =
+        elaborateAndCheck(realAst, realCfg, realDiag, realReqs);
+
+    struct ExpectedReg {
+      const char *disp;
+      const char *hex;
+    };
+    const std::vector<ExpectedReg> expected = {
+        {"rLit.sign", "0"},
+        {"rLit.exp", "7F"},
+        {"rLit.frac", "400000"},
+        {"rNeg.sign", "1"},
+        {"rNeg.exp", "7F"},
+        {"rNeg.frac", "400000"},
+        {"rPos.sign", "0"},
+        {"rPos.exp", "80"},
+        {"rPos.frac", "0"},
+        {"rAdd.exp", "80"},
+        {"rAdd.frac", "600000"},
+        {"rSub.exp", "7E"},
+        {"rSub.frac", "0"},
+        {"rMul.exp", "80"},
+        {"rMul.frac", "400000"},
+        {"rDiv.exp", "7E"},
+        {"rDiv.frac", "400000"},
+        {"rMix.exp", "81"},
+        {"rMix.frac", "200000"},
+        {"rDp.sign", "1"},
+        {"rDp.exp", "400"},
+        {"rDp.frac", "8000000000000"},
+    };
+    const bool realInitOk =
+        !realDiag.hasError && realProg.modules.size() == 1 &&
+        std::all_of(
+            expected.begin(), expected.end(), [&](const ExpectedReg &item) {
+              const auto &regs = realProg.modules.front().registers;
+              return std::any_of(regs.begin(), regs.end(),
+                                 [&](const CoreReg &r) {
+                                   return r.displayName == item.disp &&
+                                          r.hasInit && r.initHexVal == item.hex;
+                                 });
+            });
+    CHECK(realInitOk);
+  }
+  CHECK(expectSemaDiagnosticCode(
+      "real_div0.nsx",
+      "struct Fp32 { s[1]; e[8]; m[23]; };\n"
+      "declare D0 { output y[32]; }\n"
+      "module D0 { Fp32 reg r = (1.5 / 0.0); y = r; }\n",
+      "E4019"));
+  CHECK(expectSemaDiagnosticCode(
+      "real_badw.nsx",
+      "declare BadW { output y[8]; }\n"
+      "module BadW { reg r[8] = (1.5 * 2.0); y = r; }\n",
+      "E4010"));
 
   return true;
 }
@@ -202,11 +341,15 @@ bool testManifestParsing() {
       "name = \"uart_tx\"\n"
       "[build]\n"
       "sources = [\"src/a.nsx\", \"src/b.nsx\"]\n"
-      "options = [\"--reset-polarity\", \"active-low\", \"--target\", \"synth\"]\n";
+      "options = [\"--reset-polarity\", \"active-low\", \"--target\", \"synth\", \"--compat\", \"nsl\"]\n";
   CHECK(parseManifestToml(goodToml, m, err));
   CHECK(m.packageName == "uart_tx");
   CHECK(m.sources.size() == 2);
-  CHECK(m.options.size() == 4);
+  CHECK(m.options.size() == 6);
+
+  std::string svBuf = "input __nsx_svkw_do,\nwire __nsx_svkw_int = (__nsx_svkw_do);\n";
+  unescapeCompatSvKeywords(svBuf);
+  CHECK(svBuf == "input \\do ,\nwire \\int = (\\do );\n");
 
   Manifest badM;
   std::string badOptsToml =
@@ -225,11 +368,12 @@ bool testFormatterIdempotenceAndPreservation() {
   std::string messy =
       "#include \"common.h\"\n"
       "// leading note\n"
-      "declare   F{input   a[8] ;output y[8];}\n"
+      "declare   F{input   a[8],b[4] ;output y[8],z[8];}\n"
       "module F{\n"
       "reg r[8]=8'hA5;\n"
-      "if(a==8'h00){r:=a;}else{r:=8'hA5;}\n"
+      "if(a==8'h00){r:=8'b + 8#b;}else{r:=8'{b,4'h5};}\n"
       "y=r;\n"
+      "z=8#0b1;\n"
       "}\n";
   std::string once = formatNsxSource(messy);
   std::string twice = formatNsxSource(once);
@@ -238,6 +382,46 @@ bool testFormatterIdempotenceAndPreservation() {
   CHECK(once.find("#include \"common.h\"") != std::string::npos);
   CHECK(once.find("// leading note") != std::string::npos);
   CHECK(once.find("8'hA5") != std::string::npos);
+  CHECK(once.find("8'b + 8#b") != std::string::npos);
+  CHECK(once.find("8'{ b, 4'h5 }") != std::string::npos);
+  CHECK(once.find("8#0b1") != std::string::npos);
+  return true;
+}
+
+bool checkRangeForMode(CompatMode mode, bool expectStrictTag,
+                       unsigned expectedWrites) {
+  const std::string src =
+      "declare R { func_in start(); output y[4]; }\n"
+      "module R {\n"
+      "  reg i[4] = 4'd0;\n"
+      "  y = i;\n"
+      "  func start seq { for (i := 0, 15) { ; } }\n"
+      "}\n";
+  PreprocessorOptions ppOpts;
+  DiagnosticEngine diag;
+  std::vector<std::string> reqs;
+  CompileConfig cfg;
+  cfg.compatMode = mode;
+  SourceUnitAST ast =
+      parseSingleSourceSyntax("range_for.nsx", src, ppOpts, diag, reqs);
+  if (diag.hasError)
+    return false;
+  CoreProgram prog = elaborateAndCheck(ast, cfg, diag, reqs);
+  if (diag.hasError || prog.modules.empty())
+    return false;
+  const bool hasStrictTag =
+      std::find(reqs.begin(), reqs.end(), "NSX-3.3-042") != reqs.end();
+  if (hasStrictTag != expectStrictTag)
+    return false;
+  const auto &regs = prog.modules.front().registers;
+  auto it = std::find_if(regs.begin(), regs.end(),
+                         [](const CoreReg &r) { return r.displayName == "i"; });
+  return it != regs.end() && it->writes.size() == expectedWrites;
+}
+
+bool testCompatNslRangeFor() {
+  CHECK(checkRangeForMode(CompatMode::Strict, true, 1));
+  CHECK(checkRangeForMode(CompatMode::Nsl, false, 2));
   return true;
 }
 
@@ -251,6 +435,8 @@ int main() {
   if (!testManifestParsing())
     return 1;
   if (!testFormatterIdempotenceAndPreservation())
+    return 1;
+  if (!testCompatNslRangeFor())
     return 1;
   std::cout << "nsx-unit-tests: all checks passed\n";
   return 0;

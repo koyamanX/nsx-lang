@@ -3,11 +3,12 @@
 #define NSX_FRONTEND_AST_H
 
 #include "nsx/Frontend/Diagnostic.h"
-#include "nsx/Frontend/Token.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nsx::fe {
@@ -80,6 +81,7 @@ struct ExprAST {
     Cond,
     IncDec,
     Call,
+    Error,
   };
 
   Kind kind;
@@ -153,6 +155,8 @@ struct StructDefAST {
   std::string name;
   SourceLoc loc;
   std::vector<StructMemberAST> members;
+  std::vector<std::string> poisonedNames;
+  bool hasParseError = false;
 };
 
 struct StructVarItemAST {
@@ -299,70 +303,70 @@ struct StmtAST {
     ReadMem,
   };
 
-  Kind kind;
-  SourceLoc loc;
-
-  // Decl
-  DeclItemAST declItem;
-
-  // Assign / Return / ProcBody / StateBody / Goto / Finish / LabelDef
-  std::string lhsName;
-  SourceLoc lhsLoc;
+  // Pointer and container fields (8-byte aligned) grouped ahead of narrow
+  // enums and booleans to minimize per-node struct padding.
   std::unique_ptr<ExprAST> lhsExpr;
-  bool lhsHasBitSelect = false;
-  bool lhsHasSingleIndex = false;
   std::unique_ptr<ExprAST> lhsIndex;
-  bool isLhsUnpack = false;
-  std::vector<std::unique_ptr<ExprAST>> lhsUnpackTargets;
-  bool isSync = false;
-  SourceLoc opLoc;
   std::unique_ptr<ExprAST> rhs;
-
-  // If / FuncBody / ProcBody / StateBody / While / For
   std::unique_ptr<ExprAST> cond;
   std::unique_ptr<StmtAST> thenBranch;
   std::unique_ptr<StmtAST> elseBranch;
-
-  // Alt / Any
-  std::vector<GuardedBranchAST> branches;
-
-  // FuncBody
-  std::string funcInstName;
-  SourceLoc funcInstLoc;
   std::unique_ptr<ExprAST> funcInstIndexExpr;
-  std::string funcName;
-  SourceLoc funcNameLoc;
-
-  // Block / Seq / While body / For body
-  std::vector<std::unique_ptr<StmtAST>> stmts;
-
-  // For header
-  std::vector<ForInitItemAST> forInits;
-  bool forHasSemicolons = false;
   std::unique_ptr<StmtAST> forUpdateStmt;
-
-  // IncDec / Call / SimTask / ReadMem
   std::unique_ptr<ExprAST> incDecExpr;
   std::unique_ptr<ExprAST> callExpr;
+
+  std::vector<std::unique_ptr<ExprAST>> lhsUnpackTargets;
+  std::vector<GuardedBranchAST> branches;
+  std::vector<std::unique_ptr<StmtAST>> stmts;
+  std::vector<ForInitItemAST> forInits;
   std::vector<std::unique_ptr<ExprAST>> simArgs;
+
+  std::string lhsName;
+  std::string funcInstName;
+  std::string funcName;
+
+  SourceLoc loc;
+  SourceLoc lhsLoc;
+  SourceLoc opLoc;
+  SourceLoc funcInstLoc;
+  SourceLoc funcNameLoc;
+
+  DeclItemAST declItem;
+
+  Kind kind;
+  bool lhsHasBitSelect = false;
+  bool lhsHasSingleIndex = false;
+  bool isLhsUnpack = false;
+  bool isSync = false;
+  bool forHasSemicolons = false;
   bool simHasArgsParen = false;
 };
 
 struct DeclareAST {
   std::string name;
   SourceLoc loc;
-  bool isInterface = false;
-  bool isSimulation = false;
+  SourceLoc endLoc;
   std::vector<PortDeclAST> ports;
   std::vector<ControlPortDeclAST> controlPorts;
   std::vector<ParamDeclAST> params;
+  std::vector<std::string> poisonedNames;
+  bool isInterface = false;
+  bool isSimulation = false;
+  bool hasParseError = false;
+  bool failedOpenBrace = false;
+  bool hasCloseBrace = false;
 };
 
 struct ModuleAST {
   std::string name;
   SourceLoc loc;
+  SourceLoc endLoc;
   std::vector<DeclItemAST> decls;
   std::vector<std::unique_ptr<StmtAST>> stmts;
+  std::vector<std::string> poisonedNames;
+  bool hasParseError = false;
+  bool hasCloseBrace = false;
 };
 
 struct SourceUnitAST {
@@ -372,6 +376,9 @@ struct SourceUnitAST {
   std::vector<ModuleAST> modules;
   enum class TopItemKind { Struct, Param, Declare, Module };
   std::vector<std::pair<TopItemKind, size_t>> order;
+  std::vector<std::string> poisonedStructs;
+  std::vector<std::string> poisonedDeclares;
+  std::vector<std::string> includedFiles;
 };
 
 } // namespace nsx::fe

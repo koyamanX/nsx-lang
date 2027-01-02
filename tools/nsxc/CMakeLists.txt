@@ -10,6 +10,8 @@ target_link_libraries(nsxc
   NSXDriver
   NSXCodeGen
   NSXFrontend
+  NSXSim
+  NSXVerify
   NSXDialect
   NSXToCIRCT
   CIRCTComb

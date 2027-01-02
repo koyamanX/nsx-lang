@@ -1,0 +1,585 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/debug-map.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Debug Symbol Map Schema",
+  "description": "Debug symbol mapping JSON output emitted by nsxc --emit-debug-map, nsxc --debug, and nsx build --emit-debug-map.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "module",
+    "opt_level",
+    "debug",
+    "instances",
+    "ports",
+    "wires",
+    "registers",
+    "memories",
+    "fsm_states",
+    "signals"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "module": {
+      "type": "string",
+      "minLength": 1
+    },
+    "opt_level": {
+      "type": "string",
+      "enum": [
+        "O0",
+        "O1",
+        "O2"
+      ]
+    },
+    "debug": {
+      "type": "boolean"
+    },
+    "instances": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/instance"
+      }
+    },
+    "structs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/structDef"
+      }
+    },
+    "ports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/port"
+      }
+    },
+    "wires": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/wire"
+      }
+    },
+    "registers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/register"
+      }
+    },
+    "memories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/memory"
+      }
+    },
+    "fsm_states": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fsmState"
+      }
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/signal"
+      }
+    }
+  },
+  "$defs": {
+    "sourceLoc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "structField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "msb",
+        "lsb",
+        "width",
+        "type",
+        "loc"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "msb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lsb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "structMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "msb",
+        "lsb",
+        "width"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "msb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lsb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "structDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sv_name",
+        "total_width",
+        "fields",
+        "members",
+        "loc"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "total_width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/structField"
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/structMember"
+          }
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logical_path",
+        "sv_path",
+        "module"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "logical_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "base_module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_external": {
+          "type": "boolean"
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "port": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sv_name",
+        "dir",
+        "width",
+        "implicit",
+        "role",
+        "loc"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dir": {
+          "type": "string",
+          "enum": [
+            "input",
+            "output",
+            "inout"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "implicit": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "wire": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sv_name",
+        "emitted",
+        "width",
+        "loc"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "emitted": {
+          "type": "boolean"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "register": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "ir_name",
+        "sv_name",
+        "width",
+        "is_fsm_state",
+        "fsm_states",
+        "loc"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ir_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "is_fsm_state": {
+          "type": "boolean"
+        },
+        "fsm_states": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sv_name",
+        "depth",
+        "width",
+        "loc"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "stateEncodingMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "fsmState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sv_name",
+        "width",
+        "states",
+        "loc"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enum_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "state_encoding": {
+          "$ref": "#/$defs/stateEncodingMap"
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    },
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "logical_name",
+        "sv_name",
+        "emitted",
+        "width",
+        "loc"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "port",
+            "func_in",
+            "func_out",
+            "wire",
+            "reg",
+            "mem",
+            "state_enum",
+            "func_self",
+            "proc",
+            "struct",
+            "helper",
+            "proc_control",
+            "seq_state",
+            "interconnect"
+          ]
+        },
+        "logical_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "logical_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sv_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sv_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "emitted": {
+          "type": "boolean"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "dir": {
+          "type": "string",
+          "enum": [
+            "input",
+            "output",
+            "inout"
+          ]
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "implicit": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        },
+        "enum_type": {
+          "type": "string"
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "state_encoding": {
+          "$ref": "#/$defs/stateEncodingMap"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "elem_width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "storage": {
+          "type": "string",
+          "enum": [
+            "wire",
+            "reg"
+          ]
+        },
+        "struct_type": {
+          "type": "string"
+        },
+        "sv_struct_type": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/structField"
+          }
+        },
+        "loc": {
+          "$ref": "#/$defs/sourceLoc"
+        }
+      }
+    }
+  }
+}

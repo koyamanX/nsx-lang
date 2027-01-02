@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Setup NSX CI container
+description: Build (with BuildKit GHA cache) and load a target stage from docker/ci.Dockerfile
+
+inputs:
+  target:
+    description: Target stage in docker/ci.Dockerfile (base, analysis, formal, web, riscv, pkg-linux)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+    - name: Build and load CI container (${{ inputs.target }})
+      uses: docker/build-push-action@v7
+      with:
+        context: docker
+        file: docker/ci.Dockerfile
+        target: ${{ inputs.target }}
+        load: true
+        tags: nsx-ci:${{ inputs.target }}
+        cache-from: type=gha,scope=nsx-ci-${{ inputs.target }}
+        cache-to: type=gha,mode=max,scope=nsx-ci-${{ inputs.target }}
+    - name: Export NSX_CI_IMAGE
+      shell: bash
+      env:
+        CI_TARGET: ${{ inputs.target }}
+      run: echo "NSX_CI_IMAGE=nsx-ci:${CI_TARGET}" >> "$GITHUB_ENV"

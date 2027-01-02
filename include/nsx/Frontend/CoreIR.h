@@ -4,8 +4,12 @@
 
 #include "nsx/Frontend/Diagnostic.h"
 
+#include <cstdint>
+#include <iosfwd>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace nsx::fe {
@@ -14,15 +18,34 @@ enum class ClockEdge { Rising, Falling };
 enum class ResetPolarity { ActiveHigh, ActiveLow };
 enum class ResetMode { Async, Sync };
 enum class CompileTarget { Synth, Sim };
+enum class OptLevel { O0, O1, O2 };
+
+const char *optLevelToString(OptLevel level);
+
+struct ReadMemSnapshotEntry {
+  bool exists = false;
+  std::string contents;
+};
+using ReadMemSnapshotCache =
+    std::unordered_map<std::string, ReadMemSnapshotEntry>;
 
 struct CompileConfig {
   ClockEdge clockEdge = ClockEdge::Rising;
   ResetPolarity resetPolarity = ResetPolarity::ActiveHigh;
   ResetMode resetMode = ResetMode::Async;
   CompileTarget target = CompileTarget::Synth;
+  CompatMode compatMode = CompatMode::Strict;
+  OptLevel optLevel = OptLevel::O2;
+  bool debugMode = false;
+  bool elaborateSpecializations = false;
+  std::string emitDebugMapPath;
   std::string clockName = "m_clock";
   std::string resetName = "p_reset";
+  ReadMemSnapshotCache *readMemCache = nullptr;
 };
+
+bool isWireSymbolPreservedInSv(const CompileConfig &cfg,
+                               const std::string &wireName);
 
 struct CoreExpr {
   enum class Kind {
@@ -77,6 +100,7 @@ struct CoreExpr {
 struct CoreGuardedValue {
   std::shared_ptr<CoreExpr> guard; // 1-bit expression
   std::shared_ptr<CoreExpr> value; // same width as target
+  std::shared_ptr<CoreExpr> coverageGuard;
   SourceLoc loc;
 };
 
@@ -95,6 +119,7 @@ struct CoreWire {
   std::string name;
   unsigned width = 1;
   std::vector<CoreGuardedValue> drives;
+  std::vector<CoreGuardedValue> resolvedInoutDrivers;
   SourceLoc loc;
   std::vector<std::string> reqIds;
 };
@@ -113,6 +138,9 @@ struct CoreReg {
   std::string resetSignal;
   bool hasReset = true;
   std::vector<CoreGuardedValue> writes;
+  std::vector<std::string> fsmStateNames;
+  std::vector<CoreGuardedValue> rawFsmTransitions;
+  std::vector<CoreGuardedValue> deadFsmTransitions;
   SourceLoc loc;
   std::vector<std::string> reqIds;
 };
@@ -129,6 +157,7 @@ struct CoreSimTask {
   std::string kind; // "display", "write", "monitor", "finish", "stop"
   bool hasFormat = false;
   std::string formatStr;
+  std::string clockSignal;
   std::shared_ptr<CoreExpr> guard;
   std::vector<std::shared_ptr<CoreExpr>> args;
   SourceLoc loc;
@@ -153,6 +182,7 @@ struct CoreMem {
   std::string clockSignal;
   std::string resetSignal;
   bool hasReset = true;
+  bool hasSimReset = true;
   std::vector<CoreMemWrite> writes;
   SourceLoc loc;
   std::vector<std::string> reqIds;
@@ -197,7 +227,11 @@ struct CoreProgram {
   std::vector<CoreModule> modules;
 };
 
+void writeJsonLoc(std::ostream &os, const SourceLoc &loc);
+void writeJsonStrList(std::ostream &os, const std::vector<std::string> &v);
 std::string coreModuleToJson(const CoreModule &mod);
+std::string coreProgramToJson(const CoreProgram &prog);
+std::string coreModuleToDebugMapJson(const CoreModule &mod);
 
 } // namespace nsx::fe
 

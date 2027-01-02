@@ -1,0 +1,30 @@
+// SPEC: EBNF-049, EBNF-060, NSX-2.3-028, NSX-2.4-014, NSX-2.4-015, NSX-2.4-016, NSX-2.4-017, NSX-A.2-012
+// EXPECT: accept
+// TOP: ParentheselessWidthCast
+// DRIVE: a=13 b=10
+// SAMPLE: zext ztrunc sext strunc slice_sext concat_zext single_b prec_add lit_sext param_zext
+// CHECK: zext=13 ztrunc=1 sext=253 strunc=1 slice_sext=254 concat_zext=218 single_b=10 prec_add=16 lit_sext=255 param_zext=13
+// DRIVE: a=5 b=3
+// SAMPLE: zext ztrunc sext strunc slice_sext concat_zext single_b prec_add lit_sext param_zext
+// CHECK: zext=5 ztrunc=1 sext=5 strunc=1 slice_sext=2 concat_zext=83 single_b=3 prec_add=8 lit_sext=255 param_zext=5
+
+declare ParentheselessWidthCast {
+    input a[4], b[4];
+    output zext[8], ztrunc[2], sext[8], strunc[2];
+    output slice_sext[8], concat_zext[12], single_b[8], prec_add[8], lit_sext[8], param_zext[8];
+}
+
+module ParentheselessWidthCast {
+    integer W8;
+    W8 = 8;
+    zext = 8'a;
+    ztrunc = 2'a;
+    sext = 8#a;
+    strunc = 2#a;
+    slice_sext = 8#a[3:1];
+    concat_zext = 12'{a, b};
+    single_b = 8'b;
+    prec_add = 8'a + 8'd3;
+    lit_sext = 8#0b1;
+    param_zext = W8'a;
+}

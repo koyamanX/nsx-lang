@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-test/
+test-results/
+playwright-report/
+*.tsbuildinfo
+LICENSE.md
+NOTICE.md

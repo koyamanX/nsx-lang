@@ -1,4 +1,8 @@
 build/
+build-wasm/
+build-pages/
+dist/
+compile_commands.json
 .tools/
 _apalache-out/
 tmp/
@@ -7,6 +11,6 @@ __pycache__/
 specs/quint/.quint/
 specs/quint/node_modules/
 *.itf.json
-
+.onecomp
 
 

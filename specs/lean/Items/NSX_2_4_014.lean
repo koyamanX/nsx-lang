@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- BEGIN NSX SPEC
--- NSX-2.4-014 `[SHALL]` `W'(a)` で幅を広げるときは上位を0で埋めなければならない。
+-- NSX-2.4-014 `[SHALL]` `W'(a)` または `W'a` で幅を広げるときは上位を0で埋めなければならない。
 -- END NSX SPEC
 
 import NSX.CIRCTIR

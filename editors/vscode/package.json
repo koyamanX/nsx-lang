@@ -1,0 +1,173 @@
+{
+  "name": "vscode-nsx",
+  "displayName": "NSX Hardware Description Language",
+  "description": "Syntax highlighting, nsxd language server, CodeLens verification & simulation, and interactive Diagram & 4-state Waveform viewers for NSX",
+  "version": "1.0.0",
+  "publisher": "nsx-lang",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nsx-lang/nsx-lang.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.96.0",
+    "node": ">=22.0.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters",
+    "Visualization"
+  ],
+  "keywords": [
+    "nsx",
+    "nsl",
+    "hdl",
+    "hardware",
+    "rtl",
+    "verilog",
+    "systemverilog",
+    "waveform",
+    "formal-verification"
+  ],
+  "activationEvents": [
+    "onLanguage:nsx",
+    "onLanguage:nsx-toml",
+    "workspaceContains:**/nsx.toml"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "nsx",
+        "aliases": [
+          "NSX",
+          "nsx",
+          "NSL",
+          "nsl"
+        ],
+        "extensions": [
+          ".nsx",
+          ".nsl"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "nsx-toml",
+        "aliases": [
+          "NSX Manifest (nsx.toml)"
+        ],
+        "filenames": [
+          "nsx.toml"
+        ],
+        "configuration": "./nsx-toml.language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nsx",
+        "scopeName": "source.nsx",
+        "path": "./syntaxes/nsx.tmLanguage.json"
+      },
+      {
+        "language": "nsx-toml",
+        "scopeName": "source.nsx-toml",
+        "path": "./syntaxes/nsx-toml.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "nsx.runSim",
+        "title": "Run Simulation",
+        "category": "NSX"
+      },
+      {
+        "command": "nsx.runTest",
+        "title": "Run Package Tests",
+        "category": "NSX"
+      },
+      {
+        "command": "nsx.runVerify",
+        "title": "Verify Module (SMT)",
+        "category": "NSX"
+      },
+      {
+        "command": "nsx.showDiagram",
+        "title": "Show Interactive Diagram",
+        "category": "NSX"
+      },
+      {
+        "command": "nsx.showWaveform",
+        "title": "Show Waveform Viewer",
+        "category": "NSX"
+      },
+      {
+        "command": "nsx.revealAtCursor",
+        "title": "Reveal Signal at Cursor",
+        "category": "NSX"
+      },
+      {
+        "command": "nsx.runPpa",
+        "title": "Run Early PPA Estimate",
+        "category": "NSX"
+      },
+      {
+        "command": "nsx.restartLanguageServer",
+        "title": "Restart Language Server (nsxd)",
+        "category": "NSX"
+      }
+    ],
+    "configuration": {
+      "title": "NSX",
+      "properties": {
+        "nsx.path": {
+          "type": "string",
+          "default": "nsx",
+          "description": "Path to the nsx CLI executable."
+        },
+        "nsx.lsp.path": {
+          "type": "string",
+          "default": "nsxd",
+          "description": "Path to the nsxd language server executable."
+        },
+        "nsx.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show actionable Run Sim / Run Test / Verify (SMT) / Show Diagram CodeLens links above NSX declarations."
+        },
+        "nsx.verify.bound": {
+          "type": "number",
+          "default": 20,
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "Default cycle bound (--bound K) for NSX SMT verification."
+        },
+        "nsx.sim.maxCycles": {
+          "type": "number",
+          "default": 1000,
+          "minimum": 1,
+          "description": "Maximum cycle limit (--max-cycles N) when running interactive simulations."
+        },
+        "nsx.crossProbe.followCursor": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically highlight matching Diagram elements and Waveform signals when moving the cursor in an NSX editor."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ./scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "package": "npm run build && node ./scripts/package-vsix.mjs",
+    "test": "npm run package && tsc -p tsconfig.test.json --noEmit && node ./scripts/build-tests.mjs && node --test dist-test/test/*.test.js"
+  },
+  "devDependencies": {
+    "@nsx/ui": "file:../../packages/ui",
+    "@types/node": "^22.13.0",
+    "@types/vscode": "^1.96.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}

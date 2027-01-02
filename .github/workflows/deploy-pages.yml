@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+name: NSX Docs & Web Studio Pages
+
+on:
+  push:
+    branches: [master, develop]
+    paths:
+      - 'docs/**'
+      - 'web/**'
+      - 'wasm/**'
+      - 'packages/ui/**'
+      - 'editors/vscode/syntaxes/**'
+      - 'stdlib/**'
+      - 'include/nsx/**'
+      - 'lib/**'
+      - 'cmake/**'
+      - 'tools/nsx-wasm/**'
+      - 'packaging/THIRD_PARTY_NOTICES.md'
+      - 'LICENSE.md'
+      - 'NOTICE.md'
+      - 'CMakeLists.txt'
+      - 'VERSION'
+      - 'scripts/build_pages_site.py'
+      - 'scripts/verify_pages_e2e.mjs'
+      - 'scripts/ci_docker_run.sh'
+      - 'docker/ci.Dockerfile'
+      - '.github/actions/setup-ci-container/**'
+      - '.github/workflows/deploy-pages.yml'
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'web/**'
+      - 'wasm/**'
+      - 'packages/ui/**'
+      - 'editors/vscode/syntaxes/**'
+      - 'include/nsx/**'
+      - 'lib/**'
+      - 'cmake/**'
+      - 'tools/nsx-wasm/**'
+      - 'packaging/THIRD_PARTY_NOTICES.md'
+      - 'LICENSE.md'
+      - 'NOTICE.md'
+      - 'CMakeLists.txt'
+      - 'VERSION'
+      - 'scripts/build_pages_site.py'
+      - 'scripts/verify_pages_e2e.mjs'
+      - 'scripts/ci_docker_run.sh'
+      - 'docker/ci.Dockerfile'
+      - '.github/actions/setup-ci-container/**'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+    inputs:
+      base_path:
+        description: 'Pages URL base prefix override (defaults to /<repo>/; use / for custom root domains)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nsx-pages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-pages:
+    name: Build & E2E verify Docs + Web Studio bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: web
+      - name: Build unified Pages bundle and run Playwright E2E check
+        env:
+          REPO_FULL: ${{ github.repository }}
+          INPUT_BASE_PATH: ${{ inputs.base_path }}
+        run: |
+          set -euo pipefail
+          DEFAULT_BASE="/${REPO_FULL#*/}/"
+          export PAGES_BASE="${INPUT_BASE_PATH:-${DEFAULT_BASE}}"
+          ./scripts/ci_docker_run.sh bash -ec '
+            python3 scripts/build_pages_site.py \
+              --install-npm \
+              --base "${PAGES_BASE}" \
+              --out-dir build-pages/_site \
+              --verify-playwright \
+              -j "$(nproc)"
+          '
+      - name: Upload GitHub Pages artifact
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' &&
+           (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop'))
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: build-pages/_site
+
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: build-pages
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop'))
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy unified Docs & Web Studio to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

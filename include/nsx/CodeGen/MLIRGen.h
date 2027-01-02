@@ -4,14 +4,11 @@
 
 #include "nsx/Frontend/CoreIR.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/OwningOpRef.h"
 
 #include <string>
 #include <vector>
-
-namespace mlir {
-class MLIRContext;
-} // namespace mlir
 
 namespace nsx::codegen {
 

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+---
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  clang-analyzer-*,
+  misc-*,
+  -misc-const-correctness,
+  -misc-no-recursion,
+  -misc-non-private-member-variables-in-classes,
+  -misc-use-anonymous-namespace,
+  modernize-*,
+  -modernize-pass-by-value,
+  -modernize-raw-string-literal,
+  -modernize-return-braced-init-list,
+  -modernize-use-nodiscard,
+  -modernize-use-trailing-return-type,
+  performance-*,
+  -performance-enum-size,
+  readability-*,
+  -readability-braces-around-statements,
+  -readability-convert-member-functions-to-static,
+  -readability-else-after-return,
+  -readability-identifier-length,
+  -readability-implicit-bool-conversion,
+  -readability-magic-numbers,
+  -readability-qualified-auto
+
+CheckOptions:
+  misc-include-cleaner.IgnoreHeaders: '.*\.inc$'
+  readability-function-cognitive-complexity.Threshold: 25
+  readability-function-cognitive-complexity.DescribeBasicIncrements: false
+
+HeaderFilterRegex: '(^|/)(include/nsx/|lib/(CodeGen|Conversion|Diagram|Dialect|Driver|Format|Frontend|Lint|LSP|Sim|Verify)/|tools/(nsx|nsxc|nsxd|nsx-opt|nsx-frontend-standalone|nsx-wasm)/|test/unit/).*\.(h|hpp)$'
+FormatStyle: llvm
+ExtraArgs:
+  - '-Wno-unknown-warning-option'

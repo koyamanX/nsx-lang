@@ -11,10 +11,29 @@ on:
       - 'test/**'
       - 'specs/**'
       - 'scripts/**'
+      - 'cmake/**'
+      - 'packaging/**'
+      - '.skills/nsx-design/**'
+      - 'stdlib/**'
+      - 'packages/ui/**'
+      - 'editors/**'
+      - 'docs/**'
+      - 'wasm/**'
+      - 'web/**'
       - 'third_party/**'
+      - '.clang-tidy'
+      - '.jscpd.json'
       - '.gitmodules'
       - 'CMakeLists.txt'
+      - 'VERSION'
+      - 'LICENSE.md'
+      - 'NOTICE.md'
+      - 'README.md'
+      - 'Dockerfile'
+      - 'docker/ci.Dockerfile'
+      - '.github/actions/setup-ci-container/**'
       - '.github/workflows/build-and-test.yml'
+      - '.github/workflows/package-and-release.yml'
   pull_request:
   workflow_dispatch:
 
@@ -29,160 +48,163 @@ concurrency:
 jobs:
   changes:
     name: Detect changed components
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       core: ${{ steps.filter.outputs.core }}
+      cpp: ${{ steps.filter.outputs.cpp }}
       submodules: ${{ steps.filter.outputs.submodules }}
+      ui: ${{ steps.filter.outputs.ui }}
+      editors: ${{ steps.filter.outputs.editors }}
+      docs: ${{ steps.filter.outputs.docs }}
+      web: ${{ steps.filter.outputs.web }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
       - name: Detect changed components
         id: filter
-        shell: python
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/ci_detect_changes.py --workflow build-and-test
+
+  clang-tidy:
+    name: Static analysis (clang-tidy, cppcheck, lizard, jscpd, include-cleaner, iwyu)
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: analysis
+      - name: Run C++ and Python static analysis suite
         run: |
-          import json
-          import os
-          import subprocess
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            ./scripts/run_clang_tidy.sh --warnings-as-errors
+            cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON
+            ./scripts/run_clang_tidy.sh -p build-standalone --warnings-as-errors
+            ./scripts/run_clang_tidy.sh -p build-standalone --complexity --warnings-as-errors
+            ./scripts/run_cppcheck.sh --warnings-as-errors
+            ./scripts/run_cppcheck.sh -p build-standalone --warnings-as-errors
+            ./scripts/run_lizard.sh --warnings-as-errors
+            ./scripts/run_jscpd.sh --warnings-as-errors
+            ./scripts/run_include_cleaner.sh --warnings-as-errors
+            ./scripts/run_include_cleaner.sh -p build-standalone --warnings-as-errors
+            ./scripts/run_iwyu.sh --warnings-as-errors
+            ./scripts/run_iwyu.sh -p build-standalone --warnings-as-errors
+            rm -rf build-standalone
+          '
 
-          CORE_EXACT = {"CMakeLists.txt", ".github/workflows/build-and-test.yml"}
-          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/")
+  standalone-and-wasm:
+    name: Standalone frontend parity and Emscripten Wasm
+    needs: changes
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: web
+      - name: Build standalone frontend, Emscripten Wasm, and @nsx/wasm SDK
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
+            cmake --build build-standalone
+            ctest --test-dir build-standalone --output-on-failure -E nsx_standalone_compliance_check
 
-          SUB_EXACT = {"CMakeLists.txt", ".gitmodules", ".github/workflows/build-and-test.yml", "third_party"}
-          SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "third_party/")
+            emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
+            cmake --build build-wasm
+            node test/standalone/wasm_smoke_test.mjs build-wasm/nsx_frontend.js
 
-          def is_core(path):
-              return path in CORE_EXACT or path.startswith(CORE_PREFIXES)
-
-          def is_submodule(path):
-              return path in SUB_EXACT or path.startswith(SUB_PREFIXES)
-
-          run_core = True
-          run_submodules = True
-          if os.environ.get("EVENT_NAME") == "pull_request":
-              repo = os.environ["GITHUB_REPOSITORY"]
-              pr = os.environ["PR_NUMBER"]
-              try:
-                  raw = subprocess.check_output(
-                      ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files?per_page=100"],
-                      text=True,
-                  )
-                  pages = json.loads(raw)
-                  files = [item for page in pages for item in page]
-                  if len(files) < 3000:
-                      changed = [
-                          p
-                          for item in files
-                          for p in (item.get("filename", ""), item.get("previous_filename", ""))
-                          if p
-                      ]
-                      run_core = any(is_core(p) for p in changed)
-                      run_submodules = any(is_submodule(p) for p in changed)
-              except Exception as exc:
-                  print(f"::warning::Failed to detect PR changed files ({exc}); running full checks.")
-                  run_core = True
-                  run_submodules = True
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"core={'true' if run_core else 'false'}\n")
-              fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
+            npm --prefix wasm ci
+            npm --prefix wasm run build
+            npm --prefix wasm run typecheck
+            npm --prefix wasm test
+          '
+      - name: Upload nsx-frontend-wasm and @nsx/wasm dist bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: nsx-frontend-wasm
+          path: |
+            LICENSE.md
+            NOTICE.md
+            build-wasm/nsx_frontend.js
+            build-wasm/nsx_frontend.wasm
+            wasm/dist/**
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build reference nsxc and verify 100% CoreIR parity across all compliance cases
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --target nsxc
+            python3 test/standalone/e2e_standalone_frontend.py --standalone build-standalone/nsx-frontend-standalone --nsxc build/nsxc
+            python3 test/standalone/verify_standalone_parity.py -j "$(nproc)" --nsxc build/nsxc --standalone build-standalone/nsx-frontend-standalone specs/compliance/cases
+          '
 
   compiler-and-compliance:
     name: Compiler, formal proofs, and compliance
     needs: changes
     if: needs.changes.outputs.core == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-ci-container
         with:
-          python-version: '3.14'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - name: Install build and simulation packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld verilator z3
-      - name: Cache CIRCT SDK
-        id: circt-cache
+          target: formal
+      - name: Cache Lean 4 Lake artifacts
         uses: actions/cache@v5
         with:
-          path: .tools/circt/firtool-1.164.0
-          key: circt-sdk-linux-x64-1.164.0
-      - name: Install CIRCT SDK
-        if: steps.circt-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt.tar.gz -C .tools/circt
-          rm -f /tmp/circt.tar.gz
-      - name: Cache Quint
-        id: quint-cache
-        uses: actions/cache@v5
-        with:
-          path: .tools/quint/node_modules
-          key: quint-0.35.0-linux-x64
-      - name: Install Quint
-        if: steps.quint-cache.outputs.cache-hit != 'true'
-        run: npm install --prefix .tools/quint @informalsystems/quint@0.35.0
-      - name: Cache Lean 4 and Lake artifacts
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.elan
-            specs/lean/.lake
-          key: lean-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain', 'specs/lean/lakefile.toml', 'specs/lean/**/*.lean') }}
+          path: specs/lean/.lake
+          key: lean-u2604-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain', 'specs/lean/lakefile.toml', 'specs/lean/**/*.lean') }}
           restore-keys: |
-            lean-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain') }}-
-      - name: Install Lean toolchain and build Lean proofs
+            lean-u2604-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain') }}-
+      - name: Build Lean 4 proofs, compiler, and run CTest + Quint unit tests
         run: |
-          if [ ! -x "$HOME/.elan/bin/elan" ]; then
-            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
-          fi
-          source scripts/env.sh
-          (cd specs/lean && lake build)
-      - name: Build compiler and run CTest
-        run: |
-          source scripts/env.sh
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
-          ctest --test-dir build --output-on-failure
-      - name: Run Quint formal model unit tests
-        run: |
-          source scripts/env.sh
-          for q in specs/quint/items/*.qnt; do
-            quint test --max-samples=1000 "$q"
-          done
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            (cd specs/lean && lake build)
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build
+            ctest --test-dir build --output-on-failure
+            for q in specs/quint/items/*.qnt; do
+              quint test --max-samples=1000 "$q"
+            done
+          '
       - name: Cache translation-validation and Quint compliance artifacts
         uses: actions/cache@v5
         with:
           path: |
             build/tv-cache
             build/quint-tmp
-          key: compliance-cache-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
+          key: compliance-cache-u2604-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
           restore-keys: |
-            compliance-cache-${{ runner.os }}-
-      - name: Run dual-adapter compliance suite and trace RTM check
+            compliance-cache-u2604-${{ runner.os }}-
+      - name: Run triple-adapter compliance suite (-O2 and -O0) and trace RTM check
         run: |
-          source scripts/env.sh
-          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py
-          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_quint_adapter.py
-          python3 specs/tools/rtm.py --check --require-phase 5 --trace-file build/Acc.ctest.trace.json --trace-file build/MultiFile.ctest.trace.json
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py
+            python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py --opt-level O0
+            python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_quint_adapter.py
+            python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sim_adapter.py
+            python3 specs/tools/rtm.py --check --require-phase 5 --trace-file build/Acc.ctest.trace.json --trace-file build/MultiFile.ctest.trace.json
+          '
 
   submodule-regression:
     name: Submodule regression (${{ matrix.submodule }})
     needs: changes
     if: needs.changes.outputs.submodules == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -197,63 +219,227 @@ jobs:
             git submodule update --init third_party/turboV
           else
             git submodule update --init third_party/rv32x_dev
-            git -C third_party/rv32x_dev submodule update --init integration/mmcspi
+            git -C third_party/rv32x_dev submodule update --init integration/mmcspi FPGA/SDRAM_Controler software/opensbi
             git -C third_party/rv32x_dev submodule update --init --recursive software/riscv-tests
           fi
-      - name: Install build, Verilator, and RISC-V cross-compilation packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ninja-build cmake make clang lld g++ verilator \
-            gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
-            binutils-multiarch binutils-multiarch-dev libiberty-dev zlib1g-dev bc patch
-      - name: Cache CIRCT SDK
-        id: circt-cache
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: riscv
+      - name: Cache RISC-V musl sysroot
         uses: actions/cache@v5
         with:
-          path: .tools/circt/firtool-1.164.0
-          key: circt-sdk-linux-x64-1.164.0
-      - name: Install CIRCT SDK
-        if: steps.circt-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt.tar.gz -C .tools/circt
-          rm -f /tmp/circt.tar.gz
-      - name: Cache RISC-V host tools
+          path: /tmp/rv32-musl
+          key: rv32-musl-u2604-v4-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
+          restore-keys: |
+            rv32-musl-u2604-v4-${{ runner.os }}-${{ matrix.submodule }}-
+      - name: Cache rv32x Linux, OpenSBI, and BusyBox build artifacts
+        if: matrix.submodule == 'rv32x'
         uses: actions/cache@v5
         with:
           path: |
-            /tmp/host-tools
-            /tmp/rv32-musl
-          key: rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
-          restore-keys: |
-            rv32-host-tools-${{ runner.os }}-${{ matrix.submodule }}-
-      - name: Build nsxc and run submodule regression suite
+            /tmp/linux_build/busybox
+            /tmp/linux_build/linux
+            /tmp/linux_build/opensbi
+            /tmp/linux_build/rv32xsoc.dtb
+          key: rv32x-linux-build-u2604-v5-${{ runner.os }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/rv32x_dev/scripts/nsx/build_and_run_linux.sh', 'third_party/rv32x_dev/scripts/nsx/patches/opensbi-rv32xsoc.patch', 'third_party/rv32x_dev/software/bootrom/rv32xsoc.dts') }}
+      - name: Build nsxc, run submodule regression suite (-O2 and -O0), and run formal sweep
+        env:
+          NSX_SUBMODULE: ${{ matrix.submodule }}
         run: |
-          source scripts/env.sh
-          ./scripts/test_submodules.sh --only "${{ matrix.submodule }}"
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            rm -rf /tmp/host-tools
+            mkdir -p /tmp/host-tools
+            ln -sfn /opt/riscv-host-tools/root /tmp/host-tools/root
+            O2_EXTRA_ARGS=()
+            if [[ "${NSX_SUBMODULE}" == "rv32x" ]]; then
+              O2_EXTRA_ARGS+=(--with-linux)
+            fi
+            ./scripts/test_submodules.sh --only "${NSX_SUBMODULE}" --opt-level O2 "${O2_EXTRA_ARGS[@]}"
+            ./scripts/test_submodules.sh --skip-nsxc-build --only "${NSX_SUBMODULE}" --opt-level O0
+            python3 scripts/verify_third_party.py \
+              --exe build/nsxc \
+              --only "${NSX_SUBMODULE}" \
+              --summary-json "build/verify-${NSX_SUBMODULE}.json" \
+              --summary-md "build/verify-${NSX_SUBMODULE}.md"
+          '
+      - name: Publish formal verification summary for ${{ matrix.submodule }}
+        if: always()
+        run: |
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" && -f "build/verify-${{ matrix.submodule }}.md" ]]; then
+            cat "build/verify-${{ matrix.submodule }}.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  ui-package:
+    name: Shared UI package (packages/ui)
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: web
+      - name: Install, typecheck, test, and build @nsx/ui
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            cd packages/ui
+            npm ci
+            npm run typecheck
+            npm test
+            npm run build
+          '
+
+  vscode-extension:
+    name: VS Code extension & editor integrations (editors/)
+    needs: changes
+    if: needs.changes.outputs.editors == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: web
+      - name: Build nsx/nsxd, test vscode-nsx, and run cross-editor checks
+        env:
+          NSX_BIN: ${{ github.workspace }}/build/nsx
+          NSXD_BIN: ${{ github.workspace }}/build/nsxd
+          NSX_REQUIRE_LIVE_BINARIES: '1'
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --target nsx nsxd
+
+            npm --prefix packages/ui ci
+            npm --prefix packages/ui run build
+
+            (
+              cd editors/vscode
+              npm ci
+              npm run typecheck
+              npm test
+              npm run package
+            )
+            python3 test/e2e/check_editor_integrations.py
+          '
+      - name: Upload vscode-nsx VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vscode-nsx-vsix
+          path: editors/vscode/vscode-nsx-1.0.0.vsix
+          if-no-files-found: error
+
+  docs-site:
+    name: VitePress documentation & Web Studio tutorial links (docs/)
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: web
+      - name: Build nsx/nsxc, build VitePress site, and verify all code blocks & Studio links
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --target nsx nsxc
+            npm --prefix docs ci
+            npm --prefix docs run build
+            python3 test/e2e/check_docs.py --nsx build/nsx --nsxc build/nsxc --dist docs/.vitepress/dist
+          '
+      - name: Upload nsx-docs-site artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nsx-docs-site
+          path: |
+            LICENSE.md
+            NOTICE.md
+            docs/.vitepress/dist/**
+          if-no-files-found: error
+          retention-days: 14
+
+  web-studio:
+    name: Serverless Web Studio (web/)
+    needs: [changes, standalone-and-wasm]
+    if: >-
+      always() &&
+      needs.changes.outputs.web == 'true' &&
+      (needs.standalone-and-wasm.result == 'success' || needs.standalone-and-wasm.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Reuse prebuilt Wasm artifact from standalone-and-wasm
+        if: needs.standalone-and-wasm.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: nsx-frontend-wasm
+          path: /tmp/nsx-wasm-artifact
+      - name: Restore prebuilt Wasm binaries into build-wasm
+        if: needs.standalone-and-wasm.result == 'success'
+        run: |
+          mkdir -p build-wasm
+          cp /tmp/nsx-wasm-artifact/build-wasm/nsx_frontend.js build-wasm/
+          cp /tmp/nsx-wasm-artifact/build-wasm/nsx_frontend.wasm build-wasm/
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: web
+      - name: Build local packages, Web Studio offline bundle, and run Playwright E2E
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            if [[ ! -f build-wasm/nsx_frontend.wasm ]]; then
+              emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
+              cmake --build build-wasm
+            fi
+            npm --prefix packages/ui ci
+            npm --prefix packages/ui run build
+            npm --prefix wasm ci
+            npm --prefix wasm run build
+            cd web
+            npm ci
+            npm run typecheck
+            npm run test:unit
+            npm run build
+            npm run test:e2e
+          '
+      - name: Upload nsx-web-studio offline static bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: nsx-web-studio
+          path: web/dist/**
+          if-no-files-found: error
+          retention-days: 14
 
   build-and-tests:
     name: NSX build and tests
-    needs: [changes, compiler-and-compliance, submodule-regression]
+    needs: [changes, clang-tidy, standalone-and-wasm, compiler-and-compliance, submodule-regression, ui-package, vscode-extension, docs-site, web-studio]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Verify build and test gates
         run: |
           set -euo pipefail
           changes_result="${{ needs.changes.result }}"
+          tidy_result="${{ needs.clang-tidy.result }}"
+          standalone_result="${{ needs.standalone-and-wasm.result }}"
           core_result="${{ needs.compiler-and-compliance.result }}"
           sub_result="${{ needs.submodule-regression.result }}"
-          echo "changes=$changes_result compiler-and-compliance=$core_result submodule-regression=$sub_result"
+          ui_result="${{ needs.ui-package.result }}"
+          vscode_result="${{ needs.vscode-extension.result }}"
+          docs_result="${{ needs.docs-site.result }}"
+          web_result="${{ needs.web-studio.result }}"
+          echo "changes=$changes_result clang-tidy=$tidy_result standalone-and-wasm=$standalone_result compiler-and-compliance=$core_result submodule-regression=$sub_result ui-package=$ui_result vscode-extension=$vscode_result docs-site=$docs_result web-studio=$web_result"
           if [[ "$changes_result" != "success" ]]; then
             exit 1
           fi
-          if [[ "$core_result" != "success" && "$core_result" != "skipped" ]]; then
-            exit 1
-          fi
-          if [[ "$sub_result" != "success" && "$sub_result" != "skipped" ]]; then
-            exit 1
-          fi
+          for res in "$tidy_result" "$standalone_result" "$core_result" "$sub_result" "$ui_result" "$vscode_result" "$docs_result" "$web_result"; do
+            if [[ "$res" != "success" && "$res" != "skipped" ]]; then
+              exit 1
+            fi
+          done

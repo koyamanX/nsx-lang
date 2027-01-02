@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "nsx_std_arbiter"
+version = "1.0.0"
+edition = "1.0"
+
+[build]
+sources = ["src/arbiter.nsx"]
+top = "RoundRobinArbiter"
+
+[test]
+sources = ["tests/tb_arbiter.nsx"]

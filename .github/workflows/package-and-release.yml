@@ -13,18 +13,31 @@ on:
       - 'test/**'
       - 'cmake/**'
       - 'packaging/**'
+      - '.skills/nsx-design/**'
+      - 'stdlib/**'
+      - 'packages/ui/**'
+      - 'editors/**'
+      - 'scripts/run_nslsamples_suite.py'
+      - 'scripts/test_package_nslsamples.sh'
+      - 'scripts/ci_docker_run.sh'
       - 'CMakeLists.txt'
+      - 'VERSION'
+      - 'LICENSE.md'
+      - 'NOTICE.md'
+      - 'README.md'
       - 'Dockerfile'
+      - 'docker/ci.Dockerfile'
       - '.dockerignore'
       - '.gitattributes'
+      - '.github/actions/setup-ci-container/**'
       - '.github/workflows/package-and-release.yml'
   pull_request:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Package version string (default: 0.1.0)'
+        description: 'Package version override (defaults to VERSION file when empty)'
         required: false
-        default: '0.1.0'
+        default: ''
         type: string
 
 permissions:
@@ -37,19 +50,20 @@ concurrency:
 
 env:
   CIRCT_TAG: firtool-1.164.0
-  CIRCT_STATIC_LINUX_X64_SHA256: bfc4ac67ade0a5fab88b73d20ecf98374a78efb21784e5737b721af5c43f32ea
-  FIRRTL_BIN_LINUX_X64_SHA256: f6a59900c75cadb790880492f7328e569ca0dec56bda72bd2ca48613ac23162a
   CIRCT_STATIC_MACOS_ARM64_SHA256: c241f859e374db2d398a138f57f9a14b9ed764d0a83cf8b57505c9e9911fd94b
   CIRCT_STATIC_WINDOWS_X64_SHA256: cd7815326dba8c20e435315cea629941801c75fb74a8be67f90216287dc69243
+  NSLSAMPLES_COMMIT: 86f963adcc132de8bb2242754139c662dfa8dd86
 
 jobs:
   changes:
     name: Detect packaging changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.detect.outputs.run }}
       version: ${{ steps.detect.outputs.version }}
+      docker_tag: ${{ steps.detect.outputs.docker_tag }}
     steps:
+      - uses: actions/checkout@v6
       - name: Detect relevant changes and package version
         id: detect
         shell: python
@@ -63,16 +77,38 @@ jobs:
         run: |
           import json
           import os
+          from pathlib import Path
+          import re
           import subprocess
 
           EXACT_PATHS = {
               "CMakeLists.txt",
+              "VERSION",
+              "LICENSE.md",
+              "NOTICE.md",
+              "README.md",
               "Dockerfile",
+              "docker/ci.Dockerfile",
               ".dockerignore",
               ".gitattributes",
+              ".github/actions/setup-ci-container/action.yml",
               ".github/workflows/package-and-release.yml",
+              "scripts/run_nslsamples_suite.py",
+              "scripts/test_package_nslsamples.sh",
+              "scripts/ci_docker_run.sh",
           }
-          PREFIXES = ("include/", "lib/", "tools/", "test/", "cmake/", "packaging/")
+          PREFIXES = (
+              "include/",
+              "lib/",
+              "tools/",
+              "test/",
+              "cmake/",
+              "packaging/",
+              ".skills/nsx-design/",
+              "stdlib/",
+              "packages/ui/",
+              "editors/",
+          )
 
           def is_relevant(path):
               return path in EXACT_PATHS or path.startswith(PREFIXES)
@@ -99,18 +135,38 @@ jobs:
                   print(f"::warning::Failed to detect PR changed files ({exc}); running packaging jobs.")
                   should_run = True
 
-          version = "0.1.0"
+          SAFE_VERSION_RE = re.compile(
+              r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z._-]+)?(?:\+[0-9A-Za-z._-]+)?$"
+          )
+
+          def encode_docker_tag(ver: str) -> str:
+              if "+" not in ver:
+                  return ver
+              return "meta-" + ver.replace("_", "_u").replace("+", "_p")
+
+          version_lines = [
+              ln.strip()
+              for ln in Path("VERSION").read_text(encoding="utf-8").splitlines()
+              if ln.strip()
+          ]
+          if not version_lines:
+              raise SystemExit("VERSION file is empty")
+          version = version_lines[0]
           if os.environ.get("REF_TYPE") == "tag":
-              ref = os.environ["REF_NAME"]
+              ref = os.environ["REF_NAME"].strip()
               version = ref[1:] if ref.startswith("v") else ref
           elif os.environ.get("EVENT_NAME") == "workflow_dispatch":
               v = os.environ.get("INPUT_VERSION", "").strip()
               if v:
                   version = v[1:] if v.startswith("v") else v
+          if not SAFE_VERSION_RE.fullmatch(version):
+              raise SystemExit(f"Invalid package version string: {version!r}")
+          docker_tag = encode_docker_tag(version)
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"run={'true' if should_run else 'false'}\n")
               fh.write(f"version={version}\n")
+              fh.write(f"docker_tag={docker_tag}\n")
 
   package-linux-x86_64:
     name: Package Linux x86_64 (.tar.gz / .deb / .rpm)
@@ -120,112 +176,105 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-      - name: Install build and packaging tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ca-certificates curl file ninja-build cmake clang lld \
-            libz3-dev zlib1g-dev libxml2-dev python3 rpm dpkg-dev
-      - name: Cache static CIRCT SDK and firtool (linux-x64)
-        id: circt-cache
-        uses: actions/cache@v5
+      - uses: ./.github/actions/setup-ci-container
         with:
-          path: |
-            .tools/circt/${{ env.CIRCT_TAG }}
-            .tools/firrtl-bin/${{ env.CIRCT_TAG }}
-          key: circt-static-linux-x64-${{ env.CIRCT_TAG }}
-      - name: Download static CIRCT SDK and firtool (linux-x64)
-        if: steps.circt-cache.outputs.cache-hit != 'true'
+          target: pkg-linux
+      - name: Build static Linux binaries, create packages, and smoke-test .tar.gz
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
-          curl -fsSL -o /tmp/circt-static.tar.gz \
-            "https://github.com/llvm/circt/releases/download/${{ env.CIRCT_TAG }}/circt-full-static-linux-x64.tar.gz"
-          echo "${{ env.CIRCT_STATIC_LINUX_X64_SHA256 }}  /tmp/circt-static.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt-static.tar.gz -C .tools/circt
-          rm -f /tmp/circt-static.tar.gz
+          ./scripts/ci_docker_run.sh bash -ec '
+            export PATH="$(dirname "${NSX_STATIC_FIRTOOL_BIN}"):${NSX_STATIC_CIRCT_DIR}/bin:${PATH}"
+            cmake -S . -B build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER=clang \
+              -DCMAKE_CXX_COMPILER=clang++ \
+              -DCMAKE_PREFIX_PATH="${NSX_STATIC_CIRCT_DIR}" \
+              -DNSX_PACKAGE_VERSION="${NSX_PKG_VERSION}" \
+              -DNSX_EMBED_BUILD_PATHS=OFF \
+              -DNSX_BUNDLE_FIRTOOL=ON \
+              -DNSX_BUNDLE_FIRTOOL_PATH="${NSX_STATIC_FIRTOOL_BIN}"
+            cmake --build build --target nsx nsxc nsxd nsx-opt nsx-unit-tests
+            ctest --test-dir build --output-on-failure \
+              -R "^(nsx_cpp_unit_tests|nsx_version_sync_e2e|nsx_packaging_e2e)$"
 
-          curl -fsSL -o /tmp/firrtl-bin.tar.gz \
-            "https://github.com/llvm/circt/releases/download/${{ env.CIRCT_TAG }}/firrtl-bin-linux-x64.tar.gz"
-          echo "${{ env.FIRRTL_BIN_LINUX_X64_SHA256 }}  /tmp/firrtl-bin.tar.gz" | sha256sum -c -
-          mkdir -p .tools/firrtl-bin
-          tar -xzf /tmp/firrtl-bin.tar.gz -C .tools/firrtl-bin
-          rm -f /tmp/firrtl-bin.tar.gz
-      - name: Build and run CTest
-        run: |
-          export PATH="$PWD/.tools/firrtl-bin/${{ env.CIRCT_TAG }}/bin:$PWD/.tools/circt/${{ env.CIRCT_TAG }}/bin:$PATH"
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -DCMAKE_PREFIX_PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}" \
-            -DNSX_PACKAGE_VERSION="${{ needs.changes.outputs.version }}" \
-            -DNSX_EMBED_BUILD_PATHS=OFF \
-            -DNSX_BUNDLE_FIRTOOL=ON \
-            -DNSX_BUNDLE_FIRTOOL_PATH="$PWD/.tools/firrtl-bin/${{ env.CIRCT_TAG }}/bin/firtool"
-          cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
-          ctest --test-dir build --output-on-failure
-      - name: Create .tar.gz, .deb, and .rpm packages
-        run: |
-          cpack --config build/CPackConfig.cmake -G "TGZ;DEB;RPM" -B dist
-          rm -rf dist/_CPack_Packages
-          (cd dist && for f in *.tar.gz *.deb *.rpm; do sha256sum "$f" > "$f.sha256"; done)
-          ls -la dist
-          dpkg-deb -c dist/*.deb | grep -q "usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md"
-          rpm -qlp dist/*.rpm | grep -q "/usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md"
-      - name: Smoke test .tar.gz in clean environment
-        run: |
-          set -euo pipefail
-          rm -rf /tmp/nsx-tgz-smoke /tmp/nsx-tgz-work
-          mkdir -p /tmp/nsx-tgz-smoke /tmp/nsx-tgz-work
-          tar -xzf dist/nsx-*.tar.gz -C /tmp/nsx-tgz-smoke --strip-components=1
-          for b in nsx nsxc nsx-opt firtool; do
-            test -x "/tmp/nsx-tgz-smoke/bin/$b"
-            ldd "/tmp/nsx-tgz-smoke/bin/$b" || true
-            if ldd "/tmp/nsx-tgz-smoke/bin/$b" 2>&1 | grep -q "not found"; then
-              echo "Missing shared library for $b"
-              exit 1
-            fi
-            if readelf -d "/tmp/nsx-tgz-smoke/bin/$b" 2>/dev/null | grep -E "RPATH|RUNPATH" | grep -q "/home/runner"; then
-              echo "Runner RPATH leaked into $b"
-              exit 1
-            fi
-          done
-          for doc in LICENSE.md NOTICE.md README.md THIRD_PARTY_NOTICES.md; do
-            test -f "/tmp/nsx-tgz-smoke/share/doc/nsx-lang/$doc"
-          done
-          env -i HOME="$HOME" PATH="/usr/bin:/bin" bash -ec '
-            cd /tmp/nsx-tgz-work
-            /tmp/nsx-tgz-smoke/bin/nsx --version
-            /tmp/nsx-tgz-smoke/bin/nsxc --version
-            /tmp/nsx-tgz-smoke/bin/nsx new demo
-            cd demo
-            /tmp/nsx-tgz-smoke/bin/nsx check
-            /tmp/nsx-tgz-smoke/bin/nsx fmt --check
-            /tmp/nsx-tgz-smoke/bin/nsx build
-            grep -q "module main" target/demo.sv
+            cpack --config build/CPackConfig.cmake -G "TGZ;DEB;RPM" -B dist
+            rm -rf dist/_CPack_Packages
+            (cd dist && for f in *.tar.gz *.deb *.rpm; do sha256sum "$f" > "$f.sha256"; done)
+            ls -la dist
+            dpkg-deb -c dist/*.deb | grep -q "usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md"
+            dpkg-deb -c dist/*.deb | grep -q "usr/bin/nsxd"
+            dpkg-deb -c dist/*.deb | grep -q "usr/share/nsx/stdlib/sync/nsx.toml"
+            rpm -qlp dist/*.rpm | grep -q "/usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md"
+            rpm -qlp dist/*.rpm | grep -q "/usr/bin/nsxd"
+            rpm -qlp dist/*.rpm | grep -q "/usr/share/nsx/stdlib/sync/nsx.toml"
+
+            rm -rf /tmp/nsx-tgz-smoke
+            mkdir -p /tmp/nsx-tgz-smoke
+            tar -xzf dist/nsx-*.tar.gz -C /tmp/nsx-tgz-smoke --strip-components=1
+            for b in nsx nsxc nsxd nsx-opt firtool; do
+              test -x "/tmp/nsx-tgz-smoke/bin/$b"
+              ldd "/tmp/nsx-tgz-smoke/bin/$b" || true
+              if ldd "/tmp/nsx-tgz-smoke/bin/$b" 2>&1 | grep -q "not found"; then
+                echo "Missing shared library for $b"
+                exit 1
+              fi
+              if readelf -d "/tmp/nsx-tgz-smoke/bin/$b" 2>/dev/null | grep -E "RPATH|RUNPATH" | grep -qE "(/home/runner|/home/ci|/opt/|/build)"; then
+                echo "Build/container RPATH leaked into $b"
+                exit 1
+              fi
+            done
+            python3 test/e2e/check_packaging_and_pages.py \
+              --installed-prefix /tmp/nsx-tgz-smoke \
+              --expected-version "${NSX_PKG_VERSION}" \
+              --require-firtool
           '
       - name: Smoke test .deb in clean ubuntu:24.04 container
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
-          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -ec '
+          set -euo pipefail
+          cid="$(docker run -d -v "$PWD/dist:/dist:ro" ubuntu:24.04 sleep 300)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker exec "$cid" bash -ec '
             set -euo pipefail
             rm -f /etc/dpkg/dpkg.cfg.d/excludes
             apt-get update
             apt-get install -y --no-install-recommends /dist/*.deb
             test -f /usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
+            test -f /usr/share/nsx/stdlib/README.md
+            test -f /usr/share/nsx/stdlib/sync/nsx.toml
             mkdir -p /tmp/demo_work && cd /tmp/demo_work
             nsx new demo && cd demo && nsx check && nsx fmt --check && nsx build
             grep -q "module main" target/demo.sv
+            cp -r /usr/share/nsx/stdlib/sync /tmp/demo_work/sync
+            cd /tmp/demo_work/sync && nsx verify --prove && nsx test
           '
+          python3 test/e2e/check_packaging_and_pages.py \
+            --expected-version "${NSX_PKG_VERSION}" \
+            --lsp-cmd docker exec -i "$cid" nsxd --stdio
       - name: Smoke test .rpm in clean fedora:41 container
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
-          docker run --rm -v "$PWD/dist:/dist:ro" fedora:41 bash -ec '
+          set -euo pipefail
+          cid="$(docker run -d -v "$PWD/dist:/dist:ro" fedora:41 sleep 300)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker exec "$cid" bash -ec '
             set -euo pipefail
             dnf install -y --setopt=tsflags= /dist/*.rpm
             test -f /usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
+            test -f /usr/share/nsx/stdlib/README.md
+            test -f /usr/share/nsx/stdlib/sync/nsx.toml
             mkdir -p /tmp/demo_work && cd /tmp/demo_work
             nsx new demo && cd demo && nsx check && nsx fmt --check && nsx build
             grep -q "module main" target/demo.sv
+            cp -r /usr/share/nsx/stdlib/sync /tmp/demo_work/sync
+            cd /tmp/demo_work/sync && nsx verify --prove && nsx test
           '
+          python3 test/e2e/check_packaging_and_pages.py \
+            --expected-version "${NSX_PKG_VERSION}" \
+            --lsp-cmd docker exec -i "$cid" nsxd --stdio
       - name: Upload Linux x86_64 packages
         uses: actions/upload-artifact@v7
         with:
@@ -239,7 +288,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
       - name: Install Ninja
@@ -259,30 +308,33 @@ jobs:
           mkdir -p .tools/circt
           tar -xzf /tmp/circt-static.tar.gz -C .tools/circt
           rm -f /tmp/circt-static.tar.gz
-      - name: Build and run CTest
+      - name: Build macOS toolchain binaries
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           export PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}/bin:$PATH"
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}" \
-            -DNSX_PACKAGE_VERSION="${{ needs.changes.outputs.version }}" \
+            -DNSX_PACKAGE_VERSION="${NSX_PKG_VERSION}" \
             -DNSX_EMBED_BUILD_PATHS=OFF \
             -DNSX_BUNDLE_FIRTOOL=ON
-          cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
-          ctest --test-dir build --output-on-failure
+          cmake --build build --target nsx nsxc nsxd nsx-opt
       - name: Create macOS .tar.gz package
         run: |
           cpack --config build/CPackConfig.cmake -G TGZ -B dist
           rm -rf dist/_CPack_Packages
           (cd dist && for f in *.tar.gz; do shasum -a 256 "$f" > "$f.sha256"; done)
           ls -la dist
-      - name: Smoke test macOS .tar.gz in clean environment
+      - name: Verify macOS package layout, RPATH hygiene, and binary startup
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           set -euo pipefail
-          rm -rf /tmp/nsx-macos-smoke /tmp/nsx-macos-work
-          mkdir -p /tmp/nsx-macos-smoke /tmp/nsx-macos-work
+          rm -rf /tmp/nsx-macos-smoke
+          mkdir -p /tmp/nsx-macos-smoke
           tar -xzf dist/nsx-*.tar.gz -C /tmp/nsx-macos-smoke --strip-components=1
-          for b in nsx nsxc nsx-opt firtool; do
+          for b in nsx nsxc nsxd nsx-opt firtool; do
             test -x "/tmp/nsx-macos-smoke/bin/$b"
             otool -L "/tmp/nsx-macos-smoke/bin/$b"
             if otool -L "/tmp/nsx-macos-smoke/bin/$b" | grep -q "/Users/runner"; then
@@ -294,20 +346,11 @@ jobs:
               exit 1
             fi
           done
-          for doc in LICENSE.md NOTICE.md README.md THIRD_PARTY_NOTICES.md; do
-            test -f "/tmp/nsx-macos-smoke/share/doc/nsx-lang/$doc"
-          done
-          env -i HOME="$HOME" PATH="/usr/bin:/bin" /bin/bash -ec '
-            cd /tmp/nsx-macos-work
-            /tmp/nsx-macos-smoke/bin/nsx --version
-            /tmp/nsx-macos-smoke/bin/nsxc --version
-            /tmp/nsx-macos-smoke/bin/nsx new demo
-            cd demo
-            /tmp/nsx-macos-smoke/bin/nsx check
-            /tmp/nsx-macos-smoke/bin/nsx fmt --check
-            /tmp/nsx-macos-smoke/bin/nsx build
-            grep -q "module main" target/demo.sv
-          '
+          python3 test/e2e/check_packaging_and_pages.py \
+            --installed-prefix /tmp/nsx-macos-smoke \
+            --expected-version "${NSX_PKG_VERSION}" \
+            --require-firtool \
+            --startup-only
       - name: Upload macOS arm64 package
         uses: actions/upload-artifact@v7
         with:
@@ -321,7 +364,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -358,8 +401,10 @@ jobs:
           7z x $zipPath "-o.tools/circt" -y | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item $zipPath -Force
-      - name: Build and run CTest
+      - name: Build Windows toolchain binaries
         shell: bash
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           set -euo pipefail
           export PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}/bin:$PATH"
@@ -368,11 +413,10 @@ jobs:
             -DCMAKE_C_COMPILER=cl \
             -DCMAKE_CXX_COMPILER=cl \
             -DCMAKE_PREFIX_PATH="$PWD/.tools/circt/${{ env.CIRCT_TAG }}" \
-            -DNSX_PACKAGE_VERSION="${{ needs.changes.outputs.version }}" \
+            -DNSX_PACKAGE_VERSION="${NSX_PKG_VERSION}" \
             -DNSX_EMBED_BUILD_PATHS=OFF \
             -DNSX_BUNDLE_FIRTOOL=ON
-          cmake --build build --target nsx nsxc nsx-opt nsx-unit-tests
-          ctest --test-dir build --output-on-failure
+          cmake --build build --target nsx nsxc nsxd nsx-opt
       - name: Create Windows .zip package
         shell: pwsh
         run: |
@@ -385,43 +429,25 @@ jobs:
             [System.IO.File]::WriteAllText("$($f.FullName).sha256", "$hash  $($f.Name)`n")
           }
           Get-ChildItem dist
-      - name: Smoke test Windows .zip in clean environment
+      - name: Verify Windows package layout and binary startup
         shell: pwsh
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
           $zip = Get-ChildItem dist\nsx-*.zip | Select-Object -First 1
           if (-not $zip) { throw "No Windows zip package found" }
           $smoke = Join-Path $env:RUNNER_TEMP "nsx-win-smoke"
-          $work = Join-Path $env:RUNNER_TEMP "nsx-win-work"
-          Remove-Item -Path $smoke, $work -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path $smoke -Recurse -Force -ErrorAction SilentlyContinue
           Expand-Archive -Path $zip.FullName -DestinationPath $smoke -Force
           $root = Get-ChildItem $smoke | Select-Object -First 1
-          foreach ($exe in @("nsx.exe", "nsxc.exe", "nsx-opt.exe", "firtool.exe")) {
-            if (-not (Test-Path (Join-Path $root.FullName "bin\$exe"))) { throw "Missing $exe" }
-          }
-          foreach ($doc in @("LICENSE.md", "NOTICE.md", "README.md", "THIRD_PARTY_NOTICES.md")) {
-            if (-not (Test-Path (Join-Path $root.FullName "share\doc\nsx-lang\$doc"))) { throw "Missing $doc" }
-          }
-          New-Item -ItemType Directory -Path $work -Force | Out-Null
-          Push-Location $work
-          # Restrict PATH to Windows System directories so companion tools resolve relocatably
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          $nsxExe = Join-Path $root.FullName "bin\nsx.exe"
-          & $nsxExe --version
+          if (-not $root) { throw "Extracted Windows zip archive is empty" }
+          python test/e2e/check_packaging_and_pages.py `
+            --installed-prefix $root.FullName `
+            --expected-version $env:NSX_PKG_VERSION `
+            --require-firtool `
+            --startup-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $nsxExe new demo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Set-Location demo
-          & $nsxExe check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $nsxExe fmt --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $nsxExe build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not ((Get-Content target\demo.sv -Raw) -match "module main")) {
-            throw "Expected module main in target\demo.sv"
-          }
-          Pop-Location
       - name: Upload Windows x86_64 package
         uses: actions/upload-artifact@v7
         with:
@@ -435,36 +461,58 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
-      packages: write
     steps:
+      - name: Validate Docker tag
+        shell: python
+        env:
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
+        run: |
+          import os
+          import re
+
+          DOCKER_TAG_RE = re.compile(r"^[0-9A-Za-z_][0-9A-Za-z_.-]{0,127}$")
+          docker_tag = os.environ.get("NSX_DOCKER_TAG", "")
+          if len(docker_tag) > 128 or not DOCKER_TAG_RE.fullmatch(docker_tag):
+              raise SystemExit(
+                  f"Invalid Docker tag (must match OCI tag format and <= 128 chars): {docker_tag!r}"
+              )
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4
       - name: Compute lowercase GHCR image name
         id: meta
+        env:
+          REPO_NAME: ${{ github.repository }}
         run: |
-          IMAGE=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE=$(printf '%s' "ghcr.io/${REPO_NAME}" | tr '[:upper:]' '[:lower:]')
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
       - name: Build OCI container image
         uses: docker/build-push-action@v7
         with:
           context: .
           load: true
-          tags: ${{ steps.meta.outputs.image }}:${{ needs.changes.outputs.version }}
+          tags: ${{ steps.meta.outputs.image }}:${{ needs.changes.outputs.docker_tag }}
           build-args: |
             NSX_VERSION=${{ needs.changes.outputs.version }}
           cache-from: type=gha,scope=nsx-docker
           cache-to: type=gha,mode=max,scope=nsx-docker
       - name: Smoke test Docker image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
         run: |
-          IMAGE="${{ steps.meta.outputs.image }}"
-          VERSION="${{ needs.changes.outputs.version }}"
-          docker run --rm "${IMAGE}:${VERSION}" nsx --version
-          docker run --rm "${IMAGE}:${VERSION}" bash -ec '
+          set -euo pipefail
+          test "$(docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsx --version | tr -d '\r')" = "nsx ${NSX_PKG_VERSION}"
+          test "$(docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsxc --version | tr -d '\r')" = "nsxc ${NSX_PKG_VERSION}"
+          test "$(docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsxd --version | tr -d '\r')" = "nsxd ${NSX_PKG_VERSION}"
+          docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" bash -ec '
             set -euo pipefail
             test -f /usr/local/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
+            test -f /usr/local/share/nsx/stdlib/README.md
+            test -f /usr/local/share/nsx/stdlib/sync/nsx.toml
             cd /workspace
             nsx new demo
             cd demo
@@ -472,30 +520,241 @@ jobs:
             nsx fmt --check
             nsx build
             grep -q "module main" target/demo.sv
+            cp -r /usr/local/share/nsx/stdlib/sync /workspace/sync_smoke
+            cd /workspace/sync_smoke
+            nsx verify --prove
+            nsx test
           '
-      - name: Log in to GHCR on release tags
+          python3 test/e2e/check_packaging_and_pages.py \
+            --expected-version "${NSX_PKG_VERSION}" \
+            --lsp-cmd docker run -i --rm "${IMAGE}:${NSX_DOCKER_TAG}" nsxd --stdio
+      - name: Cache ip-arch/NSLSamples checkout (Docker)
+        if: github.event_name != 'pull_request'
+        uses: actions/cache@v5
+        with:
+          path: /tmp/NSLSamples-${{ env.NSLSAMPLES_COMMIT }}
+          key: nslsamples-linux-${{ env.NSLSAMPLES_COMMIT }}
+      - name: Verify Docker image on NSLSamples (build + simulation)
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
+        run: |
+          ./scripts/test_package_nslsamples.sh \
+            --docker-image "${IMAGE}:${NSX_DOCKER_TAG}" \
+            --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator
+      - name: Export OCI image tar for gated release publish
         if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
+        run: |
+          mkdir -p /tmp/nsx-oci-export
+          docker save "${IMAGE}:${NSX_DOCKER_TAG}" \
+            -o /tmp/nsx-oci-export/nsx-oci-image.tar
+      - name: Upload OCI image artifact for gated release publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: nsx-oci-image-linux-amd64
+          path: /tmp/nsx-oci-export/nsx-oci-image.tar
+          if-no-files-found: error
+          retention-days: 5
+
+  package-vscode-vsix:
+    name: Package VS Code extension (.vsix)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: web
+      - name: Build @nsx/ui, package versioned .vsix, and smoke-test archive
+        env:
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            npm --prefix packages/ui ci
+            npm --prefix packages/ui run build
+            npm --prefix editors/vscode ci
+            npm --prefix editors/vscode run typecheck
+            npm --prefix editors/vscode run build
+            rm -rf dist
+            mkdir -p dist
+            node editors/vscode/scripts/package-vsix.mjs \
+              --version "${NSX_PKG_VERSION}" \
+              --out-dir dist
+            VSIX_FILE="dist/vscode-nsx-${NSX_PKG_VERSION}.vsix"
+            test -f "${VSIX_FILE}"
+            (cd dist && sha256sum "vscode-nsx-${NSX_PKG_VERSION}.vsix" > "vscode-nsx-${NSX_PKG_VERSION}.vsix.sha256")
+            python3 test/e2e/check_packaging_and_pages.py \
+              --verify-vsix "${VSIX_FILE}" \
+              --expected-version "${NSX_PKG_VERSION}"
+            ls -la dist
+          '
+      - name: Upload VS Code .vsix package
+        uses: actions/upload-artifact@v7
+        with:
+          name: nsx-packages-vscode-vsix
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  verify-nslsamples-packages:
+    name: Release gate - NSLSamples package build & simulation
+    needs: [changes, package-linux-x86_64]
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download Linux x86_64 packages
+        uses: actions/download-artifact@v8
+        with:
+          name: nsx-packages-linux-x86_64
+          path: dist
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: pkg-linux
+      - name: Cache ip-arch/NSLSamples checkout
+        uses: actions/cache@v5
+        with:
+          path: /tmp/NSLSamples-${{ env.NSLSAMPLES_COMMIT }}
+          key: nslsamples-linux-${{ env.NSLSAMPLES_COMMIT }}
+      - name: E2E build & simulate all 11 NSLSamples suites with installed .tar.gz package
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            TGZ_PKG="$(ls dist/nsx-*.tar.gz | head -n 1)"
+            ./scripts/test_package_nslsamples.sh \
+              --tarball "${TGZ_PKG}" \
+              --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+              --mode full \
+              --simulator verilator \
+              --summary-json /tmp/nslsamples-release-gate.json
+          '
+      - name: Verify installed .deb package in clean ubuntu:24.04 container on NSLSamples (build + simulation)
+        run: |
+          DEB_PKG="$(ls dist/nsx-*.deb | head -n 1)"
+          ./scripts/test_package_nslsamples.sh \
+            --deb "$DEB_PKG" \
+            --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator
+      - name: Verify installed .rpm package in clean fedora:41 container on NSLSamples (build + simulation)
+        run: |
+          RPM_PKG="$(ls dist/nsx-*.rpm | head -n 1)"
+          ./scripts/test_package_nslsamples.sh \
+            --rpm "$RPM_PKG" \
+            --samples-dir "/tmp/NSLSamples-${NSLSAMPLES_COMMIT}" \
+            --mode full \
+            --simulator verilator
+      - name: Write NSLSamples release gate summary
+        if: always()
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          report = Path("/tmp/nslsamples-release-gate.json")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not report.is_file() or not summary_path:
+              raise SystemExit(0)
+          data = json.loads(report.read_text(encoding="utf-8"))
+          inv = data["inventory"]
+          lines = [
+              "## NSLSamples Installed-Package Release Gate",
+              "",
+              f"- **Upstream**: `{data['repository']}` @ `{data['commit'][:12]}`",
+              f"- **Simulator**: `{data['simulator']}` (`mode={data['mode']}`)",
+              f"- **NSL inventory**: `{inv['covered_nsl_files']}/{inv['total_nsl_files']}` covered (`{inv['excluded_scratch_files']}` upstream scratch excluded)",
+              f"- **Cases**: `{data['compiled_passed']}/{data['total_cases']}` compiled, `{data['simulated_passed']}/{data['total_cases']}` simulated, `{data['failed_cases']}` failed (`{data['elapsed_sec']}s`)",
+          ]
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+      - name: Upload NSLSamples release gate report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nslsamples-release-gate-report
+          path: /tmp/nslsamples-release-gate.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  publish-docker:
+    name: Publish OCI image to GHCR
+    needs:
+      - changes
+      - package-linux-x86_64
+      - package-macos-arm64
+      - package-windows-x86_64
+      - package-docker
+      - package-vscode-vsix
+      - verify-nslsamples-packages
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Validate Docker tag
+        shell: python
+        env:
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
+        run: |
+          import os
+          import re
+
+          DOCKER_TAG_RE = re.compile(r"^[0-9A-Za-z_][0-9A-Za-z_.-]{0,127}$")
+          docker_tag = os.environ.get("NSX_DOCKER_TAG", "")
+          if len(docker_tag) > 128 or not DOCKER_TAG_RE.fullmatch(docker_tag):
+              raise SystemExit(
+                  f"Invalid Docker tag (must match OCI tag format and <= 128 chars): {docker_tag!r}"
+              )
+      - name: Download tested OCI image artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: nsx-oci-image-linux-amd64
+          path: /tmp/nsx-oci-export
+      - name: Load OCI image
+        run: docker load -i /tmp/nsx-oci-export/nsx-oci-image.tar
+      - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push OCI image to GHCR on release tags
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Push OCI image to GHCR
+        env:
+          REPO_NAME: ${{ github.repository }}
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
+          NSX_DOCKER_TAG: ${{ needs.changes.outputs.docker_tag }}
         run: |
-          IMAGE="${{ steps.meta.outputs.image }}"
-          VERSION="${{ needs.changes.outputs.version }}"
-          docker push "${IMAGE}:${VERSION}"
-          if [[ "$VERSION" != *-* ]]; then
-            docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"
+          IMAGE=$(printf '%s' "ghcr.io/${REPO_NAME}" | tr '[:upper:]' '[:lower:]')
+          docker push "${IMAGE}:${NSX_DOCKER_TAG}"
+          nsx_ver_no_meta="${NSX_PKG_VERSION%%+*}"
+          if [[ "${nsx_ver_no_meta}" != *-* ]]; then
+            docker tag "${IMAGE}:${NSX_DOCKER_TAG}" "${IMAGE}:latest"
             docker push "${IMAGE}:latest"
           fi
 
   publish-release:
     name: Publish GitHub Release assets
-    needs: [changes, package-linux-x86_64, package-macos-arm64, package-windows-x86_64, package-docker]
+    needs:
+      - changes
+      - package-linux-x86_64
+      - package-macos-arm64
+      - package-windows-x86_64
+      - package-docker
+      - package-vscode-vsix
+      - verify-nslsamples-packages
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -518,11 +777,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.changes.outputs.version }}
+          NSX_PKG_VERSION: ${{ needs.changes.outputs.version }}
         run: |
           set -euo pipefail
           prerelease_flag=()
-          if [[ "$VERSION" == *-* ]]; then
+          nsx_ver_no_meta="${NSX_PKG_VERSION%%+*}"
+          if [[ "${nsx_ver_no_meta}" == *-* ]]; then
             prerelease_flag+=(--prerelease)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -536,9 +796,18 @@ jobs:
 
   package-summary:
     name: NSX packaging
-    needs: [changes, package-linux-x86_64, package-macos-arm64, package-windows-x86_64, package-docker, publish-release]
+    needs:
+      - changes
+      - package-linux-x86_64
+      - package-macos-arm64
+      - package-windows-x86_64
+      - package-docker
+      - package-vscode-vsix
+      - verify-nslsamples-packages
+      - publish-docker
+      - publish-release
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Verify packaging jobs
         run: |
@@ -549,6 +818,9 @@ jobs:
             "${{ needs.package-macos-arm64.result }}" \
             "${{ needs.package-windows-x86_64.result }}" \
             "${{ needs.package-docker.result }}" \
+            "${{ needs.package-vscode-vsix.result }}" \
+            "${{ needs.verify-nslsamples-packages.result }}" \
+            "${{ needs.publish-docker.result }}" \
             "${{ needs.publish-release.result }}"; do
             if [[ "$res" != "success" && "$res" != "skipped" ]]; then
               echo "Unexpected job result: $res"

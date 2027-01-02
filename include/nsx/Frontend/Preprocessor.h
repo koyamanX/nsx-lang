@@ -5,15 +5,25 @@
 #include "nsx/Frontend/Diagnostic.h"
 
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace nsx::fe {
 
 struct PreprocessorOptions {
+  PreprocessorOptions();
+  ~PreprocessorOptions();
+  PreprocessorOptions(const PreprocessorOptions &);
+  PreprocessorOptions &operator=(const PreprocessorOptions &);
+  PreprocessorOptions(PreprocessorOptions &&) noexcept;
+  PreprocessorOptions &operator=(PreprocessorOptions &&) noexcept;
+
   std::vector<std::string> includeDirs;
   std::vector<std::pair<std::string, std::string>> defines;
   std::vector<std::string> undefs;
+  std::unordered_map<std::string, std::string> virtualFiles;
+  CompatMode compatMode = CompatMode::Strict;
 };
 
 struct SourceLineOrigin {
@@ -22,9 +32,12 @@ struct SourceLineOrigin {
 };
 
 struct PreprocessResult {
-  bool used = false;
   std::string text;
+  std::string ioErrorMessage;
   std::vector<SourceLineOrigin> lineOrigins;
+  std::vector<std::string> includedFiles;
+  bool used = false;
+  bool hadIoError = false;
 };
 
 PreprocessResult preprocessSource(const std::string &filename,

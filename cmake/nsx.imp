@@ -1,0 +1,43 @@
+[
+  # SPDX-License-Identifier: Apache-2.0
+  # NSX / LLVM / MLIR / CIRCT mapping rules for include-what-you-use (iwyu).
+  # Regexes match both quoted ("...") and system angle-bracket (<...>) forms.
+
+  # Map CMake-generated Version.h.inc and TableGen-generated .h.inc / .cpp.inc files to their public headers.
+  { "include": [ "@[<\"]nsx/Version\\.h\\.inc[>\"]", "private", "\"nsx/Version.h\"", "public" ] },
+  { "include": [ "@[<\"]nsx/Dialect/NSX/NSXDialect\\.(h|cpp)\\.inc[>\"]", "private", "\"nsx/Dialect/NSX/NSXDialect.h\"", "public" ] },
+  { "include": [ "@[<\"]nsx/Dialect/NSX/NSXTypes\\.(h|cpp)\\.inc[>\"]", "private", "\"nsx/Dialect/NSX/NSXOps.h\"", "public" ] },
+  { "include": [ "@[<\"]nsx/Dialect/NSX/NSX\\.(h|cpp)\\.inc[>\"]", "private", "\"nsx/Dialect/NSX/NSXOps.h\"", "public" ] },
+
+  { "include": [ "@[<\"]circt/Dialect/Comb/CombDialect\\.h\\.inc[>\"]", "private", "\"circt/Dialect/Comb/CombDialect.h\"", "public" ] },
+  { "include": [ "@[<\"]circt/Dialect/Comb/Comb(Ops|Enums|Attributes|Types)?\\.h\\.inc[>\"]", "private", "\"circt/Dialect/Comb/CombOps.h\"", "public" ] },
+
+  { "include": [ "@[<\"]circt/Dialect/HW/HWDialect\\.h\\.inc[>\"]", "private", "\"circt/Dialect/HW/HWDialect.h\"", "public" ] },
+  { "include": [ "@[<\"]circt/Dialect/HW/HW(Attributes|Enums)\\.h\\.inc[>\"]", "private", "\"circt/Dialect/HW/HWAttributes.h\"", "public" ] },
+  { "include": [ "@[<\"]circt/Dialect/HW/HWTypes\\.h\\.inc[>\"]", "private", "\"circt/Dialect/HW/HWTypes.h\"", "public" ] },
+  { "include": [ "@[<\"]circt/Dialect/HW/HW(Ops)?\\.h\\.inc[>\"]", "private", "\"circt/Dialect/HW/HWOps.h\"", "public" ] },
+
+  { "include": [ "@[<\"]circt/Dialect/Seq/SeqDialect\\.h\\.inc[>\"]", "private", "\"circt/Dialect/Seq/SeqDialect.h\"", "public" ] },
+  { "include": [ "@[<\"]circt/Dialect/Seq/Seq(Ops|Enums|Attributes|Types)?\\.h\\.inc[>\"]", "private", "\"circt/Dialect/Seq/SeqOps.h\"", "public" ] },
+
+  { "include": [ "@[<\"]circt/Dialect/SV/SVDialect\\.h\\.inc[>\"]", "private", "\"circt/Dialect/SV/SVDialect.h\"", "public" ] },
+  { "include": [ "@[<\"]circt/Dialect/SV/SV(Attributes|Enums)\\.h\\.inc[>\"]", "private", "\"circt/Dialect/SV/SVAttributes.h\"", "public" ] },
+  { "include": [ "@[<\"]circt/Dialect/SV/SVTypes\\.h\\.inc[>\"]", "private", "\"circt/Dialect/SV/SVTypes.h\"", "public" ] },
+  { "include": [ "@[<\"]circt/Dialect/SV/SV(Ops)?\\.h\\.inc[>\"]", "private", "\"circt/Dialect/SV/SVOps.h\"", "public" ] },
+
+  { "include": [ "@[<\"]mlir/IR/BuiltinOps\\.h\\.inc[>\"]", "private", "\"mlir/IR/BuiltinOps.h\"", "public" ] },
+  { "include": [ "@[<\"]mlir/IR/BuiltinAttributes\\.h\\.inc[>\"]", "private", "\"mlir/IR/BuiltinAttributes.h\"", "public" ] },
+  { "include": [ "@[<\"]mlir/IR/BuiltinTypes\\.h\\.inc[>\"]", "private", "\"mlir/IR/BuiltinTypes.h\"", "public" ] },
+  { "include": [ "@[<\"]mlir/IR/BuiltinDialect\\.h\\.inc[>\"]", "private", "\"mlir/IR/BuiltinDialect.h\"", "public" ] },
+
+  # Allow quoted "..." includes for public LLVM / MLIR / CIRCT .h headers even when SDK paths are -isystem.
+  { "include": [ "@<(llvm|mlir|circt)/([^>]+\\.h)>", "public", "\"$1/$2\"", "public" ] },
+
+  # Map Bitwuzla sub-headers to the canonical C++ umbrella header.
+  { "include": [ "@[<\"]bitwuzla/(enums|option)\\.h[>\"]", "private", "<bitwuzla/cpp/bitwuzla.h>", "public" ] },
+  { "include": [ "@\"bitwuzla/cpp/bitwuzla\\.h\"", "private", "<bitwuzla/cpp/bitwuzla.h>", "public" ] },
+
+  # Fix LLVM forward-declaration and libstdc++ std::nullptr_t attribution quirks.
+  { "symbol": [ "llvm::SmallVectorImpl", "private", "\"llvm/ADT/SmallVector.h\"", "public" ] },
+  { "symbol": [ "std::nullptr_t", "private", "<cstddef>", "public" ] }
+]

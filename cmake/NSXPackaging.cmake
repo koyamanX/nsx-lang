@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 if(NOT NSX_EMBED_BUILD_PATHS)
-  foreach(_nsx_tgt IN ITEMS nsx nsxc nsx-opt)
+  foreach(_nsx_tgt IN ITEMS nsx nsxc nsx-opt nsxd)
     if(TARGET ${_nsx_tgt})
       set_target_properties(${_nsx_tgt} PROPERTIES
         BUILD_RPATH ""
@@ -44,6 +44,42 @@ install(FILES
   "${CMAKE_SOURCE_DIR}/README.md"
   "${CMAKE_BINARY_DIR}/packaging/THIRD_PARTY_NOTICES.md"
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+)
+
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/stdlib/"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/stdlib"
+  PATTERN "target" EXCLUDE
+  PATTERN "build" EXCLUDE
+  PATTERN "__pycache__" EXCLUDE
+  PATTERN "*.pyc" EXCLUDE
+  PATTERN ".DS_Store" EXCLUDE
+)
+
+install(DIRECTORY
+  "${CMAKE_SOURCE_DIR}/editors/vim"
+  "${CMAKE_SOURCE_DIR}/editors/emacs"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/editors"
+  PATTERN "__pycache__" EXCLUDE
+  PATTERN "*.elc" EXCLUDE
+  PATTERN ".DS_Store" EXCLUDE
+)
+
+install(DIRECTORY
+  "${CMAKE_SOURCE_DIR}/.skills/nsx-design"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/skills"
+  PATTERN ".DS_Store" EXCLUDE
+)
+
+install(DIRECTORY
+  "${CMAKE_SOURCE_DIR}/packaging/ai/plugins/nsx/"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/plugins/nsx"
+  PATTERN ".DS_Store" EXCLUDE
+)
+
+install(DIRECTORY
+  "${CMAKE_SOURCE_DIR}/.skills/nsx-design"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/plugins/nsx/skills"
+  PATTERN ".DS_Store" EXCLUDE
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

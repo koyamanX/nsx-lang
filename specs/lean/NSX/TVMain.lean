@@ -9,7 +9,7 @@ import NSX.SVParser
 # NSX Translation Validator & SV シミュレータ (`nsx-tv`)
 
 1. `--prove <core.json> <generated.sv> <trace.json> --out-lean <TV_Mod.lean>`:
-   `firtool` が出力した実際の `.sv` をパースし、全出力・全レジスタについて
+   `firtool` または `-O0` が出力した実際の `.sv` をパースし、全出力・全レジスタについて
    `∀ regs inputs rst, svFunc ... = coreFunc ...` を Lean 4 カーネル (`bv_decide`) で証明・検査する。
 2. `--sim <generated.sv> <core.json> <request.json>`:
    パースした `.sv` 上で適合試験アクション列 (`drive`, `reset`, `tick`, `sample`) を実行し JSON 結果を出力する。
@@ -20,9 +20,53 @@ open NSX.CoreIR
 open NSX.SV
 open NSX.SVParser
 
+/-- Sanitizes a design signal name into a Lean binder starting with `"v_"`.
+    Note: SSA temporaries use `"tv_ssa_"` so they are guaranteed disjoint from all `"v_"` binders. -/
 private def sanitizeIdent (s : String) : String :=
   let cleaned := s.map fun c => if c.isAlphanum || c == '_' then c else '_'
   "v_" ++ cleaned
+
+private partial def allocDisjointIdent (base : String) (used : List String) (k : Nat := 0) : String :=
+  let cand := if k == 0 then base else s!"{base}__{k}"
+  if !used.contains cand then cand
+  else allocDisjointIdent base used (k + 1)
+
+private def buildDisjointIdentMap (rawNames : List String) : (String → String) × List String :=
+  let (pairs, used) := rawNames.foldl (fun (accPairs, accUsed) raw =>
+    if accPairs.any (·.1 == raw) then (accPairs, accUsed)
+    else
+      let fresh := allocDisjointIdent (sanitizeIdent raw) accUsed
+      ((raw, fresh) :: accPairs, fresh :: accUsed)) ([], [])
+  let fn : String → String := fun nm =>
+    (pairs.find? (·.1 == nm)).map (·.2) |>.getD (sanitizeIdent nm)
+  (fn, used)
+
+private partial def validateCoreExpr2State (e : CoreIR.Expr) : Except String Unit := do
+  match e with
+  | .const _ _ _ hasZ _ hasX =>
+    if hasZ || hasX then
+      throw "CoreIR 4-state X/Z constant cannot be proved in 2-state BitVec mode"
+  | .input _ _ | .wire _ _ | .reg _ _ => pure ()
+  | .resize _ _ arg | .slice _ _ _ arg | .notOp _ arg | .reduceOp _ arg =>
+    validateCoreExpr2State arg
+  | .bitSel _ a b | .binOp _ _ a b | .cmpOp _ a b =>
+    validateCoreExpr2State a
+    validateCoreExpr2State b
+  | .mux _ c t f =>
+    validateCoreExpr2State c
+    validateCoreExpr2State t
+    validateCoreExpr2State f
+  | .concat _ args =>
+    for a in args do validateCoreExpr2State a
+  | .memRead _ nm _ =>
+    throw s!"CoreIR memory read '{nm}' is not supported in 2-state BitVec proof mode"
+  | .resolve _ _ =>
+    throw "CoreIR 4-state tri-state resolution is not supported in 2-state BitVec proof mode"
+
+private def validateCoreGuarded2State (gvs : List CoreIR.GuardedValue) : Except String Unit := do
+  for gv in gvs do
+    validateCoreExpr2State gv.guard
+    validateCoreExpr2State gv.value
 
 private partial def coreExprToLeanBV (envNameMap : String → String) (e : CoreIR.Expr) : String :=
   match e with
@@ -33,9 +77,7 @@ private partial def coreExprToLeanBV (envNameMap : String → String) (e : CoreI
   | .resize w isSigned arg =>
     let aw := arg.width
     let inner := coreExprToLeanBV envNameMap arg
-    if aw == w then inner
-    else if isSigned then s!"(BitVec.signExtend {w} ({inner}))"
-    else s!"(BitVec.setWidth {w} ({inner}))"
+    SV.emitResizeBV isSigned aw w inner
   | .slice _ msb lsb arg =>
     let inner := coreExprToLeanBV envNameMap arg
     if msb ≥ lsb then
@@ -79,8 +121,12 @@ private partial def coreExprToLeanBV (envNameMap : String → String) (e : CoreI
     | _ => s!"0#{w}"
   | .notOp _ arg => s!"(~~~({coreExprToLeanBV envNameMap arg}))"
   | .cmpOp pred lhs rhs =>
-    let ls := coreExprToLeanBV envNameMap lhs
-    let rs := coreExprToLeanBV envNameMap rhs
+    let lw := lhs.width
+    let rw := rhs.width
+    let cmpW := Nat.max lw rw
+    let isSigCmp := (pred == "slt" || pred == "sle" || pred == "sgt" || pred == "sge")
+    let ls := SV.emitResizeBV isSigCmp lw cmpW (coreExprToLeanBV envNameMap lhs)
+    let rs := SV.emitResizeBV isSigCmp rw cmpW (coreExprToLeanBV envNameMap rhs)
     let condStr := match pred with
       | "eq" => s!"({ls}) == ({rs})"
       | "ne" => s!"({ls}) != ({rs})"
@@ -88,6 +134,10 @@ private partial def coreExprToLeanBV (envNameMap : String → String) (e : CoreI
       | "ule" => s!"BitVec.ule ({ls}) ({rs})"
       | "ugt" => s!"BitVec.ult ({rs}) ({ls})"
       | "uge" => s!"BitVec.ule ({rs}) ({ls})"
+      | "slt" => s!"BitVec.slt ({ls}) ({rs})"
+      | "sle" => s!"BitVec.sle ({ls}) ({rs})"
+      | "sgt" => s!"BitVec.slt ({rs}) ({ls})"
+      | "sge" => s!"BitVec.sle ({rs}) ({ls})"
       | _ => "false"
     s!"(if {condStr} then 1#1 else 0#1)"
   | .reduceOp kind arg =>
@@ -114,16 +164,17 @@ private def coreGuardedToLeanBV (envNameMap : String → String) (w : Nat) : Lis
   | [] => s!"0#{w}"
   | [gv] =>
     match gv.guard with
-    | .const _ "1" _ false => coreExprToLeanBV envNameMap gv.value
+    | .const _ "1" _ false _ false =>
+      SV.emitSetWidth gv.value.width w (coreExprToLeanBV envNameMap gv.value)
     | _ =>
       let gs := coreExprToLeanBV envNameMap gv.guard
       let gw := gv.guard.width
-      let vs := coreExprToLeanBV envNameMap gv.value
+      let vs := SV.emitSetWidth gv.value.width w (coreExprToLeanBV envNameMap gv.value)
       s!"(if ({gs}) != 0#{gw} then ({vs}) else 0#{w})"
   | gv :: rest =>
     let gs := coreExprToLeanBV envNameMap gv.guard
     let gw := gv.guard.width
-    let vs := coreExprToLeanBV envNameMap gv.value
+    let vs := SV.emitSetWidth gv.value.width w (coreExprToLeanBV envNameMap gv.value)
     s!"(if ({gs}) != 0#{gw} then ({vs}) else ({coreGuardedToLeanBV envNameMap w rest}))"
 
 private def coreRegNextToLeanBV (cfg : CoreIR.CompileConfig) (envNameMap : String → String)
@@ -136,7 +187,7 @@ private def coreRegNextToLeanBV (cfg : CoreIR.CompileConfig) (envNameMap : Strin
       r.writes.foldr (fun wr acc =>
         let gs := coreExprToLeanBV envNameMap wr.guard
         let gw := wr.guard.width
-        let vs := coreExprToLeanBV envNameMap wr.value
+        let vs := SV.emitSetWidth wr.value.width r.width (coreExprToLeanBV envNameMap wr.value)
         s!"(if ({gs}) != 0#{gw} then ({vs}) else ({acc}))") regSelf
   if r.hasInit then
     let rstRef := envNameMap cfg.resetName
@@ -148,24 +199,459 @@ private def coreRegNextToLeanBV (cfg : CoreIR.CompileConfig) (envNameMap : Strin
   else
     writesStr
 
-private partial def extractSVRegNext (svMod : SVModule) (widths : String → Nat) (rename : String → String)
-    (regTarget : String) (st : SVStmt) (fallback : String) : String :=
+/-- Emits a slice-update `BitVec tw` expression matching `spliceVec4Slice`, clipping
+    partially overlapping slices and leaving `cur` unchanged for out-of-range slices (`lo ≥ tw`). -/
+private def emitSpliceSliceBV (tw msb lsb : Nat) (cur seg : String) : String :=
+  let hi := Nat.max msb lsb
+  let lo := Nat.min msb lsb
+  if tw == 0 || lo ≥ tw then
+    cur
+  else
+    let effHi := Nat.min hi (tw - 1)
+    let keepLen := effHi - lo + 1
+    let fullSegW := hi - lo + 1
+    let segClip :=
+      if keepLen == fullSegW then seg
+      else s!"(BitVec.extractLsb' 0 {keepLen} ({seg}))"
+    if lo == 0 && effHi + 1 == tw then
+      segClip
+    else if effHi + 1 == tw && lo > 0 then
+      s!"(({segClip}) ++ (BitVec.extractLsb' 0 {lo} ({cur})))"
+    else if effHi + 1 < tw && lo == 0 then
+      s!"((BitVec.extractLsb' {effHi + 1} {tw - (effHi + 1)} ({cur})) ++ ({segClip}))"
+    else
+      s!"((BitVec.extractLsb' {effHi + 1} {tw - (effHi + 1)} ({cur})) ++ ({segClip}) ++ (BitVec.extractLsb' 0 {lo} ({cur})))"
+
+private partial def extractSVRegNext (svMod : SVModule) (widths : String → Nat)
+    (isDriven2State : String → Bool) (rename : String → String)
+    (regTarget : String) (st : SVStmt) (fallback : String) : Except String String := do
+  let im := svMod.isMem
+  let isig := svMod.isSignedIdent
   match st with
   | .nonblock target rhs =>
-    if target == regTarget then rhs.toLeanBV widths rename (widths regTarget)
-    else fallback
+    if target == regTarget then
+      rhs.validate2State widths im isig isDriven2State
+      return rhs.toLeanBVForTarget widths rename (widths regTarget) im isig
+    else
+      return fallback
+  | .nonblockSlice target msb lsb rhs =>
+    if target != regTarget then
+      return fallback
+    else
+      rhs.validate2State widths im isig isDriven2State
+      let tw := widths regTarget
+      let hi := Nat.max msb lsb
+      let lo := Nat.min msb lsb
+      let sw := hi - lo + 1
+      let seg := rhs.toLeanBVForTarget widths rename sw im isig
+      return emitSpliceSliceBV tw msb lsb fallback seg
   | .block stmts =>
-    stmts.foldl (fun acc sub => extractSVRegNext svMod widths rename regTarget sub acc) fallback
+    stmts.foldlM (fun acc sub => extractSVRegNext svMod widths isDriven2State rename regTarget sub acc) fallback
   | .ifElse cond tS fS? =>
-    let cw := cond.selfWidth widths
-    let cs := cond.toLeanBV widths rename cw
-    let tExpr := extractSVRegNext svMod widths rename regTarget tS fallback
-    let fExpr := match fS? with
-      | some fS => extractSVRegNext svMod widths rename regTarget fS fallback
-      | none => fallback
-    if tExpr == fallback && fExpr == fallback then fallback
-    else s!"(if ({cs}) != 0#{cw} then ({tExpr}) else ({fExpr}))"
-  | .regBlock _ _ | .memNonblock _ _ _ | .memBlock _ _ _ | .noop => fallback
+    let tExpr ← extractSVRegNext svMod widths isDriven2State rename regTarget tS fallback
+    let fExpr ← match fS? with
+      | some fS => extractSVRegNext svMod widths isDriven2State rename regTarget fS fallback
+      | none => pure fallback
+    if tExpr == fallback && fExpr == fallback then
+      return fallback
+    else
+      cond.validate2State widths im isig isDriven2State
+      let cw := cond.selfWidth widths im
+      let cs := cond.toLeanBVForTarget widths rename cw im isig
+      return s!"(if ({cs}) != 0#{cw} then ({tExpr}) else ({fExpr}))"
+  | .forLoop _ _ _ _ _ =>
+    throw "sequential 'for' loop in clocked always block is not supported for 2-state proof extraction"
+  | .regBlock target _ | .regSliceBlock target _ _ _ | .regDynBitBlock target _ _ =>
+    if target == regTarget then
+      throw s!"blocking assignment to register '{regTarget}' in clocked always block is not supported in 2-state proof extraction"
+    else
+      return fallback
+  | .memNonblock _ _ _ | .memBlock _ _ _ | .noop =>
+    return fallback
+
+private structure SymCombState where
+  lets : Array String := #[]
+  env : List (String × String) := []
+  constEnv : CoreIR.Env4 := []
+  nextId : Nat := 0
+
+private def SymCombState.lookup (st : SymCombState) (baseRename : String → String) (nm : String) : String :=
+  (st.env.find? (·.1 == nm)).map (·.2) |>.getD (baseRename nm)
+
+private def SymCombState.isSignalBound (st : SymCombState) (baseDriven : String → Bool) (nm : String) : Bool :=
+  st.env.any (·.1 == nm) || baseDriven nm
+
+private def SymCombState.bindTemp (st : SymCombState) (w : Nat) (rhs : String) : (String × SymCombState) :=
+  let ssa := s!"tv_ssa_{st.nextId}"
+  let line := s!"  let {ssa} : BitVec {w} := {rhs}"
+  (ssa, { st with lets := st.lets.push line, nextId := st.nextId + 1 })
+
+private def SymCombState.setConstOpt (st : SymCombState) (nm : String) (cv? : Option Vec4) : SymCombState :=
+  let filtered := st.constEnv.filter (·.1 != nm)
+  match cv? with
+  | some cv => { st with constEnv := (nm, cv) :: filtered }
+  | none => { st with constEnv := filtered }
+
+private def SymCombState.bindVar (st : SymCombState) (nm : String) (w : Nat) (rhs : String)
+    (cv? : Option Vec4 := none) : SymCombState :=
+  let (ssa, st1) := st.bindTemp w rhs
+  let st2 := { st1 with env := (nm, ssa) :: st1.env.filter (·.1 != nm) }
+  st2.setConstOpt nm cv?
+
+private partial def exprAllIdentsInConstEnv (isMem : String → Bool) (cenv : CoreIR.Env4) : SVExpr → Bool
+  | .lit _ _ zv xv _ => zv == "0" && xv == "0"
+  | .fillLit ch => ch == '0' || ch == '1'
+  | .ident nm => !isMem nm && cenv.any (·.1 == nm)
+  | .signedCast a | .unsignedCast a | .widthCast _ a | .unary _ a | .rep _ a =>
+    exprAllIdentsInConstEnv isMem cenv a
+  | .bitSel b _ | .slice b _ _ =>
+    let memBase := match b with | .ident nm => isMem nm | _ => false
+    !memBase && exprAllIdentsInConstEnv isMem cenv b
+  | .dynBitSel b i =>
+    let memBase := match b with | .ident nm => isMem nm | _ => false
+    !memBase && exprAllIdentsInConstEnv isMem cenv b && exprAllIdentsInConstEnv isMem cenv i
+  | .concat es => es.all (exprAllIdentsInConstEnv isMem cenv)
+  | .bin _ l r => exprAllIdentsInConstEnv isMem cenv l && exprAllIdentsInConstEnv isMem cenv r
+  | .ternary c t f =>
+    exprAllIdentsInConstEnv isMem cenv c &&
+    exprAllIdentsInConstEnv isMem cenv t &&
+    exprAllIdentsInConstEnv isMem cenv f
+
+private def tryEvalConst2State (widths : String → Nat) (isMem isSignedId : String → Bool)
+    (cenv : CoreIR.Env4) (targetW : Nat) (e : SVExpr) : Option Vec4 :=
+  if !exprAllIdentsInConstEnv isMem cenv e then none
+  else
+    let v := e.eval4Target widths cenv targetW isMem isSignedId
+    if v.toNat?.isSome then some v else none
+
+private partial def symExecCombStmt (svMod : SVModule) (widths : String → Nat)
+    (baseDriven : String → Bool) (baseRename : String → String)
+    (st : SymCombState) : SVStmt → Except String SymCombState
+  | .noop => pure st
+  | .block stmts =>
+    stmts.foldlM (symExecCombStmt svMod widths baseDriven baseRename) st
+  | .regBlock target rhs => do
+    if svMod.staticInitVars.contains target && !(st.env.any (·.1 == target)) then
+      throw s!"static-initialized local variable '{target}' cannot be used in 2-state combinational proof"
+    let im := svMod.isMem
+    let isig := svMod.isSignedIdent
+    rhs.validate2State widths im isig (st.isSignalBound baseDriven)
+    let tw := widths target
+    let valStr := rhs.toLeanBVForTarget widths (st.lookup baseRename) tw im isig
+    let cv? := tryEvalConst2State widths im isig st.constEnv tw rhs
+    return st.bindVar target tw valStr cv?
+  | .regSliceBlock target msb lsb rhs => do
+    if svMod.staticInitVars.contains target && !(st.env.any (·.1 == target)) then
+      throw s!"static-initialized local variable '{target}' cannot be used in 2-state combinational proof"
+    if !(st.isSignalBound baseDriven target) then
+      throw s!"partial slice assignment to uninitialized combinational signal '{target}' in 2-state proof"
+    let im := svMod.isMem
+    let isig := svMod.isSignedIdent
+    rhs.validate2State widths im isig (st.isSignalBound baseDriven)
+    let tw := widths target
+    let hi := Nat.max msb lsb
+    let lo := Nat.min msb lsb
+    let sw := hi - lo + 1
+    let seg := rhs.toLeanBVForTarget widths (st.lookup baseRename) sw im isig
+    let cur := st.lookup baseRename target
+    let merged := emitSpliceSliceBV tw msb lsb cur seg
+    let cv? :=
+      match st.constEnv.find? (·.1 == target), tryEvalConst2State widths im isig st.constEnv sw rhs with
+      | some (_, curV), some segV =>
+        let nxtV := spliceVec4Slice curV tw msb lsb segV
+        if nxtV.toNat?.isSome then some nxtV else none
+      | _, _ =>
+        if lo == 0 && hi + 1 ≥ tw then
+          (tryEvalConst2State widths im isig st.constEnv sw rhs).map fun v => Vec4.resizeUnsigned v tw
+        else none
+    return st.bindVar target tw merged cv?
+  | .regDynBitBlock target idx rhs => do
+    if svMod.staticInitVars.contains target && !(st.env.any (·.1 == target)) then
+      throw s!"static-initialized local variable '{target}' cannot be used in 2-state combinational proof"
+    if !(st.isSignalBound baseDriven target) then
+      throw s!"dynamic bit assignment to uninitialized combinational signal '{target}' in 2-state proof"
+    let im := svMod.isMem
+    let isig := svMod.isSignedIdent
+    idx.validate2State widths im isig (st.isSignalBound baseDriven)
+    rhs.validate2State widths im isig (st.isSignalBound baseDriven)
+    let tw := widths target
+    let rb := rhs.toLeanBVForTarget widths (st.lookup baseRename) 1 im isig
+    let cur := st.lookup baseRename target
+    let idxSig := idx.isSignedExpr isig im
+    match tryEvalConst2State widths im isig st.constEnv (idx.selfWidth widths im) idx with
+    | some idxV =>
+      let bIdx? : Option Nat :=
+        if idxSig then
+          match Vec4.toSignedInt? idxV with
+          | some z => if z < 0 then none else some z.toNat
+          | none => none
+        else idxV.toNat?
+      match bIdx? with
+      | none => return st
+      | some bIdx =>
+        if bIdx ≥ tw then return st
+        else
+          let merged := emitSpliceSliceBV tw bIdx bIdx cur rb
+          let cv? :=
+            match st.constEnv.find? (·.1 == target), tryEvalConst2State widths im isig st.constEnv 1 rhs with
+            | some (_, curV), some rhsV =>
+              let nxtV := spliceVec4DynBit curV tw idxV idxSig (rhsV.headD Bit4.B0)
+              if nxtV.toNat?.isSome then some nxtV else none
+            | _, _ => none
+          return st.bindVar target tw merged cv?
+    | none =>
+      let iw := idx.selfWidth widths im
+      let cmpW := Nat.max (iw + 1) (Nat.log2 tw + 2)
+      let rawIdx := idx.toLeanBVForTarget widths (st.lookup baseRename) iw im isig
+      let extIdx := SV.emitResizeBV idxSig iw cmpW rawIdx
+      let (idxSsa, st1) := st.bindTemp cmpW extIdx
+      let bits := (List.range tw).reverse.map fun k =>
+        s!"(if ({idxSsa}) == {k}#{cmpW} then ({rb}) else (BitVec.extractLsb' {k} 1 ({cur})))"
+      let merged := match bits with
+        | [] => "0#1"
+        | hd :: tl => tl.foldl (fun acc b => s!"({acc} ++ {b})") hd
+      return st1.bindVar target tw merged none
+  | .ifElse cond tS fS? => do
+    let im := svMod.isMem
+    let isig := svMod.isSignedIdent
+    cond.validate2State widths im isig (st.isSignalBound baseDriven)
+    let cw := cond.selfWidth widths im
+    match tryEvalConst2State widths im isig st.constEnv cw cond with
+    | some cv =>
+      if Vec4.truth cv == Bit4.B1 then
+        symExecCombStmt svMod widths baseDriven baseRename st tS
+      else
+        match fS? with
+        | some fs => symExecCombStmt svMod widths baseDriven baseRename st fs
+        | none => return st
+    | none =>
+      let cs := cond.toLeanBVForTarget widths (st.lookup baseRename) cw im isig
+      let (cVar, stCond) := st.bindTemp cw cs
+      let stT ← symExecCombStmt svMod widths baseDriven baseRename stCond tS
+      let stF ← match fS? with
+        | some fs =>
+          symExecCombStmt svMod widths baseDriven baseRename
+            { stT with env := stCond.env, constEnv := stCond.constEnv } fs
+        | none =>
+          pure { stT with env := stCond.env, constEnv := stCond.constEnv }
+      let allKeys := (stT.env.map (·.1) ++ stF.env.map (·.1)).foldl
+        (fun acc k => if acc.contains k then acc else acc ++ [k]) []
+      allKeys.foldlM (fun curSt k => do
+        if !(stT.isSignalBound baseDriven k) || !(stF.isSignalBound baseDriven k) then
+          throw s!"combinational signal '{k}' is not assigned on all branches (inferred latch)"
+        let vt := stT.lookup baseRename k
+        let vf := stF.lookup baseRename k
+        let mergedConst? :=
+          match stT.constEnv.find? (·.1 == k), stF.constEnv.find? (·.1 == k) with
+          | some (_, cvT), some (_, cvF) => if cvT == cvF then some cvT else none
+          | _, _ => none
+        if vt == vf then
+          let s1 := { curSt with env := (k, vt) :: curSt.env.filter (·.1 != k) }
+          return s1.setConstOpt k mergedConst?
+        else
+          return curSt.bindVar k (widths k)
+            s!"(if ({cVar}) != 0#{cw} then ({vt}) else ({vf}))" mergedConst?)
+        { stF with env := stCond.env, constEnv := stCond.constEnv }
+  | .forLoop varName initExpr cond stepStmt body => do
+    let im := svMod.isMem
+    let isig := svMod.isSignedIdent
+    let stInit ← symExecCombStmt svMod widths baseDriven baseRename st (.regBlock varName initExpr)
+    let rec unroll (fuel : Nat) (curSt : SymCombState) : Except String SymCombState := do
+      cond.validate2State widths im isig (curSt.isSignalBound baseDriven)
+      let cw := cond.selfWidth widths im
+      let some cv := tryEvalConst2State widths im isig curSt.constEnv cw cond
+        | throw "combinational 'for' loop condition is not a compile-time 2-state constant"
+      match Vec4.truth cv with
+      | Bit4.B0 => return curSt
+      | Bit4.B1 =>
+        match fuel with
+        | 0 => throw "combinational 'for' loop exceeded 1024-iteration unroll bound while condition remained true"
+        | fuel' + 1 =>
+          let stBody ← symExecCombStmt svMod widths baseDriven baseRename curSt body
+          let stStep ← symExecCombStmt svMod widths baseDriven baseRename stBody stepStmt
+          unroll fuel' stStep
+      | _ => throw "combinational 'for' loop condition evaluated to unknown (X/Z)"
+    unroll 1024 stInit
+  | .nonblock target _ | .nonblockSlice target _ _ _ =>
+    throw s!"nonblocking assignment to '{target}' inside combinational block is not supported in 2-state proof"
+  | .memNonblock target _ _ | .memBlock target _ _ =>
+    throw s!"memory assignment to '{target}' inside combinational block is not supported in 2-state proof"
+
+private partial def collectSVExprReads (e : SVExpr) (acc : List String) : List String :=
+  let add (nm : String) (xs : List String) : List String :=
+    if xs.contains nm then xs else xs ++ [nm]
+  match e with
+  | .lit _ _ _ _ _ | .fillLit _ => acc
+  | .ident nm => add nm acc
+  | .signedCast a | .unsignedCast a | .widthCast _ a | .unary _ a | .rep _ a =>
+    collectSVExprReads a acc
+  | .bitSel b _ | .slice b _ _ => collectSVExprReads b acc
+  | .dynBitSel b i => collectSVExprReads i (collectSVExprReads b acc)
+  | .concat es => es.foldl (fun cur sub => collectSVExprReads sub cur) acc
+  | .bin _ l r => collectSVExprReads r (collectSVExprReads l acc)
+  | .ternary c t f =>
+    collectSVExprReads f (collectSVExprReads t (collectSVExprReads c acc))
+
+private partial def collectSVStmtReadsWrites (st : SVStmt)
+    (reads writes : List String) : (List String × List String) :=
+  let add (nm : String) (xs : List String) : List String :=
+    if xs.contains nm then xs else xs ++ [nm]
+  match st with
+  | .noop => (reads, writes)
+  | .block ss =>
+    ss.foldl (fun (r, w) sub => collectSVStmtReadsWrites sub r w) (reads, writes)
+  | .ifElse c t f? =>
+    let r1 := collectSVExprReads c reads
+    let (r2, w2) := collectSVStmtReadsWrites t r1 writes
+    match f? with
+    | some f => collectSVStmtReadsWrites f r2 w2
+    | none => (r2, w2)
+  | .forLoop v ie c step body =>
+    let r1 := collectSVExprReads ie reads
+    let w1 := add v writes
+    let r2 := collectSVExprReads c r1
+    let (r3, w3) := collectSVStmtReadsWrites body r2 w1
+    collectSVStmtReadsWrites step r3 w3
+  | .regBlock t rhs | .nonblock t rhs =>
+    (collectSVExprReads rhs reads, add t writes)
+  | .regSliceBlock t _ _ rhs | .nonblockSlice t _ _ rhs =>
+    (collectSVExprReads rhs reads, add t writes)
+  | .regDynBitBlock t idx rhs =>
+    (collectSVExprReads rhs (collectSVExprReads idx reads), add t writes)
+  | .memBlock t addr rhs | .memNonblock t addr rhs =>
+    (collectSVExprReads rhs (collectSVExprReads addr reads), add t writes)
+
+private inductive CombUnit where
+  | wireInit (w : SVWireDecl) (initExpr : SVExpr)
+  | contAssign (a : SVContAssign)
+  | combBlock (body : SVStmt)
+
+private instance : Inhabited CombUnit where
+  default := .combBlock .noop
+
+private partial def collectSeqReadsForTargets (targets : List String) :
+    SVStmt → (Bool × List String)
+  | .noop | .memNonblock _ _ _ | .memBlock _ _ _ => (false, [])
+  | .nonblock t rhs | .regBlock t rhs =>
+    if targets.contains t then (true, collectSVExprReads rhs []) else (false, [])
+  | .nonblockSlice t _ _ rhs | .regSliceBlock t _ _ rhs =>
+    if targets.contains t then (true, collectSVExprReads rhs []) else (false, [])
+  | .regDynBitBlock t idx rhs =>
+    if targets.contains t then
+      (true, collectSVExprReads rhs (collectSVExprReads idx []))
+    else
+      (false, [])
+  | .block ss =>
+    ss.foldl (fun (hit, acc) sub =>
+      let (sh, sr) := collectSeqReadsForTargets targets sub
+      let merged := sr.foldl (fun xs x => if xs.contains x then xs else xs ++ [x]) acc
+      (hit || sh, merged)) (false, [])
+  | .ifElse c t f? =>
+    let (th, tr) := collectSeqReadsForTargets targets t
+    let (fh, fr) := match f? with
+      | some f => collectSeqReadsForTargets targets f
+      | none => (false, [])
+    if !th && !fh then
+      (false, [])
+    else
+      let cr := collectSVExprReads c []
+      let merged := (tr ++ fr).foldl (fun xs x => if xs.contains x then xs else xs ++ [x]) cr
+      (true, merged)
+  | .forLoop v ie c step body =>
+    let (bh, br) := collectSeqReadsForTargets targets body
+    let (sh, sr) := collectSeqReadsForTargets targets step
+    if !bh && !sh && !(targets.contains v) then
+      (false, [])
+    else
+      let base := collectSVExprReads c (collectSVExprReads ie [])
+      let merged := (br ++ sr).foldl (fun xs x => if xs.contains x then xs else xs ++ [x]) base
+      (true, merged)
+
+private def filterLiveCombUnits (rootSigs : List String) (units : List CombUnit) : List CombUnit :=
+  let arr := units.toArray
+  let n := arr.size
+  let metaArr : Array (List String × List String) := arr.map fun
+    | .wireInit w e => (collectSVExprReads e [], [w.name])
+    | .contAssign a => (collectSVExprReads a.expr [], [a.target])
+    | .combBlock body => collectSVStmtReadsWrites body [] []
+  Id.run do
+    let mut liveSigs : List String := []
+    for s in rootSigs do
+      if !liveSigs.contains s then
+        liveSigs := liveSigs ++ [s]
+    let mut keep : Array Bool := Array.replicate n false
+    let mut changed := true
+    while changed do
+      changed := false
+      for i in [:n] do
+        if !keep[i]! then
+          let (rs, ws) := metaArr[i]!
+          if ws.any (fun w => liveSigs.contains w) then
+            keep := keep.set! i true
+            changed := true
+            for r in rs do
+              if !liveSigs.contains r then
+                liveSigs := liveSigs ++ [r]
+    let mut out : List CombUnit := []
+    for i in [:n] do
+      if keep[i]! then
+        out := out ++ [arr[i]!]
+    return out
+
+private def topoOrderCombUnits (units : Array CombUnit) : Except String (List CombUnit) := do
+  let n := units.size
+  if n == 0 then return []
+  let metaArr : Array (List String × List String × Bool) := units.map fun
+    | .wireInit w e => (collectSVExprReads e [], [w.name], true)
+    | .contAssign a => (collectSVExprReads a.expr [], [a.target], true)
+    | .combBlock body =>
+      let (r, w) := collectSVStmtReadsWrites body [] []
+      (r, w, false)
+
+  -- Reject duplicate continuous drivers on the same net
+  let mut netDrivers : List String := []
+  for i in [:n] do
+    let (_, ws, isNetDrv) := metaArr[i]!
+    if isNetDrv then
+      for t in ws do
+        if netDrivers.contains t then
+          throw s!"multiple continuous combinational drivers on '{t}' cannot be lowered to 2-state proof"
+        netDrivers := t :: netDrivers
+
+  -- Edge j -> i whenever unit i reads a signal written by unit j (j != i),
+  -- or j < i and both units write to the same procedural target.
+  let mut adj : Array (List Nat) := Array.replicate n []
+  let mut inDeg : Array Nat := Array.replicate n 0
+  for i in [:n] do
+    let (ri, wi, _) := metaArr[i]!
+    for j in [:n] do
+      if j != i then
+        let (_, wj, _) := metaArr[j]!
+        let readDep := ri.any (fun r => wj.contains r)
+        let writeOrderDep := (j < i) && wi.any (fun w => wj.contains w) &&
+          !(metaArr[j]!.1.any (fun r => wi.contains r))
+        if readDep || writeOrderDep then
+          if !(adj[j]!.contains i) then
+            adj := adj.set! j (adj[j]! ++ [i])
+            inDeg := inDeg.set! i (inDeg[i]! + 1)
+
+  let mut visited : Array Bool := Array.replicate n false
+  let mut order : List Nat := []
+  for _ in [:n] do
+    let mut pick? : Option Nat := none
+    for i in [:n] do
+      if pick?.isNone && !visited[i]! && inDeg[i]! == 0 then
+        pick? := some i
+    match pick? with
+    | none =>
+      throw "combinational dependency cycle detected across SV wires, continuous assignments, and always_comb blocks"
+    | some u =>
+      visited := visited.set! u true
+      order := order ++ [u]
+      for v in adj[u]! do
+        inDeg := inDeg.set! v (inDeg[v]! - 1)
+
+  return order.map fun idx => units[idx]!
 
 private def checkTraceJson (coreMod : CoreIR.Module) (svMod : SVModule) (traceJson : Lean.Json) :
     Except String Unit := do
@@ -225,16 +711,40 @@ private def checkTraceJson (coreMod : CoreIR.Module) (svMod : SVModule) (traceJs
   for co in coreMod.outputs do
     let _ ← requireTraceElem "assign" co.name
 
+private def normalizeArrayInstPrefix (s : String) : String :=
+  let parts := s.splitOn "__"
+  let rec go : List String → String
+    | [] => ""
+    | [x] => x
+    | a :: b :: rest =>
+      if !b.isEmpty && b.all Char.isDigit then
+        a ++ "_" ++ b ++ (if rest.isEmpty then "" else "__" ++ go rest)
+      else
+        a ++ "__" ++ go (b :: rest)
+  go parts
+
 private def findSpecSVRegName (svMod : SVModule) (coreRegName : String) : Option String :=
   if svMod.regs.any (·.name == coreRegName) then some coreRegName
   else
-    -- firtool may disambiguate register name e.g. `r_0` if `r` collides with port name `r`
-    (svMod.regs.find? (fun r => r.name.startsWith (coreRegName ++ "_"))).map (·.name)
+    let alt := normalizeArrayInstPrefix coreRegName
+    if svMod.regs.any (·.name == alt) then some alt
+    else
+      -- firtool may disambiguate register name e.g. `r_0` if `r` collides with port name `r`
+      (svMod.regs.find? (fun r =>
+        r.name.startsWith (coreRegName ++ "_") &&
+        !(r.name.drop (coreRegName.length + 1)).isEmpty &&
+        (r.name.drop (coreRegName.length + 1)).all Char.isDigit)).map (·.name)
 
 private def findSpecSVMemName (svMod : SVModule) (coreMemName : String) : Option String :=
   if svMod.mems.any (·.name == coreMemName) then some coreMemName
   else
-    (svMod.mems.find? (fun m => m.name.startsWith (coreMemName ++ "_"))).map (·.name)
+    let alt := normalizeArrayInstPrefix coreMemName
+    if svMod.mems.any (·.name == alt) then some alt
+    else
+      (svMod.mems.find? (fun m =>
+        m.name.startsWith (coreMemName ++ "_") &&
+        !(m.name.drop (coreMemName.length + 1)).isEmpty &&
+        (m.name.drop (coreMemName.length + 1)).all Char.isDigit)).map (·.name)
 
 private partial def collectCoreExprRefs (e : CoreIR.Expr)
     (wires regs : Std.HashSet String) : (Std.HashSet String × Std.HashSet String) :=
@@ -261,17 +771,98 @@ private def collectGuardedRefs (gvs : List CoreIR.GuardedValue)
     let (w1, r1) := collectCoreExprRefs gv.guard w r
     collectCoreExprRefs gv.value w1 r1) (wires, regs)
 
+private def extractIdentTokens (s : String) : List String :=
+  let flush (cur : List Char) (acc : List String) : List String :=
+    if cur.isEmpty then acc else String.mk cur.reverse :: acc
+  let (cur, acc) := s.foldl (fun (cur, acc) c =>
+    if c.isAlphanum || c == '_' then (c :: cur, acc)
+    else ([], flush cur acc)) ([], [])
+  flush cur acc
+
+private def parseLetLhsAndRhs (line : String) : Option (String × String) :=
+  match line.splitOn " := " with
+  | lhsPart :: rhsParts =>
+    let rhs := String.intercalate " := " rhsParts
+    let afterLet := (lhsPart.trimLeft.drop 4).trimLeft
+    match afterLet.splitOn " " with
+    | nm :: _ => if nm.isEmpty then none else some (nm, rhs)
+    | [] => none
+  | [] => none
+
+private def pruneUnusedLets (lets : List String) (rootExpr : String) : List String :=
+  let initUsed := extractIdentTokens rootExpr
+  let (_, keptRev) := lets.reverse.foldl (fun (used, acc) line =>
+    match parseLetLhsAndRhs line with
+    | some (nm, rhs) =>
+      if used.contains nm then
+        let newUsed := (extractIdentTokens rhs).foldl
+          (fun u tok => if u.contains tok then u else tok :: u) used
+        (newUsed, line :: acc)
+      else
+        (used, acc)
+    | none => (used, line :: acc)) (initUsed, [])
+  keptRev
+
+private def verifyBlockBoundIdents (paramBinders : List String)
+    (keptLets : List String) (rootExpr : String) : Except String Unit := do
+  let mut bound := paramBinders
+  for line in keptLets do
+    if let some (lhs, rhs) := parseLetLhsAndRhs line then
+      for tok in extractIdentTokens rhs do
+        if (tok.startsWith "v_" || tok.startsWith "tv_ssa_") && !bound.contains tok then
+          throw s!"unbound or out-of-order identifier '{tok}' in generated Lean proof block"
+      bound := lhs :: bound
+  for tok in extractIdentTokens rootExpr do
+    if (tok.startsWith "v_" || tok.startsWith "tv_ssa_") && !bound.contains tok then
+      throw s!"unbound identifier '{tok}' in generated Lean proof expression"
+
+private def pushProofTactic (ls : Array String) (isEmptyParams : Bool) : Array String :=
+  if isEmptyParams then
+    ls.push "  decide"
+  else
+    let ls := ls.push "  first"
+    let ls := ls.push "  | bv_decide"
+    ls.push "  | (try simp only [BitVec.sub_toAdd, BitVec.add_assoc, BitVec.mul_assoc]; first | done | decide | rfl | bv_decide (config := { acNf := true }))"
+
 private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Except String String := do
+  if !coreMod.memories.isEmpty || !svMod.mems.isEmpty then
+    throw "modules with memories are not supported in 2-state BitVec proof mode"
+  if !coreMod.inouts.isEmpty || coreMod.ports.any (·.dir == "inout") || svMod.ports.any (·.dir == "inout") then
+    throw "modules with inout ports are not supported in 2-state BitVec proof mode"
+  if coreMod.hasExternalInstances then
+    throw "modules with external instances are not supported in 2-state BitVec proof mode"
+
+  for o in coreMod.outputs do
+    validateCoreGuarded2State o.drives
+  for w in coreMod.wires do
+    validateCoreGuarded2State w.drives
+  for r in coreMod.registers do
+    if r.initHasZ then
+      throw s!"register '{r.name}' has 4-state Z reset value"
+    validateCoreGuarded2State r.writes
+
+  -- Build a guaranteed collision-free identifier map for all CoreIR signals
+  let allCoreSignalNames :=
+    (coreMod.ports.map (·.name)) ++
+    (coreMod.registers.map (·.name)) ++
+    (coreMod.wires.map (·.name)) ++
+    (coreMod.outputs.map (·.name))
+  let (coreBaseRename, _) := buildDisjointIdentMap allCoreSignalNames
+
   -- Identify surviving vs. firtool-elided registers and compute cone of influence
   let mut survivingRegs : List CoreIR.RegDecl := []
   let mut elidedRegs : List CoreIR.RegDecl := []
   let mut svRenamePairs : List (String × String) :=
-    (coreMod.ports.filter (·.dir == "input")).map fun p => (p.name, sanitizeIdent p.name)
+    (coreMod.ports.filter (·.dir == "input")).map fun p => (p.name, coreBaseRename p.name)
+  let mut baseDrivenSVNames : List String :=
+    (coreMod.ports.filter (·.dir == "input")).map (·.name)
+
   for r in coreMod.registers do
     match findSpecSVRegName svMod r.name with
     | some svRName =>
       survivingRegs := survivingRegs ++ [r]
-      svRenamePairs := (svRName, sanitizeIdent r.name) :: svRenamePairs
+      svRenamePairs := (svRName, coreBaseRename r.name) :: svRenamePairs
+      baseDrivenSVNames := svRName :: baseDrivenSVNames
     | none =>
       elidedRegs := elidedRegs ++ [r]
 
@@ -312,40 +903,73 @@ private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Exc
   -- Parameter list: inputs + surviving registers + dead elided registers
   let inParams := coreMod.ports.filter (·.dir == "input")
   let quantifiedRegs := survivingRegs ++ elidedDead
+  let paramBinders :=
+    (inParams.map fun p => coreBaseRename p.name) ++
+    (quantifiedRegs.map fun r => coreBaseRename r.name)
   let paramSig :=
-    (inParams.map fun p => s!"({sanitizeIdent p.name} : BitVec {p.width})") ++
-    (quantifiedRegs.map fun r => s!"({sanitizeIdent r.name} : BitVec {r.width})")
+    (inParams.map fun p => s!"({coreBaseRename p.name} : BitVec {p.width})") ++
+    (quantifiedRegs.map fun r => s!"({coreBaseRename r.name} : BitVec {r.width})")
   let paramClause := String.intercalate " " paramSig
 
   let svBaseRename : String → String := fun nm =>
     (svRenamePairs.find? (·.1 == nm)).map (·.2) |>.getD (sanitizeIdent nm)
-
-  let coreBaseRename : String → String := fun nm => sanitizeIdent nm
+  let svBaseDriven : String → Bool := fun nm =>
+    baseDrivenSVNames.contains nm
 
   -- Constant elided register bindings + topologically ordered Core wire let-bindings
   let coreConstLets := elidedConst.map fun r =>
-    s!"  let {sanitizeIdent r.name} : BitVec {r.width} := {SV.emitHexBV r.width r.initHex}"
+    s!"  let {coreBaseRename r.name} : BitVec {r.width} := {SV.emitHexBV r.width r.initHex}"
   let coreWireLets := coreMod.wires.map fun w =>
     let rhs := coreGuardedToLeanBV coreBaseRename w.width w.drives
-    s!"  let {sanitizeIdent w.name} : BitVec {w.width} := {rhs}"
+    s!"  let {coreBaseRename w.name} : BitVec {w.width} := {rhs}"
   let corePrefixLets := coreConstLets ++ coreWireLets
 
-  -- Collect SV wire let-bindings (topological in firtool output)
+  -- Topologically order all SV combinational units (wire inits, continuous assigns, always_comb blocks)
   let svWidths := svMod.widthLookup
-  let svWireLets := svMod.wires.filterMap fun w =>
-    match w.initExpr? with
-    | some e => some s!"  let {sanitizeIdent w.name} : BitVec {w.width} := {e.toLeanBV svWidths svBaseRename w.width}"
-    | none => none
+  let svIm := svMod.isMem
+  let svIsig := svMod.isSignedIdent
 
-  let svAssignMap := svMod.assigns.map fun a => (a.target, a.expr)
-  let svAssignLets := svMod.assigns.map fun a =>
-    let aw := svWidths a.target
-    s!"  let {sanitizeIdent a.target} : BitVec {aw} := {a.expr.toLeanBV svWidths svBaseRename aw}"
+  let wireUnits : List CombUnit := svMod.wires.filterMap fun w =>
+    w.initExpr?.map fun e => CombUnit.wireInit w e
+  let assignUnits : List CombUnit := svMod.assigns.map CombUnit.contAssign
+  let combBlockUnits : List CombUnit :=
+    (svMod.alwaysBlocks.filter (·.sens.isEmpty)).map fun ab => CombUnit.combBlock ab.body
+
+  let survivingSVRegNames : List String :=
+    survivingRegs.filterMap (fun r => findSpecSVRegName svMod r.name)
+  let seqBlocksForRoots := svMod.alwaysBlocks.filter (fun ab => !ab.sens.isEmpty)
+  let seqRootReads : List String :=
+    seqBlocksForRoots.foldl (fun acc ab =>
+      let (_, rs) := collectSeqReadsForTargets survivingSVRegNames ab.body
+      rs.foldl (fun xs x => if xs.contains x then xs else xs ++ [x]) acc) []
+  let combRootSigs : List String := (coreMod.outputs.map (·.name)) ++ seqRootReads
+  let liveCombUnits := filterLiveCombUnits combRootSigs (wireUnits ++ assignUnits ++ combBlockUnits)
+  let orderedUnits ← topoOrderCombUnits liveCombUnits.toArray
+  let combSt ← orderedUnits.foldlM (fun st unit => do
+    match unit with
+    | .wireInit w e =>
+      e.validate2State svWidths svIm svIsig (st.isSignalBound svBaseDriven)
+      let rhs := e.toLeanBVForTarget svWidths (st.lookup svBaseRename) w.width svIm svIsig
+      let cv? := tryEvalConst2State svWidths svIm svIsig st.constEnv w.width e
+      return st.bindVar w.name w.width rhs cv?
+    | .contAssign a =>
+      a.expr.validate2State svWidths svIm svIsig (st.isSignalBound svBaseDriven)
+      let aw := svWidths a.target
+      let rhs := a.expr.toLeanBVForTarget svWidths (st.lookup svBaseRename) aw svIm svIsig
+      let cv? := tryEvalConst2State svWidths svIm svIsig st.constEnv aw a.expr
+      return st.bindVar a.target aw rhs cv?
+    | .combBlock body =>
+      symExecCombStmt svMod svWidths svBaseDriven svBaseRename st body) {}
+
+  let svAllPrefixLets := combSt.lets.toList
+  let svCombRename : String → String := combSt.lookup svBaseRename
+  let svFullDriven : String → Bool := combSt.isSignalBound svBaseDriven
 
   let mut lines : Array String := #[
     "-- SPDX-License-Identifier: Apache-2.0",
     "import Std.Tactic.BVDecide",
     "set_option linter.unusedVariables false",
+    "set_option maxHeartbeats 800000",
     "",
     s!"namespace NSX.TV.{sanitizeIdent coreMod.name}",
     ""
@@ -356,39 +980,35 @@ private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Exc
   -- Output equivalence theorems
   for o in coreMod.outputs do
     let coreExprStr := coreGuardedToLeanBV coreBaseRename o.width o.drives
-    let svExprStr ← match svAssignMap.find? (·.1 == o.name) with
-      | some (_, e) => pure (e.toLeanBV svWidths svBaseRename o.width)
-      | none =>
-        if svMod.wires.any (·.name == o.name) then pure (sanitizeIdent o.name)
-        else throw s!"output '{o.name}' assignment not found in generated SV"
+    if !svFullDriven o.name then
+      throw s!"output '{o.name}' assignment not found or undriven in generated SV"
+    let rawOutRef := svCombRename o.name
+    let svOutW := svWidths o.name
+    let svExprStr := SV.emitSetWidth svOutW o.width rawOutRef
 
-    let thmName := s!"equiv_out_{sanitizeIdent o.name}"
+    let keptCoreLets := pruneUnusedLets corePrefixLets coreExprStr
+    let keptSvLets := pruneUnusedLets svAllPrefixLets svExprStr
+    verifyBlockBoundIdents paramBinders keptSvLets svExprStr
+
+    let thmName := s!"equiv_out_{coreBaseRename o.name}"
     theoremNames := theoremNames.push thmName
     lines := lines.push s!"theorem {thmName} {paramClause} :"
-    let coreBlock := String.intercalate "\n" (corePrefixLets ++ [s!"  {coreExprStr}"])
-    let svBlock := String.intercalate "\n" (svWireLets ++ svAssignLets ++ [s!"  {svExprStr}"])
+    let coreBlock := String.intercalate "\n" (keptCoreLets ++ [s!"  {coreExprStr}"])
+    let svBlock := String.intercalate "\n" (keptSvLets ++ [s!"  {svExprStr}"])
     lines := lines.push s!"  (\n{svBlock}\n  ) = (\n{coreBlock}\n  ) := by"
-    if paramSig.isEmpty then
-      lines := lines.push "  decide"
-    else
-      lines := lines.push "  try simp only [BitVec.sub_toAdd, BitVec.add_assoc, BitVec.mul_assoc]"
-      lines := lines.push "  first | done | bv_decide (config := { acNf := true })"
+    lines := pushProofTactic lines paramSig.isEmpty
     lines := lines.push ""
 
   -- Constant elided register inductive invariance theorems
   for r in elidedConst do
     let initStr := SV.emitHexBV r.width r.initHex
     let coreNext := coreRegNextToLeanBV coreMod.config coreBaseRename r
-    let thmName := s!"equiv_const_reg_{sanitizeIdent r.name}"
+    let thmName := s!"equiv_const_reg_{coreBaseRename r.name}"
     theoremNames := theoremNames.push thmName
     lines := lines.push s!"theorem {thmName} {paramClause} :"
-    let coreBlock := String.intercalate "\n" (corePrefixLets ++ [s!"  {coreNext}"])
+    let coreBlock := String.intercalate "\n" (pruneUnusedLets corePrefixLets coreNext ++ [s!"  {coreNext}"])
     lines := lines.push s!"  ({initStr}) = (\n{coreBlock}\n  ) := by"
-    if paramSig.isEmpty then
-      lines := lines.push "  decide"
-    else
-      lines := lines.push "  try simp only [BitVec.sub_toAdd, BitVec.add_assoc, BitVec.mul_assoc]"
-      lines := lines.push "  first | done | bv_decide (config := { acNf := true })"
+    lines := pushProofTactic lines paramSig.isEmpty
     lines := lines.push ""
 
   -- Register next-state equivalence theorems
@@ -398,21 +1018,23 @@ private def generateProofFile (coreMod : CoreIR.Module) (svMod : SVModule) : Exc
       | none => throw s!"register '{r.name}' missing in SV"
     let coreNext := coreRegNextToLeanBV coreMod.config coreBaseRename r
     let fallback := svBaseRename svRegName
-    let svNext := svMod.alwaysBlocks.foldl
-      (fun acc ab => extractSVRegNext svMod svWidths svBaseRename svRegName ab.body acc)
+    let seqBlocks := svMod.alwaysBlocks.filter (fun ab => !ab.sens.isEmpty)
+    let svNextRaw ← seqBlocks.foldlM
+      (fun acc ab => extractSVRegNext svMod svWidths svFullDriven svCombRename svRegName ab.body acc)
       fallback
+    let svNext := SV.emitSetWidth (svWidths svRegName) r.width svNextRaw
 
-    let thmName := s!"equiv_reg_{sanitizeIdent r.name}"
+    let keptCoreLets := pruneUnusedLets corePrefixLets coreNext
+    let keptSvLets := pruneUnusedLets svAllPrefixLets svNext
+    verifyBlockBoundIdents paramBinders keptSvLets svNext
+
+    let thmName := s!"equiv_reg_{coreBaseRename r.name}"
     theoremNames := theoremNames.push thmName
     lines := lines.push s!"theorem {thmName} {paramClause} :"
-    let coreBlock := String.intercalate "\n" (corePrefixLets ++ [s!"  {coreNext}"])
-    let svBlock := String.intercalate "\n" (svWireLets ++ [s!"  {svNext}"])
+    let coreBlock := String.intercalate "\n" (keptCoreLets ++ [s!"  {coreNext}"])
+    let svBlock := String.intercalate "\n" (keptSvLets ++ [s!"  {svNext}"])
     lines := lines.push s!"  (\n{svBlock}\n  ) = (\n{coreBlock}\n  ) := by"
-    if paramSig.isEmpty then
-      lines := lines.push "  decide"
-    else
-      lines := lines.push "  try simp only [BitVec.sub_toAdd, BitVec.add_assoc, BitVec.mul_assoc]"
-      lines := lines.push "  first | done | bv_decide (config := { acNf := true })"
+    lines := pushProofTactic lines paramSig.isEmpty
     lines := lines.push ""
 
   for tn in theoremNames do
@@ -465,11 +1087,48 @@ private def runProve (corePath svPath tracePath outLeanPath : System.FilePath)
 
   let absOut ← IO.FS.realPath outLeanPath
   let leanDir ← resolveLeanRootDir leanRoot?
-  let res ← IO.Process.output {
-    cmd := "lake"
-    args := #["env", "lean", absOut.toString]
-    cwd := some leanDir
-  }
+  let hasLakefile :=
+    (← System.FilePath.pathExists (leanDir / "lakefile.toml")) ||
+    (← System.FilePath.pathExists (leanDir / "lakefile.lean"))
+  if !hasLakefile then
+    IO.eprintln s!"nsx-tv: Lean project root unavailable at {leanDir} (missing lakefile)"
+    return 2
+
+  let envProbe ← try
+    let chk ← IO.Process.output {
+      cmd := "lake"
+      args := #["env", "lean", "--version"]
+      cwd := some leanDir
+    }
+    pure (some chk)
+  catch e =>
+    IO.eprintln s!"nsx-tv: failed invoking lake/lean toolchain: {e}"
+    pure none
+
+  match envProbe with
+  | none => return 2
+  | some chk =>
+    if chk.exitCode != 0 then
+      IO.eprintln s!"nsx-tv: Lean toolchain execution environment unavailable in {leanDir}:"
+      IO.eprintln chk.stdout
+      IO.eprintln chk.stderr
+      return 2
+
+  let resOpt ← try
+    let out ← IO.Process.output {
+      cmd := "lake"
+      args := #["env", "lean", absOut.toString]
+      cwd := some leanDir
+    }
+    pure (some out)
+  catch e =>
+    IO.eprintln s!"nsx-tv: failed spawning Lean proof check: {e}"
+    pure none
+
+  let res ← match resOpt with
+    | some r => pure r
+    | none => return 2
+
   if res.exitCode != 0 then
     IO.eprintln s!"nsx-tv: Lean proof verification FAILED for {outLeanPath}:"
     IO.eprintln res.stdout
@@ -587,28 +1246,10 @@ private def hasConfigTiming (reqJson : Lean.Json) : Bool :=
     | _, _ => false
   | .error _ => false
 
-private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
-  let coreMod ← CoreIR.loadModuleFromFile corePath
-  let svText ← IO.FS.readFile svPath
-  let svMods ← match SVParser.parseSVModules svText with
-    | .ok ms => pure ms
-    | .error e =>
-      IO.eprintln s!"nsx-tv --sim: SV parse error: {e}"
-      return 1
-  let svMod ← match svMods.find? (·.name == coreMod.name) with
-    | some m => pure m
-    | none =>
-      IO.eprintln s!"nsx-tv --sim: module '{coreMod.name}' not found in {svPath}"
-      return 1
-  let reqText ← IO.FS.readFile reqPath
-  let reqJson ← match Lean.Json.parse reqText with
-    | .ok j => pure j
-    | .error e =>
-      IO.eprintln s!"nsx-tv --sim: invalid request JSON: {e}"
-      return 1
-
+private def runSimInner (svMod : SVModule) (coreMod : CoreIR.Module) (reqJson : Lean.Json) :
+    IO Lean.Json := do
   let initRstBit := if coreMod.config.resetPolarity == .activeHigh then Bit4.B0 else Bit4.B1
-  let mut st := svMod.initState coreMod.config initRstBit
+  let mut st ← IO.ofExcept (svMod.initState coreMod.config initRstBit)
   let initialElidedVal (r : CoreIR.RegDecl) : Vec4 :=
     if coreMod.config.resetMode == .async && r.hasReset && r.hasInit &&
        CoreIR.isResetActive4 coreMod.config initRstBit then
@@ -710,8 +1351,7 @@ private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
     | none => false
 
   for act in actionsArr do
-    let op ← match (← IO.ofExcept ((act.getObjVal? "op").bind (·.getStr?))) with
-      | s => pure s
+    let op ← IO.ofExcept ((act.getObjVal? "op").bind (·.getStr?))
     match op with
     | "drive" =>
       if !st.stopped then
@@ -719,14 +1359,14 @@ private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
         match sigObj with
         | .obj kvs =>
           let kvList := kvs.fold (fun acc nm valJ => (nm, valJ) :: acc) []
-          let prevEnv := svMod.evalCombEnv st
+          let prevEnv ← IO.ofExcept (svMod.evalCombEnv st)
           let mut newInputs := st.inputs
           for (nm, valJ) in kvList do
             let w := svMod.widthLookup nm
             let v ← IO.ofExcept (jsonToVec4 w valJ)
             newInputs := CoreIR.setEnv4 newInputs nm v
-          let stAsync := SV.applyAsyncBlocks svMod { st with inputs := newInputs }
-          let st1 := svMod.stepOnClockTransition prevEnv stAsync
+          let stAsync ← IO.ofExcept (SV.applyAsyncBlocks svMod { st with inputs := newInputs })
+          let st1 ← IO.ofExcept (svMod.stepOnClockTransition prevEnv stAsync)
           let preCore1 := CoreIR.buildWireEnv4 coreMod (mkCoreState st1 elidedRegs)
           elidedRegs := applyAsyncElided preCore1 elidedRegs
           let coreEnv1 := CoreIR.buildWireEnv4 coreMod (mkCoreState st1 elidedRegs)
@@ -751,10 +1391,10 @@ private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
           match coreMod.config.resetPolarity with
           | .activeHigh => if active then Bit4.B1 else Bit4.B0
           | .activeLow  => if active then Bit4.B0 else Bit4.B1
-        let prevEnv := svMod.evalCombEnv st
+        let prevEnv ← IO.ofExcept (svMod.evalCombEnv st)
         let newInputs := CoreIR.setEnv4 st.inputs coreMod.config.resetName [activeBit]
-        let stAsync := SV.applyAsyncBlocks svMod { st with inputs := newInputs }
-        let st1 := svMod.stepOnClockTransition prevEnv stAsync
+        let stAsync ← IO.ofExcept (SV.applyAsyncBlocks svMod { st with inputs := newInputs })
+        let st1 ← IO.ofExcept (svMod.stepOnClockTransition prevEnv stAsync)
         let preCore1 := CoreIR.buildWireEnv4 coreMod (mkCoreState st1 elidedRegs)
         elidedRegs := applyAsyncElided preCore1 elidedRegs
         let coreEnv1 := CoreIR.buildWireEnv4 coreMod (mkCoreState st1 elidedRegs)
@@ -830,7 +1470,7 @@ private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
         if rstActive then
           if hasRegHazard then
             events := events.push (mkEventJson tickIdx "hazard" "")
-          let st1 := svMod.stepTickWithClock coreMod.config st
+          let st1 ← IO.ofExcept (svMod.stepTickWithClock coreMod.config st)
           elidedRegs := stepTickElided sigTicksOnTop coreEnv elidedRegs
           let mems' :=
             if st1.hasRunNormalTick then wipeMemsWith st1.mems (isMemRstActive coreEnv)
@@ -868,7 +1508,7 @@ private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
           else
             if hasRegHazard then
               events := events.push (mkEventJson tickIdx "hazard" "")
-            let st1 := svMod.stepTickWithClock coreMod.config st
+            let st1 ← IO.ofExcept (svMod.stepTickWithClock coreMod.config st)
             elidedRegs := stepTickElided sigTicksOnTop coreEnv elidedRegs
             let mems' := st1.mems.map fun (svNm, words) =>
               match memResults.find? (fun (nm, _, _, _, _) => nm == svNm) with
@@ -888,7 +1528,7 @@ private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
                   events := events.push (mkEventJson tickIdx "monitor" txt)
     | "sample" =>
       let sigsArr ← IO.ofExcept ((act.getObjVal? "signals").bind (·.getArr?))
-      let env := svMod.evalCombEnv st
+      let env ← IO.ofExcept (svMod.evalCombEnv st)
       let mut entries : List (String × Lean.Json) := []
       for sJ in sigsArr do
         let sName ← IO.ofExcept sJ.getStr?
@@ -901,13 +1541,39 @@ private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
   let portsJson := Lean.Json.mkObj <| svMod.ports.map fun p =>
     (p.name, Lean.Json.arr #[Lean.Json.str p.dir, Lean.Json.num (Lean.JsonNumber.fromNat p.width)])
 
-  let outObj := Lean.Json.mkObj [
+  return Lean.Json.mkObj [
     ("samples", Lean.Json.arr samples),
     ("ports", portsJson),
     ("events", Lean.Json.arr events)
   ]
-  IO.println outObj.compress
-  return 0
+
+private def runSim (svPath corePath reqPath : System.FilePath) : IO UInt32 := do
+  let coreMod ← CoreIR.loadModuleFromFile corePath
+  let svText ← IO.FS.readFile svPath
+  let svMods ← match SVParser.parseSVModules svText with
+    | .ok ms => pure ms
+    | .error e =>
+      IO.eprintln s!"nsx-tv --sim: SV parse error: {e}"
+      return 1
+  let svMod ← match svMods.find? (·.name == coreMod.name) with
+    | some m => pure m
+    | none =>
+      IO.eprintln s!"nsx-tv --sim: module '{coreMod.name}' not found in {svPath}"
+      return 1
+  let reqText ← IO.FS.readFile reqPath
+  let reqJson ← match Lean.Json.parse reqText with
+    | .ok j => pure j
+    | .error e =>
+      IO.eprintln s!"nsx-tv --sim: invalid request JSON: {e}"
+      return 1
+
+  try
+    let outObj ← runSimInner svMod coreMod reqJson
+    IO.println outObj.compress
+    return 0
+  catch e =>
+    IO.eprintln s!"nsx-tv --sim: execution error: {e}"
+    return 1
 
 def main (args : List String) : IO UInt32 := do
   match args with
