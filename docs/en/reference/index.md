@@ -18,7 +18,12 @@ NSX follows a **behavior-centric × single-phase synchronous model**: every stan
 | Testbenches | `simulation`, `_init`, `_delay`, `_display`, `_write`, `_monitor`, `_finish`, `_stop`, `_readmem*`, `_time`, `_random` | 4-state self-checking simulation | [Ch 7](./06-simulation-and-verification.md) |
 | Toolchain & CLI | `nsx.toml`, `nsx` subcommands, `nsxc`, `nsxd`, `nsx mcp` | Project workflow, formal proofs & synthesis build | [Ch 8](./07-toolchain-and-cli.md) |
 | Diagnostic & Error Codes | `E1000`–`E5003`, `W1010`/`I1010`/`H1010`, `W5001`–`W5005`, `V6000`–`V6203`, exit codes | Complete 65-code catalog, JSON format & fixes | [Ch 9](./08-diagnostics-and-error-codes.md) |
-| Modern NSX Extensions | `bit<W>`, `enum`, `match`, `const func`, `const if`/`const for`, generics, `pub`/`import` | `edition = "1.1"` modern extensions, 1.0 vs. 1.1 & `--emit-nsl` | Sidebar Ch 10 |
+| Modern NSX Extensions | `bit<W>`, `enum`, `match`, `const func`, `const if`/`const for`, generics, `pub`/`import` | `edition = "1.1"` modern extensions, 1.0 vs. 1.1 & `--emit-nsl` | <a v-if="showV1_1" :href="withBase('/en/reference/09-modern-nsx.html')">Ch 10</a><span v-else>v1.1+</span> |
+
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+const showV1_1 = __NSX_SHOW_V1_1_DOCS__;
+</script>
 
 ## Lexical Rules, Comments & Semicolons
 

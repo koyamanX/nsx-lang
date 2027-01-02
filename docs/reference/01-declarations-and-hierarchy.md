@@ -46,7 +46,7 @@ struct Packet {
 
 Packet reg cur_pkt = { 2'd0, 6'd0 };   // メンバ順の波括弧初期化（または 0 で全ビット0）
 Packet wire next_pkt;                  // 構造体型の内部配線
-Packet reg queue[4] = 0;               // 構造体レジスタ配列（配列初期値はスカラー定数のみ）
+Packet reg queue[4] = 0;               // 構造体レジスタ配列（edition = "1.1"・配列初期値はスカラー定数のみ）
 ```
 
 - `struct` 定義の末尾にはセミコロン **`};`** が必須です（`EBNF-054`）。
@@ -68,7 +68,7 @@ func mix_fn {
 ```
 
 - モジュール内部専用の組合せ関数・イベントトリガです。
-- 引数および戻り値（`: mix_y`）には、自モジュールで宣言した平坦な `wire` をバインドします（構造体メンバや外部端子は不可：`NSX-1.3-019`。なお モダン NSX では `Packet wire arg;` のような構造体型 `wire` や制御端子配列 `func_self f[N](arg): ret;` も使用できます）。
+- 引数および戻り値（`: mix_y`）には、自モジュールで宣言した平坦な `wire` をバインドします（構造体メンバや外部端子は不可：`NSX-1.3-019`。なおモダン NSX では `Packet wire arg;` のような構造体型 `wire` や制御端子配列 `func_self f[N](arg): ret;` も使用できます）。
 
 ## パラメータ（`param_int` / `param_str`）と子モジュール階層化
 

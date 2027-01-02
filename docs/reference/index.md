@@ -18,7 +18,12 @@ NSX は **動作主体（モジュール・制御端子・状態・手続き）�
 | テストベンチ | `simulation`・`_init`・`_delay`・`_display`・`_write`・`_monitor`・`_finish`・`_stop`・`_readmem*`・`_time`・`_random` | 4値サイクル検証・自己チェックテストベンチ | [第7章](./06-simulation-and-verification.md) |
 | ツールチェーン | `nsx.toml`・`nsx` 全サブコマンド・`nsxc`・`nsxd`・`nsx mcp` | プロジェクト管理・形式証明・テスト・合成ビルド | [第8章](./07-toolchain-and-cli.md) |
 | 診断・エラーコード | `E1000`〜`E5003`・`W1010`/`I1010`/`H1010`・`W5001`〜`W5005`・`V6000`〜`V6203`・終了コード | 全 65 コードの原因・対処法・JSON 形式・修正例 | [第9章](./08-diagnostics-and-error-codes.md) |
-| モダン NSX 拡張 | `bit<W>`・`enum`・`match`・`const func`・`const if`/`const for`・ジェネリクス・`pub`/`import` | `edition = "1.1"` 向けモダン拡張・1.0対照表・`--emit-nsl` | サイドバー「第10章」 |
+| モダン NSX 拡張 | `bit<W>`・`enum`・`match`・`const func`・`const if`/`const for`・ジェネリクス・`pub`/`import` | `edition = "1.1"` 向けモダン拡張・1.0対照表・`--emit-nsl` | <a v-if="showV1_1" :href="withBase('/reference/09-modern-nsx.html')">第10章</a><span v-else>v1.1+</span> |
+
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+const showV1_1 = __NSX_SHOW_V1_1_DOCS__;
+</script>
 
 ## 字句要素・コメント・文の区切り
 

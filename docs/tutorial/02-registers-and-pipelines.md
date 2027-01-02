@@ -7,7 +7,7 @@
 
 ## 1. 単相同期モデル：暗黙のクロック `m_clock` とリセット `p_reset`
 
-通常のモジュールでは、コンパイラがクロック端子 `m_clock` とリセット端子 `p_reset` を自動生成し、すべてのレジスタと子モジュールへ自動結線します。そのため、Verilog の `always_ff @(posedge clk or posedge rst)` のような定型文を毎回書く必要はありません。
+通常のモジュールでは、コンパイラがクロック端子 `m_clock` とリセット端子 `p_reset` を自動生成し、すべてのレジスタと子モジュールへ自動結線します。そのため、SystemVerilog の `always_ff @(posedge clk or posedge rst)` のような定型文を毎回書く必要はありません。
 
 - **既定設定**：クロック立ち上がり同期、正論理・非同期リセット（`nsx.toml` や `nsxc` オプションで負論理・同期リセットにも一括切替可能）。
 - 既存の Verilog / SystemVerilog IP や別クロック系統を明示接続したい場合のみ、`declare M interface { ... }` を使用します。

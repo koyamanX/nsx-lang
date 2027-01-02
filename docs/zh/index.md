@@ -284,21 +284,21 @@ ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx
 ```sh [Claude Code]
 # 注册 nsx mcp 服务器并安装 nsx-design 技能（单行命令）
 claude mcp add --scope user nsx -- nsx mcp && mkdir -p ~/.claude/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.claude/skills/nsx-design
-# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz 解压至 ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (.tar.gz 解压至 ~/.local: ~/.local/share/nsx/skills/nsx-design)
 # (Windows PowerShell: claude mcp add --scope user nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.claude\skills\nsx-design")
 ```
 
 ```sh [Codex]
 # 注册 nsx mcp 服务器并安装 nsx-design 技能（单行命令）
 codex mcp add nsx -- nsx mcp && mkdir -p ~/.agents/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.agents/skills/nsx-design
-# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz 解压至 ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (.tar.gz 解压至 ~/.local: ~/.local/share/nsx/skills/nsx-design)
 # (Windows PowerShell: codex mcp add nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.agents\skills\nsx-design")
 ```
 
 ```sh [Antigravity (agy)]
 # 通过随包插件一次性同时启用 nsx mcp 与 nsx-design 技能（单行命令）
 mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemini/config/plugins/nsx
-# (Homebrew: /opt/homebrew/share/nsx/plugins/nsx | .tar.gz 解压至 ~/.local: ~/.local/share/nsx/plugins/nsx)
+# (.tar.gz 解压至 ~/.local: ~/.local/share/nsx/plugins/nsx)
 # (Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\plugins\nsx" "$HOME\.gemini\config\plugins\nsx")
 ```
 
@@ -374,6 +374,7 @@ my_counter/
 # nsx.toml
 [package]
 name = "my_counter"
+edition = "1.1"
 
 [build]
 sources = ["src/main.nsx"]

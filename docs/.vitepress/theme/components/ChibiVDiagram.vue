@@ -78,7 +78,7 @@ const text = computed(() => {
       busTitle: '控制端口总线',
       busSub: 'func cpu.bus_read / bus_write',
       uartSub: '串口控制台 (0x1000_0000)',
-      clintSub: '64 位定时器与中断 (0x1100_0000)',
+      clintSub: '64位定时器/中断 (0x1100_0000)',
       sysconSub: '关机 / 重启控制 (0x1110_0000)',
       ramTitle: '外部 RAM (64 MiB)',
       ramSub1: '0x8000_0000 - 0x83FF_FFFF',
@@ -114,7 +114,7 @@ const text = computed(() => {
     sysconSub: '終了・再起動 (0x1110_0000)',
     ramTitle: '外部 RAM (64 MiB)',
     ramSub1: '0x8000_0000 - 0x83FF_FFFF',
-    ramSub2: 'Verilator RAM / 実機 FPGA は SDRAM 等が必要',
+    ramSub2: 'Verilator RAM / FPGA は SDRAM 等が必要',
     irqLabel: 'irq_timer / irq_soft / mtime',
   };
 });

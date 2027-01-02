@@ -53,7 +53,7 @@
 
 ## 実行例：モダン NSX 統合リファレンス回路（`ModernNsxShowcase`）
 
-`#[encoding(gray)] enum`・`struct` ポート・名前付きリテラル・`const` / `_clog2` / `_widthof`・`const func`・`const for`・ジェネリック `declare` / `module`・`#[exhaustive] match` をすべて 1 モジュール群へ収めた形式証明済みサンプルです。
+`#[encoding(gray)] enum`・`struct` ポート・`const` / `_clog2` / `_widthof`・`const func`・`const for`・ジェネリック `declare` / `module`・`#[exhaustive] match` をすべて 1 モジュール群へ収めた形式証明済みサンプルです。
 
 <!-- nsx-doc-test: edition=1.1 id=ref09 top=ModernNsxShowcase verify-prove -->
 ```nsx

@@ -67,7 +67,7 @@ alt {
 
 ## 3. `proc` の中に状態機械（`state`）を入れて 2 段ページテーブルを辿る
 
-RISC-V の 32 ビット仮想メモリ（**`Sv32`**）は、32 ビットの仮想アドレスを「上位 10 ビット（L1 目次）＋中位 10 ビット（L0 目次）＋下位 12 ビット（4 KiB ページ内オフセット）」に分けて 2 段階で物理アドレスを引きます（L1 だけで完結する 4 MiB 大ページもあります）。
+RISC-V の 32 ビット仮想メモリ（**`Sv32`**）は、32 ビットの仮想アドレスを「上位 10 ビット（L1 目次）＋中位 10 ビット（L0 目次）＋下位 12 ビット（4 KiB ページ内オフセット）」に分けて 2 段階で物理アドレスを引きます（L1 だけで完結する 4 MiB 大ページ（メガページ）もあります）。
 
 NSX では、`proc xlat_stage` の **中に小さな 5 状態 FSM をそのまま閉じ込められる** ため、アドレス変換の細かい手順が CPU 全体の制御と混ざりません：
 
@@ -475,4 +475,4 @@ module TbSv32MmuDemo {
 
 <StudioLink target="rv-ch03-mmu" edition="1.1" title="RISC-V 第3章-B: Sv32MmuDemo（2段ウォーク・メガページ・フォルト波形）" top="Sv32MmuDemo" autorun="sim" label="▶ Web Studio で Sv32 ページウォーク波形を確認" />
 
-次章では、`Clint`・`Uart8250`・外部 RAM を統合する `ChibiVSoc` のバス設計、SoC 全体の SMT 形式証明、および Verilator 上での未改変 Linux 5.11 ブート手順を学びます。
+[次章](./04-soc-verification-and-linux.md)では、`Clint`・`Uart8250`・外部 RAM を統合する `ChibiVSoc` のバス設計、SoC 全体の SMT 形式証明、および Verilator 上での未改変 Linux 5.11 ブート手順を学びます。

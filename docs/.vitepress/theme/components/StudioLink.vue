@@ -74,8 +74,15 @@ const autorunBadge = computed(() => {
           ? '静态分析 (Analyze)'
           : '静的解析 (Analyze)';
     default:
-      return 'Interactive';
+      return l === 'en' ? 'Interactive' : l === 'zh' ? '交互式' : 'インタラクティブ';
   }
+});
+
+const fileCountLabel = computed(() => {
+  const n = Number(props.fileCount);
+  if (localeKey.value === 'en') return `${n} files`;
+  if (localeKey.value === 'zh') return `${n} 个文件`;
+  return `${n} ファイル`;
 });
 
 const studioHref = computed(() => {
@@ -124,7 +131,7 @@ function persistLocalePreference(): void {
           v-if="Number(fileCount) > 1"
           class="nsx-studio-badge nsx-studio-badge-files"
         >
-          {{ fileCount }} files
+          {{ fileCountLabel }}
         </span>
       </span>
     </div>

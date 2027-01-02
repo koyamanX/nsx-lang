@@ -284,21 +284,21 @@ Connect the built-in MCP server (`nsx mcp`) and the packaged RTL design skill (`
 ```sh [Claude Code]
 # Register nsx mcp server and install the nsx-design skill (one-liner)
 claude mcp add --scope user nsx -- nsx mcp && mkdir -p ~/.claude/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.claude/skills/nsx-design
-# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (.tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
 # (Windows PowerShell: claude mcp add --scope user nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.claude\skills\nsx-design")
 ```
 
 ```sh [Codex]
 # Register nsx mcp server and install the nsx-design skill (one-liner)
 codex mcp add nsx -- nsx mcp && mkdir -p ~/.agents/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.agents/skills/nsx-design
-# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (.tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
 # (Windows PowerShell: codex mcp add nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.agents\skills\nsx-design")
 ```
 
 ```sh [Antigravity (agy)]
 # Enable both nsx mcp and the nsx-design skill together via the bundled plugin (one-liner)
 mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemini/config/plugins/nsx
-# (Homebrew: /opt/homebrew/share/nsx/plugins/nsx | .tar.gz in ~/.local: ~/.local/share/nsx/plugins/nsx)
+# (.tar.gz in ~/.local: ~/.local/share/nsx/plugins/nsx)
 # (Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\plugins\nsx" "$HOME\.gemini\config\plugins\nsx")
 ```
 
@@ -374,6 +374,7 @@ my_counter/
 # nsx.toml
 [package]
 name = "my_counter"
+edition = "1.1"
 
 [build]
 sources = ["src/main.nsx"]

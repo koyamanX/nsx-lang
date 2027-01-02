@@ -240,11 +240,6 @@ function buildLocaleSpecificConfig(
   const navItems: DefaultTheme.NavItem[] = [
     { text: pack.nav.home, link: `${p}/` },
     tutorialNav,
-    ...(showV1_1Docs
-      ? [
-          { text: pack.nav.patterns, link: `${p}/patterns/`, activeMatch: `${p}/patterns/` },
-        ]
-      : []),
     { text: pack.nav.reference, link: `${p}/reference/`, activeMatch: `${p}/reference/` },
     {
       text: pack.nav.devGuide,
@@ -472,7 +467,7 @@ const EN_PACK: LocaleTextPack = {
     '4. Complete SoC, Proof & Linux Boot',
   ],
   references: [
-    '1. Overview, Lexicon, Modules & Ports',
+    '1. Overview, Lexicon, Preprocessor, Modules & Ports',
     '2. Declarations, Storage, Structs & Hierarchy',
     '3. Values, Literals, Widths & Operators',
     '4. Transfers, Parallel Blocks & Selection',

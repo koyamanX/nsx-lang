@@ -3,7 +3,7 @@
 
 当 LED 电路同时拥有**自动闪烁定时器**与**手动强制灭灯按钮**时，硬件设计最隐蔽的缺陷便容易出现：**平时测试中错开触发的两个条件，恰好在某一个时钟周期同时成立，向同一个 LED 寄存器并行写入不同值而引发冲突**。
 
-NSX 1.0 内置 **Bitwuzla** SMT 求解器，**无需编写一行测试平台代码**，即可通过 `nsx verify` 与 `nsx verify --prove` 数学穷举所有可能的输入时机组合。
+NSX 1.1 内置 **Bitwuzla** SMT 求解器，**无需编写一行测试平台代码**，即可通过 `nsx verify` 与 `nsx verify --prove` 数学穷举所有可能的输入时机组合。
 
 ## 1. 编译期检查与 SMT 形式证明双重防护
 
@@ -186,3 +186,14 @@ nsx verify --prove --top BlinkTimerSafe src/BlinkTimerSafe.nsx
 ```
 
 恭喜！从最简 1 位 LED 闪烁电路出发，你已完成“NSX 基础”全部 6 章（第 0 章〜第 5 章：组合逻辑、自动闪烁定时器、模式切换 FSM、闪烁序列播放器与 SMT 安全性证明）的学习。
+
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+const showV1_1 = __NSX_SHOW_V1_1_DOCS__;
+</script>
+
+## 下一步
+
+- <a v-if="showV1_1" :href="withBase('/zh/tutorial/modern-nsx/01-types-enums-and-match.html')"><strong>教程：现代 NSX</strong></a><span v-if="showV1_1"> — 学习 <code>bit&lt;W&gt;</code>、<code>enum</code>、<code>match</code>、泛型等 NSX 1.1 扩展语法</span>
+- <a v-if="showV1_1" :href="withBase('/zh/tutorial/riscv/')"><strong>教程：RISC-V</strong></a><span v-if="showV1_1"> — 通过 5 章深入剖析可启动未修改 Linux 5.11 的 RISC-V SoC“chibiV”</span>
+- **[语言参考手册](../reference/index.md)** — 完整语法、CLI 与全部 65 个诊断代码查询

@@ -199,4 +199,4 @@ module TbRgbCmdDecoder {
 
 <StudioLink target="ed11-ch01-rgb" edition="1.1" title="モダン NSX 第1章-B: RgbCmdDecoder（4値シミュレーション波形）" top="RgbCmdDecoder" autorun="sim" label="▶ Web Studio でシミュレーション波形を確認" />
 
-次章では、`const`・純粋関数 `const func`・`const for` 展開、一般化配列・制御端子配列・動的インデックス、および モダン NSX の手続きレジスタ所有制約（`NSX-8.11-001`）を学びます。
+[次章](./02-const-func-and-arrays.md)では、`const`・純粋関数 `const func`・`const for` 展開、一般化配列・制御端子配列・動的インデックス、およびモダン NSX の手続きレジスタ所有制約を学びます。

@@ -28,7 +28,7 @@ nsx-lang/
 
 1. **关联 Issue**：复用已有的对应 Issue，或在发起 PR 前先创建新 Issue。
 2. **确认合规并签署（`git commit -s`）**：由人类提交者亲自核对修改内容，确认符合 [LICENSE.md](https://github.com/nsx-lang/nsx-lang/blob/develop/LICENSE.md)（Apache-2.0）与 [NOTICE.md](https://github.com/nsx-lang/nsx-lang/blob/develop/NOTICE.md)（独立洁净室实现声明），并为每个提交附上本人的 `Signed-off-by: 姓名 <邮箱>`。
-3. **发起 Pull Request**：在 PR 描述中注明 `関連 #123`（或自动关闭时写 `Closes #123`），并附上改动要点与验证结果。
+3. **发起 Pull Request**：在 PR 描述中注明 `关联 #123`（或自动关闭时写 `Closes #123`），并附上改动要点与验证结果。
 4. **通过必选检查与评审**：通过 `NSX contribution policy`、`NSX specification` 与 `NSX build and tests` 全部检查，并按规定获得最新提交的评审批准后合并。
 
 ## 分支管理与保护规则

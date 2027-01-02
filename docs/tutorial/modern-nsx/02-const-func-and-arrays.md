@@ -15,14 +15,14 @@
 
 ## 2. `const if` / `const for` と一般化配列・動的インデックス
 
-- **`const for (ch in 0 .. CHANNELS) { ... }`**（閉区間 `0 ..= 3` も可）：従来構文 の `integer k; generate (k = 0; k < 4; k++)` に代わり、不変な展開時整数 `ch` で宣言・配線・制御端子定義を一括展開します。クロックは一切消費しません。
+- **`const for (ch in 0 .. CHANNELS) { ... }`**（閉区間 `0 ..= 3` も可）：従来構文の `integer k; generate (k = 0; k < 4; k++)` に代わり、不変な展開時整数 `ch` で宣言・配線・制御端子定義を一括展開します。クロックは一切消費しません。
 - **`const if (ENABLE_GAMMA) { ... } else { ... }`**：選択されなかった分岐は名前解決・型検査の対象外となるため、オプション機能に応じたポートやレジスタの有無を安全に切り替えられます。
 - **一般化配列と制御端子配列**：
   - `bit<8> reg duty_r[CHANNELS] = 0;`（または `reg duty_r[CHANNELS][8] = 0;`）のように配列を簡潔に宣言できます。
   - `func_in set_ch[CHANNELS](ch_val);` のように制御端子自体も配列化できます（引数・戻り値ポートも同一長 `CHANNELS` の配列である必要があります：`E4034`）。
 - **実行時動的インデックス**：`duty_r[sel_ch]` で実行時信号 `sel_ch` による読出し、`duty_r[sel_ch] := new_val;` で該当 1 要素だけの同期更新ができます（添字が配列長以上のときは何も更新されません：`NSX-8.7-005`）。
 
-## 3. モダン NSX の手続き仮引数レジスタ所有制約（`NSX-8.11-001`）
+## 3. モダン NSX の手続き仮引数レジスタ所有制約
 
 モダン NSX の厳格モード（`--compat=strict`）では、`proc_name` の仮引数に束縛したレジスタは **その手続きに専有所有** されます。
 
@@ -66,7 +66,7 @@ module BadProcOwner {
 
 ## 4. 実践回路：4チャネル PWM LED 調光バンク `LedPwmBank`
 
-`const`・`_clog2`・`_widthof`・`const func`（定数畳み込みと組合せ展開の双方）・`const for`・制御端子配列 `func_in boost_ch[CHANNELS]()`・動的配列インデックス `duty_r[sel_ch]`・および所有制約を満たす `proc FadeStep` を組み合わせた 4 チャネル調光回路です。
+`const`・`_clog2`・`const func`（定数畳み込みと組合せ展開の双方）・`const for`・制御端子配列 `func_in boost_ch[CHANNELS]()`・動的配列インデックス `duty_r[sel_ch]`・および所有制約を満たす `proc FadeStep` を組み合わせた 4 チャネル調光回路です。
 
 <!-- nsx-doc-test: edition=1.1 group=ed11-ch02-pwm path=src/LedPwmBank.nsx top=LedPwmBank verify-prove -->
 ```nsx
@@ -197,4 +197,4 @@ module TbLedPwmBank {
 
 <StudioLink target="ed11-ch02-pwm" edition="1.1" title="モダン NSX 第2章-B: LedPwmBank（4値シミュレーション波形）" top="LedPwmBank" autorun="sim" label="▶ Web Studio で調光バンクの波形を確認" />
 
-次章では、型・定数・プロトコル制約付きモジュールの3種を扱う **ジェネリクス（単相化）**、**`pub` / `import` による複数パッケージ構成**、および **`--emit-nsl` による純粋 NSL 出力** を学びます。
+[次章](./03-generics-protocols-and-packages.md)では、型・定数・プロトコル制約付きモジュールの3種を扱う **ジェネリクス（単相化）**、**`pub` / `import` による複数パッケージ構成**、および **`--emit-nsl` による純粋 NSL 出力** を学びます。

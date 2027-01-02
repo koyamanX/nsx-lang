@@ -18,7 +18,12 @@ NSX 采用 **行为主体 × 单相同步模型**：所有标准模块在同一�
 | 测试平台 | `simulation`、`_init`、`_delay`、`_display`、`_write`、`_monitor`、`_finish`、`_stop`、`_readmem*`、`_time`、`_random` | 四值周期自检仿真 | [第 7 章](./06-simulation-and-verification.md) |
 | 工具链与 CLI | `nsx.toml`、`nsx` 全子命令、`nsxc`、`nsxd`、`nsx mcp` | 工程管理、形式化证明与综合构建 | [第 8 章](./07-toolchain-and-cli.md) |
 | 诊断与错误代码 | `E1000`〜`E5003`、`W1010`/`I1010`/`H1010`、`W5001`〜`W5005`、`V6000`〜`V6203`、退出码 | 全部 65 个代码原因、修复方法与 JSON 格式 | [第 9 章](./08-diagnostics-and-error-codes.md) |
-| 现代 NSX 扩展 | `bit<W>`、`enum`、`match`、`const func`、`const if`/`const for`、泛型、`pub`/`import` | `edition = "1.1"` 现代扩展、1.0 对照与 `--emit-nsl` | 侧边栏第 10 章 |
+| 现代 NSX 扩展 | `bit<W>`、`enum`、`match`、`const func`、`const if`/`const for`、泛型、`pub`/`import` | `edition = "1.1"` 现代扩展、1.0 对照与 `--emit-nsl` | <a v-if="showV1_1" :href="withBase('/zh/reference/09-modern-nsx.html')">第 10 章</a><span v-else>v1.1+</span> |
+
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+const showV1_1 = __NSX_SHOW_V1_1_DOCS__;
+</script>
 
 ## 词法规则、注释与分号
 

@@ -28,7 +28,7 @@ All changes—including code, tests, specifications, and documentation—follow 
 
 1. **Link an Issue**: Reuse an existing matching Issue or create one before opening a Pull Request.
 2. **Verify Compliance & Sign Off (`git commit -s`)**: Review your changes against [LICENSE.md](https://github.com/nsx-lang/nsx-lang/blob/develop/LICENSE.md) (Apache-2.0) and [NOTICE.md](https://github.com/nsx-lang/nsx-lang/blob/develop/NOTICE.md) (independent clean-room policy), and add your personal `Signed-off-by: Name <email>` trailer to every commit.
-3. **Open a Pull Request**: Reference the Issue in the PR description (e.g., `関連 #123` or `Closes #123`) along with a summary of changes and verification results.
+3. **Open a Pull Request**: Reference the Issue in the PR description (e.g., `Related #123` or `Closes #123`) along with a summary of changes and verification results.
 4. **Pass Required Checks & Review**: Pass `NSX contribution policy`, `NSX specification`, and `NSX build and tests`, and obtain the required review approval on the latest commit before merging.
 
 ## Branching & Protection Rules

@@ -283,4 +283,4 @@ module TbRv32IsaAlu {
 
 <StudioLink target="rv-ch01-isa" edition="1.1" title="RISC-V 第1章-B: Rv32IsaAlu（命令デコード・ALU 波形）" top="Rv32IsaAlu" autorun="sim" label="▶ Web Studio で ALU・即値・Load/Store 波形を確認" />
 
-次章では、これらの純粋 `const func` 群を駆動する `Rv32Core` の `proc` リレーパイプラインと、M 拡張のパラメータ化除算器 `IntDiv<W>` を解説します。
+[次章](./02-proc-pipeline.md)では、これらの純粋 `const func` 群を駆動する `Rv32Core` の `proc` リレーパイプラインと、M 拡張のパラメータ化除算器 `IntDiv<W>` を解説します。
