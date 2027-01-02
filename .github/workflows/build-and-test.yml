@@ -28,6 +28,7 @@ on:
       - 'LICENSE.md'
       - 'NOTICE.md'
       - 'README.md'
+      - 'BUILD.md'
       - 'Dockerfile'
       - 'docker/ci.Dockerfile'
       - '.github/actions/setup-ci-container/**'

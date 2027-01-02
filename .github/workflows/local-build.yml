@@ -6,6 +6,7 @@ on:
     branches: [master, develop]
     paths:
       - 'README.md'
+      - 'BUILD.md'
       - 'CMakeLists.txt'
       - 'VERSION'
       - 'cmake/**'

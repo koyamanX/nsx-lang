@@ -154,7 +154,7 @@ nsx --version
 :::
 
 :::: details Building Locally from Source
-Unpack the CIRCT SDK (`firtool-1.164.0`) and build with CMake + Ninja (Bitwuzla SMT is fetched automatically on first configure; see [README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md) for details):
+Unpack the CIRCT SDK (`firtool-1.164.0`) and build with CMake + Ninja (Bitwuzla SMT is fetched automatically on first configure; see [BUILD.md](https://github.com/nsx-lang/nsx-lang/blob/develop/BUILD.md) for details):
 
 ::: code-group
 

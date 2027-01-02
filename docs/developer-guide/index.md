@@ -65,4 +65,4 @@ cmake --build build -j 2
 ctest --test-dir build --output-on-failure
 ```
 
-ローカルビルド環境の構築手順と各レイヤのテスト手順は、[GitHub リポジトリの README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md) を参照してください。
+ローカルビルド環境の構築手順と各レイヤのテスト手順は、[GitHub リポジトリの BUILD.md](https://github.com/nsx-lang/nsx-lang/blob/develop/BUILD.md) を参照してください。

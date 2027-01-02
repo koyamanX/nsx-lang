@@ -25,6 +25,7 @@ WORKFLOW_RULES: dict[str, dict[str, tuple[frozenset[str], tuple[str, ...]]]] = {
                 "LICENSE.md",
                 "NOTICE.md",
                 "README.md",
+                "BUILD.md",
                 "Dockerfile",
                 ".jscpd.json",
                 "packages/ui/package.json",
@@ -111,6 +112,7 @@ WORKFLOW_RULES: dict[str, dict[str, tuple[frozenset[str], tuple[str, ...]]]] = {
         "build": (
             frozenset({
                 "README.md",
+                "BUILD.md",
                 "CMakeLists.txt",
                 "VERSION",
                 "scripts/env.sh",
@@ -123,6 +125,7 @@ WORKFLOW_RULES: dict[str, dict[str, tuple[frozenset[str], tuple[str, ...]]]] = {
         "docs": (
             frozenset({
                 "README.md",
+                "BUILD.md",
                 "CMakeLists.txt",
                 "VERSION",
                 "Dockerfile",
@@ -204,6 +207,7 @@ def run_self_test() -> int:
     assert evaluate_workflow("local-build", ["lib/Frontend/Lexer.cpp"]) == {"build": False, "docs": False}
     assert evaluate_workflow("local-build", ["web/package-lock.json"]) == {"build": False, "docs": True}
     assert evaluate_workflow("local-build", ["README.md"]) == {"build": True, "docs": True}
+    assert evaluate_workflow("local-build", ["BUILD.md"]) == {"build": True, "docs": True}
     assert evaluate_workflow("local-build", ["docker/ci.Dockerfile"]) == {"build": True, "docs": True}
     assert evaluate_workflow("build-and-test", [".skills/nsx-design/SKILL.md"])["core"] is True
     assert evaluate_workflow("build-and-test", ["packaging/ai/plugins/nsx/plugin.json"])["core"] is True
