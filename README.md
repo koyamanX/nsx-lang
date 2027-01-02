@@ -15,7 +15,7 @@
 - **テストベンチ 0 行の形式証明**：単相同期の厳密な意味モデルから5大安全性を自動抽出し、内蔵 Bitwuzla ソルバが書き込み競合やメモリ範囲外アクセスを無限サイクルまで証明。バグがあれば最短の反例波形を即座に出力します。
 - **1:1 デバッグ SV & 既存資産連携**：階層・信号・FSM状態名を1対1で保つ読みやすい SystemVerilog（`-O0 --debug`）と高効率な合成出力（`-O2`）を両立。`interface` による既存 Verilog/SV IP 接続や、NSL 資産の等価証明付き移行も容易です。
 - **4値シミュレータ & 3ビュー構造図**：4値（`0/1/X/Z`）サイクルシミュレータと、ブロック図・状態遷移図・手続きフロー図を標準搭載。ソース行・回路図・波形の3方向クロスプローブで動作の流れを直感的に追えます。
-- **仕様内蔵の AI ネイティブ MCP**：全898項目の言語仕様と適合テストをバイナリに内蔵（`nsx mcp`）。動作主体の簡潔な構文と仕様ID付き JSON 診断により、AI がハルシネーションなく回路を設計・自己修復できます。
+- **仕様内蔵の AI ネイティブ MCP**：全968項目の言語仕様と適合テストをバイナリに内蔵（`nsx mcp`）。動作主体の簡潔な構文と仕様ID付き JSON 診断により、AI がハルシネーションなく回路を設計・自己修復できます。
 - **単一バイナリで完結する高速ループ**：整形・構文検査・Lint・形式証明・カバレッジ計測・合成前の面積/段数見積もり（PPA）までを1つのコマンドに統合。外部 EDA の起動待ちなしに高速に試行錯誤できます。
 
 ## クイックデモ：8ビット飽和カウンタ
@@ -442,9 +442,9 @@ python3 test/e2e/check_docs.py --nsx build/nsx --nsxc build/nsxc --skip-dist
 python3 test/e2e/check_packaging_and_pages.py --build-dir build --expected-version 1.0.0
 ```
 
-### 2. 言語仕様・CLI 適合試験スイート（1,377 ケース）と形式検証・RTM 検査
+### 2. 言語仕様・CLI 適合試験スイート（1,431 ケース）と形式検証・RTM 検査
 
-仕様正本から 4値ネイティブシミュレータ、生成 SystemVerilog（Verilator）、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器（`nsx-tv`）、および 898 項目の要件トレーサビリティマトリクス（RTM）までを一貫して検証できます。
+仕様正本から 4値ネイティブシミュレータ、生成 SystemVerilog（Verilator）、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器（`nsx-tv`）、および 968 項目の要件トレーサビリティマトリクス（RTM）までを一貫して検証できます。
 
 ```sh
 source scripts/env.sh
@@ -465,7 +465,7 @@ python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases -
 specs/lean/.lake/build/bin/nsx-itf-check build/Acc.core.json build/Acc_accComplianceTraceTest_0.itf.json
 specs/lean/.lake/build/bin/nsx-tv --prove build/Acc.core.json build/Acc.sv build/Acc.trace.json --out-lean build/TV_Acc.lean
 
-# 4. 898項目 要件トレーサビリティマトリクス（RTM）および README 同期検査
+# 4. 968項目 要件トレーサビリティマトリクス（RTM）および README 同期検査
 python3 specs/tools/rtm.py --check --require-phase 5
 python3 scripts/check_readme_local_build.py --check
 ```
@@ -509,7 +509,7 @@ cpack --config build-pkg/CPackConfig.cmake -G "TGZ;DEB" -B dist
 | [editors/](editors/) | エディタ統合（VS Code 拡張 [`vscode-nsx`](editors/vscode/README.md)、[Vim / Neovim](editors/vim/README.md)、[Emacs `nsx-mode`](editors/emacs/README.md)） |
 | [cmake/](cmake/)・[packaging/](packaging/)・[Dockerfile](Dockerfile) | `install` / CPack パッケージング設定、Bitwuzla 静的ビルド設定（[Bitwuzla.cmake](cmake/Bitwuzla.cmake)）、第三者ライセンス表記（[THIRD_PARTY_NOTICES.md](packaging/THIRD_PARTY_NOTICES.md)）、OCI コンテナ定義 |
 | [specs/](specs/)・[specs/quint/](specs/quint/)・[specs/lean/](specs/lean/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[CLI仕様](specs/cli.md)、[JSON出力スキーマ仕様](specs/json-schemas.md)、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器 `nsx-tv` |
-| [specs/traceability/](specs/traceability/)・[specs/compliance/](specs/compliance/README.md) | 仕様・EBNF・CLI 全898項目（`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 81件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)）および適合試験回路 1,377件 |
+| [specs/traceability/](specs/traceability/)・[specs/compliance/](specs/compliance/README.md) | 仕様・EBNF・CLI 全968項目（`NSX-*` 784件・`EBNF-*` 100件・`CLI-*` 84件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)）および適合試験回路 1,431件 |
 | [test/](test/)・[scripts/](scripts/) | CMake/CTest 統合・E2E テストスイート、ツールチェーン環境設定（[scripts/env.sh](scripts/env.sh)）、サブモジュール回帰試験（[scripts/test_submodules.sh](scripts/test_submodules.sh)）、Pages ビルド・検証スクリプト |
 
 ## 貢献・ブランチ運用・Push / PR ルール
