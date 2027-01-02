@@ -51,11 +51,11 @@ Following this exact style all the way through builds `chibiV` — a complete RI
 | `0x1110_0000` - `0x111F_FFFF` | 1 MiB | `syscon` (Power) | Write `0x5555` for clean poweroff, `0x7777` for reboot |
 
 > [!NOTE]
-> **Repository & FPGA Deployment Note**: [nsx-lang/chibiV](https://github.com/nsx-lang/chibiV) is actively maintained in its own repository. While `ChibiVSoc`'s CPU core and peripherals are synthesizable RTL, its 64 MiB main memory (`ram_*`) is exposed as external ports. Verilator Linux simulation attaches a C++ RAM model; **running Linux on a physical FPGA board additionally requires an external SDRAM / DDR memory controller** and board pin wrapper (small bare-metal programs can run directly on internal FPGA Block RAM).
+> **Repository & FPGA Deployment Note**: [nsx-lang/chibiV](https://github.com/nsx-lang/chibiV) is actively maintained in its own repository. While `ChibiVSoc`'s CPU core and peripherals are synthesizable RTL, its 64 MiB main memory (`ram_*`) is exposed as external ports. Verilator Linux simulation attaches a C++ RAM model; **running Linux on a physical FPGA board additionally requires an external SDRAM / DDR memory controller, a serial UART physical-layer transceiver, and a board pin wrapper** (small bare-metal programs can run directly on internal FPGA Block RAM).
 
-## 3. Run a 100-Line Minimal RISC-V CPU in Your Browser (`MiniRv32`)
+## 3. Run a Minimal RISC-V CPU in Your Browser (`MiniRv32`)
 
-Before exploring full `chibiV`, let's run `MiniRv32` — a ~100-line CPU distilled to the 5 steps above and just 4 instruction families:
+Before exploring full `chibiV`, let's run `MiniRv32` — a ~160-line CPU distilled to the 5 steps above and just 4 instruction families:
 
 - **`OPIMM` (e.g., `addi x3, x0, 6`)**: Add a small constant to a register.
 - **`OP` (e.g., `add x4, x1, x2`)**: Add two registers together.

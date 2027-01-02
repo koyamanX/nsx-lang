@@ -43,7 +43,7 @@ struct Packet {
 
 Packet reg cur_pkt = { 2'd0, 6'd0 };   // 按字段顺序花括号初始化（或标量 0）
 Packet wire next_pkt;                  // 结构体组合线网
-Packet reg queue[4] = 0;               // 结构体寄存器数组（仅标量初值）
+Packet reg queue[4] = 0;               // 结构体寄存器数组（edition = "1.1"，仅标量初值）
 ```
 
 - `struct` 定义末尾必须带分号 **`};`**（`EBNF-054`），支持整体赋值与 `.field` 成员读写。

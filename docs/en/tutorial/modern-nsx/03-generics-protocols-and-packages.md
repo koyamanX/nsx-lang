@@ -260,4 +260,4 @@ nsxc --edition 1.1 --top GenericPipeDemo --emit-nsl GenericPipeDemo.nsl src/Gene
 nsx lec --edition 1.1 --rhs-edition 1.0 --rhs-compat nsl --prove src/GenericPipeDemo.nsx GenericPipeDemo.nsl
 ```
 
-You have completed all 3 chapters of the **Modern NSX** tutorial! For a complete Classic NSX vs. Modern NSX comparison matrix, syntax rules, and diagnostic codes, see **Reference Chapter 10: Modern NSX Language Extensions**.
+You have completed all 3 chapters of the **Modern NSX** tutorial! For a complete Classic NSX vs. Modern NSX comparison matrix and syntax rules, see **[Reference Chapter 10: Modern NSX Language Extensions](../../reference/09-modern-nsx.md)**, and for the diagnostic catalog see **[Reference Chapter 9: Diagnostic & Error Codes](../../reference/08-diagnostics-and-error-codes.md)**.

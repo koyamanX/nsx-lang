@@ -32,6 +32,13 @@ features:
     details: "Unifies formatting, checks, lint, formal proofs, coverage testing, and pre-synthesis area/depth (PPA) estimation into one fast CLI—so AI iteration never stalls waiting for heavy EDA tools."
 ---
 
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+declare const __NSX_SHOW_V1_1_DOCS__: boolean | undefined;
+const showV1_1 =
+  typeof __NSX_SHOW_V1_1_DOCS__ === 'boolean' ? __NSX_SHOW_V1_1_DOCS__ : false;
+</script>
+
 ## Why Do AI Agents Struggle with Traditional Verilog / SystemVerilog?
 
 While AI coding agents transformed software engineering, traditional HDLs remain brittle for AI: generated RTL easily introduces latches, race conditions, and optimistic testbenches that hide bugs. NSX is engineered from the ground up as a **safe hardware foundation for AI agents and engineers**.
@@ -44,7 +51,7 @@ While AI coding agents transformed software engineering, traditional HDLs remain
 | **Production Fit** | New HDLs struggle to plug into existing EDA toolchains | **1:1 debug SystemVerilog** plugs directly into Vivado, Verilator, and existing Verilog/SV IP |
 
 ::: tip Production-Scale Proof: Linux-Capable RISC-V SoC in ~1,300 Lines (chibiV)
-NSX scales far beyond toy counters. **[chibiV](https://github.com/nsx-lang/chibiV)**—a Linux-capable RV32IMA + Sv32 MMU RISC-V SoC—is written in ~1,300 lines of NSX and formally safety-proved with `nsx verify`. Follow the step-by-step [RISC-V CPU Tutorial](./tutorial/riscv/index.md) to see how it works.
+NSX scales far beyond toy counters. **[chibiV](https://github.com/nsx-lang/chibiV)**—a Linux-capable RV32IMA + Sv32 MMU RISC-V SoC—is written in ~1,300 lines of NSX and formally safety-proved with `nsx verify`. <span v-if="showV1_1">Follow the step-by-step <a :href="withBase('/en/tutorial/riscv/')">RISC-V CPU Tutorial</a> to see how it works.</span>
 :::
 
 ## Experience NSX 1.1 in One Click {#quickstart}
@@ -128,8 +135,8 @@ Download the prebuilt release package for your OS from [GitHub Releases](https:/
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb package)
-curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
-sudo apt install ./nsx-1.1.0-linux-x86_64.deb
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-lang_1.1.0_amd64.deb
+sudo apt install ./nsx-lang_1.1.0_amd64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm package)
 curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
@@ -284,21 +291,21 @@ Connect the built-in MCP server (`nsx mcp`) and the packaged RTL design skill (`
 ```sh [Claude Code]
 # Register nsx mcp server and install the nsx-design skill (one-liner)
 claude mcp add --scope user nsx -- nsx mcp && mkdir -p ~/.claude/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.claude/skills/nsx-design
-# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (.tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
 # (Windows PowerShell: claude mcp add --scope user nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.claude\skills\nsx-design")
 ```
 
 ```sh [Codex]
 # Register nsx mcp server and install the nsx-design skill (one-liner)
 codex mcp add nsx -- nsx mcp && mkdir -p ~/.agents/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.agents/skills/nsx-design
-# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design | .tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
+# (.tar.gz in ~/.local: ~/.local/share/nsx/skills/nsx-design)
 # (Windows PowerShell: codex mcp add nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.agents\skills\nsx-design")
 ```
 
 ```sh [Antigravity (agy)]
 # Enable both nsx mcp and the nsx-design skill together via the bundled plugin (one-liner)
 mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemini/config/plugins/nsx
-# (Homebrew: /opt/homebrew/share/nsx/plugins/nsx | .tar.gz in ~/.local: ~/.local/share/nsx/plugins/nsx)
+# (.tar.gz in ~/.local: ~/.local/share/nsx/plugins/nsx)
 # (Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\plugins\nsx" "$HOME\.gemini\config\plugins\nsx")
 ```
 
@@ -357,6 +364,7 @@ Run `nsx <subcommand> [options]` inside an `nsx.toml` project or directly on sta
 | `nsx lec` | Prove equivalence (`<old> <new>`) or validate generated SV (`--codegen`) |
 | `nsx ppa` | Estimate pre-synthesis gate area, FF/memory bits, and logic depth via Yosys |
 | `nsx mcp` | Start the MCP (JSON-RPC 2.0 / stdio) server for AI agents |
+| `nsx update` | Auto-detect install type (`deb`/`rpm`/`archive`/`source`) and upgrade from GitHub Releases with SHA-256 verification (`--check`, `--version TAG`, `--json`) |
 :::
 
 ::: details Project Layout Generated by `nsx new`
@@ -374,6 +382,7 @@ my_counter/
 # nsx.toml
 [package]
 name = "my_counter"
+edition = "1.1"
 
 [build]
 sources = ["src/main.nsx"]

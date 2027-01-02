@@ -3,7 +3,7 @@
 
 Lチカ回路に「自動点滅タイマ」と「手動の強制消灯ボタン」の両方を付けたとき、ハードウェア設計で最も厄介なバグが顔を出します。それが **「普段のテストでは別々のタイミングで動く2つの条件が、たまたま同じクロックサイクルに重なり、同じ LED レジスタへ同時に別々の値を書き込んでしまう競合バグ」** です。
 
-NSX 1.0 は数理論理ソルバ **Bitwuzla** を標準内蔵しており、**テストベンチを1行も書かずに** `nsx verify` および `nsx verify --prove` で「起こり得るすべての入力タイミングの組み合わせ」を数学的に網羅検査できます。
+NSX 1.1 は数理論理ソルバ **Bitwuzla** を標準内蔵しており、**テストベンチを1行も書かずに** `nsx verify` および `nsx verify --prove` で「起こり得るすべての入力タイミングの組み合わせ」を数学的に網羅検査できます。
 
 ## 1. コンパイル時検査と SMT 形式検証の2段階防御
 
@@ -24,7 +24,7 @@ NSX は二重書き込みバグを2段階で防ぎます：
 
 ### コンパイル時に即拒否される無条件二重駆動（`E4031`）の例
 
-同じ LED 出力ピン `led` に2つのスイッチを無条件でつなぐと、コンパイル検査（`nsxc --check`）の時点で直ちに `E4031` として検出されます。
+同じ LED 出力ピン `led` に2つのスイッチを無条件でつなぐと、コンパイル検査（`nsx check`）の時点で直ちに `E4031` として検出されます。
 
 <!-- nsx-doc-test: expect-compile-error=E4031 -->
 ```nsx
@@ -180,7 +180,7 @@ module TbBlinkTimerSafe {
 
 <StudioLink target="ch05-led-proved" title="第5章-B: 【PROVED】競合フリーな優先消灯付き Lチカタイマ" top="BlinkTimerSafe" autorun="verify" expect-verify="PROVED" label="▶ Web Studio で SMT 安全性証明を確認" />
 
-ローカル CLI でも `--prove` を付けるだけで、何億クロック動かし続けても競合バグが絶対に起きないことが一瞬で証明されます：
+ローカル CLI でも `--prove` を付けるだけで、この規模の回路であれば何億クロック動かし続けても競合バグが絶対に起きないことが一瞬で証明されます：
 
 ```sh
 nsx verify --prove --top BlinkTimerSafe src/BlinkTimerSafe.nsx
@@ -188,3 +188,14 @@ nsx verify --prove --top BlinkTimerSafe src/BlinkTimerSafe.nsx
 ```
 
 お疲れさまでした！最小の1ビット Lチカから出発して、組み合わせ回路・自動点滅タイマ・モード切替 FSM・発光シーケンサ・SMT 安全性証明まで、「NSX 基礎」の全6章（第0章〜第5章）が完了です。
+
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+const showV1_1 = __NSX_SHOW_V1_1_DOCS__;
+</script>
+
+## 次のステップ
+
+- <a v-if="showV1_1" :href="withBase('/tutorial/modern-nsx/01-types-enums-and-match.html')"><strong>チュートリアル：モダン NSX</strong></a><span v-if="showV1_1"> — <code>bit&lt;W&gt;</code>・<code>enum</code>・<code>match</code>・ジェネリクスなど NSX 1.1 の拡張構文を学ぶ</span>
+- <a v-if="showV1_1" :href="withBase('/tutorial/riscv/')"><strong>チュートリアル：RISC-V</strong></a><span v-if="showV1_1"> — 未改変 Linux 5.11 が起動する RISC-V SoC「chibiV」を 5 章で学ぶ</span>
+- **[言語リファレンス](../reference/index.md)** — 全構文・CLI・全 65 件の診断コードを引く

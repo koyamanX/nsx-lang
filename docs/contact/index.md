@@ -1,3 +1,6 @@
+---
+prev: false
+---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # お問い合わせ
 

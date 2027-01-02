@@ -277,4 +277,4 @@ module TbIntDiv {
 
 <StudioLink target="rv-ch02-div" edition="1.1" title="RISC-V 第2章-B: IntDiv32（除算リレー波形）" top="IntDiv32" autorun="sim" label="▶ Web Studio で M 拡張除算器の波形を確認" />
 
-次章では、Linux 起動の核心となる `M / S / U` 特権モード・CSR 競合集約、および `proc xlat_stage` の中に埋め込まれた `Sv32` 2 段ハードウェアページウォーカーを解説します。
+[次章](./03-priv-csr-and-sv32-mmu.md)では、Linux 起動の核心となる `M / S / U` 特権モード・CSR 競合集約、および `proc xlat_stage` の中に埋め込まれた `Sv32` 2 段ハードウェアページウォーカーを解説します。

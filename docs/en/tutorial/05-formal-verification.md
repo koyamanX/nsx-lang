@@ -3,7 +3,7 @@
 
 When an LED controller has both an **automatic blink timer** and a **manual force-off button**, one of hardware design's nastiest bugs can sneak in: **two conditions that fire at different times in casual tests happen to coincide on the exact same clock cycle, writing conflicting values to the LED register simultaneously**.
 
-NSX 1.0 embeds the **Bitwuzla** SMT solver so `nsx verify` and `nsx verify --prove` mathematically check **every possible input timing combination with zero lines of testbench code**.
+NSX 1.1 embeds the **Bitwuzla** SMT solver so `nsx verify` and `nsx verify --prove` mathematically check **every possible input timing combination with zero lines of testbench code**.
 
 ## 1. Two-Tier Defense: Compile-Time Checks & SMT Proofs
 
@@ -186,3 +186,14 @@ nsx verify --prove --top BlinkTimerSafe src/BlinkTimerSafe.nsx
 ```
 
 Congratulations! Starting from a minimal 1-bit LED blinker, you have completed all 6 chapters (Chapters 0–5) of the NSX Basics tutorial—covering combinational logic, automatic timers, mode-switching FSMs, blink sequencers, and SMT formal safety proofs.
+
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+const showV1_1 = __NSX_SHOW_V1_1_DOCS__;
+</script>
+
+## Next Steps
+
+- <a v-if="showV1_1" :href="withBase('/en/tutorial/modern-nsx/01-types-enums-and-match.html')"><strong>Tutorial: Modern NSX</strong></a><span v-if="showV1_1"> — Learn NSX 1.1 extensions including <code>bit&lt;W&gt;</code>, <code>enum</code>, <code>match</code>, and generics</span>
+- <a v-if="showV1_1" :href="withBase('/en/tutorial/riscv/')"><strong>Tutorial: RISC-V</strong></a><span v-if="showV1_1"> — Build and formally verify the Linux-capable RISC-V SoC "chibiV" in 5 chapters</span>
+- **[Language Reference](../reference/index.md)** — Complete syntax, CLI, and 65-code diagnostics catalog

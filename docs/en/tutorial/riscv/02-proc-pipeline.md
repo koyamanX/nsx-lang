@@ -277,4 +277,4 @@ module TbIntDiv {
 
 <StudioLink target="rv-ch02-div" edition="1.1" title="RISC-V Ch.2-B: IntDiv32 (Divider Relay Waveform)" top="IntDiv32" autorun="sim" label="▶ Run M-Extension Divider Waveform in Web Studio" />
 
-Next, we dive into the heart of Linux support: `M / S / U` privilege modes, CSR `alt` conflict aggregation, and the 2-level `Sv32` hardware page table walker embedded inside `proc xlat_stage`.
+In [the next chapter](./03-priv-csr-and-sv32-mmu.md), we dive into the heart of Linux support: `M / S / U` privilege modes, CSR `alt` conflict aggregation, and the 2-level `Sv32` hardware page table walker embedded inside `proc xlat_stage`.

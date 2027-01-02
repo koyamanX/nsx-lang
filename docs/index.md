@@ -32,6 +32,13 @@ features:
     details: "整形・構文検査・Lint・形式証明・カバレッジ計測・合成前の面積/段数見積もり（PPA）までを単一バイナリに統合。外部 EDA の起動待ちなしで高速に設計・検証を回せます。"
 ---
 
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+declare const __NSX_SHOW_V1_1_DOCS__: boolean | undefined;
+const showV1_1 =
+  typeof __NSX_SHOW_V1_1_DOCS__ === 'boolean' ? __NSX_SHOW_V1_1_DOCS__ : false;
+</script>
+
 ## なぜ AI は従来の Verilog / SystemVerilog で失敗するのか？
 
 ソフトウェア開発は AI エージェントで劇的に加速した一方、従来の HDL では「AI に書かせても壊れた回路が出やすく、検証コストが膨らむ」という壁がありました。NSX は **AI と人間が安全に協働できるハードウェア開発基盤** として設計されています。
@@ -44,7 +51,7 @@ features:
 | **既存資産との接続** | 新言語は現場の EDA フローや既存 IP に持ち込めない | **1:1 デバッグ SystemVerilog** を出力し、既存の Vivado / Verilator / SV IP と即連携 |
 
 ::: tip 実戦規模の検証事例：約 1,300 行で Linux が起動する RISC-V SoC（chibiV）
-NSX の表現力と形式検証は、小さなカウンタだけにとどまりません。RV32IMA + Sv32 MMU を備え Linux が起動する実用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)** も約 1,300 行の NSX で記述され、`nsx verify` で安全性が証明されています。段階的に学べる [RISC-V CPU 制作チュートリアル](./tutorial/riscv/index.md) も用意しています。
+NSX の表現力と形式検証は、小さなカウンタだけにとどまりません。RV32IMA + Sv32 MMU を備え Linux が起動する実用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)** も約 1,300 行の NSX で記述され、`nsx verify` で安全性が証明されています。<span v-if="showV1_1">段階的に学べる <a :href="withBase('/tutorial/riscv/')">RISC-V CPU 制作チュートリアル</a> も用意しています。</span>
 :::
 
 ## 1クリックで NSX 1.1 を体験する {#quickstart}
@@ -128,8 +135,8 @@ module TbSaturatingCounter {
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb パッケージ)
-curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
-sudo apt install ./nsx-1.1.0-linux-x86_64.deb
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-lang_1.1.0_amd64.deb
+sudo apt install ./nsx-lang_1.1.0_amd64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm パッケージ)
 curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
@@ -284,27 +291,27 @@ ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx
 ```sh [Claude Code]
 # nsx mcp サーバの登録と nsx-design スキルの導入（ワンライナー）
 claude mcp add --scope user nsx -- nsx mcp && mkdir -p ~/.claude/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.claude/skills/nsx-design
-# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design / .tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/skills/nsx-design)
+# (.tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/skills/nsx-design)
 # (Windows PowerShell: claude mcp add --scope user nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.claude\skills\nsx-design")
 ```
 
 ```sh [Codex]
 # nsx mcp サーバの登録と nsx-design スキルの導入（ワンライナー）
 codex mcp add nsx -- nsx mcp && mkdir -p ~/.agents/skills && ln -sfn /usr/share/nsx/skills/nsx-design ~/.agents/skills/nsx-design
-# (Homebrew: /opt/homebrew/share/nsx/skills/nsx-design / .tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/skills/nsx-design)
+# (.tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/skills/nsx-design)
 # (Windows PowerShell: codex mcp add nsx -- nsx mcp; New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\skills\nsx-design" "$HOME\.agents\skills\nsx-design")
 ```
 
 ```sh [Antigravity (agy)]
 # 同梱プラグイン1本で nsx mcp と nsx-design スキルを一括有効化（ワンライナー）
 mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemini/config/plugins/nsx
-# (Homebrew: /opt/homebrew/share/nsx/plugins/nsx / .tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/plugins/nsx)
+# (.tar.gz を ~/.local に展開した場合: ~/.local/share/nsx/plugins/nsx)
 # (Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null; Copy-Item -Recurse -Force "$HOME\nsx\share\nsx\plugins\nsx" "$HOME\.gemini\config\plugins\nsx")
 ```
 
 :::
 
-::: details nsx mcp が提供する 7 つの内蔵ツール
+::: details `nsx mcp` が提供する 7 つの内蔵ツール
 `nsx mcp` は外部ランタイム不要の JSON-RPC 2.0（stdio）MCP サーバとして以下の7ツールを AI エージェントへ提供します：
 
 - **`nsx_spec_lookup`**：全972項目の NSX 言語仕様・EBNF・CLI 仕様をハルシネーションなしで即時検索
@@ -340,7 +347,7 @@ nsx test --coverage
 nsx build
 ```
 
-::: details nsx コマンドの使い方（サブコマンド一覧）
+::: details `nsx` コマンドの使い方（サブコマンド一覧）
 `nsx <サブコマンド> [オプション]` で実行します（`nsx.toml` プロジェクト内、または単体 `.nsx` / `.nsl` ファイルを直接指定）：
 
 | サブコマンド | 用途・主なオプション |
@@ -357,9 +364,10 @@ nsx build
 | `nsx lec` | 2回路（`<old> <new>`）の論理等価性証明、または生成 SV の翻訳検証（`--codegen`） |
 | `nsx ppa` | Yosys 連携で合成前のゲート面積・FF/メモリビット数・論理段数を見積もり |
 | `nsx mcp` | AI エージェント連携用の MCP（JSON-RPC 2.0 / stdio）サーバを起動 |
+| `nsx update` | 導入種別（`deb`/`rpm`/`archive`/`source`）を自動判定し、最新リリースを SHA-256 検証付きで更新（`--check`, `--version TAG`, `--json`） |
 :::
 
-::: details nsx new で生成されるプロジェクト構成
+::: details `nsx new` で生成されるプロジェクト構成
 `nsx new my_counter` で最小構成のディレクトリと雛形ファイルが生成されます：
 
 ```text
@@ -374,6 +382,7 @@ my_counter/
 # nsx.toml
 [package]
 name = "my_counter"
+edition = "1.1"
 
 [build]
 sources = ["src/main.nsx"]
@@ -391,7 +400,7 @@ module main {
 ```
 :::
 
-::: details 構文・意味検査（nsx check）と診断コードの見方
+::: details 構文・意味検査（`nsx check`）と診断コードの見方
 コード生成を行わずにフロントエンド検査を高速実行します（`cargo check` に相当）。診断コードの先頭文字は種類（**`E`** = エラー / **`W`** = Lint 警告 / **`V`** = 形式検証違反）、千の位は検査段階を表します：
 
 - **`E1xxx`（字句・プリプロセス）**：不正リテラル、`#include` 未検出、マクロ展開エラー
@@ -400,7 +409,7 @@ module main {
 - **`E4xxx`（意味・幅・確定二重書き込み）**：重複宣言（`E4020`）・未宣言参照（`E4021`）・ビット幅不整合、および条件分岐なしの確定二重書き込み（**`E4031`**：`wire`/`output`、**`E4032`**：`reg`、**`E4033`**：同一メモリアドレス）
 :::
 
-::: details 静的品質検査（nsx lint）とは？
+::: details 静的品質検査（`nsx lint`）とは？
 論理合成や実機で問題になりやすい5項目を静的検査します（`--deny-warnings` で CI 品質ゲート化可能）：
 
 - **`W5001`（未使用シンボル）**：一度も参照されない `wire`・`reg`・`mem`・`proc_name`・`state_name` 等
@@ -410,7 +419,7 @@ module main {
 - **`W5005`（組み合わせ論理ループ）**：レジスタを介さず信号が自身へ循環する組み合わせループ
 :::
 
-::: details SMT 安全性証明（nsx verify --prove）とは？
+::: details SMT 安全性証明（`nsx verify --prove`）とは？
 内蔵 Bitwuzla ソルバで「起こり得る全入力の組み合わせ」を数理検査します。既定は指定サイクルまでの有界検査（BMC）、`--prove` は **k-帰納法** によりテストベンチ 0 行で**無限サイクル先まで**次の5項目を証明します（違反時は最短の反例波形を出力）：
 
 - **`V6001`（レジスタ同時書き込み）**：同サイクルに同じ `reg` へ複数の書き込み条件が同時成立しないこと
@@ -420,7 +429,7 @@ module main {
 - **`V6005`（組み合わせ多重駆動）**：同じ `wire` / `output` に異なる値を駆動する複数条件が同時成立しないこと
 :::
 
-::: details 並列テスト & カバレッジ計測（nsx test --coverage）とは？
+::: details 並列テスト & カバレッジ計測（`nsx test --coverage`）とは？
 `declare ... simulation` の全テストベンチを内蔵 4値（`0/1/X/Z`）シミュレータで並列実行（`_finish` で PASS、`_stop` や上限超過で FAIL）し、`--coverage` 指定時は次の4指標を集約します（`--coverage-json` で JSON 出力可）：
 
 - **行カバレッジ（Line）**：各動作行が1回以上実行されたか（未到達行も特定）

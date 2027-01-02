@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 第3章：ジェネリクス・プロトコル適合・パッケージと純粋 NSL 出力
 
-本章では、モダン NSX の再利用設計の要である **ジェネリクス `<T, const N, M : Proto>`**、**プロトコル継承と構造的適合**、**`pub` / `import` によるパッケージ境界**、および モダン NSX 回路を既存 NSL 資産へ還元できる **`--emit-nsl`** を学びます。
+本章では、モダン NSX の再利用設計の要である **ジェネリクス `<T, const N, M : Proto>`**、**プロトコル継承と構造的適合**、**`pub` / `import` によるパッケージ境界**、およびモダン NSX 回路を既存 NSL 資産へ還元できる **`--emit-nsl`** を学びます。
 
 ## 1. ジェネリクス（単相化）とターボフィッシュ `::<...>`
 
@@ -11,7 +11,7 @@
 2. **コンパイル時定数パラメータ**：`const W = 8`
 3. **プロトコル制約付きモジュールパラメータ**（`declare` / `module` 専用）：`Stage : StageProto<T> = PassStage<T>`
 
-型位置や子インスタンス宣言では `PipeStage<bit<8>, 4>` のように `<...>` を使い、式中の構造体リテラル・`enum` バリアント・`const func` 呼び出しでは **`::<...>`（ターボフィッシュ）** を用います（例：`Tagged::<bit<8>> { ... }`、`add_bias::<8>(x, 8'd3)`）。
+型位置や子インスタンス宣言では `PipeStage<bit<8>, 4>` のように `<...>` を使い、式中の構造体リテラル・`enum` バリアント・`const func` 呼び出しでは **`::<...>`（ターボフィッシュ）** を用います（例：`Tagged::<bit<8>> { ... }`、`add_sat::<8>(x, 8'd3)`）。
 
 ## 2. プロトコル継承（`: Proto`）と構造的適合
 
@@ -260,4 +260,4 @@ nsxc --edition 1.1 --top GenericPipeDemo --emit-nsl GenericPipeDemo.nsl src/Gene
 nsx lec --edition 1.1 --rhs-edition 1.0 --rhs-compat nsl --prove src/GenericPipeDemo.nsx GenericPipeDemo.nsl
 ```
 
-以上で **モダン NSX** チュートリアル全3章は完了です。各構文の詳細な仕様・従来構文との対照表・診断コード一覧は **リファレンス（第10章：モダン NSX 言語拡張リファレンス）** を参照してください。
+以上で **モダン NSX** チュートリアル全3章は完了です。各構文の詳細な仕様・従来構文との対照表は **[リファレンス（第10章：モダン NSX 言語拡張リファレンス）](../../reference/09-modern-nsx.md)**、診断コード一覧は **[リファレンス（第9章：診断・エラーコード一覧）](../../reference/08-diagnostics-and-error-codes.md)** を参照してください。

@@ -199,4 +199,4 @@ module TbRgbCmdDecoder {
 
 <StudioLink target="ed11-ch01-rgb" edition="1.1" title="Modern NSX Ch 1-B: RgbCmdDecoder (4-State Simulation)" top="RgbCmdDecoder" autorun="sim" label="▶ Run Waveform Simulation in Web Studio" />
 
-In the next chapter, you will learn `const`, pure `const func`, `const for` unrolling, generalized arrays & control port arrays, dynamic runtime indexing, and Modern NSX's `proc_name` formal register ownership rule (`NSX-8.11-001`).
+In [the next chapter](./02-const-func-and-arrays.md), you will learn `const`, pure `const func`, `const for` unrolling, generalized arrays & control port arrays, dynamic runtime indexing, and Modern NSX's `proc_name` formal register ownership rule.

@@ -1,3 +1,6 @@
+---
+prev: false
+---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 联系我们
 
@@ -7,6 +10,6 @@
 
 ## 邮件与联系表单
 
-对于不适合在公开 GitHub Discussions 中讨论的个别咨询、安全问题报告或合作联系，请直接发送邮件至 `contact@nsx-lang.org`，或使用下方表单生成邮件。
+对于不适合在公开 GitHub Discussions 中讨论的个别咨询、安全问题报告、媒体采访或合作联系，请直接发送邮件至 `contact@nsx-lang.org`，或使用下方表单生成邮件。
 
 <ContactForm />
