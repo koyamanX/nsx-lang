@@ -34,6 +34,7 @@ mem gain_lut[4][6] = { 6'd1, 6'd2, 6'd4, 6'd8 };   // Initialized ROM / LUT
 - **Read**: `gain_lut[idx]` reads combinationally within the cycle (word slicing `gain_lut[idx][3 : 0]` is also supported).
 - **Write**: `gain_lut[idx] := wdata;` writes synchronously on the active clock edge.
 - **Safety & Synthesis**: Slice address indices to an explicit `ADDR_W`-bit `wire` to prevent implicit truncation (`W5003`) and out-of-bounds access (`V6004`), and latch read data into a `reg` when targeting Block RAM.
+- **Modern NSX Extensions (`bit<W>`, Generalized Arrays & Typed `mem`)**: Under `edition = "1.1"`, you can declare prefix-typed signals (`bit<8> wire bus;`, `bit<8> reg cnt = 8'd0;`), generalized arrays (`reg arr[N][W] = 0;` / `T reg arr[N] = 0;`) with runtime dynamic indexing `arr[idx]` / `arr[idx] := val;` (`NSX-8.7`), and composite memories `T mem ram[DEPTH];` (`NSX-8.6-003`).
 
 ## Packed Structs (`struct`)
 
@@ -50,6 +51,7 @@ Packet reg queue[4] = 0;               // Struct register array (scalar init onl
 
 - `struct` definitions require a trailing semicolon **`};`** (`EBNF-054`).
 - Fields are packed MSB-to-LSB in declaration order and support both whole-struct transfers (`cur_pkt := next_pkt;`) and member access (`cur_pkt.tag`, `cur_pkt.tag := 2'd1;`).
+- **Modern NSX First-Class `struct` & Named Literals**: Under `edition = "1.1"`, `struct` fields accept `bit<W>`, `enum`, and nested `struct`; structs work directly as module ports and support named literals `Packet { tag = 2'd1, payload = val }` (`E4001` for missing/duplicate fields, `E4033` for type/width mismatch).
 
 ## Intra-Module Control Ports (`func_self`)
 
@@ -64,7 +66,7 @@ func mix_fn {
 }
 ```
 
-- Internal single-cycle functions and state-update triggers. Bound formal argument and return ports must be flat module-declared `wire`s (`NSX-1.3-019`).
+- Internal single-cycle functions and state-update triggers. Bound formal argument and return ports must be flat module-declared `wire`s (`NSX-1.3-019`; Modern NSX also supports `struct`-typed `wire`s such as `Packet wire arg;` and control port arrays `func_self f[N](arg): ret;`).
 
 ## Parameters (`param_int` / `param_str`) & Submodule Hierarchy
 
@@ -80,7 +82,7 @@ ScaleCell u_scale(BIAS = 2);    // Named parameter override (positional ScaleCel
 ScaleCell lane[4];              // Instance array (lane[0]..lane[3], wired via generate)
 ```
 
-- Drive child inputs via `u_scale.din = ...;`, read outputs via `u_scale.dout`, and invoke child `func_in` ports via `u_child.step(val)`.
+- Drive child inputs via `u_scale.din = ...;`, read outputs via `u_scale.dout`, and invoke child `func_in` ports via `u_child.step(val)`. Under Modern NSX, modules, structs, enums, and `const func` also support monomorphized generics `<T, const N = 4, M : Proto>` and `: Proto` protocol conformance (`NSX-8.9`).
 
 ## Example: Structs, Memory, `func_self` & Hierarchy (`PacketStage`)
 

@@ -1,15 +1,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# nsx-lang — NSX 1.0
+# nsx-lang — NSX 1.1
 
 ![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/koyamanX/nsx-lang?utm_source=oss&utm_medium=github&utm_campaign=koyamanX%2Fnsx-lang&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
 
 **動作主体で書く、形式検証・AIネイティブ HDL（Next Synthesis eXtended）**
 
-従来の「レジスタ主体」から **「動作主体」の単相同期設計** へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。
+従来の「レジスタ主体」から **「動作主体」の単相同期設計** へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。従来の NSX / NSL 構文との完全互換を保ちつつ、**モダン NSX** では `bit<W>`・`enum`・`#[exhaustive] match`・`const func`・`const if`/`const for`・ジェネリクス＆プロトコル適合・`pub`/`import` パッケージ・純粋 NSL 出力（`--emit-nsl`）を提供します。
 
 - **公式ドキュメント & チュートリアル**: https://koyamanx.github.io/nsx-lang/ （ソース: [docs/](docs/)）
 - **ゼロインストール NSX Web Studio**: https://koyamanx.github.io/nsx-lang/studio/ （ソース: [web/](web/)）
-- **仕様・設計文書**: [NSX言語仕様](specs/nsx-language-specification.md)・[CLI仕様](specs/cli.md)・[JSON出力スキーマ仕様](specs/json-schemas.md)・[標準ライブラリ nsx-std 1.0](stdlib/README.md)・[互換性ガイド](specs/COMPATIBILITY_GUIDE.md)・[検証アーキテクチャ](specs/verification-architecture.md)
+- **仕様・設計文書**: [NSX言語仕様](specs/nsx-language-specification.md)・[CLI仕様](specs/cli.md)・[JSON出力スキーマ仕様](specs/json-schemas.md)・[互換性ガイド](specs/COMPATIBILITY_GUIDE.md)・[検証アーキテクチャ](specs/verification-architecture.md)
 
 ## 主な特徴
 
@@ -17,7 +17,7 @@
 - **テストベンチ 0 行の形式証明**：単相同期の厳密な意味モデルから5大安全性を自動抽出し、内蔵 Bitwuzla ソルバが書き込み競合やメモリ範囲外アクセスを無限サイクルまで証明。バグがあれば最短の反例波形を即座に出力します。
 - **1:1 デバッグ SV & 既存資産連携**：階層・信号・FSM状態名を1対1で保つ読みやすい SystemVerilog（`-O0 --debug`）と高効率な合成出力（`-O2`）を両立。`interface` による既存 Verilog/SV IP 接続や、NSL 資産の等価証明付き移行も容易です。
 - **4値シミュレータ & 3ビュー構造図**：4値（`0/1/X/Z`）サイクルシミュレータと、ブロック図・状態遷移図・手続きフロー図を標準搭載。ソース行・回路図・波形の3方向クロスプローブで動作の流れを直感的に追えます。
-- **仕様内蔵の AI ネイティブ MCP**：全898項目の言語仕様と適合テストをバイナリに内蔵（`nsx mcp`）。動作主体の簡潔な構文と仕様ID付き JSON 診断により、AI がハルシネーションなく回路を設計・自己修復できます。
+- **仕様内蔵の AI ネイティブ MCP**：全968項目の言語仕様と適合テストをバイナリに内蔵（`nsx mcp`）。動作主体の簡潔な構文と仕様ID付き JSON 診断により、AI がハルシネーションなく回路を設計・自己修復できます。
 - **単一バイナリで完結する高速ループ**：整形・構文検査・Lint・形式証明・カバレッジ計測・合成前の面積/段数見積もり（PPA）までを1つのコマンドに統合。外部 EDA の起動待ちなしに高速に試行錯誤できます。
 
 ## クイックデモ：8ビット飽和カウンタ
@@ -95,35 +95,35 @@ module TbSaturatingCounter {
 
 ## インストール（配布パッケージ）
 
-[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) から OS 別の配布パッケージを導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、標準ライブラリ `nsx-std`（`share/nsx/stdlib/`）、および Vim / Neovim / Emacs 用エディタ定義（`share/nsx/editors/`）が同梱されています。
+[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) から OS 別の配布パッケージを導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、および Vim / Neovim / Emacs 用エディタ定義（`share/nsx/editors/`）が同梱されています。
 
 - **Linux（`x86_64`）**
   ```sh
   # Ubuntu / Debian (.deb)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.deb
-  sudo apt install ./nsx-1.0.0-linux-x86_64.deb
+  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
+  sudo apt install ./nsx-1.1.0-linux-x86_64.deb
 
   # Fedora / RHEL / Rocky Linux (.rpm)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.rpm
-  sudo dnf install ./nsx-1.0.0-linux-x86_64.rpm
+  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
+  sudo dnf install ./nsx-1.1.0-linux-x86_64.rpm
 
   # 任意の Linux (.tar.gz)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.tar.gz
-  mkdir -p ~/.local && tar -xzf nsx-1.0.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
+  mkdir -p ~/.local && tar -xzf nsx-1.1.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
   export PATH="$HOME/.local/bin:$PATH"
   ```
 - **macOS（Apple Silicon / `arm64`）**
   ```sh
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-macos-arm64.tar.gz
-  mkdir -p ~/.local && tar -xzf nsx-1.0.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
+  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
+  mkdir -p ~/.local && tar -xzf nsx-1.1.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
   export PATH="$HOME/.local/bin:$PATH"
   ```
 - **Windows（`x86_64` / PowerShell）**
   ```powershell
-  Invoke-WebRequest -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-windows-x86_64.zip" -OutFile "nsx-1.0.0-windows-x86_64.zip"
-  Expand-Archive -Path "nsx-1.0.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
+  Invoke-WebRequest -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" -OutFile "nsx-1.1.0-windows-x86_64.zip"
+  Expand-Archive -Path "nsx-1.1.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
   New-Item -ItemType Directory -Force -Path "$HOME\nsx" | Out-Null
-  Copy-Item -Path "$HOME\nsx-temp\nsx-1.0.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
+  Copy-Item -Path "$HOME\nsx-temp\nsx-1.1.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
   Remove-Item "$HOME\nsx-temp" -Recurse -Force
   $env:Path = "$HOME\nsx\bin;$env:Path"
   ```
@@ -132,7 +132,7 @@ module TbSaturatingCounter {
 
 同梱の Language Server **`nsxd`** により、リアルタイム診断・Lint 警告・解決済みビット幅ホバー・定義ジャンプ・参照検索・シンボルリネーム・コード整形（`nsx fmt`）を利用できます。
 
-- **VS Code（`vscode-nsx`）**: `curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/vscode-nsx-1.0.0.vsix && code --install-extension ./vscode-nsx-1.0.0.vsix`
+- **VS Code（`vscode-nsx`）**: `curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix && code --install-extension ./vscode-nsx-1.1.0.vsix`
 - **Neovim（`lazy.nvim` + Neovim 0.11+）**: `dir = "/usr/share/nsx/editors/vim"`（`.tar.gz` 展開時は `~/.local/share/nsx/editors/vim`）を指定し、`vim.lsp.config("nsxd", { cmd = { "nsxd", "--stdio" }, filetypes = { "nsx" }, root_markers = { "nsx.toml", ".git" } })` を有効化（詳細: [editors/vim/README.md](editors/vim/README.md)）
 - **Vim**: `mkdir -p ~/.vim/pack/nsx/start && ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx`
 - **Emacs**: `/usr/share/nsx/editors/emacs` の `nsx-mode.el` を読み込み `eglot-ensure` と連携（詳細: [editors/emacs/README.md](editors/emacs/README.md)）
@@ -441,12 +441,12 @@ circt-verilog --parse-only build/Acc.sv
 
 # ドキュメント内全コードブロック & パッケージング/Pages 構成の E2E 検査
 python3 test/e2e/check_docs.py --nsx build/nsx --nsxc build/nsxc --skip-dist
-python3 test/e2e/check_packaging_and_pages.py --build-dir build --expected-version 1.0.0
+python3 test/e2e/check_packaging_and_pages.py --build-dir build --expected-version 1.1.0
 ```
 
-### 2. 言語仕様・CLI 適合試験スイート（1,377 ケース）と形式検証・RTM 検査
+### 2. 言語仕様・CLI 適合試験スイート（1,431 ケース）と形式検証・RTM 検査
 
-仕様正本から 4値ネイティブシミュレータ、生成 SystemVerilog（Verilator）、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器（`nsx-tv`）、および 898 項目の要件トレーサビリティマトリクス（RTM）までを一貫して検証できます。
+仕様正本から 4値ネイティブシミュレータ、生成 SystemVerilog（Verilator）、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器（`nsx-tv`）、および 968 項目の要件トレーサビリティマトリクス（RTM）までを一貫して検証できます。
 
 ```sh
 source scripts/env.sh
@@ -467,7 +467,7 @@ python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases -
 specs/lean/.lake/build/bin/nsx-itf-check build/Acc.core.json build/Acc_accComplianceTraceTest_0.itf.json
 specs/lean/.lake/build/bin/nsx-tv --prove build/Acc.core.json build/Acc.sv build/Acc.trace.json --out-lean build/TV_Acc.lean
 
-# 4. 898項目 要件トレーサビリティマトリクス（RTM）および README 同期検査
+# 4. 968項目 要件トレーサビリティマトリクス（RTM）および README 同期検査
 python3 specs/tools/rtm.py --check --require-phase 5
 python3 scripts/check_readme_local_build.py --check
 ```
@@ -507,12 +507,11 @@ cpack --config build-pkg/CPackConfig.cmake -G "TGZ;DEB" -B dist
 | 場所 | 内容 |
 | --- | --- |
 | [include/](include/)・[lib/](lib/)・[tools/](tools/) | フロントエンド（`NSXFrontend`）・CIRCT/1:1デバッグコード生成（`NSXCodeGen`）・整形（`NSXFormat`）・静的品質検査（`NSXLint`）・Bitwuzla内蔵形式検証/等価検証（`NSXVerify`）・4値サイクルシミュレータ（`NSXSim`）・構造図生成（`NSXDiagram`）・Language Server（`NSXLSP`）・共通ドライバ（`NSXDriver`）・方言/変換パス（`NSXDialect` / `NSXToCIRCT`）、およびツール（`nsx`・`nsxc`・`nsxd`・`nsx-opt`・`nsx-frontend-standalone`・`nsx-wasm`） |
-| [stdlib/](stdlib/README.md) | 標準コアIPライブラリ `nsx-std 1.0`（`fifo`・`arbiter`・`sram`・`sync`・`io`、形式検証・4値シミュレーション試験済み） |
 | [packages/ui/](packages/ui/README.md)・[wasm/](wasm/README.md)・[web/](web/README.md)・[docs/](docs/) | 共通 UI コンポーネント（`@nsx/ui`）・WebAssembly エンジン（`@nsx/wasm`）・ゼロインストール Web Studio（`@nsx/web-studio`）・VitePress 多言語公式ドキュメント（`@nsx/docs`） |
 | [editors/](editors/) | エディタ統合（VS Code 拡張 [`vscode-nsx`](editors/vscode/README.md)、[Vim / Neovim](editors/vim/README.md)、[Emacs `nsx-mode`](editors/emacs/README.md)） |
 | [cmake/](cmake/)・[packaging/](packaging/)・[Dockerfile](Dockerfile) | `install` / CPack パッケージング設定、Bitwuzla 静的ビルド設定（[Bitwuzla.cmake](cmake/Bitwuzla.cmake)）、第三者ライセンス表記（[THIRD_PARTY_NOTICES.md](packaging/THIRD_PARTY_NOTICES.md)）、OCI コンテナ定義 |
 | [specs/](specs/)・[specs/quint/](specs/quint/)・[specs/lean/](specs/lean/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[CLI仕様](specs/cli.md)、[JSON出力スキーマ仕様](specs/json-schemas.md)、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器 `nsx-tv` |
-| [specs/traceability/](specs/traceability/)・[specs/compliance/](specs/compliance/README.md) | 仕様・EBNF・CLI 全898項目（`NSX-*` 731件・`EBNF-*` 86件・`CLI-*` 81件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)）および適合試験回路 1,377件 |
+| [specs/traceability/](specs/traceability/)・[specs/compliance/](specs/compliance/README.md) | 仕様・EBNF・CLI 全968項目（`NSX-*` 784件・`EBNF-*` 100件・`CLI-*` 84件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)）および適合試験回路 1,431件 |
 | [test/](test/)・[scripts/](scripts/) | CMake/CTest 統合・E2E テストスイート、ツールチェーン環境設定（[scripts/env.sh](scripts/env.sh)）、サブモジュール回帰試験（[scripts/test_submodules.sh](scripts/test_submodules.sh)）、Pages ビルド・検証スクリプト |
 
 ## 貢献・ブランチ運用・Push / PR ルール

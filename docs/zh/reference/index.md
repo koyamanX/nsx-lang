@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 1. 概览、词法、预处理、模块与端口
 
-本参考手册完整涵盖 **NSX 1.0** 的全部语言要素（声明、存储、类型、运算符、传输、分支、控制端口、状态机、过程、顺序块、结构展开与测试平台）以及 **NSX 工具链**（`nsx`、`nsxc`、`nsxd`、`nsx mcp`、`nsx.toml`）的实际用法，并附可执行示例。
+本参考手册完整涵盖 **NSX（基础语法与现代 NSX）** 的全部语言要素（声明、存储、类型、运算符、传输、分支、控制端口、状态机、过程、顺序块、结构展开、泛型、多包与测试平台）以及 **NSX 工具链**（`nsx`、`nsxc`、`nsxd`、`nsx mcp`、`nsx.toml`）的实际用法，并附可执行示例。
 
 ## 执行模型与速查表
 
@@ -17,11 +17,13 @@ NSX 采用 **行为主体 × 单相同步模型**：所有标准模块在同一�
 | 顺序与展开 | `seq`、`label_name`、`for`、`while`、`integer`、`variable`、`generate` | 多周期步进、循环与编译期结构展开 | [第 6 章](./05-seq-loops-and-elaboration.md) |
 | 测试平台 | `simulation`、`_init`、`_delay`、`_display`、`_write`、`_monitor`、`_finish`、`_stop`、`_readmem*`、`_time`、`_random` | 四值周期自检仿真 | [第 7 章](./06-simulation-and-verification.md) |
 | 工具链与 CLI | `nsx.toml`、`nsx` 全子命令、`nsxc`、`nsxd`、`nsx mcp` | 工程管理、形式化证明与综合构建 | [第 8 章](./07-toolchain-and-cli.md) |
-| 诊断与错误代码 | `E1000`〜`E5003`、`W1010`/`I1010`/`H1010`、`W5001`〜`W5005`、`V6000`〜`V6203`、退出码 | 全部 59 个代码原因、修复方法与 JSON 格式 | [第 9 章](./08-diagnostics-and-error-codes.md) |
+| 诊断与错误代码 | `E1000`〜`E5003`、`W1010`/`I1010`/`H1010`、`W5001`〜`W5005`、`V6000`〜`V6203`、退出码 | 全部 65 个代码原因、修复方法与 JSON 格式 | [第 9 章](./08-diagnostics-and-error-codes.md) |
+| 现代 NSX 扩展 | `bit<W>`、`enum`、`match`、`const func`、`const if`/`const for`、泛型、`pub`/`import` | `edition = "1.1"` 现代扩展、1.0 对照与 `--emit-nsl` | 侧边栏第 10 章 |
 
 ## 词法规则、注释与分号
 
-- **标识符**：区分大小写；在 `strict` 模式下，用户自定义标识符**必须以 ASCII 字母（`[A-Za-z]`）开头**，后续可接字母、数字或单个 `_`（`NSX-A.2-002`）。前导 `_` 为内建名保留（`E1004`），禁止连续 `__`（`E1003`），保留字不能用作标识符（`E2002`）。
+- **标识符**：区分大小写；在 `strict` 模式下，用户自定义标识符**必须以 ASCII 字母（`[A-Za-z]`）开头**，后续可接字母、数字或单个 `_`（`NSX-A.2-002`）。前导 `_` 为内建名保留（`E1004`），禁止连续 `__`（`E1003`），保留字不能用作标识符（`E2002`，现代 NSX 额外保留 `match`、`pub`、`in`）。
+- **现代 NSX 词法、属性与包管理**：在 `edition = "1.1"` 下识别 `::`、`..`、`..=`、`#[` 与独立 `_`（仅用于 `match` 模式），行首 `#[...]` 作为属性透传（`NSX-8.1-003`〜`006`），跨包符号使用 `pub` 与 `import pkg::{Sym, ...};`（`NSX-8.10`）。
 - **注释**：支持单行注释 `// ...` 和非嵌套块注释 `/* ... */`。
 - **分号**：声明和简单语句以 `;` 结尾；`declare { ... }`、`module { ... }`、`{ ... }` 后不加分号，仅 `struct Name { ... };` 末尾必须加 `;`。
 
@@ -63,8 +65,8 @@ module 模块名 {
 
 ## 输入输出端口与外部控制端口
 
-- **数据端口**：`input a;`（1 位）、`input bus[W];`（`W` 位）、`output y[W];`、`inout dq[4];`。
-- **外部控制端口**：`func_in name(arg1, arg2): ret;`（单周期输入调用端口）与 `func_out name(arg1): ret;`（向外发出的通知控制端口）。
+- **数据端口**：`input a;`（1 位）、`input bus[W];`（`W` 位）、`output y[W];`、`inout dq[4];`。现代 NSX 还支持前置类型（`input bit<W> bus;`、`output Packet pkt;`、`input Mode m;`）与端口数组（`input bit<8> lanes[4];`）。
+- **外部控制端口**：`func_in name(arg1, arg2): ret;`（单周期输入调用端口）与 `func_out name(arg1): ret;`（向外发出的通知控制端口）。现代 NSX 还支持控制端口数组 `func_in req[N](arg) : ret;` 与 `func_out ack[N]();`（`NSX-8.7-002`）。
 
 ## 示例：累加器与外部边界声明（`StepAcc`）
 

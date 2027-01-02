@@ -1,0 +1,16 @@
+enum BadDup {
+    A = 1,
+    B = 1,
+}
+
+declare Probe {
+    output y;
+}
+
+module Probe {
+    y = 1'b0;
+}
+
+// SPEC: NSX-8.3-002, NSX-8.3-004
+// EDITION: 1.1
+// EXPECT: reject

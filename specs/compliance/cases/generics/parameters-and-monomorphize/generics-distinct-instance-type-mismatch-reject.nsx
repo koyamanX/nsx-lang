@@ -1,0 +1,17 @@
+struct Tagged<T, const TAG_W> {
+    tag[TAG_W];
+    T data;
+};
+
+declare DistinctMonoTypeMod {
+    input Tagged<bit<8>, 2> x;
+    output Tagged<bit<8>, 4> y;
+}
+
+module DistinctMonoTypeMod {
+    y = x;
+}
+
+// SPEC: NSX-8.9-003, EBNF-112
+// EDITION: 1.1
+// EXPECT: reject

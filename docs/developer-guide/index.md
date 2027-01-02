@@ -10,7 +10,6 @@ nsx-lang/
 ├── include/nsx/        # C++ 公開ヘッダ（Frontend / Lint / Verify / Sim / Diagram / LSP / Driver）
 ├── lib/                # C++ ライブラリ実装（構文解析・型検査・CIRCT/Debug SV 生成・Bitwuzla 検証等）
 ├── tools/              # 実行バイナリ（nsx / nsxc / nsxd / nsx-opt / nsx-wasm）
-├── stdlib/             # 標準ハードウェア IP ライブラリ（fifo / arbiter / sram / sync / io）
 ├── packages/ui/        # 共通可視化 UI（@nsx/ui：回路図・波形・3方向クロスプローブ）
 ├── wasm/               # ブラウザ向け WebAssembly エンジン（@nsx/wasm）
 ├── web/                # ゼロインストール Web Studio（@nsx/web-studio）

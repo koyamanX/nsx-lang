@@ -32,6 +32,7 @@ struct FmtTok {
   bool spaceAfter = false;  // only used for BlockComment exact adjacency
   int startLine = 1;
   int endLine = 1;
+  bool isGenericAngle = false;
 };
 
 struct PhysicalLineSpan {
@@ -279,10 +280,16 @@ struct FormatLexer {
     pushTok(FmtTok::Kind::Word, srcNorm.substr(start, i - start));
   }
 
-  bool tryLexTwoCharPunct() {
-    static constexpr std::array<const char *, 14> kOps = {
-        ":=", "++", "--", "==", "!=", "<=", ">=",
-        "<<", ">>", "&&", "||", "~&", "~|", "~^"};
+  bool tryLexMultiCharPunct() {
+    if (i + 2 < n && srcNorm[i] == '.' && srcNorm[i + 1] == '.' &&
+        srcNorm[i + 2] == '=') {
+      pushTok(FmtTok::Kind::Punct, "..=");
+      i += 3;
+      return true;
+    }
+    static constexpr std::array<const char *, 17> kOps = {
+        ":=", "++", "--", "==", "!=", "<=", ">=", "<<", ">>",
+        "&&", "||", "~&", "~|", "~^", "::", "..", "#["};
     if (i + 1 >= n)
       return false;
     auto it = std::find_if(kOps.begin(), kOps.end(), [&](const char *op) {
@@ -312,6 +319,11 @@ struct FormatLexer {
       return;
     }
     if (atLineStart && c == '#') {
+      if (i + 1 < n && srcNorm[i + 1] == '[') {
+        pushTok(FmtTok::Kind::Punct, "#[");
+        i += 2;
+        return;
+      }
       lexDirective();
       return;
     }
@@ -337,25 +349,294 @@ struct FormatLexer {
       lexIdentifierOrBased();
       return;
     }
-    if (tryLexTwoCharPunct())
+    if (tryLexMultiCharPunct())
       return;
     pushTok(FmtTok::Kind::Punct, std::string(1, srcNorm[i++]));
   }
 };
 
+bool isNonTypeKeywordForGenericFmt(const std::string &w) {
+  return w == "if" || w == "for" || w == "while" || w == "match" ||
+         w == "return" || w == "alt" || w == "any" || w == "seq" ||
+         w == "else" || w == "goto" || w == "generate";
+}
+
+bool isGenericDefKeywordFmt(const FmtTok *t) {
+  if (!t || t->kind != FmtTok::Kind::Word)
+    return false;
+  return t->text == "enum" || t->text == "struct" || t->text == "declare" ||
+         t->text == "module" || t->text == "func";
+}
+
+bool isGenericDeclLeadFmt(const FmtTok *t) {
+  if (!t)
+    return true;
+  if (t->kind == FmtTok::Kind::Punct)
+    return t->text == "{" || t->text == "}" || t->text == ";";
+  if (t->kind == FmtTok::Kind::Word) {
+    return t->text == "pub" || t->text == "input" || t->text == "output" ||
+           t->text == "inout" || t->text == "const";
+  }
+  return false;
+}
+
+bool isDisallowedTopGenericOpFmt(const std::string &p) {
+  return p == "&&" || p == "||" || p == "==" || p == "!=" || p == "<=" ||
+         p == ":=" || p == ";" || p == "{" || p == "}";
+}
+
+bool stepGenericDelimFmt(const std::string &p, int &paren, int &bracket,
+                         bool &handled) {
+  handled = true;
+  if (p == "(") {
+    ++paren;
+    return true;
+  }
+  if (p == ")")
+    return paren > 0 ? (--paren, true) : false;
+  if (p == "[" || p == "#[") {
+    ++bracket;
+    return true;
+  }
+  if (p == "]")
+    return bracket > 0 ? (--bracket, true) : false;
+  handled = false;
+  return true;
+}
+
+bool stepGenericScanPunctFmt(const std::string &p, bool insideOuter,
+                             int &angle, int &paren, int &bracket) {
+  bool handled = false;
+  if (!stepGenericDelimFmt(p, paren, bracket, handled))
+    return false;
+  if (handled)
+    return true;
+  if (paren > 0 || bracket > 0)
+    return p != ";" && p != "{" && p != "}";
+  if (isDisallowedTopGenericOpFmt(p))
+    return false;
+  if (p == "<") {
+    ++angle;
+    return true;
+  }
+  if (p == ">") {
+    --angle;
+    return true;
+  }
+  if (p == ">=") {
+    if (angle == 1 && insideOuter) {
+      angle = 0;
+      return true;
+    }
+    return angle > 1 ? (--angle, true) : false;
+  }
+  if (p == ">>") {
+    if (angle == 1 && insideOuter) {
+      angle = 0;
+      return true;
+    }
+    if (angle < 2)
+      return false;
+    angle -= 2;
+  }
+  return true;
+}
+
+const FmtTok *findTokAfterGenericCloseFmt(const std::vector<FmtTok> &toks,
+                                          size_t ltIdx, bool insideOuter,
+                                          bool &validClose) {
+  validClose = false;
+  int angle = 0;
+  int paren = 0;
+  int bracket = 0;
+  for (size_t i = ltIdx; i < toks.size(); ++i) {
+    const FmtTok &t = toks[i];
+    if (t.kind == FmtTok::Kind::Newline ||
+        t.kind == FmtTok::Kind::LineComment ||
+        t.kind == FmtTok::Kind::BlockComment ||
+        t.kind == FmtTok::Kind::Directive) {
+      continue;
+    }
+    if (t.kind != FmtTok::Kind::Punct)
+      continue;
+    if (!stepGenericScanPunctFmt(t.text, insideOuter, angle, paren, bracket))
+      return nullptr;
+    if (paren == 0 && bracket == 0 && angle == 0) {
+      validClose = true;
+      for (size_t j = i + 1; j < toks.size(); ++j) {
+        if (toks[j].kind != FmtTok::Kind::Newline &&
+            toks[j].kind != FmtTok::Kind::LineComment &&
+            toks[j].kind != FmtTok::Kind::BlockComment &&
+            toks[j].kind != FmtTok::Kind::Directive) {
+          return &toks[j];
+        }
+      }
+      return nullptr;
+    }
+  }
+  return nullptr;
+}
+
+struct GenericMarkerStateFmt {
+  std::vector<int> openParenDepths;
+  std::vector<int> openBracketDepths;
+  int parenDepth = 0;
+  int bracketDepth = 0;
+  bool pendingFuncParams = false;
+  int funcParamParenDepth = -1;
+  int prev1Idx = -1;
+  int prev2Idx = -1;
+  int prev3Idx = -1;
+
+  int genericDepth() const {
+    return static_cast<int>(openParenDepths.size());
+  }
+
+  bool atCurrentGenericLevel() const {
+    return !openParenDepths.empty() &&
+           openParenDepths.back() == parenDepth &&
+           openBracketDepths.back() == bracketDepth;
+  }
+
+  static const FmtTok *tokAt(const std::vector<FmtTok> &toks, int idx) {
+    if (idx < 0 || static_cast<size_t>(idx) >= toks.size())
+      return nullptr;
+    return &toks[static_cast<size_t>(idx)];
+  }
+
+  bool shouldOpenGeneric(const std::vector<FmtTok> &toks, size_t idx) const {
+    const FmtTok *p1 = tokAt(toks, prev1Idx);
+    const FmtTok *p2 = tokAt(toks, prev2Idx);
+    const FmtTok *p3 = tokAt(toks, prev3Idx);
+    if (!p1)
+      return false;
+    bool validClose = false;
+    const FmtTok *after = findTokAfterGenericCloseFmt(
+        toks, idx, genericDepth() > 0, validClose);
+    if (!validClose)
+      return false;
+    if (p1->kind == FmtTok::Kind::Punct && p1->text == "::")
+      return true;
+    if (p1->kind == FmtTok::Kind::Word && p1->text == "bit")
+      return true;
+    if (p1->kind != FmtTok::Kind::Word ||
+        isNonTypeKeywordForGenericFmt(p1->text)) {
+      return false;
+    }
+    if (genericDepth() > 0)
+      return true;
+    if (isGenericDefKeywordFmt(p2))
+      return true;
+    if (p2 && p2->kind == FmtTok::Kind::Punct && p2->text == ":" && after &&
+        after->kind == FmtTok::Kind::Punct && after->text == "{") {
+      return true;
+    }
+    if (p2 && p2->kind == FmtTok::Kind::Punct && p2->text == "(" && p3 &&
+        p3->kind == FmtTok::Kind::Word && p3->text == "_widthof" && after &&
+        after->kind == FmtTok::Kind::Punct && after->text == ")") {
+      return true;
+    }
+    if (funcParamParenDepth == parenDepth && p2 &&
+        p2->kind == FmtTok::Kind::Punct &&
+        (p2->text == "(" || p2->text == ",") && after &&
+        after->kind == FmtTok::Kind::Word) {
+      return true;
+    }
+    return isGenericDeclLeadFmt(p2) && after &&
+           after->kind == FmtTok::Kind::Word;
+  }
+};
+
+void updateGenericMarkerNonAngleFmt(const FmtTok &t,
+                                    GenericMarkerStateFmt &st) {
+  if (t.kind == FmtTok::Kind::Word && t.text == "func") {
+    st.pendingFuncParams = true;
+    return;
+  }
+  if (t.kind != FmtTok::Kind::Punct)
+    return;
+  if (t.text == "(") {
+    ++st.parenDepth;
+    if (st.pendingFuncParams && st.genericDepth() == 0) {
+      st.funcParamParenDepth = st.parenDepth;
+      st.pendingFuncParams = false;
+    }
+  } else if (t.text == ")") {
+    if (st.funcParamParenDepth == st.parenDepth)
+      st.funcParamParenDepth = -1;
+    st.parenDepth = std::max(0, st.parenDepth - 1);
+  } else if (t.text == "[" || t.text == "#[") {
+    ++st.bracketDepth;
+  } else if (t.text == "]") {
+    st.bracketDepth = std::max(0, st.bracketDepth - 1);
+  } else if (t.text == "{" || t.text == ";") {
+    st.pendingFuncParams = false;
+    st.funcParamParenDepth = -1;
+  }
+}
+
+void markGenericAngleTokens(std::vector<FmtTok> &toks) {
+  GenericMarkerStateFmt st;
+  for (size_t i = 0; i < toks.size(); ++i) {
+    FmtTok &t = toks[i];
+    if (t.kind == FmtTok::Kind::Newline ||
+        t.kind == FmtTok::Kind::LineComment ||
+        t.kind == FmtTok::Kind::BlockComment ||
+        t.kind == FmtTok::Kind::Directive) {
+      continue;
+    }
+    if (t.kind == FmtTok::Kind::Punct && t.text == "<" &&
+        st.shouldOpenGeneric(toks, i)) {
+      t.isGenericAngle = true;
+      st.openParenDepths.push_back(st.parenDepth);
+      st.openBracketDepths.push_back(st.bracketDepth);
+    } else if (t.kind == FmtTok::Kind::Punct && t.text == ">" &&
+               st.atCurrentGenericLevel()) {
+      t.isGenericAngle = true;
+      st.openParenDepths.pop_back();
+      st.openBracketDepths.pop_back();
+    } else if (t.kind == FmtTok::Kind::Punct && t.text == ">>" &&
+               st.atCurrentGenericLevel()) {
+      t.text = ">";
+      t.isGenericAngle = true;
+      st.openParenDepths.pop_back();
+      st.openBracketDepths.pop_back();
+      FmtTok secondGt = t;
+      secondGt.isGenericAngle = false;
+      toks.insert(toks.begin() + static_cast<std::ptrdiff_t>(i + 1), secondGt);
+    } else if (t.kind == FmtTok::Kind::Punct && t.text == ">=" &&
+               st.atCurrentGenericLevel()) {
+      t.text = ">";
+      t.isGenericAngle = true;
+      st.openParenDepths.pop_back();
+      st.openBracketDepths.pop_back();
+      FmtTok eqTok = t;
+      eqTok.text = "=";
+      eqTok.isGenericAngle = false;
+      toks.insert(toks.begin() + static_cast<std::ptrdiff_t>(i + 1), eqTok);
+    } else {
+      updateGenericMarkerNonAngleFmt(t, st);
+    }
+    st.prev3Idx = st.prev2Idx;
+    st.prev2Idx = st.prev1Idx;
+    st.prev1Idx = static_cast<int>(i);
+  }
+}
+
 std::vector<FmtTok> lexForFormat(const std::string &srcNorm) {
   FormatLexer lexer(srcNorm);
   while (lexer.i < lexer.n)
     lexer.step();
+  markGenericAngleTokens(lexer.toks);
   return std::move(lexer.toks);
 }
 
 bool isBinaryOrAssignOp(const std::string &p) {
-  return p == "=" || p == ":=" || p == "+" || p == "-" || p == "*" ||
-         p == "/" || p == "%" || p == "&" || p == "|" || p == "^" ||
-         p == "<<" || p == ">>" || p == "<" || p == "<=" || p == ">" ||
-         p == ">=" || p == "==" || p == "!=" || p == "&&" || p == "||" ||
-         p == "~&" || p == "~|" || p == "~^" || p == "?";
+  return p == "=" || p == ":=" || p == "+" || p == "-" ||
+         p == "*" || p == "/" || p == "%" || p == "&" || p == "|" ||
+         p == "^" || p == "<<" || p == ">>" || p == "<" || p == "<=" ||
+         p == ">" || p == ">=" || p == "==" || p == "!=" || p == "&&" ||
+         p == "||" || p == "~&" || p == "~|" || p == "~^" || p == "?";
 }
 
 bool isSoftWrapBinaryOp(const std::string &p) {
@@ -392,14 +673,16 @@ bool isValueEndToken(const FmtTok &t) {
 }
 
 bool isKeywordNeedingParenSpace(const std::string &w) {
-  return w == "if" || w == "for" || w == "while" || w == "generate";
+  return w == "if" || w == "for" || w == "while" || w == "generate" ||
+         w == "match";
 }
 
 bool isBlockHeaderKeyword(const std::string &w) {
   return w == "declare" || w == "module" || w == "interface" || w == "struct" ||
-         w == "func" || w == "proc" || w == "state" || w == "seq" ||
-         w == "_init" || w == "alt" || w == "any" || w == "else" || w == "if" ||
-         w == "for" || w == "while" || w == "generate";
+         w == "enum" || w == "match" || w == "func" || w == "proc" ||
+         w == "state" || w == "seq" || w == "_init" || w == "alt" ||
+         w == "any" || w == "else" || w == "if" || w == "for" ||
+         w == "while" || w == "generate" || w == "const";
 }
 
 enum class SpaceDecision { Undecided, NoSpace, Space };
@@ -418,8 +701,9 @@ SpaceDecision decideNonCodeSpace(const FmtTok &prev, const FmtTok &cur) {
 }
 
 bool isCastOrReplicationTightPair(const FmtTok &prev, const FmtTok &cur) {
-  // Cast prefixes: 4'(x), 4#(x), 17'in, 17#in, 16'{opreg}, (W+1)'in
-  if ((prev.kind == FmtTok::Kind::Word || isPunct(prev, ")")) &&
+  // Cast prefixes: 4'(x), 4#(x), [8]'(x), Box::<[8]>'(x), (W+1)'in
+  if ((prev.kind == FmtTok::Kind::Word || isPunct(prev, ")") ||
+       isPunct(prev, "]") || (prev.isGenericAngle && isPunct(prev, ">"))) &&
       (isPunct(cur, "'") || isPunct(cur, "#")))
     return true;
   if ((isPunct(prev, "'") || isPunct(prev, "#")) &&
@@ -436,10 +720,13 @@ bool isCastOrReplicationTightPair(const FmtTok &prev, const FmtTok &cur) {
 bool isCurClosingOrPostfixTight(const FmtTok &cur) {
   return cur.kind == FmtTok::Kind::Punct &&
          (cur.text == ")" || cur.text == "]" || cur.text == ";" ||
-          cur.text == "," || cur.text == "++" || cur.text == "--");
+          cur.text == "," || cur.text == "++" || cur.text == "--" ||
+          (cur.isGenericAngle && cur.text == ">"));
 }
 
 SpaceDecision decideOpenParenSpace(const FmtTok &prev) {
+  if (prev.isGenericAngle && isPunct(prev, ">"))
+    return SpaceDecision::NoSpace;
   if (prev.kind == FmtTok::Kind::Punct &&
       (isBinaryOrAssignOp(prev.text) || prev.text == ":"))
     return SpaceDecision::Undecided;
@@ -448,12 +735,37 @@ SpaceDecision decideOpenParenSpace(const FmtTok &prev) {
   return sp ? SpaceDecision::Space : SpaceDecision::NoSpace;
 }
 
+SpaceDecision decideOpenBracketSpace(const FmtTok &prev) {
+  if (prev.kind == FmtTok::Kind::Word) {
+    bool isPrefixKw =
+        (prev.text == "input" || prev.text == "output" ||
+         prev.text == "inout" || prev.text == "const" ||
+         prev.text == "return" || prev.text == "pub");
+    return isPrefixKw ? SpaceDecision::Space : SpaceDecision::NoSpace;
+  }
+  if (isPunct(prev, "]") || isPunct(prev, ")") || isPunct(prev, "."))
+    return SpaceDecision::NoSpace;
+  if (prev.kind == FmtTok::Kind::Punct &&
+      (isBinaryOrAssignOp(prev.text) || prev.text == ":" || prev.text == "," ||
+       prev.text == ";")) {
+    return SpaceDecision::Space;
+  }
+  return SpaceDecision::NoSpace;
+}
+
 SpaceDecision decideDelimiterSpace(const FmtTok &prev, const FmtTok &cur,
                                    const FmtTok *prevPrev,
                                    bool colonIsLabelOrPortOrBranch) {
-  if (isPunct(prev, ".") || isPunct(cur, "."))
+  if (isPunct(prev, ".") || isPunct(cur, ".") || isPunct(prev, "::") ||
+      isPunct(cur, "::") || isPunct(prev, "..") || isPunct(cur, "..") ||
+      isPunct(prev, "..=") || isPunct(cur, "..=")) {
     return SpaceDecision::NoSpace;
-  if (isPunct(prev, "(") || isPunct(prev, "["))
+  }
+  if ((prev.isGenericAngle && isPunct(prev, "<")) ||
+      (cur.isGenericAngle && isPunct(cur, "<"))) {
+    return SpaceDecision::NoSpace;
+  }
+  if (isPunct(prev, "(") || isPunct(prev, "[") || isPunct(prev, "#["))
     return SpaceDecision::NoSpace;
   if (isCurClosingOrPostfixTight(cur))
     return SpaceDecision::NoSpace;
@@ -462,7 +774,9 @@ SpaceDecision decideDelimiterSpace(const FmtTok &prev, const FmtTok &cur,
   if (isPunct(cur, "("))
     return decideOpenParenSpace(prev);
   if (isPunct(cur, "["))
-    return SpaceDecision::NoSpace;
+    return decideOpenBracketSpace(prev);
+  if (prev.isGenericAngle && isPunct(prev, ">"))
+    return SpaceDecision::Space;
   if (isPunct(prev, ":")) {
     bool sp = colonIsLabelOrPortOrBranch ||
               (prevPrev && (isValueEndToken(*prevPrev) ||
@@ -677,7 +991,13 @@ struct FormatBuffer {
 };
 
 struct FormatEmitter {
-  enum class BraceKind { NormalBlock, StructBlock, SelectionBlock, Inline };
+  enum class BraceKind {
+    NormalBlock,
+    StructBlock,
+    EnumOrMatchBlock,
+    SelectionBlock,
+    Inline
+  };
   enum class ParenOwner { None, Header };
 
   struct BraceEntry {
@@ -697,6 +1017,7 @@ struct FormatEmitter {
     std::vector<ParenEntry> parenStack;
     std::vector<int> bracketTernaryStack;
     int inlineBraceDepth = 0;
+    int genericAngleDepth = 0;
     int ternaryDepth = 0;
     bool inExpr = false;
     std::string stmtHeadWord;
@@ -712,6 +1033,7 @@ struct FormatEmitter {
   std::vector<int> bracketTernaryStack;
   std::vector<NestingSnapshot> condDirectiveStack;
   int inlineBraceDepth = 0;
+  int genericAngleDepth = 0;
   int ternaryDepth = 0;
   bool inExpr = false;
   std::string stmtHeadWord;
@@ -780,9 +1102,10 @@ struct FormatEmitter {
   NestingSnapshot captureSnapshot() const {
     return NestingSnapshot{braceStack,          parenStack,
                            bracketTernaryStack, inlineBraceDepth,
-                           ternaryDepth,        inExpr,
-                           stmtHeadWord,        prevCodeWord,
-                           lastCodeTok,         prevLastCodeTok};
+                           genericAngleDepth,   ternaryDepth,
+                           inExpr,              stmtHeadWord,
+                           prevCodeWord,        lastCodeTok,
+                           prevLastCodeTok};
   }
 
   void restoreSnapshot(const NestingSnapshot &snap) {
@@ -790,6 +1113,7 @@ struct FormatEmitter {
     parenStack = snap.parenStack;
     bracketTernaryStack = snap.bracketTernaryStack;
     inlineBraceDepth = snap.inlineBraceDepth;
+    genericAngleDepth = snap.genericAngleDepth;
     ternaryDepth = snap.ternaryDepth;
     inExpr = snap.inExpr;
     stmtHeadWord = snap.stmtHeadWord;
@@ -862,15 +1186,24 @@ struct FormatEmitter {
   }
 
   BraceKind classifyLBrace(size_t idx) const {
-    if (!parenStack.empty() || bracketDepth() > 0 || inlineBraceDepth > 0 ||
-        inExpr)
+    if (!parenStack.empty() || bracketDepth() > 0 || inlineBraceDepth > 0)
       return BraceKind::Inline;
     if (lastCodeTok &&
         (isPunct(*lastCodeTok, ".") || isPunct(*lastCodeTok, "'") ||
-         isPunct(*lastCodeTok, "#")))
+         isPunct(*lastCodeTok, "#") || isPunct(*lastCodeTok, "::")))
       return BraceKind::Inline;
+    if (inExpr)
+      return BraceKind::Inline;
+    if (!braceStack.empty() &&
+        braceStack.back().kind == BraceKind::EnumOrMatchBlock && lastCodeTok &&
+        lastCodeTok->kind == FmtTok::Kind::Word &&
+        !isBlockHeaderKeyword(lastCodeTok->text)) {
+      return BraceKind::Inline;
+    }
     if (stmtHeadWord == "struct")
       return BraceKind::StructBlock;
+    if (stmtHeadWord == "enum" || stmtHeadWord == "match")
+      return BraceKind::EnumOrMatchBlock;
     if (stmtHeadWord == "alt" || stmtHeadWord == "any")
       return BraceKind::SelectionBlock;
     if (!stmtHeadWord.empty() && isBlockHeaderKeyword(stmtHeadWord))
@@ -1124,14 +1457,21 @@ struct FormatEmitter {
     inExpr = false;
     stmtHeadWord.clear();
 
-    // Struct closing `};` stays together; `else` after `}` stays on next/same check
+    // Struct/Enum closing `};` stays together; `else` after `}` stays on next/same check
     size_t nxt = nextCodeIndex(idx + 1);
-    bool keepSemicolonTogether = (entry.kind == BraceKind::StructBlock &&
-                                  nxt < toks.size() && isPunct(toks[nxt], ";"));
+    bool keepSemicolonTogether =
+        ((entry.kind == BraceKind::StructBlock ||
+          entry.kind == BraceKind::EnumOrMatchBlock) &&
+         nxt < toks.size() && isPunct(toks[nxt], ";"));
+    bool keepCommaTogether =
+        (!braceStack.empty() &&
+         braceStack.back().kind == BraceKind::EnumOrMatchBlock &&
+         nxt < toks.size() &&
+         (isPunct(toks[nxt], ",") || isPunct(toks[nxt], ";")));
     bool nextIsElse =
         (nxt < toks.size() && toks[nxt].kind == FmtTok::Kind::Word &&
          toks[nxt].text == "else");
-    if (!keepSemicolonTogether && !nextIsElse)
+    if (!keepSemicolonTogether && !keepCommaTogether && !nextIsElse)
       pendingNewline = true;
 
     recordCodeToken(tok);
@@ -1160,9 +1500,15 @@ struct FormatEmitter {
     return involvesColon && ternaryDepth == 0 && isAtTopStmtLevel();
   }
 
-  void updateWordState(const FmtTok &tok) {
-    if (stmtHeadWord.empty() && isAtTopStmtLevel() && !inExpr)
-      stmtHeadWord = tok.text;
+  void updateWordState(size_t idx, const FmtTok &tok) {
+    if (isAtTopStmtLevel() && !inExpr) {
+      if (stmtHeadWord.empty() || stmtHeadWord == "pub")
+        stmtHeadWord = tok.text;
+    } else if (tok.text == "match" && isAtTopStmtLevel()) {
+      size_t nxt = nextCodeIndex(idx + 1);
+      if (nxt < toks.size() && isPunct(toks[nxt], "("))
+        stmtHeadWord = "match";
+    }
     if (tok.text == "return") {
       inExpr = true;
     } else if (tok.text == "else" && !inExpr && isAtTopStmtLevel()) {
@@ -1196,9 +1542,12 @@ struct FormatEmitter {
       --ternaryDepth;
       return;
     }
-    if (isAtTopStmtLevel()) {
+    if (isAtTopStmtLevel() && genericAngleDepth == 0) {
       inExpr = false;
-      stmtHeadWord.clear();
+      if (stmtHeadWord != "enum" && stmtHeadWord != "const" &&
+          stmtHeadWord != "func" && stmtHeadWord != "module") {
+        stmtHeadWord.clear();
+      }
     }
   }
 
@@ -1230,7 +1579,7 @@ struct FormatEmitter {
       handleOpenParen();
     } else if (tok.text == ")") {
       handleCloseParen();
-    } else if (tok.text == "[") {
+    } else if (tok.text == "[" || tok.text == "#[") {
       bracketTernaryStack.push_back(ternaryDepth);
       ternaryDepth = 0;
     } else if (tok.text == "]") {
@@ -1238,12 +1587,23 @@ struct FormatEmitter {
         ternaryDepth = bracketTernaryStack.back();
         bracketTernaryStack.pop_back();
       }
+    } else if (tok.isGenericAngle && tok.text == "<") {
+      ++genericAngleDepth;
+    } else if (tok.isGenericAngle && tok.text == ">") {
+      genericAngleDepth = std::max(0, genericAngleDepth - 1);
     } else if (tok.text == "=" || tok.text == ":=") {
-      inExpr = true;
+      if (genericAngleDepth == 0)
+        inExpr = true;
     } else if (tok.text == "?") {
       ++ternaryDepth;
     } else if (tok.text == ":") {
       handleColonState();
+    } else if (tok.text == "," && isAtTopStmtLevel() && !braceStack.empty() &&
+               braceStack.back().kind == BraceKind::EnumOrMatchBlock) {
+      inExpr = false;
+      ternaryDepth = 0;
+      stmtHeadWord.clear();
+      prevCodeWord.clear();
     } else if (tok.text == ";" && isAtTopStmtLevel()) {
       inExpr = false;
       ternaryDepth = 0;
@@ -1269,7 +1629,7 @@ struct FormatEmitter {
     emitInlineTokenText(tok, lineIndent, colonSpecial, isUnarySign);
 
     if (tok.kind == FmtTok::Kind::Word)
-      updateWordState(tok);
+      updateWordState(idx, tok);
     else if (tok.kind == FmtTok::Kind::Punct)
       updatePunctState(tok);
 

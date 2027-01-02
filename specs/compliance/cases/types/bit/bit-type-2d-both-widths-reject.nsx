@@ -1,0 +1,12 @@
+declare BadTyped2D {
+    output y[8];
+}
+
+module BadTyped2D {
+    bit<8> reg r[4][8];
+    y = 8'd0;
+}
+
+// SPEC: NSX-8.7-001, EBNF-103
+// EDITION: 1.1
+// EXPECT: reject

@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Third-Party Notices
 
-Binary, editor extension, standard library, AI skill/plugin, and static web distributions of **nsx-lang** (`nsx`, `nsxc`, `nsxd`, `nsx-opt`, the bundled `firtool` executable, packaged standard library sources `share/nsx/stdlib/`, packaged Vim/Neovim & Emacs support `share/nsx/editors/`, packaged AI skill & plugin bundles `share/nsx/skills/` and `share/nsx/plugins/`, `vscode-nsx` `.vsix`, `@nsx/wasm`, `@nsx/ui`, **NSX Web Studio** `web/dist/`, and the static **NSX 1.0 Documentation** site `docs/.vitepress/dist/`) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
+Binary, editor extension, AI skill/plugin, and static web distributions of **nsx-lang** (`nsx`, `nsxc`, `nsxd`, `nsx-opt`, the bundled `firtool` executable, packaged Vim/Neovim & Emacs support `share/nsx/editors/`, packaged AI skill & plugin bundles `share/nsx/skills/` and `share/nsx/plugins/`, `vscode-nsx` `.vsix`, `@nsx/wasm`, `@nsx/ui`, **NSX Web Studio** `web/dist/`, and the static **NSX Documentation** site `docs/.vitepress/dist/`) statically link or redistribute the following third-party software components in addition to [LICENSE.md](../LICENSE.md) and [NOTICE.md](../NOTICE.md).
 
-> Note: `share/nsx/stdlib/`, `share/nsx/editors/`, `share/nsx/skills/`, `share/nsx/plugins/`, `@nsx/ui`, and the `vscode-nsx` (`.vsix`) extension archive consist solely of first-party **nsx-lang** code distributed under [LICENSE.md](../LICENSE.md) (`Apache-2.0`) and [NOTICE.md](../NOTICE.md), with zero bundled third-party runtime libraries.
+> Note: `share/nsx/editors/`, `share/nsx/skills/`, `share/nsx/plugins/`, `@nsx/ui`, and the `vscode-nsx` (`.vsix`) extension archive consist solely of first-party **nsx-lang** code distributed under [LICENSE.md](../LICENSE.md) (`Apache-2.0`) and [NOTICE.md](../NOTICE.md), with zero bundled third-party runtime libraries.
 
 ---
 
@@ -209,7 +209,7 @@ SOFTWARE.
 
 ## 7. VitePress, Vue.js, and VueUse
 
-- **Components**: [vuejs/vitepress](https://github.com/vuejs/vitepress), [vuejs/core](https://github.com/vuejs/core), and [vueuse/vueuse](https://github.com/vueuse/vueuse) (client runtime bundled into static **NSX 1.0 Documentation** `docs/.vitepress/dist/` distribution)
+- **Components**: [vuejs/vitepress](https://github.com/vuejs/vitepress), [vuejs/core](https://github.com/vuejs/core), and [vueuse/vueuse](https://github.com/vueuse/vueuse) (client runtime bundled into static **NSX Documentation** `docs/.vitepress/dist/` distribution)
 - **License**: MIT License
 
 ```text
@@ -242,7 +242,7 @@ SOFTWARE.
 
 ## 8. VitePress Local Search Client Libraries (`MiniSearch`, `mark.js`, `focus-trap`, `tabbable`)
 
-- **Components**: [lucaong/minisearch](https://github.com/lucaong/minisearch), [julmot/mark.js](https://github.com/julmot/mark.js), [focus-trap/focus-trap](https://github.com/focus-trap/focus-trap), and [focus-trap/tabbable](https://github.com/focus-trap/tabbable) (client local-search modal runtime bundled into static **NSX 1.0 Documentation** `docs/.vitepress/dist/` distribution)
+- **Components**: [lucaong/minisearch](https://github.com/lucaong/minisearch), [julmot/mark.js](https://github.com/julmot/mark.js), [focus-trap/focus-trap](https://github.com/focus-trap/focus-trap), and [focus-trap/tabbable](https://github.com/focus-trap/tabbable) (client local-search modal runtime bundled into static **NSX Documentation** `docs/.vitepress/dist/` distribution)
 - **License**: MIT License
 
 ```text

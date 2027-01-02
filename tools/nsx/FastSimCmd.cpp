@@ -283,6 +283,18 @@ void hashCompileConfiguration(llvm::SHA256 &sha,
   hashTaggedField(sha, "rst_name", cfg.resetName);
   hashTaggedField(sha, "compat",
                   cfg.compatMode == CompatMode::Nsl ? "nsl" : "strict");
+  hashTaggedField(sha, "edition",
+                  cfg.edition == LanguageEdition::V1_1 ? "1.1" : "1.0");
+  for (const auto &[src, edStr] :
+       collectSortedFileEditionSpecs(feOpts.ppOpts.fileEditions)) {
+    hashTaggedField(sha, "file_ed", formatMacroDefinePair(src, edStr));
+  }
+  for (const auto &[src, pkgNm] :
+       collectSortedFilePackageSpecs(feOpts.ppOpts.filePackages)) {
+    hashTaggedField(sha, "file_pkg", formatMacroDefinePair(src, pkgNm));
+  }
+  if (!feOpts.ppOpts.defaultPackageName.empty())
+    hashTaggedField(sha, "default_pkg", feOpts.ppOpts.defaultPackageName);
   hashTaggedField(sha, "opt", optLevelToString(cfg.optLevel));
   hashTaggedField(sha, "debug", cfg.debugMode ? "1" : "0");
   for (const auto &[defName, defBody] : feOpts.ppOpts.defines)
@@ -1175,6 +1187,32 @@ void buildNsxcSimCodegenArgs(const FastSimBuildContext &bctx,
       cfg.compatMode == CompatMode::Nsl ? "nsl" : "strict",
       std::string("-") + optLevelToString(cfg.optLevel),
   };
+  if (cfg.edition == LanguageEdition::V1_1 || fe.usedEditionFlag) {
+    argsOut.emplace_back("--edition");
+    argsOut.emplace_back(cfg.edition == LanguageEdition::V1_1 ? "1.1" : "1.0");
+  }
+  for (const auto &[src, edStr] :
+       collectSortedFileEditionSpecs(fe.ppOpts.fileEditions)) {
+    argsOut.emplace_back("--file-edition");
+    argsOut.push_back(formatMacroDefinePair(
+        resolveRelative(bctx.compileBaseDir, src).string(), edStr));
+  }
+  for (const auto &[src, pkgNm] :
+       collectSortedFilePackageSpecs(fe.ppOpts.filePackages)) {
+    argsOut.emplace_back("--file-package");
+    argsOut.push_back(formatMacroDefinePair(
+        resolveRelative(bctx.compileBaseDir, src).string(), pkgNm));
+  }
+  if (!fe.ppOpts.defaultPackageName.empty()) {
+    for (const auto &src : *bctx.compileSources) {
+      if (fe.ppOpts.filePackages.find(src) == fe.ppOpts.filePackages.end()) {
+        argsOut.emplace_back("--file-package");
+        argsOut.push_back(formatMacroDefinePair(
+            resolveRelative(bctx.compileBaseDir, src).string(),
+            fe.ppOpts.defaultPackageName));
+      }
+    }
+  }
   for (const auto &inc : fe.ppOpts.includeDirs) {
     argsOut.emplace_back("-I");
     argsOut.push_back(resolveRelative(bctx.compileBaseDir, inc).string());

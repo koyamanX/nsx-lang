@@ -27,6 +27,7 @@ This chapter covers NSX's 4-state logic model, literal syntax, slicing, concaten
 - **Explicit Width Conversion (`EBNF-060`)**:
   - **`W'(expr)` (unsigned)**: Zero-extend or truncate to `W` bits (no whitespace after `'`).
   - **`W#(expr)` (signed)**: Sign-extend or truncate to `W` bits and mark expression signed (enables arithmetic `>>` and signed comparisons).
+  - **Modern NSX Casts & Expressions**: Under `edition = "1.1"`, `bit<W>'(expr)` / `bit<W>#(expr)`, explicit enum casts `EnumType'(expr)`, `match (x) { ... }` expressions, and `const func` calls (generic: `fn::<W>(...)`) are available in expression positions.
 
 ## Complete Operator Precedence Table (Highest to Lowest)
 
@@ -52,7 +53,7 @@ This chapter covers NSX's 4-state logic model, literal syntax, slicing, concaten
 
 ## Compile-Time Constant Math Functions (`EBNF-074`)
 
-`_int(r)`, `_real(i)`, `_sqrt(r)`, `_log10(r)`, and `_pow(a, b)` evaluate at compile time for `param_int` and width calculations.
+`_int(r)`, `_real(i)`, `_sqrt(r)`, `_log10(r)`, and `_pow(a, b)` evaluate at compile time for `param_int` and width calculations. Modern NSX adds `_clog2(N)` (`0` for `N == 1`, `ceil(log2(N))` for `N >= 2`) and `_widthof(type_or_expr)` for type/signal bit-width queries (`NSX-8.6-005`–`006`).
 
 ## Example: Width Casts, Concatenation, Conditionals & `++` (`ExprShowcase`)
 

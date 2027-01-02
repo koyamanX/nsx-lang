@@ -81,11 +81,28 @@ function linkExternalSignal(
   });
 }
 
+export function inferWorkspaceEdition(
+  files: readonly NsxVirtualFile[],
+  explicit?: '1.0' | '1.1',
+): '1.0' | '1.1' {
+  if (explicit === '1.1') {
+    return '1.1';
+  }
+  const manifest = files.find(
+    (f) => f.path.trim().replace(/^\.\//, '') === 'nsx.toml',
+  );
+  if (manifest && /^\s*edition\s*=\s*"1\.1"\s*(?:#.*)?$/m.test(manifest.content)) {
+    return '1.1';
+  }
+  return explicit ?? '1.0';
+}
+
 export class StudioEngineCoordinator {
   readonly client: NsxWasmWorkerClient;
   private liveAbort: AbortController | null = null;
   private actionAbort: AbortController | null = null;
-  private engineVersion = '1.0.0';
+  private engineVersion = '1.1.0';
+  private workspaceEdition: '1.0' | '1.1' = '1.0';
 
   constructor() {
     this.client = new NsxWasmWorkerClient({
@@ -103,6 +120,22 @@ export class StudioEngineCoordinator {
 
   getVersion(): string {
     return this.engineVersion;
+  }
+
+  setEdition(edition: '1.0' | '1.1'): void {
+    this.workspaceEdition = edition;
+  }
+
+  getEdition(): '1.0' | '1.1' {
+    return this.workspaceEdition;
+  }
+
+  private editionOptFor(
+    files: readonly NsxVirtualFile[],
+  ): { edition: '1.1' } | Record<string, never> {
+    return inferWorkspaceEdition(files, this.workspaceEdition) === '1.1'
+      ? { edition: '1.1' }
+      : {};
   }
 
   cancelLiveRefresh(): void {
@@ -126,7 +159,7 @@ export class StudioEngineCoordinator {
   ): Promise<AnalyzeResult> {
     return this.client.analyze(
       files,
-      { ...(top ? { top } : {}), lint: false },
+      { ...(top ? { top } : {}), ...this.editionOptFor(files), lint: false },
       signal ? { signal } : undefined,
     );
   }
@@ -139,14 +172,15 @@ export class StudioEngineCoordinator {
     const controller = new AbortController();
     this.liveAbort = controller;
     const reqOpts = { signal: controller.signal };
+    const edOpt = this.editionOptFor(files);
 
     const analysis = await this.client.analyze(
       files,
-      { ...(requestedTop ? { top: requestedTop } : {}), lint: true },
+      { ...(requestedTop ? { top: requestedTop } : {}), ...edOpt, lint: true },
       reqOpts,
     );
     const resolvedTop = pickResolvedTopModule(analysis.modules, requestedTop);
-    const topOpt = resolvedTop ? { top: resolvedTop } : {};
+    const topOpt = { ...(resolvedTop ? { top: resolvedTop } : {}), ...edOpt };
 
     const [svPreview, blockRes, fsmRes, flowRes] = await Promise.all([
       this.client.emitDebugSv(files, topOpt, reqOpts),
@@ -196,7 +230,7 @@ export class StudioEngineCoordinator {
     linkExternalSignal(controller, signal);
     return this.client.verify(
       files,
-      { ...(top ? { top } : {}), bound, prove },
+      { ...(top ? { top } : {}), ...this.editionOptFor(files), bound, prove },
       { signal: controller.signal },
     );
   }
@@ -212,7 +246,10 @@ export class StudioEngineCoordinator {
     this.actionAbort = controller;
     linkExternalSignal(controller, signal);
     const reqOpts = { signal: controller.signal };
-    const topOpt = simTop ? { top: simTop } : {};
+    const topOpt = {
+      ...(simTop ? { top: simTop } : {}),
+      ...this.editionOptFor(files),
+    };
     const [simResult, simDebugSv] = await Promise.all([
       this.client.simulate(files, { ...topOpt, maxCycles }, reqOpts),
       this.client.emitDebugSv(files, topOpt, reqOpts),
@@ -230,6 +267,7 @@ export class StudioEngineCoordinator {
     try {
       return await this.client.analyze(files, {
         ...(top ? { top } : {}),
+        ...this.editionOptFor(files),
         lint: false,
         query: { file, line, column },
       });

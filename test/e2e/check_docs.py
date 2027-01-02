@@ -26,9 +26,15 @@ _CORE_DOC_PAGES = (
     "tutorial/03-state-machines.md",
     "tutorial/04-proc-and-seq.md",
     "tutorial/05-formal-verification.md",
+    "tutorial/modern-nsx/01-types-enums-and-match.md",
+    "tutorial/modern-nsx/02-const-func-and-arrays.md",
+    "tutorial/modern-nsx/03-generics-protocols-and-packages.md",
     "tutorial/riscv/index.md",
+    "tutorial/riscv/01-isa-and-alu.md",
+    "tutorial/riscv/02-proc-pipeline.md",
+    "tutorial/riscv/03-priv-csr-and-sv32-mmu.md",
+    "tutorial/riscv/04-soc-verification-and-linux.md",
     "patterns/index.md",
-    "stdlib/index.md",
     "reference/index.md",
     "reference/01-declarations-and-hierarchy.md",
     "reference/02-values-and-expressions.md",
@@ -38,6 +44,7 @@ _CORE_DOC_PAGES = (
     "reference/06-simulation-and-verification.md",
     "reference/07-toolchain-and-cli.md",
     "reference/08-diagnostics-and-error-codes.md",
+    "reference/09-modern-nsx.md",
     "developer-guide/index.md",
     "contact/index.md",
 )
@@ -48,13 +55,7 @@ REQUIRED_DOC_PAGES = tuple(
     for rel in _CORE_DOC_PAGES
 )
 
-STDLIB_PKG_MAP = {
-    "fifo": ("nsx_std_fifo", "stdlib/fifo"),
-    "arbiter": ("nsx_std_arbiter", "stdlib/arbiter"),
-    "sram": ("nsx_std_sram", "stdlib/sram"),
-    "sync": ("nsx_std_sync", "stdlib/sync"),
-    "io": ("nsx_std_io", "stdlib/io"),
-}
+STDLIB_PKG_MAP: dict[str, tuple[str, str]] = {}
 
 DIRECTIVE_RE = re.compile(r"<!--\s*nsx-doc-test:\s*(.*?)-->")
 FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -85,6 +86,7 @@ class DocCompilationUnit:
     snippets: list[VirtualSnippet] = field(default_factory=list)
     stdlib: list[str] = field(default_factory=list)
     compat: str = "strict"
+    edition: str = "1.0"
     top: str = ""
     expect_compile_error: str = ""
     expect_verify_fail: str = ""
@@ -98,6 +100,7 @@ class MaterializedWorkspace:
     test_rel: list[str]
     synth_abs: list[str]
     all_abs: list[str]
+    has_custom_manifest: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,6 +170,8 @@ def _apply_meta_to_unit(unit: DocCompilationUnit, meta: dict[str, str]) -> None:
                 unit.stdlib.append(clean)
     if meta.get("compat"):
         unit.compat = meta["compat"]
+    if meta.get("edition"):
+        unit.edition = meta["edition"]
     if meta.get("top"):
         unit.top = meta["top"]
     if meta.get("expect-compile-error"):
@@ -230,7 +235,7 @@ def extract_units_from_markdown(md_path: Path) -> tuple[list[DocCompilationUnit]
             body_lines.append(lines[idx])
             idx += 1
         idx += 1
-        if lang != "nsx" and not (lang == "nsl" and pending_meta):
+        if lang != "nsx" and not (lang in ("nsl", "toml") and pending_meta):
             pending_meta = {}
             continue
         block_count += 1
@@ -272,7 +277,7 @@ def _build_manifest_toml(
         "[package]",
         'name = "doc_snippet"',
         'version = "0.1.0"',
-        'edition = "1.0"',
+        f'edition = "{unit.edition}"',
         "",
         "[build]",
         f"sources = {json.dumps(synth_files)}",
@@ -314,18 +319,25 @@ def _materialize_unit_workspace(
         shutil.copytree(src_pkg, dst_pkg)
         stdlib_nsx_files.append(str(dst_pkg / "src" / f"{pkg}.nsx"))
 
+    has_custom_manifest = False
     for snip in unit.snippets:
         dst = ws_dir / snip.rel_path
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(snip.content, encoding="utf-8")
+        if snip.rel_path == "nsx.toml":
+            has_custom_manifest = True
+            continue
+        if snip.rel_path.endswith(".toml"):
+            continue
         if snip.rel_path.startswith("tests/"):
             test_files.append(snip.rel_path)
         else:
             synth_files.append(snip.rel_path)
 
-    (ws_dir / "nsx.toml").write_text(
-        _build_manifest_toml(synth_files, test_files, unit), encoding="utf-8"
-    )
+    if not has_custom_manifest:
+        (ws_dir / "nsx.toml").write_text(
+            _build_manifest_toml(synth_files, test_files, unit), encoding="utf-8"
+        )
     synth_abs = [*stdlib_nsx_files, *(str(ws_dir / r) for r in synth_files)]
     all_abs = [*synth_abs, *(str(ws_dir / r) for r in test_files)]
     return MaterializedWorkspace(
@@ -334,6 +346,7 @@ def _materialize_unit_workspace(
         test_rel=test_files,
         synth_abs=synth_abs,
         all_abs=all_abs,
+        has_custom_manifest=has_custom_manifest,
     )
 
 
@@ -341,7 +354,13 @@ def _verify_expected_compile_error(
     bins: ToolBins, ws_dir: Path, unit: DocCompilationUnit, compile_inputs: list[str]
 ) -> None:
     """意図的なコンパイルエラー例が期待どおり拒否され、指定エラーコードを返すことを検証する。"""
-    cmd = [str(bins.nsxc), "--check", f"--compat={unit.compat}", *compile_inputs]
+    cmd = [
+        str(bins.nsxc),
+        "--check",
+        f"--compat={unit.compat}",
+        f"--edition={unit.edition}",
+        *compile_inputs,
+    ]
     res = run_tool(cmd, ws_dir)
     if res.returncode == 0:
         raise AssertionError(
@@ -363,7 +382,7 @@ def _lint_unit_sources(
             raise AssertionError(
                 f"nsx lint --deny-warnings 失敗 ({unit.md_file}:{unit.label}):\n{lint.stderr}"
             )
-    if not mws.test_rel:
+    if not mws.test_rel or mws.has_custom_manifest:
         return
     toml_path = mws.ws_dir / "nsx.toml"
     orig_toml = toml_path.read_text(encoding="utf-8")
@@ -387,9 +406,22 @@ def _verify_positive_unit(
 ) -> None:
     """通常コードブロックに対して nsxc --check・nsx lint --deny-warnings・sim・verify を検証する。"""
     top_args = ["--top", unit.top] if unit.top else []
-    if mws.synth_rel:
+    if mws.has_custom_manifest:
+        chk = run_tool([str(bins.nsx), "check"], mws.ws_dir)
+        if chk.returncode != 0:
+            raise AssertionError(
+                f"nsx check 失敗 ({unit.md_file}:{unit.label}):\n{chk.stderr}"
+            )
+    elif mws.synth_rel:
         chk = run_tool(
-            [str(bins.nsxc), "--check", f"--compat={unit.compat}", *top_args, *mws.synth_abs],
+            [
+                str(bins.nsxc),
+                "--check",
+                f"--compat={unit.compat}",
+                f"--edition={unit.edition}",
+                *top_args,
+                *mws.synth_abs,
+            ],
             mws.ws_dir,
         )
         if chk.returncode != 0:
@@ -401,25 +433,35 @@ def _verify_positive_unit(
 
     has_sim_mod = any(SIM_DECL_RE.search(s.content) for s in unit.snippets)
     if has_sim_mod:
-        sim_chk = run_tool(
-            [
-                str(bins.nsxc),
-                "--target",
-                "sim",
-                "--check",
-                f"--compat={unit.compat}",
-                *mws.all_abs,
-            ],
-            mws.ws_dir,
-        )
-        if sim_chk.returncode != 0:
-            raise AssertionError(
-                f"nsxc --target sim --check 失敗 ({unit.md_file}:{unit.label}):\n{sim_chk.stderr}"
+        if not mws.has_custom_manifest:
+            sim_chk = run_tool(
+                [
+                    str(bins.nsxc),
+                    "--target",
+                    "sim",
+                    "--check",
+                    f"--compat={unit.compat}",
+                    f"--edition={unit.edition}",
+                    *mws.all_abs,
+                ],
+                mws.ws_dir,
             )
+            if sim_chk.returncode != 0:
+                raise AssertionError(
+                    f"nsxc --target sim --check 失敗 ({unit.md_file}:{unit.label}):\n{sim_chk.stderr}"
+                )
         sim_cmd = (
             [str(bins.nsx), "test", "--max-cycles", "5000"]
-            if mws.synth_rel
-            else [str(bins.nsx), "sim", "--max-cycles", "5000", *top_args, *mws.all_abs]
+            if (mws.synth_rel or mws.has_custom_manifest)
+            else [
+                str(bins.nsx),
+                "sim",
+                f"--edition={unit.edition}",
+                "--max-cycles",
+                "5000",
+                *top_args,
+                *mws.all_abs,
+            ]
         )
         test_res = run_tool(sim_cmd, mws.ws_dir)
         if test_res.returncode != 0:
@@ -498,6 +540,9 @@ def decode_studio_payload(payload_b64: str, context: str) -> dict[str, object]:
     autorun = obj.get("autorun")
     if autorun is not None and autorun not in VALID_AUTORUNS:
         raise AssertionError(f"未知の autorun={autorun!r} が指定されています ({context})")
+    edition = obj.get("edition")
+    if edition is not None and edition not in ("1.0", "1.1"):
+        raise AssertionError(f"未知の edition={edition!r} が指定されています ({context})")
     return obj
 
 
@@ -508,12 +553,14 @@ def _verify_single_studio_project(
     context = f"{rec.html_file.name} ({payload.get('title', '')})"
     top_name = str(payload.get("top") or "")
     autorun = str(payload.get("autorun") or "")
+    edition = str(payload.get("edition") or "1.0")
     files = payload["files"]
     assert isinstance(files, list)
 
     with tempfile.TemporaryDirectory(prefix="nsx_studio_link_") as td:
         ws_dir = Path(td)
         entry_nsx: list[str] = []
+        synth_rel: list[str] = []
         for item in files:
             assert isinstance(item, dict)
             rel_p = str(item["path"])
@@ -522,6 +569,8 @@ def _verify_single_studio_project(
             dst.write_text(str(item["content"]), encoding="utf-8")
             if rel_p.endswith((".nsx", ".nsl")):
                 entry_nsx.append(str(dst))
+                if not rel_p.startswith("tests/"):
+                    synth_rel.append(rel_p)
 
         if not entry_nsx:
             raise AssertionError(f"#project 内に .nsx/.nsl ファイルがありません ({context})")
@@ -543,17 +592,51 @@ def _verify_single_studio_project(
                 sim_top_args = ["--top", matched_tb]
         chk_top_args = sim_top_args if autorun == "sim" else top_args
         chk = run_tool(
-            [str(bins.nsxc), "--target", target_mode, "--check", *chk_top_args, *entry_nsx],
+            [
+                str(bins.nsxc),
+                "--target",
+                target_mode,
+                f"--edition={edition}",
+                "--check",
+                *chk_top_args,
+                *entry_nsx,
+            ],
             ws_dir,
         )
         if chk.returncode != 0:
             raise AssertionError(f"Studio リンクのコンパイル失敗 ({context}):\n{chk.stderr}")
 
         if autorun == "verify":
-            _check_studio_autorun_verify(bins, ws_dir, rec, top_args, entry_nsx, context)
+            if not (ws_dir / "nsx.toml").is_file():
+                ver_sources = synth_rel if synth_rel else [
+                    str(Path(p).relative_to(ws_dir).as_posix()) for p in entry_nsx
+                ]
+                manifest_lines = [
+                    "[package]",
+                    'name = "studio_link"',
+                    'version = "0.1.0"',
+                    f'edition = "{edition}"',
+                    "",
+                    "[build]",
+                    f"sources = {json.dumps(ver_sources)}",
+                ]
+                if top_name:
+                    manifest_lines.append(f'top = "{top_name}"')
+                (ws_dir / "nsx.toml").write_text(
+                    "\n".join(manifest_lines) + "\n", encoding="utf-8"
+                )
+            _check_studio_autorun_verify(bins, ws_dir, rec, top_args, context)
         elif autorun == "sim":
             sim_res = run_tool(
-                [str(bins.nsx), "sim", *sim_top_args, "--max-cycles", "5000", *entry_nsx],
+                [
+                    str(bins.nsx),
+                    "sim",
+                    f"--edition={edition}",
+                    *sim_top_args,
+                    "--max-cycles",
+                    "5000",
+                    *entry_nsx,
+                ],
                 ws_dir,
             )
             if sim_res.returncode != 0:
@@ -567,14 +650,13 @@ def _check_studio_autorun_verify(
     ws_dir: Path,
     rec: StudioLinkRecord,
     top_args: list[str],
-    entry_nsx: list[str],
     context: str,
 ) -> None:
     """autorun='verify' の Studio リンクについて期待される VIOLATED または SAFE/PROVED を検証する。"""
     expect = rec.expect_verify
     if expect.startswith("VIOLATED"):
         expected_code = expect.split(":", 1)[1] if ":" in expect else ""
-        res = run_tool([str(bins.nsx), "verify", "--json", *top_args, *entry_nsx], ws_dir)
+        res = run_tool([str(bins.nsx), "verify", "--json", *top_args], ws_dir)
         if res.returncode == 0:
             raise AssertionError(f"Studio verify リンクで違反が期待されましたが成功しました ({context})")
         if expected_code and expected_code not in (res.stdout + res.stderr):
@@ -583,7 +665,7 @@ def _check_studio_autorun_verify(
             )
         return
     extra = ["--prove"] if expect == "PROVED" else []
-    res = run_tool([str(bins.nsx), "verify", *extra, *top_args, *entry_nsx], ws_dir)
+    res = run_tool([str(bins.nsx), "verify", *extra, *top_args], ws_dir)
     if res.returncode != 0:
         raise AssertionError(
             f"Studio verify リンクが失敗しました ({context}):\n{res.stdout}\n{res.stderr}"
@@ -641,7 +723,14 @@ def verify_built_dist_links(bins: ToolBins, dist_dir: Path) -> int:
         parser.feed(html_path.read_text(encoding="utf-8"))
         if parser.has_shiki_code:
             shiki_pages += 1
-        if html_path.parent.name == "tutorial" and not parser.links:
+        is_tutorial_page = (
+            html_path.parent.name == "tutorial"
+            or (
+                html_path.parent.name in ("modern-nsx", "riscv")
+                and html_path.parent.parent.name == "tutorial"
+            )
+        )
+        if is_tutorial_page and not parser.links:
             raise AssertionError(f"チュートリアルページに #project= リンクがありません: {html_path}")
         for href, expect_ver in parser.links:
             payload_b64 = href.split("#project=", 1)[1].split("&", 1)[0]

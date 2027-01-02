@@ -10,7 +10,6 @@ nsx-lang/
 ├── include/nsx/        # Public C++ headers (Frontend / Lint / Verify / Sim / Diagram / LSP / Driver)
 ├── lib/                # C++ libraries (parser, sema, CIRCT & debug SV codegen, Bitwuzla verify, etc.)
 ├── tools/              # Executables (nsx / nsxc / nsxd / nsx-opt / nsx-wasm)
-├── stdlib/             # Standard hardware IP packages (fifo / arbiter / sram / sync / io)
 ├── packages/ui/        # Shared UI components (@nsx/ui: diagrams, waveforms, 3-way cross-probe)
 ├── wasm/               # Browser WebAssembly engine (@nsx/wasm)
 ├── web/                # Zero-install Web Studio (@nsx/web-studio)

@@ -777,6 +777,43 @@ std::string stripLeadingDotSlash(const std::string &path) {
   return path;
 }
 
+namespace {
+
+bool isValidStdlibPkgIdent(const std::string &pkg) {
+  if (pkg.empty() || pkg[0] < 'a' || pkg[0] > 'z')
+    return false;
+  return std::all_of(pkg.begin() + 1, pkg.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+  });
+}
+
+} // namespace
+
+void applyInferredStdlibPackageSettings(
+    const std::vector<std::string> &normEntries, bool usedEditionFlag,
+    PreprocessorOptions &ppOpts, CompileConfig &cfg) {
+  bool hasStdlib = false;
+  for (const auto &rel : normEntries) {
+    if (rel.rfind("stdlib/", 0) != 0)
+      continue;
+    const size_t slash = rel.find('/', 7U);
+    if (slash == std::string::npos || slash == 7U)
+      continue;
+    const std::string pkg = rel.substr(7U, slash - 7U);
+    if (isValidStdlibPkgIdent(pkg)) {
+      ppOpts.filePackages[rel] = "nsx_std_" + pkg;
+      ppOpts.fileEditions[rel] = LanguageEdition::V1_1;
+      hasStdlib = true;
+    }
+  }
+  if (hasStdlib && !usedEditionFlag) {
+    cfg.edition = LanguageEdition::V1_1;
+    ppOpts.edition = LanguageEdition::V1_1;
+    if (ppOpts.defaultPackageName.empty())
+      ppOpts.defaultPackageName = "studio_project";
+  }
+}
+
 void filterLintDiagnostics(const WasmParsedOptions &opts,
                            std::vector<Diagnostic> &diags) {
   if (opts.lintAllowedRules.empty() && opts.lintDisabledRules.empty() &&
@@ -831,6 +868,8 @@ bool compileVirtualWorkspace(const std::string &filesJson,
     }
     normEntries.push_back(stripLeadingDotSlash(p.string()));
   }
+  applyInferredStdlibPackageSettings(normEntries, feOpts.usedEditionFlag,
+                                     feOpts.ppOpts, feOpts.config);
   if (!compileFilesToCoreIR(normEntries, feOpts, feResOut, errOut))
     return false;
   for (auto &d : feResOut.diag.diags) {

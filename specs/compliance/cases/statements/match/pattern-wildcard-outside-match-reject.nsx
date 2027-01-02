@@ -1,0 +1,12 @@
+declare BadWildcard {
+    output y[4];
+}
+
+module BadWildcard {
+    y = 4'b10??;
+}
+
+// SPEC: NSX-8.1-005
+// EDITION: 1.1
+// EXPECT: reject
+// CHECK-DETAIL: {"stage":"parse"}

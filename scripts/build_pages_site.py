@@ -37,12 +37,24 @@ _BASE_DOC_HTMLS = (
 )
 
 _V1_1_DOC_HTMLS = (
+    "tutorial/modern-nsx/01-types-enums-and-match.html",
+    "tutorial/modern-nsx/02-const-func-and-arrays.html",
+    "tutorial/modern-nsx/03-generics-protocols-and-packages.html",
     "tutorial/riscv/index.html",
+    "tutorial/riscv/01-isa-and-alu.html",
+    "tutorial/riscv/02-proc-pipeline.html",
+    "tutorial/riscv/03-priv-csr-and-sv32-mmu.html",
+    "tutorial/riscv/04-soc-verification-and-linux.html",
     "patterns/index.html",
-    "stdlib/index.html",
+    "reference/09-modern-nsx.html",
 )
 
-_REMOVED_DOC_HTMLS = ("tutorial/uart/index.html",)
+_REMOVED_DOC_HTMLS = (
+    "tutorial/uart/index.html",
+    "stdlib/index.html",
+    "tutorial/edition-1-1/01-types-enums-and-match.html",
+    "reference/09-edition-1-1.html",
+)
 
 
 def resolve_doc_version(raw_ver: str | None = None) -> str:
@@ -300,8 +312,11 @@ def _verify_page_references(
         if local_rel.startswith(loc_prefix):
             local_rel = local_rel[len(loc_prefix) :]
             break
-    expects_studio = local_rel == "index.html" or (
-        local_rel.startswith("tutorial/0") and local_rel.endswith(".html")
+    expects_studio = (
+        local_rel == "index.html"
+        or (local_rel.startswith("tutorial/0") and local_rel.endswith(".html"))
+        or (local_rel.startswith("tutorial/modern-nsx/") and local_rel.endswith(".html"))
+        or (local_rel.startswith("tutorial/riscv/") and local_rel.endswith(".html"))
     )
     if expects_studio and not collector.studio_hrefs:
         raise AssertionError(f"Expected at least one <StudioLink> #project= anchor in {rel_posix}")

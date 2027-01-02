@@ -117,13 +117,107 @@ class CheckedTokens:
     # 未知の文字もパーサーに渡し、その位置で候補になる生成規則を報告できるようにする。
     always_accept = ("INVALID",)
 
-    def __init__(self, reserved):
+    def __init__(self, reserved, *, edition="1.0", dotdot_type=None, dotdoteq_type=None, gt_type=None):
         self.reserved = reserved
+        self.edition = edition
+        self.dotdot_type = dotdot_type
+        self.dotdoteq_type = dotdoteq_type
+        self.gt_type = gt_type
+
+    def _split_range_tokens(self, stream):
+        if self.edition != "1.1" or not self.dotdot_type or not self.dotdoteq_type:
+            yield from stream
+            return
+        toks = list(stream)
+        i = 0
+        n = len(toks)
+        while i < n:
+            tok = toks[i]
+            # NSX-8.1-004: 十進数字列の直後に .. が続く場合は UINT と .. / ..= に分割する。
+            if (
+                tok.type == "real_literal"
+                and tok.value.endswith(".")
+                and tok.value[:-1].isdigit()
+                and i + 1 < n
+                and toks[i + 1].start_pos == tok.end_pos
+            ):
+                nxt = toks[i + 1]
+                uint_tok = Token.new_borrow_pos("UINT", tok.value[:-1], tok)
+                if nxt.type == "real_literal" and nxt.value.startswith(".") and nxt.value[1:].isdigit():
+                    yield uint_tok
+                    yield Token.new_borrow_pos(self.dotdot_type, "..", tok)
+                    yield Token.new_borrow_pos("UINT", nxt.value[1:], nxt)
+                    i += 2
+                    continue
+                if nxt.value == ".":
+                    if i + 2 < n and toks[i + 2].start_pos == nxt.end_pos and toks[i + 2].value == "=":
+                        yield uint_tok
+                        yield Token.new_borrow_pos(self.dotdoteq_type, "..=", nxt)
+                        i += 3
+                        continue
+                    yield uint_tok
+                    yield Token.new_borrow_pos(self.dotdot_type, "..", nxt)
+                    i += 2
+                    continue
+            yield tok
+            i += 1
+
+    def _split_nested_generic_angles(self, stream):
+        if self.edition != "1.1" or not self.gt_type:
+            yield from stream
+            return
+        # NSX-8.9-002: 入れ子のジェネリック実引数末尾に現れる >> を2つの > に分割する。
+        angle_depths = []
+        paren_depth = 0
+        bracket_depth = 0
+        brace_depth = 0
+        prev_was_generic_lead = False
+        for tok in stream:
+            val = tok.value
+            if val == "(":
+                paren_depth += 1
+                prev_was_generic_lead = False
+            elif val == ")":
+                paren_depth = max(0, paren_depth - 1)
+                prev_was_generic_lead = False
+            elif val == "[":
+                bracket_depth += 1
+                prev_was_generic_lead = False
+            elif val == "]":
+                bracket_depth = max(0, bracket_depth - 1)
+                prev_was_generic_lead = False
+            elif val == "{":
+                brace_depth += 1
+                angle_depths.clear()
+                prev_was_generic_lead = False
+            elif val == "}":
+                brace_depth = max(0, brace_depth - 1)
+                angle_depths.clear()
+                prev_was_generic_lead = False
+            elif val == ";":
+                angle_depths.clear()
+                prev_was_generic_lead = False
+            elif val == "<" and prev_was_generic_lead:
+                angle_depths.append((paren_depth, bracket_depth, brace_depth))
+                prev_was_generic_lead = False
+            elif val == ">" and angle_depths and angle_depths[-1] == (paren_depth, bracket_depth, brace_depth):
+                angle_depths.pop()
+                prev_was_generic_lead = False
+            elif val == ">>" and len(angle_depths) >= 2 and angle_depths[-1] == (paren_depth, bracket_depth, brace_depth) and angle_depths[-2] == (paren_depth, bracket_depth, brace_depth):
+                angle_depths.pop()
+                angle_depths.pop()
+                prev_was_generic_lead = False
+                yield Token.new_borrow_pos(self.gt_type, ">", tok)
+                yield Token.new_borrow_pos(self.gt_type, ">", tok)
+                continue
+            else:
+                prev_was_generic_lead = (tok.type == "ID" or val in {"::", "bit"})
+            yield tok
 
     def process(self, stream):
         # キーワードを認識した後で識別子を検査する。幅を名前で指定したリテラルも対象になる。
         prev_apostrophe = None
-        for token in stream:
+        for token in self._split_nested_generic_angles(self._split_range_tokens(stream)):
             if prev_apostrophe is not None:
                 # アポストロフィ直後の空白（NSX-A.2-014）と、基数文字 b/o/d/h に不正な数字が続く記述（NSX-A.2-010）を拒否する。
                 has_space_after_quote = token.start_pos != prev_apostrophe.end_pos
@@ -135,7 +229,7 @@ class CheckedTokens:
                 if has_space_after_quote or is_bad_radix_tail:
                     token = Token.new_borrow_pos("INVALID", token, token)
                 prev_apostrophe = None
-            if token.type in {"ID", "bit_string_literal"}:
+            if token.type in {"ID", "bit_string_literal", "pattern_bit_string_literal"}:
                 prefix = self.identifier.match(token)
                 if prefix and (prefix[0] in self.reserved or "__" in prefix[0]):
                     token = Token.new_borrow_pos("INVALID", token, token)
@@ -158,13 +252,15 @@ def regex(pattern):
     return value(Tree("literal", [Token("REGEXP", pattern)]))
 
 
-def make_parser(blocks):
+def make_parser(blocks, *, edition="1.0"):
     """仕様書から読み込んだ番号付きのEBNFブロックをLarkの文法に変換する。"""
     rules = read_rules(blocks)
-    # 付録A.2とB.8の字句規則は、構文解析の前に文字を一つの字句にまとめる。
+    # 付録A.2・B.8・B.9の字句規則は、構文解析の前に文字を一つの字句にまとめる。
     ignored = ["token_separator"]
     lexical = set()
     pending = ["ID", "UINT", "BITS", "real_literal", "bit_string_literal", "string_literal", *ignored]
+    if "pattern_bit_string_literal" in rules:
+        pending.append("pattern_bit_string_literal")
     while pending:
         name = pending.pop()
         if name not in rules:
@@ -206,7 +302,12 @@ def make_parser(blocks):
     for name, production in rules.items():
         compiled = compile_node(production.body, name)
         if name in lexical:
-            priority = 2 if name in {"real_literal", "bit_string_literal"} else 0
+            if name == "pattern_bit_string_literal":
+                priority = 3
+            elif name in {"real_literal", "bit_string_literal"}:
+                priority = 2
+            else:
+                priority = 0
             terminals[name] = (compiled, priority)
         else:
             productions.append((name, (), compiled, RuleOptions(keep_all_tokens=True)))
@@ -215,10 +316,22 @@ def make_parser(blocks):
     grammar = Grammar(productions, list(terminals.items()), ignored)
     with (SPECS / "reserved-words.csv").open(encoding="utf-8", newline="") as data:
         reserved = {row["予約語"] for row in csv.DictReader(data)}
-    tokens = CheckedTokens(reserved)
-    parser = Lark(grammar, start=START, parser="earley", lexer="basic",
+    if edition == "1.1":
+        # NSX-8.1-002: Edition 1.1 で追加される予約語を識別子から除外する。
+        reserved = reserved | {"match", "pub", "in"}
+    start_sym = "edition_1_1_source_file" if (edition == "1.1" and "edition_1_1_source_file" in rules) else START
+    tokens = CheckedTokens(reserved, edition=edition)
+    parser = Lark(grammar, start=start_sym, parser="earley", lexer="basic",
                   keep_all_tokens=True, postlex=tokens)
     tokens.identifier = re.compile(parser.get_terminal("ID").pattern.to_regexp())
+    for term in parser.terminals:
+        if term.pattern.type == "str":
+            if term.pattern.value == "..":
+                tokens.dotdot_type = term.name
+            elif term.pattern.value == "..=":
+                tokens.dotdoteq_type = term.name
+            elif term.pattern.value == ">":
+                tokens.gt_type = term.name
     return parser, {name: production.ref for name, production in rules.items()}
 
 
@@ -228,7 +341,7 @@ def rule_ref(origin, refs):
     return refs.get(helper[1] if helper else origin)
 
 
-def has_preprocessor_directives(source: str) -> bool:
+def has_preprocessor_directives(source: str, *, edition: str = "1.0") -> bool:
     """ブロックコメント外の行頭 '#' 指令、または __FILE__ / __LINE__ を含むか判定する。"""
     if "__FILE__" in source or "__LINE__" in source:
         return True
@@ -266,6 +379,11 @@ def has_preprocessor_directives(source: str) -> bool:
                     i += 2
                     continue
                 if ch == "#":
+                    # NSX-8.1-003: Edition 1.1 の行頭 #[ は属性であり前処理指令ではない。
+                    if edition == "1.1" and buf.startswith("#[", i):
+                        at_code_start = False
+                        i += 2
+                        continue
                     return True
                 at_code_start = False
             if buf.startswith("//", i):
@@ -295,6 +413,10 @@ int main(int argc, char **argv) {
     std::string a = argv[i];
     if (a == "-E") {
       continue;
+    } else if (a == "--edition" && i + 1 < argc) {
+      std::string ed = argv[++i];
+      opts.edition = (ed == "1.1") ? nsx::fe::LanguageEdition::V1_1
+                                   : nsx::fe::LanguageEdition::V1_0;
     } else if (a == "-I" && i + 1 < argc) {
       opts.includeDirs.emplace_back(argv[++i]);
     } else if (a.rfind("-I", 0) == 0 && a.size() > 2) {
@@ -383,7 +505,7 @@ def _get_cpp_preprocessor():
     return _CACHED_PP_CMD
 
 
-def preprocess_with_cpp(source: str, case_path=None) -> str:
+def preprocess_with_cpp(source: str, case_path=None, *, edition: str = "1.0") -> str:
     pp_exe = _get_cpp_preprocessor()
     suffix = case_path.suffix if (case_path is not None and case_path.suffix) else ".nsx"
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=suffix, delete=False) as tf:
@@ -391,6 +513,8 @@ def preprocess_with_cpp(source: str, case_path=None) -> str:
         tmp_path = tf.name
     try:
         cmd = [pp_exe, "-E"]
+        if edition != "1.0":
+            cmd.extend(["--edition", edition])
         if case_path is not None:
             cmd.extend(["-I", str(case_path.resolve().parent)])
         cmd.append(tmp_path)
@@ -405,12 +529,12 @@ def preprocess_with_cpp(source: str, case_path=None) -> str:
             pass
 
 
-def parse_case(parser, ids, source, case_path=None):
+def parse_case(parser, ids, source, case_path=None, *, edition="1.0"):
     source = source.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     # 行頭の # 指令を含む適合試験は C++ プリプロセッサ（nsxc -E 相当）適用後に EBNF 構文検査を行う。
-    if has_preprocessor_directives(source):
+    if has_preprocessor_directives(source, edition=edition):
         try:
-            source = preprocess_with_cpp(source, case_path=case_path)
+            source = preprocess_with_cpp(source, case_path=case_path, edition=edition)
         except (RuntimeError, OSError) as exc:
             return str(exc), []
     try:
@@ -455,7 +579,8 @@ def main():
                 print(label)
                 print(blocks[label], end="")
             return 0
-        parser, ids = make_parser(blocks)
+        parser, ids = make_parser(blocks, edition="1.0")
+        parser_1_1, _ = make_parser(blocks, edition="1.1")
         if args.rule_map:
             print("EBNF ID\tsource production\tparser symbol")
             for symbol, ref in sorted(ids.items(), key=lambda item: item[1]):
@@ -482,15 +607,18 @@ def main():
             print(exc, file=sys.stderr)
             invalid += 1
             continue
-        reason, labels = parse_case(parser, ids, case.source, case_path=path)
+        edition = case.metadata.get("EDITION", "1.0")
+        active_parser = parser_1_1 if edition == "1.1" else parser
+        reason, labels = parse_case(active_parser, ids, case.source, case_path=path, edition=edition)
         if not reason and case.extra_sources:
             all_labels = set(labels)
             for extra_name, extra_lines in case.extra_sources.items():
                 extra_reason, extra_labels = parse_case(
-                    parser,
+                    active_parser,
                     ids,
                     "\n".join(extra_lines) + "\n",
                     case_path=path.parent / extra_name,
+                    edition=edition,
                 )
                 if extra_reason:
                     reason = f"{extra_name}: {extra_reason}"

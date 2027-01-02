@@ -1542,6 +1542,8 @@ ExprEvalInfo ModuleElaborator::analyzeUncachedExpr(const ExprAST *e,
     return analyzeBinaryExpr(e, scopeId);
   case ExprAST::Kind::Cond:
     return analyzeCondExpr(e, scopeId);
+  default:
+    return {};
   }
   return {};
 }

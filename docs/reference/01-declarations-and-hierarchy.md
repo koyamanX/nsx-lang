@@ -34,6 +34,7 @@ mem gain_lut[4][6] = { 6'd1, 6'd2, 6'd4, 6'd8 };   // 初期値列付きテー�
 - **読出し**: `gain_lut[idx]` は同一サイクルに値を取得します。語内ビットスライス `gain_lut[idx][3 : 0]` も直接記述できます。
 - **書込み**: `gain_lut[idx] := wdata;` で次のクロック立ち上がりに同期書込みを行います。
 - **合成と安全性**: 添字には `wire idx[ADDR_W];` のように明示幅の信号を使うと暗黙切り捨て（`W5003`）と範囲外アクセス（`V6004`）を防げます。大容量記憶を Block RAM 推論に乗せる場合は、読出し結果を `reg` へ同期ラッチする構成にします。
+- **モダン NSX の拡張（`bit<W>`・一般化配列・型付きメモリ）**: `edition = "1.1"` では `bit<8> wire bus;`・`bit<8> reg cnt = 8'd0;` の前置型、配列宣言 `reg arr[N][W] = 0;` / `T reg arr[N] = 0;` と実行時動的添字 `arr[idx]` / `arr[idx] := val;`（`NSX-8.7`）、および構造体・列挙型を要素とする `T mem ram[DEPTH];`（`NSX-8.6-003`）が使えます。
 
 ## 構造体 `struct` と構造体変数
 
@@ -50,7 +51,8 @@ Packet reg queue[4] = 0;               // 構造体レジスタ配列（配列�
 
 - `struct` 定義の末尾にはセミコロン **`};`** が必須です（`EBNF-054`）。
 - メンバは宣言順に上位ビット（MSB）から下位ビット（LSB）へ隙間なくパックされます。
-- 構造体全体への代入 `next_pkt = { in_tag, val };` や `cur_pkt := next_pkt;`、個別メンバ参照 `cur_pkt.tag`、個別メンバ書込み `cur_pkt.tag := 2'd1;` のいずれも記述可能です。
+- **構造体全体への代入** `next_pkt = { in_tag, val };` や `cur_pkt := next_pkt;`、個別メンバ参照 `cur_pkt.tag`、個別メンバ書込み `cur_pkt.tag := 2'd1;` のいずれも記述可能です。
+- **モダン NSX の第一級 `struct` と名前付きリテラル**: `edition = "1.1"` では `struct` メンバに `bit<W>`・`enum`・入れ子 `struct` を指定でき、入出力ポートへの直接配置や名前付きリテラル `Packet { tag = 2'd1, payload = val }`（欠落・重複は `E4001`、型幅不一致は `E4033`）が使えます。
 
 ## 自己制御端子 `func_self`
 
@@ -66,7 +68,7 @@ func mix_fn {
 ```
 
 - モジュール内部専用の組合せ関数・イベントトリガです。
-- 引数および戻り値（`: mix_y`）には、自モジュールで宣言した平坦な `wire` をバインドします（構造体メンバや外部端子は不可：`NSX-1.3-019`）。
+- 引数および戻り値（`: mix_y`）には、自モジュールで宣言した平坦な `wire` をバインドします（構造体メンバや外部端子は不可：`NSX-1.3-019`。なお モダン NSX では `Packet wire arg;` のような構造体型 `wire` や制御端子配列 `func_self f[N](arg): ret;` も使用できます）。
 
 ## パラメータ（`param_int` / `param_str`）と子モジュール階層化
 
@@ -83,7 +85,7 @@ ScaleCell u_scale(BIAS = 2);    // 名前付きパラメータ上書き（位置
 ScaleCell lane[4];              // インスタンス配列（lane[0]..lane[3]、generate で配線）
 ```
 
-- `param_int`（展開時整数）と `param_str`（展開時文字列）は `declare` 内およびファイルトップレベルで宣言できます。
+- `param_int`（展開時整数）と `param_str`（展開時文字列）は `declare` 内およびファイルトップレベルで宣言できます。モダン NSX ではこれに加えて、値型・定数・プロトコル制約付きモジュールを単相化するジェネリクス `<T, const N = 4, M : Proto>` と `: Proto` 継承/構造的適合が利用できます（`NSX-8.9`）。
 - 親からは `u_scale.din = in_payload;` で入力を駆動し、`u_scale.dout` で出力を読みます。子が `func_in` を持つ場合は `u_child.step(val)` のようにメソッド形式で呼び出せます。
 
 ## 実行例：構造体・メモリ・`func_self`・子モジュール階層（`PacketStage`）

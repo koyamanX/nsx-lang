@@ -2,12 +2,14 @@
 #ifndef NSX_TOOLS_NSX_LECCMD_H
 #define NSX_TOOLS_NSX_LECCMD_H
 
+#include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Frontend/Diagnostic.h"
 
 #include <filesystem>
 #include <string>
 #include <unordered_map> // IWYU pragma: export
+#include <utility>
 #include <vector>
 
 namespace nsx::cli {
@@ -29,6 +31,16 @@ bool parseSignedIntArg(const std::string &s, int &out);
 bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
                                  nsx::driver::FrontendCompileOptions &feOpts,
                                  std::string &errOut);
+bool applyManifestPlanEditions(const nsx::driver::Manifest &m,
+                               const nsx::driver::ResolvedBuildPlan &plan,
+                               nsx::driver::FrontendCompileOptions &feOpts,
+                               std::string &errOut);
+void appendNsxcEditionArgs(const nsx::driver::FrontendCompileOptions &feOpts,
+                           std::vector<std::string> &argsOut);
+std::vector<std::pair<std::string, std::string>> collectSortedFileEditionSpecs(
+    const std::unordered_map<std::string, nsx::fe::LanguageEdition> &eds);
+std::vector<std::pair<std::string, std::string>> collectSortedFilePackageSpecs(
+    const std::unordered_map<std::string, std::string> &pkgs);
 void emitRichCliDiagnostics(const std::vector<nsx::fe::Diagnostic> &diags);
 std::filesystem::path
 resolveAgainstCallerCwd(const std::filesystem::path &callerCwd,

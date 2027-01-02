@@ -163,6 +163,16 @@ constexpr std::array<OneCharSym, 25> kOneCharSyms = {{
     {'>', TokKind::Gt, ">"},
 }};
 
+constexpr std::array<KeywordEntry, 7> kExtendedKeywords = {{
+    {"enum", TokKind::KwEnum},
+    {"match", TokKind::KwMatch},
+    {"const", TokKind::KwConst},
+    {"pub", TokKind::KwPub},
+    {"in", TokKind::KwIn},
+    {"import", TokKind::KwImport},
+    {"bit", TokKind::KwBit},
+}};
+
 std::optional<TokKind> lookupKeywordKind(std::string_view ident) {
   for (const auto &entry : kKeywords) {
     if (entry.word == ident)
@@ -171,7 +181,19 @@ std::optional<TokKind> lookupKeywordKind(std::string_view ident) {
   return std::nullopt;
 }
 
-bool isBuiltinUnderscore(std::string_view word) {
+std::optional<TokKind> lookupExtendedKeywordKind(std::string_view ident) {
+  for (const auto &entry : kExtendedKeywords) {
+    if (entry.word == ident)
+      return entry.kind;
+  }
+  return std::nullopt;
+}
+
+bool isBuiltinUnderscore(std::string_view word, LanguageEdition edition) {
+  if (edition == LanguageEdition::V1_1 &&
+      (word == "_widthof" || word == "_clog2")) {
+    return true;
+  }
   return std::find(kBuiltinUnderscores.begin(), kBuiltinUnderscores.end(),
                    word) != kBuiltinUnderscores.end();
 }
@@ -277,9 +299,12 @@ class Scanner {
 public:
   Scanner(const std::string &filename, const std::string &src,
           DiagnosticEngine &diag, std::vector<std::string> &reqIds,
-          CompatMode compatMode)
+          CompatMode compatMode, LanguageEdition edition)
       : filename_(filename), src_(src), diag_(diag), reqIds_(reqIds),
-        compatMode_(compatMode) {
+        compatMode_(compatMode), edition_(edition) {
+    // @req NSX-8.1-001
+    if (edition_ == LanguageEdition::V1_1)
+      addReq("NSX-8.1-001");
     // @req NSX-1.1-018
     if (hasUtf8Bom(src_)) {
       pos_ = 3;
@@ -312,6 +337,7 @@ private:
   DiagnosticEngine &diag_;
   std::vector<std::string> &reqIds_;
   CompatMode compatMode_ = CompatMode::Strict;
+  LanguageEdition edition_ = LanguageEdition::V1_0;
   size_t pos_ = 0;
   int line_ = 1;
   int col_ = 1;
@@ -520,6 +546,11 @@ private:
     nbt.namedWidthIdent = ident;
     nbt.namedRadix = radix;
     nbt.namedDigits = digits;
+    if (digits.find('?') != std::string::npos) {
+      nbt.hasWildcardQ = true;
+      addReq("NSX-8.1-005");
+      addReq("EBNF-108");
+    }
     return nbt;
   }
 
@@ -527,6 +558,15 @@ private:
                                           const SourceLoc &tokLoc) {
     if (auto kwKind = lookupKeywordKind(ident))
       return Token{*kwKind, ident, spanFrom(tokLoc)};
+    if (edition_ == LanguageEdition::V1_1) {
+      // @req NSX-8.1-001
+      // @req NSX-8.1-002
+      if (auto extKw = lookupExtendedKeywordKind(ident)) {
+        if (ident == "match" || ident == "pub" || ident == "in")
+          addReq("NSX-8.1-002");
+        return Token{*extKw, ident, spanFrom(tokLoc)};
+      }
+    }
 
     const bool isReserved = (compatMode_ == CompatMode::Nsl)
                                 ? isNslReservedWord40(ident)
@@ -609,7 +649,13 @@ private:
     while (!atEnd() && isIdentCont(peekByte())) {
       word.push_back(static_cast<char>(advanceByte()));
     }
-    if (isBuiltinUnderscore(word) &&
+    if (edition_ == LanguageEdition::V1_1 && word == "_" &&
+        (atEnd() || (peekByte() < 0x80U && peekByte() != '$'))) {
+      // @req NSX-8.1-004
+      addReq("NSX-8.1-004");
+      return Token{TokKind::Underscore, "_", spanFrom(tokLoc)};
+    }
+    if (isBuiltinUnderscore(word, edition_) &&
         (atEnd() || (peekByte() < 0x80U && peekByte() != '$'))) {
       // @req NSX-1.1-007
       addReq("NSX-1.1-007");
@@ -721,7 +767,10 @@ private:
     }
   }
 
-  static bool isValidRadixDigit(unsigned char c, int radix) {
+  bool isValidRadixDigit(unsigned char c, int radix) const {
+    if (edition_ == LanguageEdition::V1_1 &&
+        (radix == 2 || radix == 8 || radix == 16) && c == '?')
+      return true;
     if (radix == 2)
       return c == '0' || c == '1' || c == 'z' || c == 'Z';
     if (radix == 8)
@@ -802,6 +851,15 @@ private:
     }
     if (c == '/' && peekByte(1) == '*')
       return scanBasedBlockComment(radix);
+    if (c == '?' && edition_ == LanguageEdition::V1_1) {
+      addReq("NSX-8.1-005");
+      diag_.error("E1006", "lex", loc(),
+                  "wildcard '?' is only permitted in binary, octal, or hex "
+                  "pattern literals",
+                  "NSX-8.1-005");
+      consumeInvalidTail();
+      return BasedDigitStep::Error;
+    }
     if (isAsciiAlpha(c) || isDigit(c)) {
       reportInvalidRadixDigit(c);
       return BasedDigitStep::Error;
@@ -883,25 +941,39 @@ private:
     unsigned workW = std::max(rawWidth, parsedWidth);
     FeAPInt valBits(workW, 0);
     FeAPInt zBits(workW, 0);
+    FeAPInt qBits(workW, 0);
     bool topWasZ = !digits.empty() && (digits[0] == 'z' || digits[0] == 'Z');
+    bool topWasQ = !digits.empty() && digits[0] == '?';
 
     for (char ch : digits) {
       uint64_t dv = 0;
       uint64_t dz = 0;
+      uint64_t dq = 0;
       if (ch == 'z' || ch == 'Z') {
         // @req NSX-2.1-019
         tok.hasZ = true;
         dz = (1ULL << bitsPerDigit) - 1ULL;
+      } else if (ch == '?') {
+        // @req NSX-8.1-005
+        // @req EBNF-108
+        tok.hasWildcardQ = true;
+        dq = (1ULL << bitsPerDigit) - 1ULL;
       } else {
         dv = decodeHexDigitValue(ch);
       }
       valBits = (valBits << bitsPerDigit) | dv;
       zBits = (zBits << bitsPerDigit) | dz;
+      qBits = (qBits << bitsPerDigit) | dq;
     }
     // @req NSX-2.1-004
     addReq("NSX-2.1-004");
     if (tok.hasZ)
       addReq("NSX-2.1-019");
+    if (tok.hasWildcardQ) {
+      addReq("NSX-8.1-005");
+      addReq("EBNF-108");
+      tok.kind = TokKind::PatternBitsLit;
+    }
 
     if (rawWidth > parsedWidth) {
       // @req NSX-2.1-021
@@ -910,14 +982,21 @@ private:
         for (unsigned b = parsedWidth; b < rawWidth; ++b)
           zBits.setBit(b);
       }
-    } else if (hasExplicitWidth && rawWidth < parsedWidth && !tok.hasZ) {
+      if (topWasQ) {
+        for (unsigned b = parsedWidth; b < rawWidth; ++b)
+          qBits.setBit(b);
+      }
+    } else if (hasExplicitWidth && rawWidth < parsedWidth && !tok.hasZ &&
+               !tok.hasWildcardQ) {
       addReq("NSX-2.1-020");
     }
     valBits = valBits.zextOrTrunc(rawWidth);
     zBits = zBits.zextOrTrunc(rawWidth);
+    qBits = qBits.zextOrTrunc(rawWidth);
 
     tok.hexVal = apIntToHex(valBits);
     tok.zMaskHex = apIntToHex(zBits);
+    tok.qMaskHex = apIntToHex(qBits);
   }
 
   // @req EBNF-085
@@ -987,7 +1066,7 @@ private:
     if (atEnd())
       return false;
     if (peekByte() == '.')
-      return true;
+      return edition_ != LanguageEdition::V1_1 || peekByte(1) != '.';
     if (peekByte() != 'e' && peekByte() != 'E')
       return false;
     if (isDigit(peekByte(1)))
@@ -1164,6 +1243,11 @@ private:
     }
     if (hasRealIndicator())
       return scanRealLiteral(tokLoc, uintStr);
+    if (edition_ == LanguageEdition::V1_1 && !atEnd() && peekByte() == '.' &&
+        peekByte(1) == '.') {
+      // @req NSX-8.1-004
+      addReq("NSX-8.1-004");
+    }
 
     if (!atEnd() && (peekByte() == '_' || isAsciiAlpha(peekByte()))) {
       addReq(peekByte() == '_' ? "NSX-A.2-009" : "NSX-A.2-002");
@@ -1200,9 +1284,43 @@ private:
     return t;
   }
 
+  std::optional<Token> scanExtendedSymbol(const SourceLoc &tokLoc,
+                                          unsigned char c0,
+                                          unsigned char c1) {
+    if (c0 == '.' && c1 == '.') {
+      advanceByte();
+      advanceByte();
+      // @req NSX-8.1-004
+      addReq("NSX-8.1-004");
+      if (!atEnd() && peekByte() == '=') {
+        advanceByte();
+        return Token{TokKind::DotDotEq, "..=", spanFrom(tokLoc)};
+      }
+      return Token{TokKind::DotDot, "..", spanFrom(tokLoc)};
+    }
+    if (c0 == ':' && c1 == ':') {
+      advanceByte();
+      advanceByte();
+      addReq("NSX-8.1-004");
+      return Token{TokKind::ColonColon, "::", spanFrom(tokLoc)};
+    }
+    if (c0 == '#' && c1 == '[') {
+      advanceByte();
+      advanceByte();
+      addReq("NSX-8.1-004");
+      return Token{TokKind::HashLBracket, "#[", spanFrom(tokLoc)};
+    }
+    return std::nullopt;
+  }
+
   std::optional<Token> scanSymbol(const SourceLoc &tokLoc) {
     unsigned char c0 = peekByte();
     unsigned char c1 = peekByte(1);
+
+    if (edition_ == LanguageEdition::V1_1) {
+      if (auto extTok = scanExtendedSymbol(tokLoc, c0, c1))
+        return extTok;
+    }
 
     for (const auto &sym : kTwoCharSyms) {
       if (c0 == sym.c0 && c1 == sym.c1) {
@@ -1245,12 +1363,13 @@ std::vector<Token> tokenize(const std::string &filename,
                             const std::string &source,
                             DiagnosticEngine &diag,
                             std::vector<std::string> &reqIds,
-                            CompatMode compatMode) {
+                            CompatMode compatMode,
+                            LanguageEdition edition) {
   if (!isValidUtf8(source, filename, diag)) {
     return {Token{TokKind::Eof, "", {filename, 1, 1}}};
   }
   reqIds.emplace_back("NSX-1.1-017");
-  Scanner scanner(filename, source, diag, reqIds, compatMode);
+  Scanner scanner(filename, source, diag, reqIds, compatMode, edition);
   return scanner.run();
 }
 

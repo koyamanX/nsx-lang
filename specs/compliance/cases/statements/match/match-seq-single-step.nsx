@@ -1,0 +1,49 @@
+declare SeqMatch {
+    input sel[2];
+    output q[8];
+    func_in start(sel);
+}
+
+module SeqMatch {
+    reg r[8] = 8'd0;
+
+    q = r;
+
+    func start seq {
+        label_name DONE;
+        match (sel) {
+            2'd0: r := 8'd10,
+            2'd1: {
+                r := 8'd20;
+                goto DONE;
+            },
+            _: r := 8'd30,
+        }
+        r := r + 8'd5;
+        DONE: r := r + 8'd1;
+    }
+}
+
+// SPEC: NSX-8.4-007
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: SeqMatch
+// DRIVE: start=1 sel=0
+// TICK:
+// DRIVE: start=0
+// SAMPLE: q
+// CHECK: q=10
+// TICK:
+// SAMPLE: q
+// CHECK: q=15
+// TICK:
+// SAMPLE: q
+// CHECK: q=16
+// DRIVE: start=1 sel=1
+// TICK:
+// DRIVE: start=0
+// SAMPLE: q
+// CHECK: q=20
+// TICK:
+// SAMPLE: q
+// CHECK: q=21

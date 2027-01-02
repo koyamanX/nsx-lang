@@ -59,6 +59,28 @@ def write_request_workspace(req: dict, tmp_dir: Path) -> Path | None:
     return src_path
 
 
+def collect_file_package_flags(req: dict, tmp_dir: Path, src_path: Path) -> list[str]:
+    """Build --file-package CLI flags when EXTRA-SOURCE files encode pkg-<pkg>-<stem>.nsx."""
+    # EXTRA-SOURCE のファイル名規則 pkg-<pkg_name>-<stem>.nsx からパッケージ境界を復元する
+    pkg_pairs: list[tuple[Path, str]] = []
+    saw_pkg_extra = False
+    for rel in req.get("extra_sources", []):
+        name = Path(rel).name
+        if name.startswith("pkg-"):
+            parts = name.split("-", 2)
+            if len(parts) == 3 and parts[1]:
+                saw_pkg_extra = True
+                pkg_pairs.append((tmp_dir / rel, parts[1]))
+                continue
+        pkg_pairs.append((tmp_dir / rel, "main_pkg"))
+    if not saw_pkg_extra:
+        return []
+    flags: list[str] = ["--file-package", f"{src_path}=main_pkg"]
+    for aux_path, pkg_name in pkg_pairs:
+        flags.extend(["--file-package", f"{aux_path}={pkg_name}"])
+    return flags
+
+
 def run_nsxc(
     req: dict,
     tmp_dir: Path,
@@ -97,10 +119,13 @@ def run_nsxc(
     ]
     if req.get("top"):
         cmd.extend(["--top", req["top"]])
+    if cfg.get("edition"):
+        cmd.extend(["--edition", str(cfg["edition"])])
     if cfg.get("clock_edge"):
         cmd.extend(["--clock-edge", cfg["clock_edge"]])
     if req.get("source_dir"):
         cmd.extend(["-I", req["source_dir"]])
+    cmd.extend(collect_file_package_flags(req, tmp_dir, src_path))
     cmd.append(str(src_path))
     for extra_src in req.get("extra_sources", []):
         cmd.append(str(tmp_dir / extra_src))

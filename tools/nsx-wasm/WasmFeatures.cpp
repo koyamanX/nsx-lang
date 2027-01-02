@@ -603,10 +603,13 @@ std::string wasmAnalyzeWorkspace(const std::string &filesJson,
   analysisOpts.compile = opts.fe.config;
 
   std::vector<std::pair<std::string, std::string>> sources;
+  std::vector<std::string> normEntries;
   sources.reserve(entryRel.size());
+  normEntries.reserve(entryRel.size());
   for (const auto &rel : entryRel) {
     const std::string norm =
         stripLeadingDotSlash(fs::path(rel).lexically_normal().string());
+    normEntries.push_back(norm);
     std::string text;
     auto vfIt = analysisOpts.preprocessor.virtualFiles.find(norm);
     if (vfIt != analysisOpts.preprocessor.virtualFiles.end()) {
@@ -616,6 +619,9 @@ std::string wasmAnalyzeWorkspace(const std::string &filesJson,
     }
     sources.emplace_back(norm, std::move(text));
   }
+  applyInferredStdlibPackageSettings(normEntries, opts.fe.usedEditionFlag,
+                                     analysisOpts.preprocessor,
+                                     analysisOpts.compile);
 
   FrontendAnalysisResult analyzed = analyzeSourceBuffers(sources, analysisOpts);
   return serializeAnalysisOutput(analyzed, opts, sources.front().first);

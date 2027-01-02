@@ -1,0 +1,16 @@
+struct Node {
+    Node next;
+    val[4];
+};
+
+declare RecStructMod {
+    output y[4];
+}
+
+module RecStructMod {
+    y = 4'd0;
+}
+
+// SPEC: NSX-8.6-001
+// EDITION: 1.1
+// EXPECT: reject

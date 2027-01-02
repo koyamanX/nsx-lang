@@ -1243,13 +1243,15 @@ preprocessAndTokenizeWithContext(const std::string &filename,
                                  const std::string &source,
                                  const PreprocessorOptions &options,
                                  ParseFilesContext ctx) {
-  auto pp = preprocessSource(filename, source, options, ctx.diag, ctx.reqIds);
+  PreprocessorOptions fileOpts = options;
+  fileOpts.edition = resolveFileEditionInOpts(filename, options);
+  auto pp = preprocessSource(filename, source, fileOpts, ctx.diag, ctx.reqIds);
   appendUniqueIncludedFiles(pp.includedFiles, ctx.includedFilesOut);
   if (pp.hadIoError && ctx.ppIoErrOut != nullptr && ctx.ppIoErrOut->empty())
     *ctx.ppIoErrOut = pp.ioErrorMessage;
   size_t prevDiags = ctx.diag.diags.size();
   auto toks = tokenize(filename, pp.used ? pp.text : source, ctx.diag,
-                       ctx.reqIds, options.compatMode);
+                       ctx.reqIds, fileOpts.compatMode, fileOpts.edition);
   for (size_t di = prevDiags; di < ctx.diag.diags.size(); ++di) {
     remapPreprocessedLoc(pp, ctx.diag.diags[di].loc);
     for (auto &fx : ctx.diag.diags[di].fixits)
@@ -1283,8 +1285,12 @@ parseSingleSourceSyntax(const std::string &filename, const std::string &source,
       filename, source, options, {diag, reqIds, nullptr, &included});
   if (diag.hasError)
     return {};
-  SourceUnitAST ast =
-      parseSourceUnit(toks, diag, reqIds, options.compatMode);
+  SourceUnitAST ast = parseSourceUnit(
+      toks, diag, reqIds, options.compatMode,
+      resolveFileEditionInOpts(filename, options));
+  std::string filePkg = resolveFilePackageInOpts(filename, options);
+  if (!filePkg.empty())
+    tagSourceUnitPackage(ast, filePkg, /*implicitPubForV10=*/true);
   ast.includedFiles = std::move(included);
   return ast;
 }
@@ -1299,23 +1305,56 @@ bool parseSourceFilesImpl(const std::vector<std::string> &inputFiles,
     ioErrOut = "no input files";
     return false;
   }
-  std::vector<Token> combinedTokens;
   std::vector<std::string> included;
   std::vector<std::string> *externalInc = ctx.includedFilesOut;
   ctx.includedFilesOut = &included;
+
+  struct TokenRun {
+    LanguageEdition edition = LanguageEdition::V1_0;
+    std::string pkg;
+    std::string lastFile;
+    std::vector<Token> tokens;
+  };
+  std::vector<TokenRun> runs;
+  bool hasPackages =
+      !options.filePackages.empty() || !options.defaultPackageName.empty();
   for (const auto &inFile : inputFiles) {
     std::string text;
     if (!readTextFile(inFile, text, ioErrOut))
       return false;
+    LanguageEdition fileEd = resolveFileEditionInOpts(inFile, options);
+    std::string filePkg = resolveFilePackageInOpts(inFile, options);
     auto fileToks = preprocessAndTokenizeWithContext(inFile, text, options, ctx);
     if (!fileToks.empty() && fileToks.back().kind == TokKind::Eof)
       fileToks.pop_back();
+    bool separateRun = runs.empty() || runs.back().edition != fileEd ||
+                       runs.back().pkg != filePkg ||
+                       (hasPackages && fileEd == LanguageEdition::V1_1);
+    if (separateRun)
+      runs.push_back(TokenRun{fileEd, filePkg, inFile, {}});
+    runs.back().lastFile = inFile;
     for (auto &tok : fileToks)
-      combinedTokens.push_back(std::move(tok));
+      runs.back().tokens.push_back(std::move(tok));
   }
-  combinedTokens.push_back(Token{TokKind::Eof, "", {inputFiles.back(), 1, 1}});
-  astOut =
-      parseSourceUnit(combinedTokens, ctx.diag, ctx.reqIds, options.compatMode);
+  if (runs.size() == 1U) {
+    runs[0].tokens.push_back(
+        Token{TokKind::Eof, "", {runs[0].lastFile, 1, 1}});
+    astOut = parseSourceUnit(runs[0].tokens, ctx.diag, ctx.reqIds,
+                             options.compatMode, runs[0].edition);
+    if (!runs[0].pkg.empty())
+      tagSourceUnitPackage(astOut, runs[0].pkg, /*implicitPubForV10=*/true);
+  } else {
+    // @req CLI-1.1-005
+    astOut = SourceUnitAST{};
+    astOut.edition = LanguageEdition::V1_0;
+    for (auto &run : runs) {
+      run.tokens.push_back(Token{TokKind::Eof, "", {run.lastFile, 1, 1}});
+      SourceUnitAST part = parseSourceUnit(run.tokens, ctx.diag, ctx.reqIds,
+                                           options.compatMode, run.edition);
+      tagSourceUnitPackage(part, run.pkg, /*implicitPubForV10=*/true);
+      mergeSourceUnitInto(astOut, std::move(part));
+    }
+  }
   appendUniqueIncludedFiles(included, externalInc);
   astOut.includedFiles = std::move(included);
   return true;
@@ -1441,31 +1480,38 @@ bool applyEnumOrIdentSetting(std::string_view key, std::string_view value,
   return false;
 }
 
+bool applyEditionOrCompatSetting(std::string_view key, std::string_view value,
+                                 FrontendCompileOptions &opts) {
+  if (key == "compat" && (value == "strict" || value == "nsl")) {
+    CompatMode mode = (value == "nsl") ? CompatMode::Nsl : CompatMode::Strict;
+    opts.config.compatMode = mode;
+    opts.ppOpts.compatMode = mode;
+    opts.usedCompatFlag = true;
+    return true;
+  }
+  if (key == "edition" && (value == "1.0" || value == "1.1")) {
+    LanguageEdition ed =
+        (value == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+    opts.config.edition = ed;
+    opts.ppOpts.edition = ed;
+    opts.usedEditionFlag = true;
+    return true;
+  }
+  return false;
+}
+
 bool applyModeOrNameSetting(std::string_view key, std::string_view value,
                             FrontendCompileOptions &opts) {
   if (key == "target") {
-    if (value == "synth") {
-      opts.config.target = CompileTarget::Synth;
-      opts.usedTargetFlag = true;
-      return true;
-    }
-    if (value == "sim") {
-      opts.config.target = CompileTarget::Sim;
-      opts.usedTargetFlag = true;
-      return true;
-    }
-    return false;
+    if (value != "synth" && value != "sim")
+      return false;
+    opts.config.target =
+        (value == "synth") ? CompileTarget::Synth : CompileTarget::Sim;
+    opts.usedTargetFlag = true;
+    return true;
   }
-  if (key == "compat") {
-    if (value == "strict" || value == "nsl") {
-      CompatMode mode = (value == "nsl") ? CompatMode::Nsl : CompatMode::Strict;
-      opts.config.compatMode = mode;
-      opts.ppOpts.compatMode = mode;
-      opts.usedCompatFlag = true;
-      return true;
-    }
-    return false;
-  }
+  if (key == "compat" || key == "edition")
+    return applyEditionOrCompatSetting(key, value, opts);
   if (key == "clock-name" || key == "clock_name" || key == "clockName") {
     std::string nm(value);
     if (!isValidNsxIdentifier(nm))
@@ -1599,6 +1645,14 @@ void recordFrontendCliReqIds(const FrontendCompileOptions &opts,
   // @req CLI-2.0-011
   if (opts.usedCompatFlag || opts.config.compatMode == CompatMode::Strict)
     reqIds.emplace_back("CLI-2.0-011");
+  // @req CLI-2.0-013
+  if (opts.usedEditionFlag || opts.config.edition == LanguageEdition::V1_1 ||
+      !opts.ppOpts.fileEditions.empty()) {
+    reqIds.emplace_back("CLI-2.0-013");
+  }
+  // @req CLI-1.1-005
+  if (!opts.ppOpts.fileEditions.empty())
+    reqIds.emplace_back("CLI-1.1-005");
   if (opts.usedClockResetFlag) {
     reqIds.emplace_back("CLI-2.0-008");
     reqIds.emplace_back("NSX-6.1-013");
@@ -1786,7 +1840,8 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   SourceUnitAST ast =
       res.diag.hasError
           ? SourceUnitAST{}
-          : parseSourceUnit(toks, res.diag, res.reqIds, opts.ppOpts.compatMode);
+          : parseSourceUnit(toks, res.diag, res.reqIds, opts.ppOpts.compatMode,
+                            opts.ppOpts.edition);
   ast.includedFiles = res.includedFiles;
   ReadMemSnapshotCache localReadMemCache;
   CompileConfig elabCfg = opts.config;
@@ -1804,8 +1859,7 @@ compileSourceToCoreIR(const std::string &filename, const std::string &source,
   }
   res.readMemFiles = collectExistingReadMemPaths(*elabCfg.readMemCache);
   finalizeFrontendProgram(opts, filename, ast.modules.size(), res);
-  if (opts.buildSemanticIndex)
-    res.ast = std::move(ast);
+  res.ast = std::move(ast);
   return res;
 }
 
@@ -1844,8 +1898,7 @@ bool compileFilesToCoreIR(const std::vector<std::string> &inputFiles,
   }
   out.readMemFiles = collectExistingReadMemPaths(*elabCfg.readMemCache);
   finalizeFrontendProgram(opts, inputFiles.front(), ast.modules.size(), out);
-  if (opts.buildSemanticIndex)
-    out.ast = std::move(ast);
+  out.ast = std::move(ast);
   return true;
 }
 
