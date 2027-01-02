@@ -35,6 +35,7 @@ EXPECTED_SCHEMA_FILES = (
     "sim-waveform.schema.json",
     "test-report.schema.json",
     "trace.schema.json",
+    "update-report.schema.json",
     "verify-report.schema.json",
     "verify-waveform.schema.json",
 )
@@ -804,9 +805,42 @@ def _build_diagram_and_ppa_goldens() -> dict[str, list[Any]]:
             {"module": "Top", "gate_cells": 8, "comb_cells": 6, "ff_bits": 2, "memory_bits": 0, "max_logic_depth": 3}
         ],
     }
+    update_check = {
+        "schema_version": "1.0",
+        "status": "update_available",
+        "check_only": True,
+        "update_available": True,
+        "updated": False,
+        "install_type": "deb",
+        "os": "linux",
+        "arch": "x86_64",
+        "current_version": "1.1.0",
+        "target_version": "1.2.0",
+        "release_tag": "v1.2.0",
+        "install_path": "/usr/bin/nsx",
+        "asset_name": "nsx-lang_1.2.0_amd64.deb",
+        "asset_sha256": "",
+    }
+    update_done = {
+        "schema_version": "1.0",
+        "status": "updated",
+        "check_only": False,
+        "update_available": True,
+        "updated": True,
+        "install_type": "archive",
+        "os": "linux",
+        "arch": "x86_64",
+        "current_version": "1.1.0",
+        "target_version": "1.2.0",
+        "release_tag": "v1.2.0",
+        "install_path": "/usr/local",
+        "asset_name": "nsx-1.2.0-linux-x86_64.tar.gz",
+        "asset_sha256": "a" * 64,
+    }
     return {
         "diagram.schema.json": [diagram],
         "ppa-report.schema.json": [ppa],
+        "update-report.schema.json": [update_check, update_done],
     }
 
 
@@ -1196,6 +1230,37 @@ def _run_live_lec_diagram_ppa_checks(ctx: LiveContext) -> None:
     if ctx.firtool and ctx.yosys:
         r_ppa = _run_cmd([str(ctx.nsx), "ppa", "--json"], w, ctx.env, 0)
         ctx.check_payload("ppa-report.schema.json", json.loads(r_ppa.stdout), "nsx ppa --json")
+
+    update_api = w / "mock_releases"
+    update_api.mkdir()
+    mock_assets = [
+        {
+            "name": asset_name,
+            "browser_download_url": (update_api / asset_name).as_uri(),
+        }
+        for asset_name in (
+            "nsx-99.0.0-linux-x86_64.tar.gz",
+            "nsx-99.0.0-macos-arm64.tar.gz",
+            "nsx-99.0.0-windows-x86_64.zip",
+            "nsx-lang_99.0.0_amd64.deb",
+            "nsx-lang-99.0.0-1.x86_64.rpm",
+        )
+    ]
+    (update_api / "latest").write_text(
+        json.dumps(
+            {
+                "tag_name": "v99.0.0",
+                "draft": False,
+                "prerelease": False,
+                "assets": mock_assets,
+            }
+        ),
+        encoding="utf-8",
+    )
+    upd_env = dict(ctx.env)
+    upd_env["NSX_UPDATE_API_URL"] = update_api.as_uri()
+    r_upd = _run_cmd([str(ctx.nsx), "update", "--check", "--json"], w, upd_env, 0)
+    ctx.check_payload("update-report.schema.json", json.loads(r_upd.stdout), "nsx update --check --json")
 
 
 def run_live_e2e_suite(

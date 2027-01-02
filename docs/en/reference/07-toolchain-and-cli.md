@@ -71,6 +71,7 @@ sources = ["tests/tb_step_acc.nsx"]
 | `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top`, `--output FILE` | Generate block, FSM, or procedural flow diagrams |
 | `nsx ppa` | `--top`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--json` | Early Yosys gate/FF/memory area & critical-path depth estimate mapped to NSX signals |
 | `nsx mcp` | `--help` | Start JSON-RPC 2.0 MCP server over stdio for AI coding agents |
+| `nsx update` | `--check`, `--yes` / `-y`, `--version TAG`, `--install-type TYPE`, `--json` | Auto-detect installation type (`deb`/`rpm`/`archive`/`source`) and upgrade from GitHub Releases with SHA-256 verification (`0`=ok, `1`=refused/verify failed, `2`=error) |
 
 ### Common CLI Workflows
 

@@ -17,7 +17,7 @@
 - **テストベンチ 0 行の形式証明**：内蔵 Bitwuzla ソルバが 5 大安全性（書き込み競合・FSM 二重遷移・メモリ範囲外等）を無限サイクルまで証明し、違反時は最短反例波形（VCD）を出力します。
 - **1:1 デバッグ SV & 高効率合成**：読みやすい 1:1 デバッグ SystemVerilog（`-O0 --debug`）、最適化合成出力（`-O2`）、および純粋 NSL 出力（`--emit-nsl`）を両立します。
 - **4値シミュレータ & 3ビュー構造図**：4値サイクルシミュレータ（`nsx sim` / `nsx test --coverage`）とブロック図・FSM図・フロー図（`nsx diagram`）を標準搭載しています。
-- **仕様内蔵の AI ネイティブ MCP**：全 968 項目の言語仕様と適合テストをバイナリに内蔵（`nsx mcp`）し、仕様 ID 付き JSON 診断により AI が正確に設計・自己修復できます。
+- **仕様内蔵の AI ネイティブ MCP**：全 972 項目の言語仕様と適合テストをバイナリに内蔵（`nsx mcp`）し、仕様 ID 付き JSON 診断により AI が正確に設計・自己修復できます。
 - **単一バイナリで完結する高速ループ**：整形・構文検査・Lint・形式証明・等価検証（`nsx lec`）・面積/段数見積もり（`nsx ppa`）を 1 コマンドに統合しています。
 
 ## クイックデモ & CLI
@@ -66,8 +66,11 @@ nsx build                 # SystemVerilog 生成（target/my_counter.sv）
 
 ```sh
 # Ubuntu / Debian (.deb)
-curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
-sudo apt install ./nsx-1.1.0-linux-x86_64.deb
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-lang_1.1.0_amd64.deb
+sudo apt install ./nsx-lang_1.1.0_amd64.deb
+
+# 最新リリースへの自動更新（確認のみ: nsx update --check）
+nsx update
 
 # VS Code 拡張（Language Server: nsxd）
 curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix && code --install-extension ./vscode-nsx-1.1.0.vsix

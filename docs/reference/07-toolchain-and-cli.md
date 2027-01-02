@@ -71,6 +71,7 @@ sources = ["tests/tb_step_acc.nsx"]
 | `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top NAME`, `--output FILE` | 階層ブロック図・FSM 状態遷移図・手続きフロー図を生成 |
 | `nsx ppa` | `--top NAME`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--json` | Yosys 連携でゲート数・FF/メモリビット数・最大論理段数（NSX 信号逆対応付き）を見積もり |
 | `nsx mcp` | `--help` | AI コーディングエージェント向け MCP（JSON-RPC 2.0 / stdio）サーバを起動 |
+| `nsx update` | `--check`, `--yes` / `-y`, `--version TAG`, `--install-type TYPE`, `--json` | 導入種別（`deb`/`rpm`/`archive`/`source`）を自動判定し、最新リリースを SHA-256 検証付きで更新（`0`=最新/更新完了, `1`=拒否/検証失敗, `2`=実行不可） |
 
 ### よく使うワークフローコマンド集
 

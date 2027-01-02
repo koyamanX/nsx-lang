@@ -24,7 +24,7 @@ features:
   - title: "四值仿真器与三视图结构图"
     details: "内置四值（0/1/X/Z）周期仿真器与框图、状态转移图、过程流程图，支持源码行、电路图与波形三向联动交叉探测，直观追踪控制与数据流。"
   - title: "内置规范的 AI 原生 MCP"
-    details: "二进制直接内置全部 968 条语言规范与合规测试（nsx mcp）。面向行为主体的简洁语法配合关联规范 ID 的 JSON 诊断，助力 AI 零幻觉设计与自我修复。"
+    details: "二进制直接内置全部 972 条语言规范与合规测试（nsx mcp）。面向行为主体的简洁语法配合关联规范 ID 的 JSON 诊断，助力 AI 零幻觉设计与自我修复。"
   - title: "单二进制极速闭环开发"
     details: "将格式化、语法检查、Lint、形式化证明、覆盖率测试与综合前面积/逻辑级数（PPA）评估融于单一命令，无需等待外部 EDA 启动。"
 ---
@@ -289,7 +289,7 @@ mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemin
 ::: details `nsx mcp` 内置提供的 7 项工具
 `nsx mcp` 是零外部运行时依赖的 JSON-RPC 2.0（stdio）MCP 服务器，向 AI 智能体提供以下 7 项工具：
 
-- **`nsx_spec_lookup`**：无幻觉检索全部 968 条 NSX 语言、EBNF 与 CLI 规范
+- **`nsx_spec_lookup`**：无幻觉检索全部 972 条 NSX 语言、EBNF 与 CLI 规范
 - **`nsx_check`**：语法、语义、位宽与确定性冲突检查，返回 `spec_id` 与自动修复建议（Fix-it）
 - **`nsx_lint`**：静态质量检查（`W5001`〜`W5005`）与修复建议
 - **`nsx_verify`**：内置 Bitwuzla BMC / k-归纳法安全性证明与反例输出
