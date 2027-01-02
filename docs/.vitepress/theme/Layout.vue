@@ -3,6 +3,7 @@
 import { useData } from 'vitepress';
 import DefaultTheme from 'vitepress/theme';
 import { computed } from 'vue';
+import HeroAiLoopVisual from './components/HeroAiLoopVisual.vue';
 
 const { Layout: BaseLayout } = DefaultTheme;
 const { lang } = useData();
@@ -25,6 +26,9 @@ const isUnverifiedZh = computed(() =>
           本简体中文文档由机器自动翻译生成，尚未经人工审校确认。如表述存在歧义，请以日语（日本語）或英语（English）版本为准。
         </div>
       </div>
+    </template>
+    <template #home-hero-image>
+      <HeroAiLoopVisual />
     </template>
     <template #doc-before>
       <div

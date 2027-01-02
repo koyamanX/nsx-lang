@@ -126,3 +126,194 @@
 .nsx-mt-banner-doc {
   margin-bottom: 20px;
 }
+
+/* Hero AI Self-Repair Loop Visual */
+@media (max-width: 959px) {
+  .VPHero.has-image .image {
+    order: 2;
+    margin: 28px 0 0;
+  }
+}
+
+.VPHero.has-image .image-container {
+  width: 100% !important;
+  height: auto !important;
+  max-width: 480px;
+  transform: none !important;
+}
+
+.nsx-hero-visual {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  text-align: left;
+}
+
+.dark .nsx-hero-visual {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+
+.nsx-hv-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-elv);
+  flex-wrap: wrap;
+}
+
+.nsx-hv-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.nsx-hv-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--vp-c-divider);
+}
+
+.nsx-hv-title {
+  font-size: 0.78rem;
+  font-family: var(--vp-font-family-mono);
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  flex: 1 1 auto;
+}
+
+.nsx-hv-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-family: var(--vp-font-family-mono);
+  font-weight: 700;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.nsx-hv-steps {
+  list-style: none;
+  margin: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nsx-hv-step {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+}
+
+.nsx-hv-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.nsx-hv-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-family: var(--vp-font-family-mono);
+  font-weight: 700;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.nsx-hv-tag {
+  font-size: 0.72rem;
+  font-family: var(--vp-font-family-mono);
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+}
+
+.nsx-hv-step-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--vp-c-text-1);
+  line-height: 1.35;
+}
+
+.nsx-hv-step-detail {
+  margin: 3px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--vp-c-text-2);
+}
+
+.nsx-hv-loop-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 14px 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.nsx-hv-loop-icon {
+  font-size: 1rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.nsx-hv-footer {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-elv);
+}
+
+.nsx-hv-link {
+  flex: 1 1 0;
+  text-align: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none !important;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.nsx-hv-link-primary {
+  background: var(--vp-c-brand-2);
+  color: #ffffff !important;
+}
+
+.nsx-hv-link-primary:hover {
+  background: var(--vp-c-brand-1);
+}
+
+.nsx-hv-link-secondary {
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1) !important;
+  border: 1px solid var(--vp-c-divider);
+}
+
+.nsx-hv-link-secondary:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1) !important;
+}
+

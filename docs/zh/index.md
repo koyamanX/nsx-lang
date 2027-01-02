@@ -4,36 +4,54 @@ layout: home
 
 hero:
   name: "NSX 1.1"
-  text: "面向行为主体 · 形式化验证与 AI 原生 HDL"
-  tagline: "从传统的“寄存器主体”迈向“行为主体”的单相同步设计——保留 100% 周期精度，零测试平台数学证明硬件安全性，直接输出高可读 SystemVerilog。"
+  text: "与 AI 智能体一起，安全编写硬件电路"
+  tagline: "通过语言设计与数学证明，彻底解决 AI 编写 Verilog 时常见的锁存器、写入冲突与幻觉问题。借助内置规范的 MCP 与零测试平台形式化验证，让 AI 自主修复电路并输出高可读 SystemVerilog。"
   actions:
     - theme: brand
+      text: "▶ 在浏览器中体验 (Web Studio)"
+      link: "#quickstart"
+    - theme: alt
+      text: "接入 AI 智能体 (MCP)"
+      link: "#ai-mcp"
+    - theme: alt
       text: "开始教程 →"
       link: /zh/tutorial/00-hello-world
-    - theme: alt
-      text: "安装指南"
-      link: "#安装"
 
 features:
-  - title: "“行为主体 × 单相同步”的清晰 RTL"
-    details: "在自动管理时钟与复位的单相同步模型之上，通过控制触发（func_in）、过程（proc）与顺序步（seq）直观描述“何时启动何种动作”；组合（=）与寄存器（:=）、优先（alt）与并行（any）分支清晰分明，彻底防止意外锁存器。"
-  - title: "零测试平台形式化证明"
-    details: "从单相同步的严格语义模型自动提取 5 大安全性，内置 Bitwuzla SMT 求解器无界证明无写入冲突与存储越界；存在缺陷时即时输出最短反例波形。"
-  - title: "1:1 可调试 SV 与既有资产协同"
-    details: "兼顾 1:1 保留层次、信号与 FSM 状态的高可读 SystemVerilog（-O0 --debug）与高效综合输出（-O2）；通过 interface 轻松连接既有 Verilog/SV IP 并支持 NSL 等价证明迁移。"
-  - title: "四值仿真器与三视图结构图"
-    details: "内置四值（0/1/X/Z）周期仿真器与框图、状态转移图、过程流程图，支持源码行、电路图与波形三向联动交叉探测，直观追踪控制与数据流。"
-  - title: "内置规范的 AI 原生 MCP"
-    details: "二进制直接内置全部 972 条语言规范与合规测试（nsx mcp）。面向行为主体的简洁语法配合关联规范 ID 的 JSON 诊断，助力 AI 零幻觉设计与自我修复。"
-  - title: "单二进制极速闭环开发"
-    details: "将格式化、语法检查、Lint、形式化证明、覆盖率测试与综合前面积/逻辑级数（PPA）评估融于单一命令，无需等待外部 EDA 启动。"
+  - title: "内置规范的防幻觉 MCP"
+    details: "二进制直接内置全部 972 条语言规范与合规测试（nsx mcp）。结合关联规范 ID 的 JSON 诊断与修复建议，让 Claude Code、Codex 等 AI 智能体零幻觉设计与自主修复。"
+  - title: "用数学证明拦截 AI 电路缺陷"
+    details: "零测试平台自动提取 5 大安全性，内置 Bitwuzla SMT 求解器无界证明无写入冲突与存储越界；发现缺陷时即时将最短反例返回给 AI 与开发者。"
+  - title: "对 AI 与人类同样友好的简洁语法"
+    details: "在自动管理时钟与复位的单相同步模型上以“行为主体”编写；组合（=）与寄存器（:=）、优先（alt）与并行（any）清晰分明，从结构上防止意外锁存器。"
+  - title: "直接融入既有流程的 1:1 SV 输出"
+    details: "兼顾 1:1 保留层次、信号与 FSM 状态的高可读 SystemVerilog（-O0 --debug）与高效综合输出（-O2），无缝对接既有 Vivado、Verilator 与 Verilog/SV IP。"
+  - title: "可视化审查 AI 生成的电路"
+    details: "内置四值（0/1/X/Z）周期仿真器与框图、状态转移图、过程流程图，支持源码、电路图与波形三向联动交叉探测，直观审查 AI 设计的硬件行为。"
+  - title: "不阻塞 AI 迭代的单二进制极速闭环"
+    details: "将格式化、语法检查、Lint、形式化证明、覆盖率测试与综合前 PPA 评估融于单一命令，无需等待外部 EDA 启动。"
 ---
 
-## 一键体验 NSX 1.1
+## 为什么 AI 智能体在传统 Verilog / SystemVerilog 上容易失败？
+
+软件开发已因 AI 编程智能体大幅提速，但在传统 HDL 领域，AI 生成的 RTL 容易引入锁存器、竞态冲突，且 AI 自己编写的测试平台往往会漏掉关键缺陷。NSX 从底层设计为 **AI 与工程师安全协作的硬件开发基础设施**。
+
+| 挑战 | 传统 Verilog / SystemVerilog + AI | NSX 1.1 + AI 智能体 |
+| --- | --- | --- |
+| **样板陷阱** | 时钟、复位与隐式锁存器陷阱多，AI 生成代码脆弱 | **行为主体 × 单相同步**简洁明了，从结构上防止意外锁存器 |
+| **验证缺口** | AI 编写的测试平台容易遗漏边界条件与写入冲突 | **零测试平台 SMT 形式化验证**自动无界证明硬件安全性 |
+| **规范幻觉** | AI 容易捏造无效语法或误解含糊规范 | **内置全部 972 条规范的 `nsx mcp`**，支持实时检索与自主修复 |
+| **工程落地** | 新语言难以接入既有 EDA 流程与商业 IP | **1:1 可调试 SystemVerilog** 无缝接入 Vivado、Verilator 与既有 IP |
+
+::: tip 实战级验证案例：约 1,300 行可启动 Linux 的 RISC-V SoC（chibiV）
+NSX 的表达力与形式化验证远不止于小型计数器。具备 RV32IMA + Sv32 MMU、可启动 Linux 的实用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)** 仅用约 1,300 行 NSX 编写，并通过 `nsx verify` 完成安全性证明。欢迎查阅循序渐进的 [RISC-V CPU 实战教程](./tutorial/riscv/index.md)。
+:::
+
+## 一键体验 NSX 1.1 {#quickstart}
 
 示例电路是一个**8 位饱和计数器**（常用于音视频钳位与性能计数）：达到上限 `255`（`0xFF`）时不会溢出回绕到 `0`，而是**保持在 `255`（饱和）**。
 
-点击 **“▶ 在 Web Studio 中打开”**，无需安装即可在浏览器中操作电路图、SMT 形式化验证与波形。
+点击 **“▶ 在 Web Studio 中打开”**，无需安装即可在浏览器中操作电路图、SMT 形式化验证、波形与生成的 SystemVerilog。
 
 <!-- nsx-doc-test: group=home-quickstart path=src/main.nsx top=SaturatingCounter verify-prove -->
 ```nsx
@@ -257,7 +275,7 @@ ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx
 
 :::
 
-## AI 智能体集成（Skills / MCP）
+## AI 智能体集成（Skills / MCP） {#ai-mcp}
 
 只需一行命令，即可将 `nsx` 二进制内置的 MCP 服务器（`nsx mcp`）与随包附带的 RTL 设计技能（`nsx-design`）接入主流 AI 编程智能体：
 

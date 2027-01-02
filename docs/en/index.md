@@ -4,36 +4,54 @@ layout: home
 
 hero:
   name: "NSX 1.1"
-  text: "Behavior-Centric, Formal-First & AI-Native HDL"
-  tagline: "Move from register-centric boilerplate to behavior-centric, single-phase synchronous design—keep 100% cycle accuracy, prove safety with zero testbenches, and emit clean, readable SystemVerilog."
+  text: "Write Hardware Safely with AI Agents"
+  tagline: "Eliminate the latches, write conflicts, and hallucinations AI causes in Verilog. With a spec-embedded MCP server and zero-testbench formal proofs, AI agents self-repair RTL and emit clean, readable SystemVerilog."
   actions:
     - theme: brand
-      text: "Start Tutorial →"
-      link: /en/tutorial/00-hello-world
+      text: "▶ Try in Browser (Web Studio)"
+      link: "#quickstart"
     - theme: alt
-      text: "Installation"
-      link: "#installation"
+      text: "Connect AI Agent (MCP)"
+      link: "#ai-mcp"
+    - theme: alt
+      text: "Tutorial →"
+      link: /en/tutorial/00-hello-world
 
 features:
-  - title: "Behavior-Centric × Single-Phase Sync RTL"
-    details: "On a single-phase synchronous model with automatic clock/reset management, express when and what to activate via func_in, proc, and seq. Clear separation of wires (=), registers (:=), priority (alt), and parallel (any) branches prevents unintended latches."
-  - title: "Zero-Testbench Formal Proofs"
-    details: "Automatically extracts 5 safety invariants from the synchronous semantics so the built-in Bitwuzla SMT solver proves freedom from write conflicts and memory OOB across unbounded cycles, emitting minimal counterexample waveforms."
-  - title: "1:1 Debug SV & Legacy Interop"
-    details: "Emit readable SystemVerilog (-O0 --debug) preserving hierarchy, signal names, and FSM states 1-to-1, or optimized synthesis SV (-O2). Connect Verilog/SV IPs via interface and migrate NSL with equivalence proofs."
-  - title: "4-State Sim & 3-View Diagrams"
-    details: "Includes a built-in 4-state (0/1/X/Z) cycle simulator plus block, FSM, and procedure flow diagrams, linked by 3-way cross-probing across source code, circuit diagrams, and waveforms."
-  - title: "Spec-Embedded AI-Native MCP"
-    details: "Embeds all 972 language spec rules and compliance tests into the binary (nsx mcp). Concise behavior-centric syntax plus spec-linked JSON diagnostics let AI agents design and self-repair without hallucination."
-  - title: "Fast Single-Binary Design Loop"
-    details: "Unifies formatting, syntax checks, lint, formal proofs, coverage testing, and pre-synthesis area/depth (PPA) estimation into one fast CLI with zero external EDA startup wait."
+  - title: "Spec-Embedded MCP Without Hallucination"
+    details: "Embeds all 972 language spec rules and compliance tests right in the binary (nsx mcp). Spec-linked JSON diagnostics and Fix-its let Claude Code, Codex, and other AI agents design and self-repair reliably."
+  - title: "Zero-Testbench Formal Proofs for AI RTL"
+    details: "Automatically extracts 5 safety invariants and proves freedom from write conflicts and memory OOB across unbounded cycles with Bitwuzla SMT—returning minimal counterexamples to AI and engineers immediately."
+  - title: "Concise Syntax Built for AI & Humans"
+    details: "Behavior-centric, single-phase synchronous modeling automates clock/reset boilerplate. Clear separation of wires (=), registers (:=), priority (alt), and parallel (any) structurally prevents unintended latches."
+  - title: "Drop-In 1:1 SystemVerilog for Existing Flows"
+    details: "Emit readable SystemVerilog (-O0 --debug) preserving hierarchy, signal names, and FSM states 1-to-1, or optimized synthesis SV (-O2). Integrates directly with Vivado, Verilator, and existing Verilog/SV IP."
+  - title: "Visually Inspect AI-Generated Hardware"
+    details: "Includes a built-in 4-state (0/1/X/Z) cycle simulator plus block, FSM, and procedure flow diagrams with 3-way cross-probing across source code, diagrams, and waveforms."
+  - title: "Fast Single-Binary Loop for Rapid Iteration"
+    details: "Unifies formatting, checks, lint, formal proofs, coverage testing, and pre-synthesis area/depth (PPA) estimation into one fast CLI—so AI iteration never stalls waiting for heavy EDA tools."
 ---
 
-## Experience NSX 1.1 in One Click
+## Why Do AI Agents Struggle with Traditional Verilog / SystemVerilog?
+
+While AI coding agents transformed software engineering, traditional HDLs remain brittle for AI: generated RTL easily introduces latches, race conditions, and optimistic testbenches that hide bugs. NSX is engineered from the ground up as a **safe hardware foundation for AI agents and engineers**.
+
+| Challenge | Traditional Verilog / SystemVerilog + AI | NSX 1.1 + AI Agents |
+| --- | --- | --- |
+| **Boilerplate Traps** | Clock, reset, and latch pitfalls make AI-generated RTL fragile | **Behavior-centric × single-phase sync** keeps RTL concise and prevents unintended latches structurally |
+| **Verification Gap** | AI-written testbenches often miss edge cases and write conflicts | **Zero-testbench formal verification (SMT)** proves safety across unbounded cycles automatically |
+| **Hallucinations** | AI invents invalid syntax or misreads ambiguous specs | **Spec-embedded `nsx mcp` (all 972 rules)** lets AI look up specs and self-repair with structured JSON |
+| **Production Fit** | New HDLs struggle to plug into existing EDA toolchains | **1:1 debug SystemVerilog** plugs directly into Vivado, Verilator, and existing Verilog/SV IP |
+
+::: tip Production-Scale Proof: Linux-Capable RISC-V SoC in ~1,300 Lines (chibiV)
+NSX scales far beyond toy counters. **[chibiV](https://github.com/nsx-lang/chibiV)**—a Linux-capable RV32IMA + Sv32 MMU RISC-V SoC—is written in ~1,300 lines of NSX and formally safety-proved with `nsx verify`. Follow the step-by-step [RISC-V CPU Tutorial](./tutorial/riscv/index.md) to see how it works.
+:::
+
+## Experience NSX 1.1 in One Click {#quickstart}
 
 This example is an **8-bit Saturating Counter**—a common building block in audio/image clamping and performance counters that stops and holds at **`255` (`0xFF`)** instead of wrapping back to `0` on overflow.
 
-Click **"▶ Open in Web Studio"** to explore its block diagram, SMT formal proof, and waveforms right in your browser with zero installation.
+Click **"▶ Open in Web Studio"** to explore its block diagram, SMT formal proof, waveforms, and generated SystemVerilog right in your browser with zero installation.
 
 <!-- nsx-doc-test: group=home-quickstart path=src/main.nsx top=SaturatingCounter verify-prove -->
 ```nsx
@@ -257,7 +275,7 @@ ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx
 
 :::
 
-## AI Agent Integration (Skills / MCP)
+## AI Agent Integration (Skills / MCP) {#ai-mcp}
 
 Connect the built-in MCP server (`nsx mcp`) and the packaged RTL design skill (`nsx-design`) to your AI coding agent with a single command:
 
