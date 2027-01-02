@@ -343,6 +343,25 @@ def _verify_installed_files(
         raise AssertionError(f"Missing bundled firtool binary: {bin_dir / f'firtool{exe_sfx}'}")
 
     _verify_installed_stdlib_tree(layout.stdlib_dir(prefix))
+    nsx_share = layout.stdlib_dir(prefix).parent
+    editors_dir = nsx_share / "editors"
+    for rel_editor in ("vim/syntax/nsx.vim", "emacs/nsx-mode.el"):
+        if not (editors_dir / rel_editor).is_file():
+            raise AssertionError(f"Missing packaged editor integration file: {editors_dir / rel_editor}")
+    for rel_ai in (
+        "skills/nsx-design/SKILL.md",
+        "skills/nsx-design/references/syntax-and-patterns.md",
+        "skills/nsx-design/references/diagnostics-and-mcp.md",
+        "plugins/nsx/plugin.json",
+        "plugins/nsx/.claude-plugin/plugin.json",
+        "plugins/nsx/.mcp.json",
+        "plugins/nsx/mcp_config.json",
+        "plugins/nsx/skills/nsx-design/SKILL.md",
+        "plugins/nsx/skills/nsx-design/references/syntax-and-patterns.md",
+        "plugins/nsx/skills/nsx-design/references/diagnostics-and-mcp.md",
+    ):
+        if not (nsx_share / rel_ai).is_file():
+            raise AssertionError(f"Missing packaged AI integration file: {nsx_share / rel_ai}")
 
     doc_dir = layout.doc_dir(prefix)
     missing_docs = [
@@ -432,6 +451,7 @@ def verify_installed_prefix(
     require_firtool: bool = False,
     can_build_sv: bool = False,
     layout: InstallLayout = InstallLayout(),
+    startup_only: bool = False,
 ) -> None:
     """Verify an installed NSX prefix end-to-end in an isolated clean environment."""
     exe_sfx = ".exe" if os.name == "nt" else ""
@@ -441,6 +461,7 @@ def verify_installed_prefix(
     nsx_exe = bin_dir / f"nsx{exe_sfx}"
     nsxc_exe = bin_dir / f"nsxc{exe_sfx}"
     nsxd_exe = bin_dir / f"nsxd{exe_sfx}"
+    nsx_opt_exe = bin_dir / f"nsx-opt{exe_sfx}"
     firtool_exe = bin_dir / f"firtool{exe_sfx}"
     stdlib_dir = layout.stdlib_dir(prefix)
 
@@ -454,6 +475,20 @@ def verify_installed_prefix(
                 raise AssertionError(
                     f"Unexpected {tool_name} --version: {ver_out!r} != '{tool_name} {expected_version}'"
                 )
+        run_cmd([str(nsx_opt_exe), "--help"], work_dir, env=env)
+        if require_firtool or (has_bundled_firtool and startup_only):
+            run_cmd([str(firtool_exe), "--version"], work_dir, env=env)
+
+        if startup_only:
+            verify_lsp_session(
+                [str(nsxd_exe), "--stdio"],
+                expected_version=expected_version,
+                cwd=work_dir,
+                env=env,
+                probe_hover=False,
+                timeout_sec=layout.lsp_timeout_sec,
+            )
+            return
 
         run_cmd([str(nsx_exe), "new", "demo"], work_dir, env=env)
         demo_dir = work_dir / "demo"
@@ -593,7 +628,8 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
         for doc_rel in build_pages_site.EXPECTED_DOC_HTMLS:
             html_p = site / doc_rel
             html_p.parent.mkdir(parents=True, exist_ok=True)
-            prefix = "../" if "/" in doc_rel else "./"
+            depth = doc_rel.count("/")
+            prefix = "../" * depth if depth > 0 else "./"
             html_p.write_text(
                 f'<html><body><a class="nsx-studio-btn" href="{prefix}studio/#project=abc">Open</a>'
                 f'<a href="/nsx-lang/index.html">Home</a></body></html>\n',
@@ -601,7 +637,29 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
             )
 
         pages, links = build_pages_site.verify_assembled_site(site, "/nsx-lang/")
-        assert pages == 15 and links == 15
+        expected_n = len(build_pages_site.EXPECTED_DOC_HTMLS)
+        assert pages == expected_n and links == expected_n
+
+        # Version gating guard: v1.0.x hides RISC-V/patterns/stdlib (54 pages); v1.1+ exposes them (63 pages).
+        assert len(build_pages_site.expected_doc_htmls_for_version("1.0.0")) == 54
+        assert len(build_pages_site.expected_doc_htmls_for_version("1.1.0")) == 63
+        leaked_riscv = site / "tutorial" / "riscv" / "index.html"
+        saved_riscv = leaked_riscv.read_text(encoding="utf-8") if leaked_riscv.is_file() else None
+        leaked_riscv.parent.mkdir(parents=True, exist_ok=True)
+        leaked_riscv.write_text("<html><body>leaked</body></html>\n", encoding="utf-8")
+        leaked_caught = False
+        try:
+            build_pages_site.verify_assembled_site(site, "/nsx-lang/", doc_version="1.0.0")
+        except AssertionError as exc:
+            assert "tutorial/riscv/index.html" in str(exc), f"Unexpected leak error: {exc}"
+            leaked_caught = True
+        finally:
+            if saved_riscv is not None:
+                leaked_riscv.write_text(saved_riscv, encoding="utf-8")
+            else:
+                leaked_riscv.unlink(missing_ok=True)
+        if not leaked_caught:
+            raise AssertionError("verify_assembled_site failed to reject v1.1-only page on 1.0.0")
 
         # Regression guard: '../studio/' on root index.html escapes '/nsx-lang/' and MUST fail!
         (site / "index.html").write_text(
@@ -611,7 +669,10 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
         caught = False
         try:
             build_pages_site.verify_assembled_site(site, "/nsx-lang/")
-        except AssertionError:
+        except AssertionError as exc:
+            assert "StudioLink in index.html resolved to" in str(exc) or "Broken internal link" in str(exc), (
+                f"Unexpected base-escape error: {exc}"
+            )
             caught = True
         if not caught:
             raise AssertionError("verify_assembled_site failed to catch root '../studio/' base-escape bug")
@@ -644,6 +705,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--docdir", default="share/doc/nsx-lang", help="Configured CMAKE_INSTALL_DOCDIR")
     ap.add_argument("--lsp-timeout", type=float, default=DEFAULT_LSP_TIMEOUT_SEC, help="LSP session timeout in seconds")
     ap.add_argument("--require-firtool", action="store_true", help="Require bundled firtool in bindir")
+    ap.add_argument(
+        "--startup-only",
+        action="store_true",
+        help="Verify installed layout, binary --version/--help startup, and nsxd LSP handshake only",
+    )
     ap.add_argument("--verify-vsix", default="", help="Path to vscode-nsx .vsix archive to verify")
     ap.add_argument("--expected-version", default="", help="Expected NSX package version string")
     ap.add_argument(
@@ -690,6 +756,7 @@ def main(argv: list[str] | None = None) -> int:
             require_firtool=args.require_firtool,
             can_build_sv=args.require_firtool,
             layout=layout,
+            startup_only=args.startup_only,
         )
         print(f"[packaging-e2e] OK: verified installed package prefix {pfx}")
         ran_any = True

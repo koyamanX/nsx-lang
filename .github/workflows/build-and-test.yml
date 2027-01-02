@@ -12,6 +12,8 @@ on:
       - 'specs/**'
       - 'scripts/**'
       - 'cmake/**'
+      - 'packaging/**'
+      - '.skills/nsx-design/**'
       - 'stdlib/**'
       - 'packages/ui/**'
       - 'editors/**'
@@ -24,7 +26,14 @@ on:
       - '.gitmodules'
       - 'CMakeLists.txt'
       - 'VERSION'
+      - 'LICENSE.md'
+      - 'NOTICE.md'
+      - 'README.md'
+      - 'Dockerfile'
+      - 'docker/ci.Dockerfile'
+      - '.github/actions/setup-ci-container/**'
       - '.github/workflows/build-and-test.yml'
+      - '.github/workflows/package-and-release.yml'
   pull_request:
   workflow_dispatch:
 
@@ -39,7 +48,7 @@ concurrency:
 jobs:
   changes:
     name: Detect changed components
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       core: ${{ steps.filter.outputs.core }}
       cpp: ${{ steps.filter.outputs.cpp }}
@@ -49,262 +58,75 @@ jobs:
       docs: ${{ steps.filter.outputs.docs }}
       web: ${{ steps.filter.outputs.web }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
       - name: Detect changed components
         id: filter
-        shell: python
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          import json
-          import os
-          import subprocess
-
-          CORE_EXACT = {"CMakeLists.txt", "VERSION", ".jscpd.json", ".github/workflows/build-and-test.yml"}
-          CORE_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/", "scripts/", "cmake/", "stdlib/", "wasm/")
-
-          CPP_EXACT = {"CMakeLists.txt", "VERSION", ".clang-tidy", ".jscpd.json", ".github/workflows/build-and-test.yml"}
-          CPP_PREFIXES = ("include/", "lib/", "tools/", "test/", "specs/tools/", "scripts/", "cmake/")
-
-          SUB_EXACT = {
-              "CMakeLists.txt",
-              ".gitmodules",
-              ".github/workflows/build-and-test.yml",
-              "scripts/test_submodules.sh",
-              "third_party",
-          }
-          SUB_PREFIXES = ("include/", "lib/", "tools/", "scripts/", "cmake/", "third_party/")
-
-          UI_EXACT = {".github/workflows/build-and-test.yml"}
-          UI_PREFIXES = ("packages/ui/",)
-
-          EDITORS_EXACT = {
-              ".github/workflows/build-and-test.yml",
-              "specs/reserved-words.csv",
-              "test/e2e/check_editor_integrations.py",
-          }
-          EDITORS_PREFIXES = (
-              "editors/",
-              "packages/ui/",
-              "tools/nsx/",
-              "tools/nsxd/",
-              "lib/LSP/",
-              "include/nsx/LSP/",
-          )
-
-          DOCS_EXACT = {
-              ".github/workflows/build-and-test.yml",
-              "editors/vscode/syntaxes/nsx.tmLanguage.json",
-              "test/e2e/check_docs.py",
-          }
-          DOCS_PREFIXES = (
-              "docs/",
-              "stdlib/",
-              "specs/",
-          )
-
-          WEB_EXACT = {
-              "CMakeLists.txt",
-              "VERSION",
-              "specs/reserved-words.csv",
-              ".github/workflows/build-and-test.yml",
-          }
-          WEB_PREFIXES = (
-              "web/",
-              "wasm/",
-              "packages/ui/",
-              "tools/nsx-wasm/",
-              "lib/Frontend/",
-              "include/nsx/Frontend/",
-              "lib/Diagram/",
-              "include/nsx/Diagram/",
-              "lib/Sim/",
-              "include/nsx/Sim/",
-              "lib/Verify/",
-              "include/nsx/Verify/",
-              "lib/Format/",
-              "include/nsx/Format/",
-              "lib/Lint/",
-              "include/nsx/Lint/",
-          )
-
-          def is_core(path):
-              return path in CORE_EXACT or path.startswith(CORE_PREFIXES)
-
-          def is_cpp(path):
-              return path in CPP_EXACT or path.startswith(CPP_PREFIXES)
-
-          def is_submodule(path):
-              return path in SUB_EXACT or path.startswith(SUB_PREFIXES)
-
-          def is_ui(path):
-              return path in UI_EXACT or path.startswith(UI_PREFIXES)
-
-          def is_editors(path):
-              return path in EDITORS_EXACT or path.startswith(EDITORS_PREFIXES)
-
-          def is_docs(path):
-              return path in DOCS_EXACT or path.startswith(DOCS_PREFIXES)
-
-          def is_web(path):
-              return path in WEB_EXACT or path.startswith(WEB_PREFIXES)
-
-          run_core = True
-          run_cpp = True
-          run_submodules = True
-          run_ui = True
-          run_editors = True
-          run_docs = True
-          run_web = True
-          if os.environ.get("EVENT_NAME") == "pull_request":
-              repo = os.environ["GITHUB_REPOSITORY"]
-              pr = os.environ["PR_NUMBER"]
-              try:
-                  raw = subprocess.check_output(
-                      ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files?per_page=100"],
-                      text=True,
-                  )
-                  pages = json.loads(raw)
-                  files = [item for page in pages for item in page]
-                  if len(files) < 3000:
-                      changed = [
-                          p
-                          for item in files
-                          for p in (item.get("filename", ""), item.get("previous_filename", ""))
-                          if p
-                      ]
-                      run_core = any(is_core(p) for p in changed)
-                      run_cpp = any(is_cpp(p) for p in changed)
-                      run_submodules = any(is_submodule(p) for p in changed)
-                      run_ui = any(is_ui(p) for p in changed)
-                      run_editors = any(is_editors(p) for p in changed)
-                      run_docs = any(is_docs(p) for p in changed)
-                      run_web = any(is_web(p) for p in changed)
-              except Exception as exc:
-                  print(f"::warning::Failed to detect PR changed files ({exc}); running full checks.")
-                  run_core = True
-                  run_cpp = True
-                  run_submodules = True
-                  run_ui = True
-                  run_editors = True
-                  run_docs = True
-                  run_web = True
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"core={'true' if run_core else 'false'}\n")
-              fh.write(f"cpp={'true' if run_cpp else 'false'}\n")
-              fh.write(f"submodules={'true' if run_submodules else 'false'}\n")
-              fh.write(f"ui={'true' if run_ui else 'false'}\n")
-              fh.write(f"editors={'true' if run_editors else 'false'}\n")
-              fh.write(f"docs={'true' if run_docs else 'false'}\n")
-              fh.write(f"web={'true' if run_web else 'false'}\n")
+        run: python3 scripts/ci_detect_changes.py --workflow build-and-test
 
   clang-tidy:
     name: Static analysis (clang-tidy, cppcheck, lizard, jscpd, include-cleaner, iwyu)
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-ci-container
         with:
-          python-version: '3.14'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - name: Install static analysis and build packages
+          target: analysis
+      - name: Run C++ and Python static analysis suite
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang clang-tidy clang-tools cppcheck iwyu
-          python3 -m pip install --no-cache-dir lizard==1.26.2
-          npm install --prefix .tools/jscpd --no-audit --no-fund jscpd@5.4.4
-      - name: Cache CIRCT SDK
-        id: circt-cache
-        uses: actions/cache@v5
-        with:
-          path: .tools/circt/firtool-1.164.0
-          key: circt-sdk-linux-x64-1.164.0
-      - name: Install CIRCT SDK
-        if: steps.circt-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt.tar.gz -C .tools/circt
-          rm -f /tmp/circt.tar.gz
-      - name: Configure CMake and run clang-tidy (warnings and cognitive complexity <= 25)
-        run: |
-          source scripts/env.sh
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          ./scripts/run_clang_tidy.sh --warnings-as-errors
-          cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON
-          ./scripts/run_clang_tidy.sh -p build-standalone --warnings-as-errors
-          ./scripts/run_clang_tidy.sh -p build-standalone --complexity --warnings-as-errors
-      - name: Run cppcheck static analysis
-        run: |
-          source scripts/env.sh
-          ./scripts/run_cppcheck.sh --warnings-as-errors
-          ./scripts/run_cppcheck.sh -p build-standalone --warnings-as-errors
-      - name: Run lizard complexity and parameter metrics check
-        run: |
-          source scripts/env.sh
-          ./scripts/run_lizard.sh --warnings-as-errors
-      - name: Run jscpd duplicate code check
-        run: |
-          source scripts/env.sh
-          ./scripts/run_jscpd.sh --warnings-as-errors
-      - name: Run clang-include-cleaner check
-        run: |
-          source scripts/env.sh
-          ./scripts/run_include_cleaner.sh --warnings-as-errors
-          ./scripts/run_include_cleaner.sh -p build-standalone --warnings-as-errors
-      - name: Run include-what-you-use (iwyu) check
-        run: |
-          source scripts/env.sh
-          ./scripts/run_iwyu.sh --warnings-as-errors
-          ./scripts/run_iwyu.sh -p build-standalone --warnings-as-errors
-          rm -rf build-standalone
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            ./scripts/run_clang_tidy.sh --warnings-as-errors
+            cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON
+            ./scripts/run_clang_tidy.sh -p build-standalone --warnings-as-errors
+            ./scripts/run_clang_tidy.sh -p build-standalone --complexity --warnings-as-errors
+            ./scripts/run_cppcheck.sh --warnings-as-errors
+            ./scripts/run_cppcheck.sh -p build-standalone --warnings-as-errors
+            ./scripts/run_lizard.sh --warnings-as-errors
+            ./scripts/run_jscpd.sh --warnings-as-errors
+            ./scripts/run_include_cleaner.sh --warnings-as-errors
+            ./scripts/run_include_cleaner.sh -p build-standalone --warnings-as-errors
+            ./scripts/run_iwyu.sh --warnings-as-errors
+            ./scripts/run_iwyu.sh -p build-standalone --warnings-as-errors
+            rm -rf build-standalone
+          '
 
   standalone-and-wasm:
     name: Standalone frontend parity and Emscripten Wasm
     needs: changes
     if: needs.changes.outputs.core == 'true' || needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-ci-container
         with:
-          python-version: '3.14'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: '4.0.6'
-          actions-cache-folder: 'emsdk-cache'
-      - name: Install build packages
+          target: web
+      - name: Build standalone frontend, Emscripten Wasm, and @nsx/wasm SDK
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld
-      - name: Build native LLVMSupport-free standalone frontend and run E2E tests (without CIRCT SDK)
-        run: |
-          cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
-          cmake --build build-standalone
-          ctest --test-dir build-standalone --output-on-failure -E nsx_standalone_compliance_check
-      - name: Build Emscripten Wasm module with zero warnings and run Node.js smoke tests
-        run: |
-          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
-          cmake --build build-wasm
-          node test/standalone/wasm_smoke_test.mjs build-wasm/nsx_frontend.js
-      - name: Build, typecheck, and test @nsx/wasm TypeScript WebWorker SDK
-        run: |
-          npm --prefix wasm ci
-          npm --prefix wasm run build
-          npm --prefix wasm run typecheck
-          npm --prefix wasm test
+          ./scripts/ci_docker_run.sh bash -ec '
+            cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
+            cmake --build build-standalone
+            ctest --test-dir build-standalone --output-on-failure -E nsx_standalone_compliance_check
+
+            emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
+            cmake --build build-wasm
+            node test/standalone/wasm_smoke_test.mjs build-wasm/nsx_frontend.js
+
+            npm --prefix wasm ci
+            npm --prefix wasm run build
+            npm --prefix wasm run typecheck
+            npm --prefix wasm test
+          '
       - name: Upload nsx-frontend-wasm and @nsx/wasm dist bundle
         uses: actions/upload-artifact@v7
         with:
@@ -317,133 +139,71 @@ jobs:
             wasm/dist/**
           if-no-files-found: error
           retention-days: 14
-      - name: Cache CIRCT SDK
-        id: circt-cache
-        uses: actions/cache@v5
-        with:
-          path: .tools/circt/firtool-1.164.0
-          key: circt-sdk-linux-x64-1.164.0
-      - name: Install CIRCT SDK
-        if: steps.circt-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt.tar.gz -C .tools/circt
-          rm -f /tmp/circt.tar.gz
       - name: Build reference nsxc and verify 100% CoreIR parity across all compliance cases
         run: |
-          source scripts/env.sh
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target nsxc
-          python3 test/standalone/e2e_standalone_frontend.py --standalone build-standalone/nsx-frontend-standalone --nsxc build/nsxc
-          python3 test/standalone/verify_standalone_parity.py -j "$(nproc)" --nsxc build/nsxc --standalone build-standalone/nsx-frontend-standalone specs/compliance/cases
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --target nsxc
+            python3 test/standalone/e2e_standalone_frontend.py --standalone build-standalone/nsx-frontend-standalone --nsxc build/nsxc
+            python3 test/standalone/verify_standalone_parity.py -j "$(nproc)" --nsxc build/nsxc --standalone build-standalone/nsx-frontend-standalone specs/compliance/cases
+          '
 
   compiler-and-compliance:
     name: Compiler, formal proofs, and compliance
     needs: changes
     if: needs.changes.outputs.core == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-ci-container
         with:
-          python-version: '3.14'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - name: Install build and simulation packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld verilator yosys z3
-      - name: Cache CIRCT SDK
-        id: circt-cache
+          target: formal
+      - name: Cache Lean 4 Lake artifacts
         uses: actions/cache@v5
         with:
-          path: .tools/circt/firtool-1.164.0
-          key: circt-sdk-linux-x64-1.164.0
-      - name: Install CIRCT SDK
-        if: steps.circt-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt.tar.gz -C .tools/circt
-          rm -f /tmp/circt.tar.gz
-      - name: Cache Quint
-        id: quint-cache
-        uses: actions/cache@v5
-        with:
-          path: |
-            .tools/quint/node_modules
-            ~/.quint/rust-evaluator-v0.8.0
-          key: quint-0.35.0-eval-0.8.0-linux-x64
-      - name: Install Quint
-        if: steps.quint-cache.outputs.cache-hit != 'true'
-        run: |
-          npm install --prefix .tools/quint @informalsystems/quint@0.35.0
-          curl -fsSL -o /tmp/quint_evaluator.tar.gz https://github.com/quint-co/quint/releases/download/evaluator/v0.8.0/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz
-          echo "774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51  /tmp/quint_evaluator.tar.gz" | sha256sum -c -
-          mkdir -p "$HOME/.quint/rust-evaluator-v0.8.0"
-          tar -xzf /tmp/quint_evaluator.tar.gz -C "$HOME/.quint/rust-evaluator-v0.8.0"
-          chmod +x "$HOME/.quint/rust-evaluator-v0.8.0/quint_evaluator"
-          rm -f /tmp/quint_evaluator.tar.gz
-      - name: Cache Lean 4 and Lake artifacts
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.elan
-            specs/lean/.lake
-          key: lean-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain', 'specs/lean/lakefile.toml', 'specs/lean/**/*.lean') }}
+          path: specs/lean/.lake
+          key: lean-u2604-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain', 'specs/lean/lakefile.toml', 'specs/lean/**/*.lean') }}
           restore-keys: |
-            lean-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain') }}-
-      - name: Install Lean toolchain and build Lean proofs
+            lean-u2604-${{ runner.os }}-${{ hashFiles('specs/lean/lean-toolchain') }}-
+      - name: Build Lean 4 proofs, compiler, and run CTest + Quint unit tests
         run: |
-          if [ ! -x "$HOME/.elan/bin/elan" ]; then
-            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
-          fi
-          source scripts/env.sh
-          (cd specs/lean && lake build)
-      - name: Build compiler and run CTest
-        run: |
-          source scripts/env.sh
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
-          ctest --test-dir build --output-on-failure
-      - name: Run Quint formal model unit tests
-        run: |
-          source scripts/env.sh
-          for q in specs/quint/items/*.qnt; do
-            quint test --max-samples=1000 "$q"
-          done
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            (cd specs/lean && lake build)
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build
+            ctest --test-dir build --output-on-failure
+            for q in specs/quint/items/*.qnt; do
+              quint test --max-samples=1000 "$q"
+            done
+          '
       - name: Cache translation-validation and Quint compliance artifacts
         uses: actions/cache@v5
         with:
           path: |
             build/tv-cache
             build/quint-tmp
-          key: compliance-cache-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
+          key: compliance-cache-u2604-${{ runner.os }}-${{ hashFiles('include/**', 'lib/**', 'tools/**', 'specs/lean/**', 'specs/quint/**', 'specs/tools/**') }}
           restore-keys: |
-            compliance-cache-${{ runner.os }}-
+            compliance-cache-u2604-${{ runner.os }}-
       - name: Run triple-adapter compliance suite (-O2 and -O0) and trace RTM check
         run: |
-          source scripts/env.sh
-          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py
-          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py --opt-level O0
-          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_quint_adapter.py
-          python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sim_adapter.py
-          python3 specs/tools/rtm.py --check --require-phase 5 --trace-file build/Acc.ctest.trace.json --trace-file build/MultiFile.ctest.trace.json
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py
+            python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sv_adapter.py --opt-level O0
+            python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_quint_adapter.py
+            python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases --adapter python3 specs/tools/nsx_sim_adapter.py
+            python3 specs/tools/rtm.py --check --require-phase 5 --trace-file build/Acc.ctest.trace.json --trace-file build/MultiFile.ctest.trace.json
+          '
 
   submodule-regression:
     name: Submodule regression (${{ matrix.submodule }})
     needs: changes
     if: needs.changes.outputs.submodules == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -462,38 +222,16 @@ jobs:
             git -C third_party/rv32x_dev submodule update --init integration/mmcspi FPGA/SDRAM_Controler software/opensbi
             git -C third_party/rv32x_dev submodule update --init --recursive software/riscv-tests
           fi
-      - name: Install build, Verilator, and RISC-V cross-compilation packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ninja-build cmake make clang lld g++ verilator \
-            gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
-            linux-libc-dev-riscv64-cross \
-            binutils-multiarch binutils-multiarch-dev libiberty-dev zlib1g-dev \
-            bison flex m4 device-tree-compiler cpio libssl-dev libelf-dev rsync bc patch
-      - name: Cache CIRCT SDK
-        id: circt-cache
+      - uses: ./.github/actions/setup-ci-container
+        with:
+          target: riscv
+      - name: Cache RISC-V musl sysroot
         uses: actions/cache@v5
         with:
-          path: .tools/circt/firtool-1.164.0
-          key: circt-sdk-linux-x64-1.164.0
-      - name: Install CIRCT SDK
-        if: steps.circt-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt.tar.gz -C .tools/circt
-          rm -f /tmp/circt.tar.gz
-      - name: Cache RISC-V host tools
-        uses: actions/cache@v5
-        with:
-          path: |
-            /tmp/host-tools
-            /tmp/rv32-musl
-          key: rv32-host-tools-v2-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
+          path: /tmp/rv32-musl
+          key: rv32-musl-u2604-v4-${{ runner.os }}-${{ matrix.submodule }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/turboV/scripts/nsx/install_host_tools.sh', 'third_party/rv32x_dev/scripts/nsx/install_host_tools.sh') }}
           restore-keys: |
-            rv32-host-tools-v2-${{ runner.os }}-${{ matrix.submodule }}-
+            rv32-musl-u2604-v4-${{ runner.os }}-${{ matrix.submodule }}-
       - name: Cache rv32x Linux, OpenSBI, and BusyBox build artifacts
         if: matrix.submodule == 'rv32x'
         uses: actions/cache@v5
@@ -503,24 +241,28 @@ jobs:
             /tmp/linux_build/linux
             /tmp/linux_build/opensbi
             /tmp/linux_build/rv32xsoc.dtb
-          key: rv32x-linux-build-v3-${{ runner.os }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/rv32x_dev/scripts/nsx/build_and_run_linux.sh', 'third_party/rv32x_dev/scripts/nsx/patches/opensbi-rv32xsoc.patch', 'third_party/rv32x_dev/software/bootrom/rv32xsoc.dts') }}
-      - name: Build nsxc and run submodule regression suite (-O2 and -O0)
+          key: rv32x-linux-build-u2604-v5-${{ runner.os }}-${{ hashFiles('scripts/test_submodules.sh', 'third_party/rv32x_dev/scripts/nsx/build_and_run_linux.sh', 'third_party/rv32x_dev/scripts/nsx/patches/opensbi-rv32xsoc.patch', 'third_party/rv32x_dev/software/bootrom/rv32xsoc.dts') }}
+      - name: Build nsxc, run submodule regression suite (-O2 and -O0), and run formal sweep
+        env:
+          NSX_SUBMODULE: ${{ matrix.submodule }}
         run: |
-          source scripts/env.sh
-          O2_EXTRA_ARGS=()
-          if [[ "${{ matrix.submodule }}" == "rv32x" ]]; then
-            O2_EXTRA_ARGS+=(--with-linux)
-          fi
-          ./scripts/test_submodules.sh --only "${{ matrix.submodule }}" --opt-level O2 "${O2_EXTRA_ARGS[@]}"
-          ./scripts/test_submodules.sh --skip-nsxc-build --only "${{ matrix.submodule }}" --opt-level O0
-      - name: Run formal verification sweep (BMC & --prove) on ${{ matrix.submodule }}
-        run: |
-          source scripts/env.sh
-          python3 scripts/verify_third_party.py \
-            --exe build/nsxc \
-            --only "${{ matrix.submodule }}" \
-            --summary-json "build/verify-${{ matrix.submodule }}.json" \
-            --summary-md "build/verify-${{ matrix.submodule }}.md"
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            rm -rf /tmp/host-tools
+            mkdir -p /tmp/host-tools
+            ln -sfn /opt/riscv-host-tools/root /tmp/host-tools/root
+            O2_EXTRA_ARGS=()
+            if [[ "${NSX_SUBMODULE}" == "rv32x" ]]; then
+              O2_EXTRA_ARGS+=(--with-linux)
+            fi
+            ./scripts/test_submodules.sh --only "${NSX_SUBMODULE}" --opt-level O2 "${O2_EXTRA_ARGS[@]}"
+            ./scripts/test_submodules.sh --skip-nsxc-build --only "${NSX_SUBMODULE}" --opt-level O0
+            python3 scripts/verify_third_party.py \
+              --exe build/nsxc \
+              --only "${NSX_SUBMODULE}" \
+              --summary-json "build/verify-${NSX_SUBMODULE}.json" \
+              --summary-md "build/verify-${NSX_SUBMODULE}.md"
+          '
       - name: Publish formal verification summary for ${{ matrix.submodule }}
         if: always()
         run: |
@@ -532,87 +274,57 @@ jobs:
     name: Shared UI package (packages/ui)
     needs: changes
     if: needs.changes.outputs.ui == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: packages/ui
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-ci-container
         with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: packages/ui/package-lock.json
-      - name: Install dependencies
-        run: npm ci
-      - name: Run TypeScript typecheck
-        run: npm run typecheck
-      - name: Run unit and rendering tests
-        run: npm test
-      - name: Build package
-        run: npm run build
+          target: web
+      - name: Install, typecheck, test, and build @nsx/ui
+        run: |
+          ./scripts/ci_docker_run.sh bash -ec '
+            cd packages/ui
+            npm ci
+            npm run typecheck
+            npm test
+            npm run build
+          '
 
   vscode-extension:
     name: VS Code extension & editor integrations (editors/)
     needs: changes
     if: needs.changes.outputs.editors == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-ci-container
         with:
-          python-version: '3.14'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: |
-            packages/ui/package-lock.json
-            editors/vscode/package-lock.json
-      - name: Install build and headless editor packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld vim emacs-nox
-      - name: Cache CIRCT SDK
-        id: circt-cache
-        uses: actions/cache@v5
-        with:
-          path: .tools/circt/firtool-1.164.0
-          key: circt-sdk-linux-x64-1.164.0
-      - name: Install CIRCT SDK
-        if: steps.circt-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt.tar.gz -C .tools/circt
-          rm -f /tmp/circt.tar.gz
-      - name: Build nsx and nsxd for live extension integration tests
-        run: |
-          source scripts/env.sh
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target nsx nsxd
-      - name: Build shared UI package (packages/ui)
-        run: |
-          npm --prefix packages/ui ci
-          npm --prefix packages/ui run build
-      - name: Install, typecheck, test, and package vscode-nsx
-        working-directory: editors/vscode
+          target: web
+      - name: Build nsx/nsxd, test vscode-nsx, and run cross-editor checks
         env:
           NSX_BIN: ${{ github.workspace }}/build/nsx
           NSXD_BIN: ${{ github.workspace }}/build/nsxd
           NSX_REQUIRE_LIVE_BINARIES: '1'
         run: |
-          npm ci
-          npm run typecheck
-          npm test
-          npm run package
-      - name: Run cross-editor keyword parity and headless integration checks
-        env:
-          NSX_BIN: ${{ github.workspace }}/build/nsx
-        run: python3 test/e2e/check_editor_integrations.py
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --target nsx nsxd
+
+            npm --prefix packages/ui ci
+            npm --prefix packages/ui run build
+
+            (
+              cd editors/vscode
+              npm ci
+              npm run typecheck
+              npm test
+              npm run package
+            )
+            python3 test/e2e/check_editor_integrations.py
+          '
       - name: Upload vscode-nsx VSIX artifact
         uses: actions/upload-artifact@v4
         with:
@@ -624,49 +336,23 @@ jobs:
     name: VitePress documentation & Web Studio tutorial links (docs/)
     needs: changes
     if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-ci-container
         with:
-          python-version: '3.14'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: docs/package-lock.json
-      - name: Install build packages
+          target: web
+      - name: Build nsx/nsxc, build VitePress site, and verify all code blocks & Studio links
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake clang lld
-      - name: Cache CIRCT SDK
-        id: circt-cache
-        uses: actions/cache@v5
-        with:
-          path: .tools/circt/firtool-1.164.0
-          key: circt-sdk-linux-x64-1.164.0
-      - name: Install CIRCT SDK
-        if: steps.circt-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o /tmp/circt.tar.gz https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz
-          echo "8bc16060f8a2d6af249b37b3f68705a4acc5a448f5776a28b6d97f13577e074e  /tmp/circt.tar.gz" | sha256sum -c -
-          mkdir -p .tools/circt
-          tar -xzf /tmp/circt.tar.gz -C .tools/circt
-          rm -f /tmp/circt.tar.gz
-      - name: Build nsx and nsxc for documentation code-block & Studio link verification
-        run: |
-          source scripts/env.sh
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target nsx nsxc
-      - name: Install dependencies and build VitePress documentation site
-        run: |
-          npm --prefix docs ci
-          npm --prefix docs run build
-      - name: Verify all .nsx code blocks and #project= Web Studio links
-        run: |
-          source scripts/env.sh
-          python3 test/e2e/check_docs.py --nsx build/nsx --nsxc build/nsxc --dist docs/.vitepress/dist
+          ./scripts/ci_docker_run.sh bash -ec '
+            source scripts/env.sh
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --target nsx nsxc
+            npm --prefix docs ci
+            npm --prefix docs run build
+            python3 test/e2e/check_docs.py --nsx build/nsx --nsxc build/nsxc --dist docs/.vitepress/dist
+          '
       - name: Upload nsx-docs-site artifact
         uses: actions/upload-artifact@v7
         with:
@@ -680,50 +366,48 @@ jobs:
 
   web-studio:
     name: Serverless Web Studio (web/)
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    needs: [changes, standalone-and-wasm]
+    if: >-
+      always() &&
+      needs.changes.outputs.web == 'true' &&
+      (needs.standalone-and-wasm.result == 'success' || needs.standalone-and-wasm.result == 'skipped')
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - name: Reuse prebuilt Wasm artifact from standalone-and-wasm
+        if: needs.standalone-and-wasm.result == 'success'
+        uses: actions/download-artifact@v8
         with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: |
-            packages/ui/package-lock.json
-            wasm/package-lock.json
-            web/package-lock.json
-      - uses: mymindstorm/setup-emsdk@v14
+          name: nsx-frontend-wasm
+          path: /tmp/nsx-wasm-artifact
+      - name: Restore prebuilt Wasm binaries into build-wasm
+        if: needs.standalone-and-wasm.result == 'success'
+        run: |
+          mkdir -p build-wasm
+          cp /tmp/nsx-wasm-artifact/build-wasm/nsx_frontend.js build-wasm/
+          cp /tmp/nsx-wasm-artifact/build-wasm/nsx_frontend.wasm build-wasm/
+      - uses: ./.github/actions/setup-ci-container
         with:
-          version: '4.0.6'
-          actions-cache-folder: 'emsdk-cache'
-      - name: Install build packages
+          target: web
+      - name: Build local packages, Web Studio offline bundle, and run Playwright E2E
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build cmake
-      - name: Build Emscripten Wasm module
-        run: |
-          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
-          cmake --build build-wasm
-      - name: Build @nsx/ui and @nsx/wasm local packages
-        run: |
-          npm --prefix packages/ui ci
-          npm --prefix packages/ui run build
-          npm --prefix wasm ci
-          npm --prefix wasm run build
-      - name: Install Web Studio dependencies and Playwright Chromium
-        working-directory: web
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-      - name: Typecheck, unit-test, build offline bundle, and run Playwright E2E
-        working-directory: web
-        run: |
-          npm run typecheck
-          npm run test:unit
-          npm run build
-          npm run test:e2e
+          ./scripts/ci_docker_run.sh bash -ec '
+            if [[ ! -f build-wasm/nsx_frontend.wasm ]]; then
+              emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSX_STANDALONE_FRONTEND_ONLY=ON -DCMAKE_CXX_FLAGS="-Werror"
+              cmake --build build-wasm
+            fi
+            npm --prefix packages/ui ci
+            npm --prefix packages/ui run build
+            npm --prefix wasm ci
+            npm --prefix wasm run build
+            cd web
+            npm ci
+            npm run typecheck
+            npm run test:unit
+            npm run build
+            npm run test:e2e
+          '
       - name: Upload nsx-web-studio offline static bundle
         uses: actions/upload-artifact@v7
         with:
@@ -736,7 +420,7 @@ jobs:
     name: NSX build and tests
     needs: [changes, clang-tidy, standalone-and-wasm, compiler-and-compliance, submodule-regression, ui-package, vscode-extension, docs-site, web-studio]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Verify build and test gates
         run: |
@@ -754,27 +438,8 @@ jobs:
           if [[ "$changes_result" != "success" ]]; then
             exit 1
           fi
-          if [[ "$tidy_result" != "success" && "$tidy_result" != "skipped" ]]; then
-            exit 1
-          fi
-          if [[ "$standalone_result" != "success" && "$standalone_result" != "skipped" ]]; then
-            exit 1
-          fi
-          if [[ "$core_result" != "success" && "$core_result" != "skipped" ]]; then
-            exit 1
-          fi
-          if [[ "$sub_result" != "success" && "$sub_result" != "skipped" ]]; then
-            exit 1
-          fi
-          if [[ "$ui_result" != "success" && "$ui_result" != "skipped" ]]; then
-            exit 1
-          fi
-          if [[ "$vscode_result" != "success" && "$vscode_result" != "skipped" ]]; then
-            exit 1
-          fi
-          if [[ "$docs_result" != "success" && "$docs_result" != "skipped" ]]; then
-            exit 1
-          fi
-          if [[ "$web_result" != "success" && "$web_result" != "skipped" ]]; then
-            exit 1
-          fi
+          for res in "$tidy_result" "$standalone_result" "$core_result" "$sub_result" "$ui_result" "$vscode_result" "$docs_result" "$web_result"; do
+            if [[ "$res" != "success" && "$res" != "skipped" ]]; then
+              exit 1
+            fi
+          done

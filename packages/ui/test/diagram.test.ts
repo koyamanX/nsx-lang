@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   DiagramViewportController,
+  buildActivityDiagram,
   buildPresentedWaveform,
   computeDiagramCycleOverlay,
   normalizeDiagramGraph,
@@ -638,4 +639,274 @@ $end
   const ly = Number(lblEl.attrs['y']);
   assert.ok(lx >= 0 && lx <= vbW!, `Self-loop label x=${lx} outside [0, ${vbW}]`);
   assert.ok(ly >= 0 && ly <= vbH!, `Self-loop label y=${ly} outside [0, ${vbH}]`);
+});
+
+test('Activity diagram builds top-down flowchart with decision diamonds, parallel fork bars, alt priority cascades, any forks, and cycle overlays', () => {
+  const activityGraph = buildActivityDiagram(
+    [
+      {
+        path: 'src/SaturatingCounter.nsx',
+        content: [
+          '// SPDX-License-Identifier: Apache-2.0',
+          'declare SaturatingCounter {',
+          '    input step[8];',
+          '    output count[8];',
+          '    func_in add_step(step);',
+          '    func_in clear();',
+          '}',
+          'module SaturatingCounter {',
+          "    reg acc[8] = 8'd0;",
+          '    wire wide_sum[9];',
+          '    wire sat_next[8];',
+          "    wide_sum = 9'(acc) + 9'(step);",
+          "    sat_next = if (wide_sum[8]) 8'hFF else wide_sum[7:0];",
+          '    count = acc;',
+          '    alt {',
+          "        clear : acc := 8'd0;",
+          '        add_step : acc := sat_next;',
+          '    }',
+          '    any {',
+          "        clear : count = 8'd0;",
+          '        else : count = acc;',
+          '    }',
+          '}',
+        ].join('\n'),
+      },
+    ],
+    'SaturatingCounter',
+  );
+
+  assert.ok(activityGraph);
+  assert.equal(activityGraph.kind, 'activity');
+  assert.equal(activityGraph.module, 'SaturatingCounter');
+
+  const svg = renderDiagramSvg(activityGraph);
+  const root = parseStrictSvg(svg);
+  assert.equal(root.attrs['data-diagram-kind'], 'activity');
+  assert.equal(root.attrs['data-module'], 'SaturatingCounter');
+
+  const startNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_start');
+  const forkNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_fork');
+  const decisionNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_decision');
+  const regNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_reg');
+  const combNodes = findAllXmlNodes(root, (n) => n.attrs['data-node-kind'] === 'activity_comb');
+
+  assert.equal(startNodes.length, 1);
+  assert.ok(forkNodes.length >= 2, 'Expected module parallel fork bar and inner any parallel fork bar');
+  assert.ok(decisionNodes.length >= 3, 'Expected decision diamonds for alt and any guards');
+  assert.equal(regNodes.length, 2, 'Expected two := register action boxes');
+  assert.ok(combNodes.length >= 1, 'Expected combinational = action boxes');
+
+  // Verify decision nodes render true SVG diamond <polygon> shapes
+  const firstDiamondPoly = decisionNodes[0]!.children.find((c) => c.tag === 'polygon');
+  assert.ok(firstDiamondPoly, 'activity_decision must render a diamond <polygon>');
+
+  // Verify live cycle overlay marks guard TRUE when control `clear` fires
+  const simModel = buildPresentedWaveform(
+    parseWaveform({
+      module: 'SaturatingCounter',
+      num_samples: 2,
+      signals: [
+        { name: 'm_clock', kind: 'clock', width: 1, values_bin: ['1', '1'] },
+        { name: 'clear', kind: 'control', width: 1, is_control: true, values_bin: ['1', '0'], fired_cycles: [0] },
+      ],
+      control_activity: [
+        { cycle: 0, active_guards: 1, total_guards: 2, fired_controls: ['clear'] },
+        { cycle: 1, active_guards: 0, total_guards: 2, fired_controls: [] },
+      ],
+    }),
+  );
+  const normAct = normalizeDiagramGraph(activityGraph);
+  const ov0 = computeDiagramCycleOverlay(normAct, simModel, 0)!;
+  assert.ok(
+    Object.values(ov0.activeNodes).some((h) => h.badgeText === 'TRUE'),
+    'Expected clear ? decision diamond to highlight TRUE on cycle 0',
+  );
+  const ov1 = computeDiagramCycleOverlay(normAct, simModel, 1)!;
+  assert.equal(Object.keys(ov1.activeNodes).length, 0);
+});
+
+test('Activity parser regression: malformed live-edit inputs terminate immediately without hanging (C-1)', () => {
+  const malformedCases = [
+    'module M { if ({a, b) { y = 1; } }',
+    'module M { if (a + { x = 1) } y = 2; }',
+    'module M { alt { a : { x := 1; } } } }',
+    'module M { seq { a := 1; } } }',
+    'module M { func f { if (a == 1 { x := 1; } } }',
+  ];
+  for (const src of malformedCases) {
+    const start = Date.now();
+    const g = buildActivityDiagram([{ path: 'bad.nsx', content: src }], 'M');
+    const elapsed = Date.now() - start;
+    assert.ok(elapsed < 100, `Malformed input took ${elapsed}ms: ${src}`);
+    assert.ok(g === null || g.kind === 'activity');
+  }
+});
+
+test('Activity parser regression: UTF-16 emoji offsets, NSX constructs, and explicit missing target (H-1, H-3, M-3, L-3)', () => {
+  const src = [
+    '// 💡 LED Blinker with 😀 emoji comment',
+    'declare Demo {',
+    '    input opcode[8];',
+    '    output out_a;',
+    '    output out_b;',
+    '    func_in run();',
+    '}',
+    'module Demo {',
+    '    reg r[8] = 8\'d0;',
+    '    label_name L_DONE;',
+    '    out_a = opcode[0];',
+    '    alt {',
+    "        opcode[7:4] == 4'hA : {",
+    "            r := 8'd1;",
+    "            _stop(\"led=%b\", r);",
+    '        }',
+    '        else : {',
+    '            dut.trigger(opcode == 8\'d0);',
+    '            u.op(b = opcode);',
+    '        }',
+    '    }',
+    '    func run {',
+    '        seq {',
+    "            r := 8'd2;",
+    '            ;',
+    "            r := 8'd3;",
+    '        }',
+    '    }',
+    '    out_b = opcode[1];',
+    '}',
+  ].join('\n');
+
+  // Explicit missing target must return null instead of falling back
+  assert.equal(buildActivityDiagram([{ path: 'demo.nsx', content: src }], 'ExternalBlackbox'), null);
+
+  const g = buildActivityDiagram([{ path: 'demo.nsx', content: src }], 'Demo');
+  assert.ok(g);
+  const nodes = g.nodes ?? [];
+  const decisions = nodes.filter((n) => n.kind === 'activity_decision');
+  assert.ok(
+    decisions.some((d) => d.properties?.['guard_expr'] === "opcode[7:4] == 4'hA"),
+    'Bit-slice colon inside alt guard must not split guard',
+  );
+  // Nested `{ ... }` must keep both `r := 8'd1` and `_stop(...)` as separate actions
+  assert.ok(nodes.some((n) => n.kind === 'activity_reg' && n.label?.includes("r := 8'd1")));
+  assert.ok(
+    nodes.some((n) => n.kind === 'activity_call' && n.label?.includes('_stop("led=%b", r)')),
+    '_stop with = inside string must be classified as call, not comb =',
+  );
+  assert.ok(
+    nodes.some((n) => n.kind === 'activity_call' && n.label?.includes('u.op(b = opcode)')),
+    'Named-arg call must be classified as call, not comb =',
+  );
+  // `seq` standalone `;` must appear as explicit Step 2 wait stage and preserve Step 3
+  assert.ok(nodes.some((n) => n.properties?.['seq_step'] === 'Step 2' && n.label?.includes('wait 1 clk')));
+  assert.ok(nodes.some((n) => n.properties?.['seq_step'] === 'Step 3' && n.label?.includes("r := 8'd3")));
+  // Non-adjacent top-level comb statements (`out_a` line 11, `out_b` line 29) must NOT merge into one box
+  const combNodes = nodes.filter((n) => n.kind === 'activity_comb' && n.properties?.['lane_kind'] === 'comb');
+  assert.equal(combNodes.length, 2, 'Non-adjacent comb statements must stay separate blocks');
+  assert.equal(combNodes[0]!.loc?.line, 11);
+  assert.equal(combNodes[1]!.loc?.line, 29);
+});
+
+test('Activity layout regression: post-if/else and post-alt statements connect all branch exits (H-2)', () => {
+  const src = [
+    'declare SeqFlow { input a; input b; output y; }',
+    'module SeqFlow {',
+    '    reg r = 1\'b0;',
+    '    state_name S0, S1;',
+    '    state S0 {',
+    '        if (a) {',
+    "            r := 1'b1;",
+    '        } else {',
+    "            r := 1'b0;",
+    '        }',
+    '        goto S1;',
+    '    }',
+    '}',
+  ].join('\n');
+  const g = buildActivityDiagram([{ path: 'flow.nsx', content: src }], 'SeqFlow');
+  assert.ok(g);
+  const gotoNode = (g.nodes ?? []).find((n) => n.label?.includes('goto S1'));
+  assert.ok(gotoNode);
+  const incomingToGoto = (g.edges ?? []).filter((e) => e.target_node === gotoNode.id);
+  assert.equal(incomingToGoto.length, 2, 'Both if and else branch exits must connect into following goto S1');
+});
+
+test('Activity live overlay regression: Tb->dut scope, active-lane gating, and alt short-circuit (H-4)', () => {
+  const src = [
+    'declare DutCtrl {',
+    '    input mode_btn;',
+    '    input force_off;',
+    '    input lamp_test;',
+    '    output led;',
+    '    func_in toggle();',
+    '}',
+    'module DutCtrl {',
+    "    reg led_r = 1'b0;",
+    '    state_name S_OFF, S_ON;',
+    '    first_state S_OFF;',
+    '    led = led_r;',
+    '    func toggle { led_r := ~led_r; }',
+    '    alt {',
+    "        force_off : led_r := 1'b0;",
+    "        lamp_test : led_r := 1'b1;",
+    '    }',
+    '    state S_OFF { if (mode_btn) goto S_ON; }',
+    '    state S_ON { if (mode_btn) goto S_OFF; }',
+    '}',
+  ].join('\n');
+  const g = buildActivityDiagram([{ path: 'dut.nsx', content: src }], 'DutCtrl');
+  assert.ok(g);
+  const norm = normalizeDiagramGraph(g);
+
+  // Waveform simulated from testbench `TbDutCtrl` wrapping `dut`
+  const simModel = buildPresentedWaveform(
+    parseWaveform({
+      module: 'TbDutCtrl',
+      num_samples: 1,
+      signals: [
+        { name: 'm_clock', kind: 'clock', width: 1, values_bin: ['1'] },
+        { name: 'dut.mode_btn', local_name: 'mode_btn', scope: ['TbDutCtrl', 'dut'], kind: 'input', width: 1, values_bin: ['1'] },
+        { name: 'dut.force_off', local_name: 'force_off', scope: ['TbDutCtrl', 'dut'], kind: 'input', width: 1, values_bin: ['1'] },
+        { name: 'dut.lamp_test', local_name: 'lamp_test', scope: ['TbDutCtrl', 'dut'], kind: 'input', width: 1, values_bin: ['1'] },
+        {
+          name: 'dut.__fsm_0',
+          local_name: '__fsm_0',
+          scope: ['TbDutCtrl', 'dut'],
+          kind: 'fsm',
+          width: 1,
+          fsm_enum: ['S_OFF', 'S_ON'],
+          values_bin: ['0'],
+          state_names: ['S_OFF'],
+        },
+        {
+          name: 'dut.toggle',
+          local_name: 'toggle',
+          scope: ['TbDutCtrl', 'dut'],
+          kind: 'control',
+          width: 1,
+          is_control: true,
+          values_bin: ['1'],
+          fired_cycles: [0],
+        },
+      ],
+      control_activity: [
+        { cycle: 0, active_guards: 1, total_guards: 1, fired_controls: ['dut.toggle'] },
+      ],
+    }),
+  );
+
+  const ov = computeDiagramCycleOverlay(norm, simModel, 0)!;
+  const trigToggle = norm.nodes.find((n) => n.kind === 'activity_trigger' && n.properties['control_name'] === 'toggle');
+  assert.ok(trigToggle && ov.activeNodes[trigToggle.id]?.badgeText === 'ACTIVE', 'Tb->dut func toggle must light up ACTIVE');
+
+  const decForceOff = norm.nodes.find((n) => n.kind === 'activity_decision' && n.properties['guard_expr'] === 'force_off');
+  const decLampTest = norm.nodes.find((n) => n.kind === 'activity_decision' && n.properties['guard_expr'] === 'lamp_test');
+  assert.ok(decForceOff && ov.activeNodes[decForceOff.id]?.badgeText === 'TRUE', 'Top alt arm force_off must be TRUE');
+  assert.ok(decLampTest && !ov.activeNodes[decLampTest.id], 'Lower shadowed alt arm lamp_test must short-circuit off');
+
+  const modeBtnDecs = norm.nodes.filter((n) => n.kind === 'activity_decision' && n.properties['guard_expr'] === 'mode_btn');
+  assert.equal(modeBtnDecs.length, 2);
+  const litModeBtns = modeBtnDecs.filter((d) => ov.activeNodes[d.id]?.badgeText === 'TRUE');
+  assert.equal(litModeBtns.length, 1, 'Only the active FSM state lane may highlight mode_btn TRUE');
 });

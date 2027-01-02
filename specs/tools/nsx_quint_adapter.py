@@ -4,12 +4,23 @@
 import hashlib
 import json
 import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 
 from nsx_adapter_common import AdapterSession, REPO_ROOT, run_adapter_main
 
-QUINT_BIN = REPO_ROOT / ".tools" / "quint" / "node_modules" / ".bin" / "quint"
+
+def _discover_quint_bin() -> Path:
+    local_bin = REPO_ROOT / ".tools" / "quint" / "node_modules" / ".bin" / "quint"
+    if local_bin.is_file():
+        return local_bin
+    on_path = shutil.which("quint")
+    return Path(on_path) if on_path else local_bin
+
+
+QUINT_BIN = _discover_quint_bin()
 QUINT_TMP_DIR = REPO_ROOT / "build" / "quint-tmp"
 
 

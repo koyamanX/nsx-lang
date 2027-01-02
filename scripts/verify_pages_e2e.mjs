@@ -126,6 +126,29 @@ function attachPageTelemetry(page, allowedOrigin, telemetry) {
   });
 }
 
+async function verifyVersionGatedLinks(page, expectV1_1) {
+  assert.equal(
+    await page.locator('a[href*="tutorial/uart"]').count(),
+    0,
+    'Expected UART tutorial link to be completely removed',
+  );
+  for (const needle of ['tutorial/riscv', 'patterns/', 'stdlib/']) {
+    const count = await page.locator(`a[href*="${needle}"]`).count();
+    if (expectV1_1) {
+      assert.ok(
+        count > 0,
+        `Expected v1.1+ section link matching ${needle} to be visible`,
+      );
+    } else {
+      assert.equal(
+        count,
+        0,
+        `Expected v1.1-only section link matching ${needle} to be hidden on v1.0`,
+      );
+    }
+  }
+}
+
 async function verifyStudioLaunchFromDocsPage(context, docsPage, origin, basePath, expectedTop) {
   const studioBtn = docsPage.locator('a.nsx-studio-btn').first();
   await studioBtn.waitFor({ timeout: 15000 });
@@ -168,16 +191,28 @@ async function main() {
   });
 
   const telemetry = { externalRequests: [], httpErrors: [], pageErrors: [] };
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    locale: 'ja-JP',
+  });
   context.on('page', (p) => attachPageTelemetry(p, origin, telemetry));
 
   try {
     const docsPage = await context.newPage();
     await docsPage.goto(`${origin}${basePath}`, { waitUntil: 'networkidle' });
+    assert.equal(new URL(docsPage.url()).pathname, basePath);
     const homeTitle = await docsPage.title();
-    assert.ok(homeTitle.includes('NSX 1.0'), `Unexpected docs home title: ${homeTitle}`);
+    const expectV1_1 = /^NSX (?:1\.[1-9]\d*|[2-9]\d*\.\d+)/.test(homeTitle);
+    assert.ok(
+      /^NSX \d+\.\d+/.test(homeTitle),
+      `Unexpected docs home title: ${homeTitle}`,
+    );
+    assert.equal(await docsPage.locator('[data-testid="cn-mt-notice"]').count(), 0);
+    await verifyVersionGatedLinks(docsPage, expectV1_1);
+    const jaBody = await docsPage.locator('body').innerText();
+    assert.ok(jaBody.includes('nsx-design') && jaBody.includes('nsx mcp'), 'Expected AI setup instructions on JA home');
 
-    // 1. Click StudioLink on root index page -> opens <base>studio/#project=...
+    // 1. Click StudioLink on root JA index page -> opens <base>studio/#project=...
     await verifyStudioLaunchFromDocsPage(context, docsPage, origin, basePath, 'SaturatingCounter');
 
     // 2. Navigate to nested tutorial page -> click StudioLink -> opens <base>studio/#project=...
@@ -186,11 +221,55 @@ async function main() {
     });
     await verifyStudioLaunchFromDocsPage(context, docsPage, origin, basePath, '');
 
+    // 3. Verify browser-based auto-selection for English (en-US -> <base>en/)
+    const enCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: 'en-US',
+    });
+    enCtx.on('page', (p) => attachPageTelemetry(p, origin, telemetry));
+    try {
+      const enPage = await enCtx.newPage();
+      await enPage.goto(`${origin}${basePath}`, { waitUntil: 'networkidle' });
+      assert.equal(new URL(enPage.url()).pathname, `${basePath}en/`);
+      assert.equal(await enPage.locator('[data-testid="cn-mt-notice"]').count(), 0);
+      await verifyVersionGatedLinks(enPage, expectV1_1);
+      const enBody = await enPage.locator('body').innerText();
+      assert.ok(enBody.includes('nsx-design') && enBody.includes('nsx mcp'), 'Expected AI setup instructions on EN home');
+    } finally {
+      await enCtx.close();
+    }
+
+    // 4. Verify browser-based auto-selection for Chinese (zh-CN -> <base>zh/),
+    //    CN unreviewed notice banner presence, and manual language switch back to JA.
+    const zhCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: 'zh-CN',
+    });
+    zhCtx.on('page', (p) => attachPageTelemetry(p, origin, telemetry));
+    try {
+      const zhPage = await zhCtx.newPage();
+      await zhPage.goto(`${origin}${basePath}`, { waitUntil: 'networkidle' });
+      assert.equal(new URL(zhPage.url()).pathname, `${basePath}zh/`);
+      await zhPage.locator('[data-testid="cn-mt-notice"]').first().waitFor();
+      await verifyVersionGatedLinks(zhPage, expectV1_1);
+      const zhBody = await zhPage.locator('body').innerText();
+      assert.ok(zhBody.includes('nsx-design') && zhBody.includes('nsx mcp'), 'Expected AI setup instructions on ZH home');
+
+      await zhPage.locator('.VPNavBarTranslations').hover();
+      await zhPage.locator('.VPNavBarTranslations a', { hasText: '日本語' }).click();
+      await zhPage.waitForURL((u) => u.pathname === basePath || u.pathname === `${basePath}index.html`);
+      await zhPage.reload({ waitUntil: 'networkidle' });
+      const reloadedPath = new URL(zhPage.url()).pathname;
+      assert.ok(reloadedPath === basePath || reloadedPath === `${basePath}index.html`);
+    } finally {
+      await zhCtx.close();
+    }
+
     assert.deepEqual(telemetry.externalRequests, [], 'Expected zero external network requests');
     assert.deepEqual(telemetry.httpErrors, [], `Expected zero HTTP >= 400 responses, got: ${telemetry.httpErrors}`);
     assert.deepEqual(telemetry.pageErrors, [], `Expected zero uncaught page errors, got: ${telemetry.pageErrors}`);
     console.log(
-      `[verify-pages-e2e] OK: verified unified Docs + Web Studio bundle at ${basePath} (0 external requests, 0 HTTP errors)`,
+      `[verify-pages-e2e] OK: verified unified JA/EN/CN Docs + Web Studio bundle at ${basePath} (0 external requests, 0 HTTP errors)`,
     );
   } finally {
     await context.close();

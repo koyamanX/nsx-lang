@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -14,15 +15,17 @@ from nsx_adapter_common import AdapterSession, REPO_ROOT, run_adapter_main
 
 NSX_TV_BIN = REPO_ROOT / "specs" / "lean" / ".lake" / "build" / "bin" / "nsx-tv"
 LEAN_DIR = REPO_ROOT / "specs" / "lean"
-CIRCT_BIN_DIR = REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0" / "bin"
-ELAN_BIN_DIR = Path.home() / ".elan" / "bin"
+_DEFAULT_CIRCT_DIR = REPO_ROOT / ".tools" / "circt" / "firtool-1.164.0"
+CIRCT_BIN_DIR = Path(os.environ.get("CIRCT_SDK_DIR", str(_DEFAULT_CIRCT_DIR))) / "bin"
+ELAN_BIN_DIR = Path(os.environ.get("ELAN_HOME", str(Path.home() / ".elan"))) / "bin"
 TV_CACHE_DIR = REPO_ROOT / "build" / "tv-cache"
 
 
 def build_env():
     env = os.environ.copy()
-    extra = [str(CIRCT_BIN_DIR), str(ELAN_BIN_DIR)]
-    env["PATH"] = ":".join(extra + [env.get("PATH", "")])
+    extra = [str(p) for p in (CIRCT_BIN_DIR, ELAN_BIN_DIR) if p.is_dir()]
+    if extra:
+        env["PATH"] = ":".join(extra + [env.get("PATH", "")])
     return env
 
 
@@ -180,9 +183,11 @@ def evaluate_sv_with_opt(session: AdapterSession, opt_level: str) -> tuple[list,
     )
 
     # Parse-check generated SystemVerilog using circt-verilog (slang frontend)
-    circt_vlog = CIRCT_BIN_DIR / "circt-verilog"
+    circt_vlog = shutil.which("circt-verilog", path=env.get("PATH")) or str(
+        CIRCT_BIN_DIR / "circt-verilog"
+    )
     vproc = subprocess.run(
-        [str(circt_vlog), "--parse-only", str(sv_path)],
+        [circt_vlog, "--parse-only", str(sv_path)],
         capture_output=True,
         text=True,
         env=env,

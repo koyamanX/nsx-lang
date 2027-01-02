@@ -143,6 +143,20 @@ function renderHeaderAndLegend(
       `        <text x="${fmtSvgNum(lx + 114)}" y="23" class="nsx-legend-text">control (func_in/out)</text>`,
       '      </g>',
     );
+  } else if (graph.kind === 'activity') {
+    const lx = Math.max(250, graph.width - 332);
+    lines.push(
+      '      <g class="nsx-legend">',
+      `        <polygon points="${fmtSvgNum(lx + 7)},13 ${fmtSvgNum(lx + 14)},19 ${fmtSvgNum(lx + 7)},25 ${fmtSvgNum(lx)},19" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>`,
+      `        <text x="${fmtSvgNum(lx + 19)}" y="23" class="nsx-legend-text">branch</text>`,
+      `        <rect x="${fmtSvgNum(lx + 72)}" y="13" width="12" height="12" rx="2" fill="#f0fdf4" stroke="#059669" stroke-width="1.4"/>`,
+      `        <text x="${fmtSvgNum(lx + 88)}" y="23" class="nsx-legend-text">reg :=</text>`,
+      `        <rect x="${fmtSvgNum(lx + 140)}" y="13" width="12" height="12" rx="2" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.4"/>`,
+      `        <text x="${fmtSvgNum(lx + 156)}" y="23" class="nsx-legend-text">comb =</text>`,
+      `        <rect x="${fmtSvgNum(lx + 210)}" y="16" width="22" height="6" rx="2" fill="#334155"/>`,
+      `        <text x="${fmtSvgNum(lx + 236)}" y="23" class="nsx-legend-text">parallel</text>`,
+      '      </g>',
+    );
   }
   lines.push('    </g>');
   return lines.join('\n');
@@ -203,6 +217,7 @@ function renderSingleEdge(
   let pathD = `M ${fmtSvgNum(src.x)} ${fmtSvgNum(src.y)}`;
   let labelX = (src.x + dst.x) * 0.5;
   let labelY = (src.y + dst.y) * 0.5 - 6;
+  let useLabelPill = false;
 
   if (edge.sections && edge.sections.length > 0) {
     const pts: DiagramPoint[] = [];
@@ -214,6 +229,16 @@ function renderSingleEdge(
     }
     for (const pt of pts) {
       pathD += ` L ${fmtSvgNum(pt.x)} ${fmtSvgNum(pt.y)}`;
+    }
+    const firstPt = pts[0] ?? dst;
+    if (Math.abs(firstPt.x - src.x) > 12 && Math.abs(firstPt.y - src.y) < 4) {
+      labelX = (src.x + firstPt.x) * 0.5;
+      labelY = src.y - 5;
+      useLabelPill = true;
+    } else if (Math.abs(dst.x - src.x) < 4 && Math.abs(dst.y - src.y) > 10) {
+      labelX = src.x + 18;
+      labelY = (src.y + dst.y) * 0.5 + 3.5;
+      useLabelPill = true;
     }
   } else if (edge.sourceNode === edge.targetNode) {
     const selfNode = anchors.nodesById.get(edge.sourceNode);
@@ -247,6 +272,12 @@ function renderSingleEdge(
   ];
 
   if (edge.label) {
+    if (useLabelPill) {
+      const pillW = Math.max(24, edge.label.length * 6.4 + 8);
+      lines.push(
+        `        <rect class="nsx-edge-label-bg" x="${fmtSvgNum(labelX - pillW * 0.5)}" y="${fmtSvgNum(labelY - 10.5)}" width="${fmtSvgNum(pillW)}" height="13.5" rx="3" ry="3"/>`,
+      );
+    }
     lines.push(
       `        <text x="${fmtSvgNum(labelX)}" y="${fmtSvgNum(labelY)}" text-anchor="middle" class="nsx-edge-label">${escapeXml(edge.label)}</text>`,
     );
@@ -268,6 +299,20 @@ function renderSingleEdge(
 }
 
 function nodeCategoryClass(node: NormalizedDiagramNode): string {
+  if (node.kind === 'activity_start') return 'nsx-node nsx-node-act-start';
+  if (node.kind === 'activity_fork') return 'nsx-node nsx-node-act-fork';
+  if (node.kind === 'activity_decision') return 'nsx-node nsx-node-act-decision';
+  if (node.kind === 'activity_reg') return 'nsx-node nsx-node-act-reg';
+  if (node.kind === 'activity_comb') return 'nsx-node nsx-node-act-comb';
+  if (node.kind === 'activity_call') return 'nsx-node nsx-node-act-call';
+  if (node.kind === 'activity_trigger') {
+    const lk = node.properties['lane_kind'] ?? 'branch';
+    if (lk === 'comb') return 'nsx-node nsx-node-act-trigger-comb';
+    if (lk === 'func') return 'nsx-node nsx-node-act-trigger-func';
+    if (lk === 'state') return 'nsx-node nsx-node-act-trigger-state';
+    if (lk === 'proc') return 'nsx-node nsx-node-act-trigger-proc';
+    return 'nsx-node nsx-node-act-trigger-branch';
+  }
   if (node.kind === 'instance') {
     return 'nsx-node nsx-node-instance';
   }
@@ -338,6 +383,95 @@ function renderSinglePort(
   return lines.join('\n');
 }
 
+function renderActivityNodeContent(
+  node: NormalizedDiagramNode,
+  hasLiveGlow: boolean,
+): string[] {
+  const lines: string[] = [];
+  const cx = node.x + node.width * 0.5;
+  const cy = node.y + node.height * 0.5;
+
+  if (node.kind === 'activity_fork') {
+    lines.push(
+      `        <rect class="nsx-node-shape" x="${fmtSvgNum(node.x)}" y="${fmtSvgNum(node.y)}" width="${fmtSvgNum(node.width)}" height="${fmtSvgNum(node.height)}" rx="4" ry="4"/>`,
+    );
+    return lines;
+  }
+
+  if (node.kind === 'activity_decision') {
+    if (hasLiveGlow) {
+      const gPts = `${fmtSvgNum(cx)},${fmtSvgNum(node.y - 4)} ${fmtSvgNum(node.x + node.width + 4)},${fmtSvgNum(cy)} ${fmtSvgNum(cx)},${fmtSvgNum(node.y + node.height + 4)} ${fmtSvgNum(node.x - 4)},${fmtSvgNum(cy)}`;
+      lines.push(`        <polygon class="nsx-live-glow-ring" points="${gPts}"/>`);
+    }
+    const pts = `${fmtSvgNum(cx)},${fmtSvgNum(node.y)} ${fmtSvgNum(node.x + node.width)},${fmtSvgNum(cy)} ${fmtSvgNum(cx)},${fmtSvgNum(node.y + node.height)} ${fmtSvgNum(node.x)},${fmtSvgNum(cy)}`;
+    lines.push(
+      `        <polygon class="nsx-node-shape" points="${pts}"/>`,
+      `        <text x="${fmtSvgNum(cx)}" y="${fmtSvgNum(cy + 4)}" text-anchor="middle" class="nsx-label">${escapeXml(node.label)}</text>`,
+    );
+    return lines;
+  }
+
+  if (node.kind === 'activity_start' || node.kind === 'activity_trigger') {
+    const rx = fmtSvgNum(node.height * 0.5);
+    if (hasLiveGlow) {
+      lines.push(
+        `        <rect class="nsx-live-glow-ring" x="${fmtSvgNum(node.x - 3)}" y="${fmtSvgNum(node.y - 3)}" width="${fmtSvgNum(node.width + 6)}" height="${fmtSvgNum(node.height + 6)}" rx="${fmtSvgNum(node.height * 0.5 + 3)}" ry="${fmtSvgNum(node.height * 0.5 + 3)}"/>`,
+      );
+    }
+    lines.push(
+      `        <rect class="nsx-node-shape" x="${fmtSvgNum(node.x)}" y="${fmtSvgNum(node.y)}" width="${fmtSvgNum(node.width)}" height="${fmtSvgNum(node.height)}" rx="${rx}" ry="${rx}"/>`,
+    );
+    if (node.kind === 'activity_start') {
+      lines.push(
+        `        <circle cx="${fmtSvgNum(node.x + 18)}" cy="${fmtSvgNum(cy)}" r="5" fill="#34d399"/>`,
+        `        <text x="${fmtSvgNum(cx + 6)}" y="${fmtSvgNum(cy + 4)}" text-anchor="middle" class="nsx-label">${escapeXml(node.label)}</text>`,
+      );
+    } else {
+      if (node.isInitial) {
+        const irx = fmtSvgNum(Math.max(4, node.height * 0.5 - 3));
+        lines.push(
+          `        <rect class="nsx-node-shape" fill="none" x="${fmtSvgNum(node.x + 3)}" y="${fmtSvgNum(node.y + 3)}" width="${fmtSvgNum(Math.max(4, node.width - 6))}" height="${fmtSvgNum(Math.max(4, node.height - 6))}" rx="${irx}" ry="${irx}"/>`,
+        );
+      }
+      lines.push(
+        `        <text x="${fmtSvgNum(cx)}" y="${fmtSvgNum(cy + 4)}" text-anchor="middle" class="nsx-label">${escapeXml(node.label)}</text>`,
+      );
+    }
+    return lines;
+  }
+
+  // Action boxes: activity_reg, activity_comb, activity_call
+  if (hasLiveGlow) {
+    lines.push(
+      `        <rect class="nsx-live-glow-ring" x="${fmtSvgNum(node.x - 3)}" y="${fmtSvgNum(node.y - 3)}" width="${fmtSvgNum(node.width + 6)}" height="${fmtSvgNum(node.height + 6)}" rx="10" ry="10"/>`,
+    );
+  }
+  const accentColor =
+    node.kind === 'activity_reg'
+      ? '#059669'
+      : node.kind === 'activity_comb'
+        ? '#0284c7'
+        : '#9333ea';
+  lines.push(
+    `        <rect class="nsx-node-shape" x="${fmtSvgNum(node.x)}" y="${fmtSvgNum(node.y)}" width="${fmtSvgNum(node.width)}" height="${fmtSvgNum(node.height)}" rx="7" ry="7"/>`,
+    `        <rect x="${fmtSvgNum(node.x + 1.5)}" y="${fmtSvgNum(node.y + 4)}" width="4" height="${fmtSvgNum(Math.max(4, node.height - 8))}" rx="2" fill="${accentColor}"/>`,
+  );
+  const tag = node.properties['activity_tag'] ?? '';
+  if (tag) {
+    lines.push(
+      `        <text x="${fmtSvgNum(node.x + node.width - 8)}" y="${fmtSvgNum(node.y + 11.5)}" text-anchor="end" class="nsx-act-tag">${escapeXml(tag)}</text>`,
+    );
+  }
+  const textLines = node.label.split('\n');
+  textLines.forEach((ln, idx) => {
+    const ty = node.y + 21 + idx * 16;
+    lines.push(
+      `        <text x="${fmtSvgNum(node.x + 12)}" y="${fmtSvgNum(ty)}" text-anchor="start" class="nsx-act-line">${escapeXml(ln)}</text>`,
+    );
+  });
+  return lines;
+}
+
 function renderSingleNode(
   node: NormalizedDiagramNode,
   isHighlighted: boolean,
@@ -365,6 +499,23 @@ function renderSingleNode(
       `        <circle cx="${fmtSvgNum(node.x + node.width * 0.5)}" cy="${fmtSvgNum(node.y + node.height * 0.5)}" r="10" fill="#15803d"/>`,
       '      </g>',
     );
+    return lines.join('\n');
+  }
+
+  if (node.kind.startsWith('activity_')) {
+    lines.push(...renderActivityNodeContent(node, Boolean(liveNode)));
+    if (liveNode) {
+      lines.push(
+        renderValueBadge(
+          node.x + node.width - 26,
+          node.y - 8,
+          liveNode.badgeText,
+          'active',
+          ` data-node-overlay="${escapeXml(node.id)}"`,
+        ),
+      );
+    }
+    lines.push('      </g>');
     return lines.join('\n');
   }
 

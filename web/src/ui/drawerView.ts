@@ -14,6 +14,8 @@ import {
   type FormattedMarkerDescriptor,
 } from '../intelligence/formatters.js';
 import type { DrawerTabId, RightViewMode, StudioDomRefs } from './domRefs.js';
+import { STUDIO_CHROME_COPY } from './studioI18n.js';
+import type { StudioLocale } from './tutorialData.js';
 
 export interface DrawerActionCallbacks {
   onJumpToLocation: (file: string, line: number, column: number) => void;
@@ -59,9 +61,10 @@ export function setRightViewMode(
   mode: RightViewMode,
 ): void {
   refs.rightContent.setAttribute('data-view-mode', mode);
+  refs.rightTabDiagram?.classList.toggle('nsx-active', mode === 'diagram');
+  refs.rightTabWaveform?.classList.toggle('nsx-active', mode === 'waveform');
   refs.rightTabVisual.classList.toggle('nsx-active', mode === 'visual');
   refs.rightTabSv.classList.toggle('nsx-active', mode === 'sv');
-  refs.rightTabSplit.classList.toggle('nsx-active', mode === 'split');
 }
 
 function createLocationButton(
@@ -81,13 +84,14 @@ export function renderDiagnosticsDrawer(
   refs: StudioDomRefs,
   markers: readonly FormattedMarkerDescriptor[],
   callbacks: DrawerActionCallbacks,
+  locale: StudioLocale = 'en',
 ): void {
   const doc = refs.panelDiagnostics.ownerDocument;
   refs.diagCountBadge.textContent = String(markers.length);
   if (markers.length === 0) {
     const empty = doc.createElement('div');
     empty.className = 'nsx-empty-msg';
-    empty.textContent = 'No compiler errors or W5xxx lint warnings.';
+    empty.textContent = STUDIO_CHROME_COPY[locale].diagEmpty;
     refs.panelDiagnostics.replaceChildren(empty);
     return;
   }
@@ -137,6 +141,7 @@ function createPropertyRow(
   doc: Document,
   prop: VerifyPropertyEntryJson,
   onJump: (file: string, line: number, column: number) => void,
+  locale: StudioLocale,
 ): HTMLElement {
   const row = doc.createElement('div');
   row.className = 'nsx-prop-row';
@@ -148,11 +153,23 @@ function createPropertyRow(
   badge.textContent = verdict;
 
   const desc = doc.createElement('span');
-  const cycNote =
-    typeof prop.violation_cycle === 'number'
-      ? ` @ cycle ${prop.violation_cycle}`
-      : '';
-  desc.textContent = `[${prop.req_id || prop.code}] ${prop.target}: ${prop.description ?? prop.kind}${cycNote}`;
+  const rawDesc = prop.description ?? prop.kind;
+  const tag = prop.req_id || prop.code;
+  if (verdict === 'SAFE' || verdict === 'PROVED') {
+    const okNote =
+      locale === 'ja'
+        ? `違反なし（検査項目: ${rawDesc}）`
+        : locale === 'zh'
+          ? `无冲突违例（已检查: ${rawDesc}）`
+          : `no violation (checked: ${rawDesc})`;
+    desc.textContent = `[${tag}] ${prop.target} — ${okNote}`;
+  } else {
+    const cycNote =
+      verdict === 'VIOLATED' && typeof prop.violation_cycle === 'number'
+        ? ` @ cycle ${prop.violation_cycle}`
+        : '';
+    desc.textContent = `[${tag}] ${prop.target}: ${rawDesc}${cycNote}`;
+  }
 
   const left = doc.createElement('div');
   left.style.display = 'inline-flex';
@@ -245,6 +262,7 @@ export function renderVerifyDrawer(
   refs: StudioDomRefs,
   result: VerifyResult | null,
   onJump: (file: string, line: number, column: number) => void,
+  locale: StudioLocale = 'en',
 ): void {
   const doc = refs.panelVerify.ownerDocument;
   if (!result) {
@@ -252,8 +270,7 @@ export function renderVerifyDrawer(
     refs.verifyBadge.removeAttribute('data-verdict');
     const msg = doc.createElement('div');
     msg.className = 'nsx-empty-msg';
-    msg.textContent =
-      'Click "Verify (SMT)" to run Bitwuzla formal safety verification.';
+    msg.textContent = STUDIO_CHROME_COPY[locale].verifyEmpty;
     refs.panelVerify.replaceChildren(msg);
     return;
   }
@@ -284,7 +301,7 @@ export function renderVerifyDrawer(
   const list = doc.createElement('div');
   list.className = 'nsx-prop-list';
   for (const prop of result.report?.properties ?? []) {
-    list.appendChild(createPropertyRow(doc, prop, onJump));
+    list.appendChild(createPropertyRow(doc, prop, onJump, locale));
   }
   refs.panelVerify.replaceChildren(header, list);
 }
@@ -292,12 +309,12 @@ export function renderVerifyDrawer(
 export function renderSimDrawer(
   refs: StudioDomRefs,
   result: SimulateResult | null,
+  locale: StudioLocale = 'en',
 ): void {
   if (!result) {
     refs.simBadge.textContent = 'IDLE';
     refs.simBadge.removeAttribute('data-verdict');
-    refs.simSummary.textContent =
-      'Click "Simulate" to run cycle-accurate 4-state simulation.';
+    refs.simSummary.textContent = STUDIO_CHROME_COPY[locale].simEmpty;
     refs.simStdout.textContent = '';
     return;
   }

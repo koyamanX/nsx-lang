@@ -73,10 +73,12 @@ export class FakeElement {
   readonly classList = new FakeClassList();
   readonly children: FakeElement[] = [];
   id = '';
+  lang = 'en';
   type = '';
   title = '';
   value = '';
   checked = false;
+  disabled = false;
   hidden = false;
   private ownText = '';
   private readonly attrs = new Map<string, string>();
@@ -217,9 +219,10 @@ const STUDIO_REQUIRED_IDS: Array<[string, string]> = [
   ['nsx-panel-sim', 'div'],
   ['nsx-sim-summary', 'div'],
   ['nsx-sim-stdout', 'pre'],
+  ['nsx-right-tab-diagram', 'button'],
+  ['nsx-right-tab-waveform', 'button'],
   ['nsx-right-tab-visual', 'button'],
   ['nsx-right-tab-sv', 'button'],
-  ['nsx-right-tab-split', 'button'],
   ['nsx-active-top-label', 'span'],
   ['nsx-right-content', 'div'],
   ['nsx-visual-host', 'div'],
@@ -228,12 +231,26 @@ const STUDIO_REQUIRED_IDS: Array<[string, string]> = [
   ['nsx-engine-state', 'span'],
   ['nsx-cursor-status', 'span'],
   ['nsx-crossprobe-status', 'span'],
+  ['nsx-tutorial-mode', 'select'],
+  ['nsx-studio-lang', 'select'],
+  ['nsx-btn-tutorial-toggle', 'button'],
+  ['nsx-tutorial-bar', 'section'],
+  ['nsx-tutorial-step-badge', 'span'],
+  ['nsx-tutorial-dots', 'div'],
+  ['nsx-tutorial-title', 'div'],
+  ['nsx-tutorial-body', 'div'],
+  ['nsx-btn-tutorial-action', 'button'],
+  ['nsx-btn-tutorial-prev', 'button'],
+  ['nsx-btn-tutorial-next', 'button'],
+  ['nsx-btn-tutorial-close', 'button'],
 ];
 
 export class FakeDocument {
   private readonly byId = new Map<string, FakeElement>();
+  readonly documentElement: FakeElement;
 
   constructor() {
+    this.documentElement = new FakeElement(this, 'html');
     for (const [id, tag] of STUDIO_REQUIRED_IDS) {
       const el = new FakeElement(this, tag);
       el.id = id;

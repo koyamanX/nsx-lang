@@ -20,6 +20,10 @@ on:
   schedule:
     - cron: '37 21 * * 3'
 
+concurrency:
+  group: nsx-codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})

@@ -1,129 +1,223 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# 第1章：組み合わせ回路と `alt` / `any`
+# 第1章：組み合わせ回路と `alt` / `any`（スイッチ操作と複数 LED パターン）
 
-NSX では、モジュールの**外部から見えるインターフェース**（`declare`）と**内部回路の実装**（`module`）を明確に分離して記述します。本章では、入出力端子とビット幅、内部配線 `wire`、組合せ転送 `=`、および NSX を特徴づける2種類の選択構文 `alt`（優先選択）と `any`（並列選択）を学びます。
+第0章では、1ビットの LED を反転させる最小の Lチカ `BlinkLed` を動かしました。ここからは、この LED 回路を少しずつ実用的な **LED コントローラ** へと育てていきます。
 
-## 1. `declare` と `module` の分離
+第1章では、LED を4個（4ビット）に増やし、つまみやスイッチの入力に応じて即座に点灯パターンを変える **組み合わせ回路（`wire` と `=`）** と、ハードウェアの条件分岐を安全に書くための **`alt`（優先選択）**・**`any`（並列選択）** を学びます。
 
-NSX のモジュールは次の2要素で構成します（`NSX-1.2-002`〜`NSX-1.2-004`）：
+## 1. 複数ビットの端子と組み合わせ回路（LED レベルメータ）
 
-1. **モジュール宣言部（`declare M { ... }`）**：入出力端子（`input`、`output`、`inout`）、制御端子（`func_in`、`func_out`）、パラメータ（`param_int`、`param_str`）を宣言します。
-2. **モジュール実装部（`module M { ... }`）**：内部要素（`wire`、`reg`、`mem`、子インスタンスなど）を先頭で宣言し、その後に動作記述を並べます。`declare M` は同名の `module M` より前に置きます。
+NSX のモジュールは次の2つに分けて記述します：
 
-端子のビット幅は `[W]` で指定し、省略時は **1ビット** になります（`NSX-1.3-003`、`NSX-1.3-004`）。
+1. **`declare M { ... }`（外部インターフェース）**：入出力ピン（`input`、`output`）や制御端子（`func_in`、`func_out`）を宣言します。ピンのビット幅は `[4]` のように指定し、省略すると **1ビット** になります。
+2. **`module M { ... }`（内部実装）**：内部配線 `wire` やレジスタ `reg` を先頭で宣言し、その後に動作を書きます。
 
-<!-- nsx-doc-test: id=ch01-adder path=src/main.nsx top=FullAdder4 -->
+まずは、2ビットの明るさレベル `level[2]`（0〜3）とブーストスイッチ `boost`（+1）を受け取り、4個の LED バー `led_bar[4]` を段階的に点灯させる `LedLevelBar` を作ってみましょう。
+
+<!-- nsx-doc-test: group=ch01-led-level path=src/LedLevelBar.nsx top=LedLevelBar verify-prove -->
 ```nsx
 // SPDX-License-Identifier: Apache-2.0
-declare FullAdder4 {
-    input a[4], b[4];
-    input cin;
-    output sum[4];
-    output cout;
+declare LedLevelBar {
+    input level[2];
+    input boost;
+    output led_bar[4];
+    output max_alert;
 }
 
-module FullAdder4 {
-    wire wide_total[5];
+module LedLevelBar {
+    wire total[3];
 
-    // 明示幅変換 5'(...) でゼロ拡張してキャリーまで保持する (NSX-2.4-014)
-    wide_total = 5'(a) + 5'(b) + 5'(cin);
-    sum = wide_total[3:0];
-    cout = wide_total[4];
+    // 明示幅変換 3'(...) で3ビットに揃えて足し算し、桁上がりを保持する
+    total = 3'(level) + 3'(boost);
+    max_alert = (total >= 3'd3);
+
+    // 条件式 if (...) ... else ... でレベルに応じた LED バーを点灯
+    led_bar =
+        if (total == 3'd0) 4'b0000
+        else if (total == 3'd1) 4'b0001
+        else if (total == 3'd2) 4'b0011
+        else if (total == 3'd3) 4'b0111
+        else 4'b1111;
 }
 ```
 
-<StudioLink target="ch01-adder" title="第1章-A: 4ビットキャリー付き加算器 (FullAdder4)" top="FullAdder4" autorun="diagram" />
+::: details 同梱テストベンチ（tests/TbLedLevelBar.nsx）
+<!-- nsx-doc-test: group=ch01-led-level path=tests/TbLedLevelBar.nsx -->
+```nsx
+// SPDX-License-Identifier: Apache-2.0
+declare TbLedLevelBar simulation {}
 
-### ビット幅と組合せ転送の規則
+module TbLedLevelBar {
+    reg lv_r[2] = 2'd0;
+    reg bst_r = 1'b0;
+    LedLevelBar dut;
 
-- **組合せ転送 `dst = expr;`** は、入力変化と同じサイクルの組合せ回路安定後に `dst` を駆動します（`NSX-2.2-016`、`NSX-3.1-005`）。
-- **数値リテラル**は `8'hFF`、`4'b1010`、`6'd12` のような明示幅表記、または桁数から幅が決まる `0b0011`（4ビット）、`0x03`（8ビット）、`0o17`（6ビット）を使えます（`NSX-2.1-011`〜`NSX-2.1-022`）。
-- **内部信号 `wire`** は値を保持しない配線です。駆動されないサイクルの `wire` や `output` の値は不定（4値シミュレーションでは `X`）となるため、組み合わせ出力は全条件で駆動するのが安全です（`NSX-1.4-003`、`NSX-3.1-007`）。
+    dut.level = lv_r;
+    dut.boost = bst_r;
+
+    _init {
+        seq {
+            { lv_r := 2'd0; bst_r := 1'b0; }
+            { _display("lv=0 boost=0 -> bar=%b alert=%b", dut.led_bar, dut.max_alert); lv_r := 2'd1; bst_r := 1'b1; }
+            { _display("lv=1 boost=1 -> bar=%b alert=%b", dut.led_bar, dut.max_alert); lv_r := 2'd3; bst_r := 1'b1; }
+            _delay(1);
+            _display("lv=3 boost=1 -> bar=%b alert=%b", dut.led_bar, dut.max_alert);
+            _finish;
+        }
+    }
+}
+```
+:::
+
+<StudioLink target="ch01-led-level" title="第1章-A: 4ビット LED レベルメータ (LedLevelBar)" top="LedLevelBar" autorun="diagram" />
+
+### ビット幅と組み合わせ接続 `=` のポイント
+
+- **組み合わせ接続 `dst = expr;`** は、クロックを待たずに入力が変わった同じサイクル中に即座に計算結果を流します。
+- **数値リテラル**は `4'b0011`（2進）・`8'hFF`（16進）・`3'd3`（10進）のように「ビット幅 + 基数 + 値」で明快に書けます（`0b0011` や `0xFF` 形式も利用可能）。
+- **内部配線 `wire`** は値を記憶しない信号線です。どの条件でも値が決まらないサイクルがあると不定値（`X`）になるため、出力ピンは `else` まで含めて常に駆動するのが基本です。
 
 ## 2. 優先選択 `alt` と並列選択 `any`
 
-NSX にはハードウェアの選択論理を明瞭に表す2つの選択文があります（`NSX-3.2-006`〜`NSX-3.2-014`）：
+LED コントローラに複数のスイッチが付くと、「もし2つのスイッチが同時に押されたらどうするか？」を決める必要があります。NSX には意図を明確に区別できる2つの分岐構文があります：
 
-| 構文 | 名称 | 複数条件が同時に真のときの動作 | 代表的な用途 |
+| 構文 | 名称 | 複数条件が同時に真のときの動作 | LED 制御での使いどころ |
 | --- | --- | --- | --- |
-| `alt { c1: A c2: B else: C }` | **優先選択** | 記述順で**最初に成立した1つだけ**を実行（プライオリティエンコーダ／優先MUX） | 優先度付き調停、クリア優先のレジスタ更新、単一出力の優先選択 |
-| `any { c1: A c2: B else: C }` | **並列選択** | 成立した**すべての枝を同時に**実行（並列デコード／ワンホット選択） | 互いに素な信号群への独立駆動、排他性が保証されたワンホットMUX |
+| `alt { c1: A c2: B else: C }` | **優先選択** | 上から順に評価し、**最初に成立した1つだけ**を実行 | 「非常消灯スイッチ」を「全点灯テスト」より優先して単一の LED バスを決める |
+| `any { c1: A c2: B else: C }` | **並列選択** | 成立した**すべての枝を同時に**実行 | 独立したステータス LED 群の並列デコード、排他条件でのワンホット選択 |
 
 > [!IMPORTANT]
-> `any` で複数の条件が同時に成立し、同じ `wire` や `output` に異なる値を駆動し得る回路は多重駆動競合（`V6005`）となります。単一の出力端子を優先順位付きで駆動するときは `alt` または条件式 `if (c) t else f` を使用します。
+> `any` で複数の条件が同時に成立し、同じ `wire` や `output` に別々の値を流そうとすると多重駆動競合（`V6005`）になります。1つの出力先を優先順位付きで切り替えるときは `alt` を使います。
 
-以下の `AluUnit` は、`alt` による緊急ゼロマスク優先選択と、`any` による独立ステータスフラグの並列判定を組み合わせた実践例です。
+### `alt` による優先スイッチ付き LED コントローラ
 
-<!-- nsx-doc-test: id=ch01-alu path=src/main.nsx top=AluUnit verify-prove -->
+以下の `LedPriorityCtrl` は、通常パターン `pattern[4]` に対して「強制消灯 `force_off`」「全点灯ランプテスト `lamp_test`」「白黒反転 `invert`」の3スイッチを `alt` で優先順位付けした回路です。
+
+<!-- nsx-doc-test: group=ch01-led-alt path=src/LedPriorityCtrl.nsx top=LedPriorityCtrl verify-prove -->
 ```nsx
 // SPDX-License-Identifier: Apache-2.0
-declare AluUnit {
-    input lhs[8], rhs[8];
-    input op_sel[2];
-    input force_zero, invert_out;
-    output result[8];
-    output is_zero, has_msb, parity_odd;
+declare LedPriorityCtrl {
+    input pattern[4];
+    input force_off, lamp_test, invert;
+    output leds[4];
+    output any_lit, all_lit;
 }
 
-module AluUnit {
-    wire raw_out[8];
-    wire final_out[8];
+module LedPriorityCtrl {
+    wire active_leds[4];
 
-    // 条件式 if (...) ... else ... による演算選択 (NSX-2.3-022)
-    raw_out =
-        if (op_sel == 2'd0) (lhs + rhs)
-        else if (op_sel == 2'd1) (lhs - rhs)
-        else if (op_sel == 2'd2) (lhs & rhs)
-        else (lhs ^ rhs);
-
-    // alt（優先選択）：force_zero と invert_out が同時に 1 でも force_zero が優先される
+    // alt（優先選択）：force_off と lamp_test が同時に押されても force_off が必ず優先される
     alt {
-        force_zero : final_out = 8'h00;
-        invert_out : final_out = ~raw_out;
-        else : final_out = raw_out;
+        force_off : active_leds = 4'b0000;
+        lamp_test : active_leds = 4'b1111;
+        invert : active_leds = ~pattern;
+        else : active_leds = pattern;
     }
 
-    result = final_out;
+    leds = active_leds;
 
-    // 各ステータス出力は独立した信号であり、リダクション演算で同時に評価される (NSX-2.3-011)
-    is_zero = ~|final_out;
-    has_msb = final_out[7];
-    parity_odd = ^final_out;
+    // リダクション演算：1つでも点灯していれば any_lit=1、全点灯なら all_lit=1
+    any_lit = |active_leds;
+    all_lit = &active_leds;
 }
 ```
 
-<StudioLink target="ch01-alu" title="第1章-B: alt 優先選択とリダクション演算による 8ビット ALU" top="AluUnit" autorun="diagram" />
-
-### `any` による複数出力の同時駆動例
-
-異なる出力端子を独立した条件で並列に駆動する場合は `any` が適しています。以下の `EventDecoder` では、複数イベントが同サイクルに重なっても各出力フラグを漏れなく駆動します。
-
-<!-- nsx-doc-test: id=ch01-any-decoder path=src/main.nsx top=EventDecoder verify-prove -->
+::: details 同梱テストベンチ（tests/TbLedPriorityCtrl.nsx）
+<!-- nsx-doc-test: group=ch01-led-alt path=tests/TbLedPriorityCtrl.nsx -->
 ```nsx
 // SPDX-License-Identifier: Apache-2.0
-declare EventDecoder {
-    input pkt_valid;
-    input hdr_tag[2];
-    output notify_ctrl, notify_data, notify_idle;
+declare TbLedPriorityCtrl simulation {}
+
+module TbLedPriorityCtrl {
+    reg off_r = 1'b0;
+    reg test_r = 1'b0;
+    reg inv_r = 1'b0;
+    LedPriorityCtrl dut;
+
+    dut.pattern = 4'b1010;
+    dut.force_off = off_r;
+    dut.lamp_test = test_r;
+    dut.invert = inv_r;
+
+    _init {
+        seq {
+            { off_r := 1'b0; test_r := 1'b0; inv_r := 1'b0; }
+            { _display("NORMAL -> leds=%b any=%b all=%b", dut.leds, dut.any_lit, dut.all_lit); inv_r := 1'b1; }
+            { _display("INVERT -> leds=%b any=%b all=%b", dut.leds, dut.any_lit, dut.all_lit); test_r := 1'b1; }
+            { _display("LAMP_TEST -> leds=%b any=%b all=%b", dut.leds, dut.any_lit, dut.all_lit); off_r := 1'b1; }
+            _delay(1);
+            _display("FORCE_OFF+TEST -> leds=%b any=%b all=%b", dut.leds, dut.any_lit, dut.all_lit);
+            _finish;
+        }
+    }
+}
+```
+:::
+
+<StudioLink target="ch01-led-alt" title="第1章-B: alt 優先スイッチ付き LED パターン制御 (LedPriorityCtrl)" top="LedPriorityCtrl" autorun="diagram" />
+
+Web Studio の動作フロー図（**ACTIVITY**）を見ると、`force_off ?` → `No` → `lamp_test ?` → `No` → `invert ?` と上から下へひし形が連なる優先チェーンとして可視化されます。
+
+### `any` によるステータス LED デコーダ
+
+一方、互いに重ならない条件や独立したインジケータ LED を並列に判定するときは `any` が適しています。以下の `LedStatusDecoder` では、動作中（緑 LED）・エラー（赤 LED）・待機中（黄 LED）を並列にデコードします。
+
+<!-- nsx-doc-test: group=ch01-led-any path=src/LedStatusDecoder.nsx top=LedStatusDecoder verify-prove -->
+```nsx
+// SPDX-License-Identifier: Apache-2.0
+declare LedStatusDecoder {
+    input pwr_ok;
+    input mode_code[2];
+    output led_run, led_err, led_standby;
 }
 
-module EventDecoder {
-    wire is_ctrl, is_data;
+module LedStatusDecoder {
+    wire is_run, is_err;
 
-    is_ctrl = pkt_valid & (hdr_tag == 2'b01);
-    is_data = pkt_valid & (hdr_tag == 2'b10);
+    is_run = pwr_ok & (mode_code == 2'b01);
+    is_err = pwr_ok & (mode_code == 2'b10);
 
-    notify_ctrl = if (is_ctrl) 1'b1 else 1'b0;
-    notify_data = if (is_data) 1'b1 else 1'b0;
+    led_run = if (is_run) 1'b1 else 1'b0;
+    led_err = if (is_err) 1'b1 else 1'b0;
 
     any {
-        is_ctrl : notify_idle = 1'b0;
-        is_data : notify_idle = 1'b0;
-        else : notify_idle = 1'b1;
+        is_run : led_standby = 1'b0;
+        is_err : led_standby = 1'b0;
+        else : led_standby = 1'b1;
     }
 }
 ```
 
-<StudioLink target="ch01-any-decoder" title="第1章-C: any 並列選択によるイベントデコーダ" top="EventDecoder" autorun="diagram" />
+::: details 同梱テストベンチ（tests/TbLedStatusDecoder.nsx）
+<!-- nsx-doc-test: group=ch01-led-any path=tests/TbLedStatusDecoder.nsx -->
+```nsx
+// SPDX-License-Identifier: Apache-2.0
+declare TbLedStatusDecoder simulation {}
 
-次章では、クロックとリセットを伴うレジスタ `reg` と、制御とデータを一体で扱う制御端子 `func_in` / `func_out` を学びます。
+module TbLedStatusDecoder {
+    reg pwr_r = 1'b0;
+    reg code_r[2] = 2'b00;
+    LedStatusDecoder dut;
+
+    dut.pwr_ok = pwr_r;
+    dut.mode_code = code_r;
+
+    _init {
+        seq {
+            { pwr_r := 1'b1; code_r := 2'b01; }
+            { _display("RUN -> standby=%b run=%b err=%b", dut.led_standby, dut.led_run, dut.led_err); pwr_r := 1'b1; code_r := 2'b10; }
+            { _display("ERR -> standby=%b run=%b err=%b", dut.led_standby, dut.led_run, dut.led_err); pwr_r := 1'b0; code_r := 2'b00; }
+            _delay(1);
+            _display("OFF -> standby=%b run=%b err=%b", dut.led_standby, dut.led_run, dut.led_err);
+            _finish;
+        }
+    }
+}
+```
+:::
+
+<StudioLink target="ch01-led-any" title="第1章-C: any 並列選択によるステータス LED デコーダ" top="LedStatusDecoder" autorun="diagram" />
+
+Web Studio で `LedStatusDecoder` の動作フロー図を開くと、`alt` の縦チェーンとは対照的に、横の並列バー（`══ any`）から各条件が横並びで一斉に分岐する様子が確認できます。
+
+次章では、クロックを数えるタイマレジスタ `reg` と制御端子 `func_in` / `func_out` を使って、指定した間隔で**自動的に点滅し続けるタイマ付き Lチカ**へ拡張します。

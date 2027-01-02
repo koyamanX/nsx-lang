@@ -18,7 +18,7 @@ export interface NormalizeDiagramOptions {
 }
 
 function parseKind(raw?: string): DiagramKind {
-  if (raw === 'fsm' || raw === 'flow') {
+  if (raw === 'activity' || raw === 'fsm' || raw === 'flow') {
     return raw;
   }
   return 'block';
@@ -97,7 +97,7 @@ function normalizeEdgeKind(
   if (graphKind === 'fsm') {
     return 'transition';
   }
-  if (graphKind === 'flow') {
+  if (graphKind === 'flow' || graphKind === 'activity') {
     return 'flow';
   }
   return 'data';
@@ -180,12 +180,19 @@ function sizeSingleNode(node: NormalizedDiagramNode): void {
     return;
   }
 
+  const lines = node.label.split('\n');
+  const maxLineChars = lines.reduce((m, ln) => Math.max(m, ln.length), 0);
   const minWidth = node.kind.startsWith('boundary_') ? 124 : 144;
   if (node.width <= 0) {
-    node.width = Math.max(minWidth, Math.ceil(node.label.length * 7.6 + 28));
+    node.width = Math.max(minWidth, Math.ceil(maxLineChars * 7.6 + 28));
   }
   if (node.height <= 0) {
-    node.height = node.kind.startsWith('boundary_') ? 38 : 46;
+    node.height =
+      lines.length > 1
+        ? 22 + lines.length * 16
+        : node.kind.startsWith('boundary_')
+          ? 38
+          : 46;
   }
 }
 

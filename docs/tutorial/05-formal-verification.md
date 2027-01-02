@@ -1,116 +1,190 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# 第5章：SMT 形式検証と競合バグ検出
+# 第5章：SMT 形式検証と競合バグ検出（タイマと消灯ボタンの衝突）
 
-ハードウェア設計で最も厄介なバグの一つが、**「普段のテストベクタでは同時に `1` にならない2つの制御条件が、実運用のあるコーナーケースで同時に成立し、同一レジスタや状態機械に競合書き込みを起こすバグ」** です。
+Lチカ回路に「自動点滅タイマ」と「手動の強制消灯ボタン」の両方を付けたとき、ハードウェア設計で最も厄介なバグが顔を出します。それが **「普段のテストでは別々のタイミングで動く2つの条件が、たまたま同じクロックサイクルに重なり、同じ LED レジスタへ同時に別々の値を書き込んでしまう競合バグ」** です。
 
-NSX 1.0 は SMT ソルバ **Bitwuzla** を標準内蔵しており、**テストベンチを1行も書かずに** `nsx verify` および `nsx verify --prove`（k-帰納法）で回路の暗黙安全性5項目を数学的に検証できます（`CLI-1.4-001`〜`CLI-1.4-006`）。
+NSX 1.0 は数理論理ソルバ **Bitwuzla** を標準内蔵しており、**テストベンチを1行も書かずに** `nsx verify` および `nsx verify --prove` で「起こり得るすべての入力タイミングの組み合わせ」を数学的に網羅検査できます。
 
-## 1. コンパイル時静的検査と SMT 形式検証の2段階防御
+## 1. コンパイル時検査と SMT 形式検証の2段階防御
 
-NSX ツールチェーンは、書き込み競合を2段階で捕捉します：
+NSX は二重書き込みバグを2段階で防ぎます：
 
 1. **コンパイル時の確定競合エラー（`E4031`〜`E4033`）**  
-   条件分岐なしに同じ `wire` / `output`（`E4031`：`NSX-5.3-017`）、同じ `reg`（`E4032`：`NSX-5.3-018`）、または同じ定数メモリアドレス（`E4033`：`NSX-5.3-019`）へ並列に書き込む回路は、コンパイル時点で即座にエラーとして拒否されます。
-2. **有界モデル検査と k-帰納法による SMT 形式検証（`V6001`〜`V6005`）**  
-   独立した入力や内部状態の組み合わせによって「実行時に同時成立し得るか」が非自明な条件付き書き込みは、コンパイルを通過した上で `nsx verify` が検証します。既定の `nsx verify` はリセット後20サイクル（`--bound 20`）までの有界モデル検査を実行するため、`SAFE` 判定は指定サイクル数以内の無違反を示しますが、それ以降のサイクルで到達する競合までは除外しません。一方、`nsx verify --prove` で `PROVED` が得られれば、全到達状態にわたって競合が発生しないことが証明されます。
+   条件分岐なしに同じ `wire` / `output`（`E4031`）、同じ `reg`（`E4032`）、または同じ定数メモリアドレス（`E4033`）へ並列に書き込むコードは、コンパイル時点で即座にエラーになります。
+2. **SMT 形式検証と安全性証明（`V6001`〜`V6005`）**  
+   「タイマが満了した瞬間にちょうどボタンが押されたときだけ衝突する」ような条件付きの競合は `nsx verify` が検査します。`--prove`（Web Studio の **「証明」** チェック）を付けると、20サイクルなどの範囲制限を超えて**無限サイクル先までの全到達状態**で競合が起きないことを k-帰納法で証明（`PROVED`）します。
 
-| 診断コード | 対応仕様番号 | 検証する安全性プロパティ |
-| --- | --- | --- |
-| `V6001` | `NSX-3.2-018` | 非リセット時に同一レジスタの複数書き込みガードが同時成立しないこと |
-| `V6002` | `NSX-4.3-015` | 非リセット時に FSM の異なる状態への複数遷移ガードが同時成立しないこと |
-| `V6003` | `NSX-5.3-031` | 非リセット時に同一有効メモリアドレスへの複数書き込みが同時成立しないこと |
-| `V6004` | `NSX-1.4-021` | 評価到達可能なメモリ読み書きで範囲外アドレス（`addr >= depth`）にアクセスしないこと |
-| `V6005` | `NSX-5.3-017` | `wire` / `output` に対し異なる値を駆動する複数ガードが同時成立しないこと |
+| 診断コード | 自動検証されるハードウェア安全性 |
+| --- | --- |
+| `V6001` | 同じレジスタ（`reg`）への複数の書き込み条件が同サイクルに同時成立しないこと |
+| `V6002` | 状態機械（FSM）で異なる状態への複数の `goto` が同時成立しないこと |
+| `V6003` | 同じ有効メモリアドレスへの複数書き込みが同時成立しないこと |
+| `V6004` | メモリ配列の深さ以上の範囲外アドレス（`addr >= depth`）にアクセスしないこと |
+| `V6005` | 同じ `wire` / `output` に異なる値を流す複数の条件が同時成立しないこと |
 
-### コンパイル時に拒否される無条件並列駆動（`E4031`）の例
+### コンパイル時に即拒否される無条件二重駆動（`E4031`）の例
 
-次のように同じ出力端子 `out_y` を並列に2回駆動する記述は、SMT 検証に進む前の `nsxc --check` で直ちに `E4031` となります。
+同じ LED 出力ピン `led` に2つのスイッチを無条件でつなぐと、コンパイル検査（`nsxc --check`）の時点で直ちに `E4031` として検出されます。
 
 <!-- nsx-doc-test: expect-compile-error=E4031 -->
 ```nsx
 // SPDX-License-Identifier: Apache-2.0
-// 【コンパイルエラー例 E4031】同一出力端子への無条件並列書き込み
-declare UnconditionalConflict {
-    input a[8], b[8];
-    output out_y[8];
+// 【コンパイルエラー例 E4031】同じ LED 出力ピンへの無条件の二重駆動
+declare UnconditionalLedConflict {
+    input sw_a, sw_b;
+    output led;
 }
 
-module UnconditionalConflict {
-    out_y = a;
-    out_y = b; // Error E4031 (NSX-5.3-017)
+module UnconditionalLedConflict {
+    led = sw_a;
+    led = sw_b; // Error E4031: 同じ出力端子を並列に2回駆動している
 }
 ```
 
-## 2. 【バグ体験】`any` によるレジスタ同時書き込み競合（`V6001`）
+## 2. 【バグ体験】自動反転タイマと消灯ボタンの同時発火バグ（`V6001`）
 
-次に、コンパイルと Lint は通過するものの、特定サイクル後に2つのチャネル要求が衝突するパケットクレジット管理回路 `CreditTrackerBuggy` を見てみましょう。`any` ブロック内で `alloc_req` と `free_req` が独立にレジスタ `credits` を更新しています。
+では、コンパイルは通るのに特定サイクルで衝突する Lチカ回路 `BlinkTimerBuggy` を見てみましょう。4クロックごとに LED を反転する `if (run_en & (cnt == 2'd3))` と、消灯ボタン `if (off_btn)` を**2つの独立した `if` 文**として並べて書いてしまっています。
 
-<!-- nsx-doc-test: id=ch05-conflict path=src/main.nsx top=CreditTrackerBuggy expect-verify-fail=V6001 -->
+ソフトウェア（C や Python）では「下に書いた `if (off_btn)` が上書きする」と錯覚しがちですが、ハードウェアでは **2つの `if` 回路が同じクロックで並列に動く** ため、`cnt == 3` のサイクルにちょうど `off_btn == 1` になると、`led_r` への反転と消灯が正面衝突します！
+
+<!-- nsx-doc-test: group=ch05-led-conflict path=src/BlinkTimerBuggy.nsx top=BlinkTimerBuggy expect-verify-fail=V6001 -->
 ```nsx
 // SPDX-License-Identifier: Apache-2.0
-declare CreditTrackerBuggy {
-    input alloc_req, free_req;
-    output credits_out[4];
+declare BlinkTimerBuggy {
+    input run_en, off_btn;
+    output led;
 }
 
-module CreditTrackerBuggy {
-    reg credits[4] = 4'd8;
+module BlinkTimerBuggy {
+    reg cnt[2] = 2'd0;
+    reg led_r = 1'b0;
 
-    // バグ：alloc_req と free_req が同じサイクルに両方 1 になると、
-    // 同一レジスタ credits への2つの同期書き込みが同時に有効になる！(V6001)
-    any {
-        alloc_req & (credits != 4'd0) : credits := credits - 4'd1;
-        free_req & (credits != 4'd8) : credits := credits + 4'd1;
+    if (run_en) {
+        cnt := cnt + 2'd1;
     }
 
-    credits_out = credits;
+    // バグ：タイマ満了（cnt == 2'd3）と同じサイクルに off_btn が押されると、
+    // 2つの独立した if が同時に led_r へ書き込んで競合する！(V6001)
+    if (run_en & (cnt == 2'd3)) {
+        led_r := ~led_r;
+    }
+    if (off_btn) {
+        led_r := 1'b0;
+    }
+
+    led = led_r;
 }
 ```
 
-下のボタンをクリックして **Web Studio** を開くと、`autorun: "verify"` によりブラウザ内の Bitwuzla SMT エンジンが即座に `VIOLATED (V6001)` を報告し、`alloc_req == 1` かつ `free_req == 1` となる最短反例波形を表示します。
+::: details 同梱テストベンチ（tests/TbBlinkTimerBuggy.nsx — 4値Simでの不定値 X 崩壊確認用）
+<!-- nsx-doc-test: group=ch05-led-conflict path=tests/TbBlinkTimerBuggy.nsx -->
+```nsx
+// SPDX-License-Identifier: Apache-2.0
+declare TbBlinkTimerBuggy simulation {}
 
-<StudioLink target="ch05-conflict" title="第5章-A: 【反例検出デモ】レジスタ同時書き込み競合 (V6001)" top="CreditTrackerBuggy" autorun="verify" expect-verify="VIOLATED:V6001" label="▶ Web Studio で V6001 反例波形を確認" />
+module TbBlinkTimerBuggy {
+    reg en_r = 1'b0;
+    reg off_r = 1'b0;
+    BlinkTimerBuggy dut;
+
+    dut.run_en = en_r;
+    dut.off_btn = off_r;
+
+    _init {
+        seq {
+            // cnt を 0 -> 1 -> 2 -> 3 まで進め、満了サイクルにちょうど off_btn を同時に 1 にする
+            { en_r := 1'b1; off_r := 1'b0; }
+            _delay(2);
+            { en_r := 1'b1; off_r := 1'b1; }
+            { en_r := 1'b0; off_r := 1'b0; }
+            _delay(1);
+            _display("after conflict: led=%b", dut.led);
+            _finish;
+        }
+    }
+}
+```
+:::
+
+下のボタンを押して **Web Studio** を開くと、テストベンチを実行しなくても SMT ソルバが即座に `VIOLATED (V6001)` を検出し、**自動的に反例波形画面へ切り替わって** `cnt == 3` と `off_btn == 1` が重なる最短のバグ発生サイクル（赤線）を表示します。また「フロー・回路図」タブを見ると、2つの `if` が横バーから別々の並列レーンに分かれて両方とも `led_r :=` を書き込んでいることが視覚的にも確認できます。
+
+<StudioLink target="ch05-led-conflict" title="第5章-A: 【反例検出デモ】タイマ満了と消灯ボタンの同時書き込み競合 (V6001)" top="BlinkTimerBuggy" autorun="verify" expect-verify="VIOLATED:V6001" label="▶ Web Studio で V6001 反例波形を確認" />
 
 > [!WARNING]
-> 4値シミュレーション（`NSX-3.2-018`、`NSX-3.2-019`）では、独立した条件付き書き込みが同一レジスタで競合した次のクロック立ち上がり直後、レジスタの全ビットが不定値 `X` に崩壊します。`nsx verify` は手書きテストベクタに依存せず指定境界内（既定20サイクル）の全入力組み合わせを網羅検査し、さらに `nsx verify --prove` で帰納証明が成功（`PROVED`）すればサイクル境界に依存せず全到達状態での無競合を保証できます。
+> 4値シミュレーション（Web Studio の「波形実行 (Sim)」）でも動かしてみてください。競合が起きた次のクロックから、`led` の値が `0` でも `1` でもない **赤い網掛けの不定値 `X`** に壊れてしまう様子が確認できます。
 
-## 3. 【修正と非有界証明】`alt` と同時発火ケースの明示（`PROVED`）
+## 3. 【修正と安全性証明】`alt` で消灯ボタン最優先を明示する（`PROVED`）
 
-競合を解消するには、「割り当て（`alloc`）と解放（`free`）が同サイクルに両方要求された場合はクレジット数を維持し、片方のみのときに減算または加算する」という設計意図を **`alt`（優先選択）** で排他的に記述します。
+バグを直すには、「消灯ボタン `off_btn` とタイマ満了が同時に来たら、**消灯ボタンを最優先にする**」という設計意図を第1章で学んだ **`alt`（優先選択）** で1つのブロックにまとめます。
 
-<!-- nsx-doc-test: id=ch05-proved path=src/main.nsx top=CreditTrackerSafe verify-prove -->
+<!-- nsx-doc-test: group=ch05-led-proved path=src/BlinkTimerSafe.nsx top=BlinkTimerSafe verify-prove -->
 ```nsx
 // SPDX-License-Identifier: Apache-2.0
-declare CreditTrackerSafe {
-    input alloc_req, free_req;
-    output credits_out[4];
+declare BlinkTimerSafe {
+    input run_en, off_btn;
+    output led;
 }
 
-module CreditTrackerSafe {
-    reg credits[4] = 4'd8;
-    wire can_alloc, can_free;
+module BlinkTimerSafe {
+    reg cnt[2] = 2'd0;
+    reg led_r = 1'b0;
 
-    can_alloc = alloc_req & (credits != 4'd0);
-    can_free = free_req & (credits != 4'd8);
-
-    // alt により全ケースが互いに排他となり、同時要求時は上下限（0・8）を含め常に値を保持する
+    // alt によって消灯ボタンが常に最優先となり、どのサイクルに押されても二重書き込みが起きない
     alt {
-        alloc_req & free_req : credits := credits;
-        can_alloc : credits := credits - 4'd1;
-        can_free : credits := credits + 4'd1;
+        off_btn : {
+            cnt := 2'd0;
+            led_r := 1'b0;
+        }
+        run_en & (cnt == 2'd3) : {
+            cnt := 2'd0;
+            led_r := ~led_r;
+        }
+        run_en : {
+            cnt := cnt + 2'd1;
+        }
     }
 
-    credits_out = credits;
+    led = led_r;
 }
 ```
 
-<StudioLink target="ch05-proved" title="第5章-B: 【k-帰納法 PROVED】競合フリーなクレジット管理回路" top="CreditTrackerSafe" autorun="verify" expect-verify="PROVED" label="▶ Web Studio で SMT 安全性証明を確認" />
+::: details 同梱テストベンチ（tests/TbBlinkTimerSafe.nsx）
+<!-- nsx-doc-test: group=ch05-led-proved path=tests/TbBlinkTimerSafe.nsx -->
+```nsx
+// SPDX-License-Identifier: Apache-2.0
+declare TbBlinkTimerSafe simulation {}
 
-ローカル CLI で `--prove` を付けると、20サイクルなどの有界範囲だけでなく、**初期リセットから無限サイクル先までの全到達状態**にわたって `V6001`〜`V6005` が一切発生しないことが k-帰納法で数学的に証明されます：
+module TbBlinkTimerSafe {
+    reg en_r = 1'b0;
+    reg off_r = 1'b0;
+    BlinkTimerSafe dut;
+
+    dut.run_en = en_r;
+    dut.off_btn = off_r;
+
+    _init {
+        seq {
+            { en_r := 1'b1; off_r := 1'b0; }
+            _delay(3);
+            // タイマ反転後に満了タイミングと off_btn が重なっても安全に消灯（0）になる
+            { en_r := 1'b1; off_r := 1'b1; }
+            { en_r := 1'b0; off_r := 1'b0; }
+            _delay(1);
+            _display("safe after simultaneous off_btn: led=%b", dut.led);
+            _finish;
+        }
+    }
+}
+```
+:::
+
+<StudioLink target="ch05-led-proved" title="第5章-B: 【PROVED】競合フリーな優先消灯付き Lチカタイマ" top="BlinkTimerSafe" autorun="verify" expect-verify="PROVED" label="▶ Web Studio で SMT 安全性証明を確認" />
+
+ローカル CLI でも `--prove` を付けるだけで、何億クロック動かし続けても競合バグが絶対に起きないことが一瞬で証明されます：
 
 ```sh
-nsx verify --prove --top CreditTrackerSafe src/main.nsx
-# => nsx verify: module 'CreditTrackerSafe' PROVED (mode=k-induction, bound=20, properties=1)
+nsx verify --prove --top BlinkTimerSafe src/BlinkTimerSafe.nsx
+# => nsx verify: module 'BlinkTimerSafe' PROVED (mode=k-induction, bound=20, properties=2)
 ```
 
-次章（チュートリアル最終章）では、`nsx-std 1.0` 標準ライブラリの `SyncFifo` と `UartTx` を組み合わせて検証済みバッファ付き UART 送信器を構築します。
+お疲れさまでした！最小の1ビット Lチカから出発して、組み合わせ回路・自動点滅タイマ・モード切替 FSM・発光シーケンサ・SMT 安全性証明まで、「NSX 基礎」の全6章（第0章〜第5章）が完了です。

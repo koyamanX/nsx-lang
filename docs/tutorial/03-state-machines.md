@@ -1,137 +1,150 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# 第3章：状態機械（FSM）と波形可視化
+# 第3章：状態機械（FSM）と波形可視化（LED 点灯モード切替）
 
-プロトコル処理やシリアル通信制御など、サイクルごとに状態を遷移させる制御回路は、NSX の組み込み状態機械構文（`state_name`、`first_state`、`state`、`goto`）で簡潔かつ安全に記述できます（`NSX-4.3-001`〜`NSX-4.3-015`）。
+懐中電灯やスマート家電の LED インジケータでは、ボタンを1回押すごとに **「消灯（OFF）→ 低速点滅（SLOW）→ 高速点滅（FAST）→ 常時点灯（SOLID）→ 消灯…」** のように動作モードが順番に切り替わります。
 
-## 1. FSM の構成要素
+このような「今どのモード（状態）にいるかによって動きが変わり、条件に応じて次のモードへ移る回路」は、NSX の状態機械構文（`state_name`、`first_state`、`state`、`goto`）で驚くほどすっきりと安全に記述できます。
 
-- **`state_name ST_IDLE, ST_HDR, ST_PAYLOAD, ST_CHECK;`**  
-  1つの状態機械に属する状態名を宣言します（`NSX-1.4-013`、`NSX-4.3-001`）。
-- **`first_state ST_IDLE;`**  
-  リセット時の初期状態を明示します（省略時は最初に宣言した状態名が初期状態になります：`NSX-1.4-014`、`NSX-4.3-012`）。
-- **`state ST_IDLE { ... }`**  
-  現在の状態が `ST_IDLE` のサイクルにのみ有効になる動作本体を定義します（`NSX-4.3-006`）。
-- **`goto ST_HDR;`**（または `ST_HDR();`）  
-  サイクル `N` で有効になると、次のサイクル `N+1` の状態を `ST_HDR` に遷移させます。遷移要求がないサイクルでは現在の状態を維持します（`NSX-4.3-007`、`NSX-4.3-008`、`NSX-4.3-013`）。
+## 1. FSM の4つのキーワード
+
+- **`state_name MODE_OFF, MODE_SLOW, MODE_FAST, MODE_SOLID;`**  
+  回路が取り得る状態（モード）の名前を宣言します。
+- **`first_state MODE_OFF;`**  
+  リセット直後の初期状態を指定します（省略時は最初の状態名になります）。
+- **`state MODE_SLOW { ... }`**  
+  現在の状態が `MODE_SLOW` のサイクルにだけ実行される動作を書きます。
+- **`goto MODE_FAST;`**  
+  次のクロック立ち上がりで状態を `MODE_FAST` に遷移させます。`goto` が実行されないサイクルでは今の状態を維持します。
 
 > [!TIP]
-> `nsx lint` の静的検査（`W5004`）は、状態遷移グラフ上の**構造的検査**として、初期状態から遷移辺が存在しない到達不能状態や、他状態への遷移（`goto` 等）を1つも持たない状態を検出します（遷移ガード条件が実行時に真になり得るかどうかの意味的充足性までは判定しません）。完了状態からは `goto ST_IDLE;` で待機状態へ戻す設計を徹底しましょう。
+> `nsx lint` の静的検査（`W5004`）は、初期状態から絶対に到達できない状態や、一度入ると他へ遷移する `goto` が1つもない行き止まり状態を自動検出してくれます。最終モード（`MODE_SOLID`）からも `goto MODE_OFF;` で先頭へ戻す循環設計にしましょう。
 
-## 2. パケットフレーム検査 FSM の実装例
+## 2. 4モード切替 LED コントローラ `LedModeFsm`
 
-以下の `PacketReceiver` は、先頭マーカー `8'hA5` に続いて指定長（1〜4バイト）のペイロードと XOR チェックサムを受信し、整合性を判定して `frame_ok` または `frame_err` を1サイクル出力する FSM です。
+ボタン入力 `mode_btn` が `1` になるたびに、4つの点灯モードを順番に巡回する `LedModeFsm` を実装してみましょう。
 
-<!-- nsx-doc-test: id=ch03-packet-fsm path=src/main.nsx top=PacketReceiver verify-prove -->
+<!-- nsx-doc-test: group=ch03-led-fsm path=src/LedModeFsm.nsx top=LedModeFsm verify-prove -->
 ```nsx
 // SPDX-License-Identifier: Apache-2.0
-declare PacketReceiver {
-    input rx_valid;
-    input rx_byte[8];
-    output busy, frame_ok, frame_err;
-    output last_sum[8];
+declare LedModeFsm {
+    input mode_btn;
+    output led;
+    output active;
 }
 
-module PacketReceiver {
-    reg rem_len[3] = 3'd0;
-    reg checksum[8] = 8'h00;
-    reg busy_r = 1'b0;
-    reg ok_pulse = 1'b0;
-    reg err_pulse = 1'b0;
-    state_name ST_IDLE, ST_LEN, ST_DATA, ST_VERIFY;
-    first_state ST_IDLE;
+module LedModeFsm {
+    reg div_cnt[2] = 2'd0;
+    reg led_r = 1'b0;
+    reg active_r = 1'b0;
+    state_name MODE_OFF, MODE_SLOW, MODE_FAST, MODE_SOLID;
+    first_state MODE_OFF;
 
-    state ST_IDLE {
-        ok_pulse := 1'b0;
-        err_pulse := 1'b0;
-        if (rx_valid & (rx_byte == 8'hA5)) {
-            checksum := 8'h00;
-            busy_r := 1'b1;
-            goto ST_LEN;
+    // モード0：消灯待機
+    state MODE_OFF {
+        div_cnt := 2'd0;
+        if (mode_btn) {
+            led_r := 1'b1;
+            active_r := 1'b1;
+            goto MODE_SLOW;
         } else {
-            busy_r := 1'b0;
+            led_r := 1'b0;
+            active_r := 1'b0;
         }
     }
 
-    state ST_LEN {
-        if (rx_valid) {
-            if ((rx_byte >= 8'd1) & (rx_byte <= 8'd4)) {
-                rem_len := rx_byte[2:0];
-                checksum := rx_byte;
-                goto ST_DATA;
-            } else {
-                busy_r := 1'b0;
-                err_pulse := 1'b1;
-                goto ST_IDLE;
-            }
+    // モード1：低速点滅（2クロックごとに反転）
+    state MODE_SLOW {
+        if (mode_btn) {
+            div_cnt := 2'd0;
+            led_r := 1'b1;
+            goto MODE_FAST;
+        } else if (div_cnt == 2'd1) {
+            div_cnt := 2'd0;
+            led_r := ~led_r;
+        } else {
+            div_cnt := div_cnt + 2'd1;
         }
     }
 
-    state ST_DATA {
-        if (rx_valid) {
-            checksum := checksum ^ rx_byte;
-            if (rem_len == 3'd1) {
-                goto ST_VERIFY;
-            } else {
-                rem_len := rem_len - 3'd1;
-            }
+    // モード2：高速点滅（毎クロック反転）
+    state MODE_FAST {
+        if (mode_btn) {
+            led_r := 1'b1;
+            goto MODE_SOLID;
+        } else {
+            led_r := ~led_r;
         }
     }
 
-    state ST_VERIFY {
-        if (rx_valid) {
-            busy_r := 1'b0;
-            if (rx_byte == checksum) {
-                ok_pulse := 1'b1;
-            } else {
-                err_pulse := 1'b1;
-            }
-            goto ST_IDLE;
+    // モード3：常時点灯
+    state MODE_SOLID {
+        if (mode_btn) {
+            led_r := 1'b0;
+            active_r := 1'b0;
+            goto MODE_OFF;
+        } else {
+            led_r := 1'b1;
         }
     }
 
-    busy = busy_r;
-    frame_ok = ok_pulse;
-    frame_err = err_pulse;
-    last_sum = checksum;
+    led = led_r;
+    active = active_r;
 }
+```
 
-declare TbPacketReceiver simulation {}
+::: details 同梱テストベンチ（tests/TbLedModeFsm.nsx）
+<!-- nsx-doc-test: group=ch03-led-fsm path=tests/TbLedModeFsm.nsx -->
+```nsx
+// SPDX-License-Identifier: Apache-2.0
+declare TbLedModeFsm simulation {}
 
-module TbPacketReceiver {
-    reg valid_r = 1'b0;
-    reg data_r[8] = 8'h00;
-    PacketReceiver dut;
+module TbLedModeFsm {
+    reg btn_r = 1'b0;
+    LedModeFsm dut;
 
-    dut.rx_valid = valid_r;
-    dut.rx_byte = data_r;
+    dut.mode_btn = btn_r;
 
     _init {
         seq {
-            // フレーム送信: Sync=0xA5, Len=2, Data=0x12, 0x34, Checksum=(0x02 ^ 0x12 ^ 0x34)=0x24
-            { valid_r := 1'b1; data_r := 8'hA5; }
-            { valid_r := 1'b1; data_r := 8'h02; }
-            { valid_r := 1'b1; data_r := 8'h12; }
-            { valid_r := 1'b1; data_r := 8'h34; }
-            { valid_r := 1'b1; data_r := 8'h24; }
-            { valid_r := 1'b0; data_r := 8'h00; }
+            // 1. ボタン押下 -> MODE_SLOW（低速点滅を4サイクル観察）
+            { btn_r := 1'b1; }
+            { btn_r := 1'b0; }
+            _delay(4);
+            _display("SLOW mode: active=%b led=%b", dut.active, dut.led);
+
+            // 2. ボタン押下 -> MODE_FAST（高速点滅を3サイクル観察）
+            { btn_r := 1'b1; }
+            { btn_r := 1'b0; }
+            _delay(3);
+            _display("FAST mode: active=%b led=%b", dut.active, dut.led);
+
+            // 3. ボタン押下 -> MODE_SOLID（常時点灯を2サイクル観察）
+            { btn_r := 1'b1; }
+            { btn_r := 1'b0; }
             _delay(2);
-            _display("frame_ok=%d frame_err=%d sum=0x%x", dut.frame_ok, dut.frame_err, dut.last_sum);
+            _display("SOLID mode: active=%b led=%b", dut.active, dut.led);
+
+            // 4. ボタン押下 -> MODE_OFF（消灯へ戻る）
+            { btn_r := 1'b1; }
+            { btn_r := 1'b0; }
+            _delay(1);
+            _display("OFF mode: active=%b led=%b", dut.active, dut.led);
             _finish;
         }
     }
 }
 ```
+:::
 
-<StudioLink target="ch03-packet-fsm" title="第3章-A: PacketReceiver の状態遷移図・構造図" top="PacketReceiver" autorun="diagram" />
+<StudioLink target="ch03-led-fsm" title="第3章-A: 4モード切替 LED (LedModeFsm) の動作フロー図・状態遷移図" top="LedModeFsm" autorun="diagram" />
 
-<StudioLink target="ch03-packet-fsm" title="第3章-B: PacketReceiver の状態ラベル付き波形シミュレーション" top="TbPacketReceiver" autorun="sim" label="▶ Web Studio で FSM 波形を表示" />
+<StudioLink target="ch03-led-fsm" title="第3章-B: 4モード切替 LED (LedModeFsm) の状態ラベル付き波形" top="LedModeFsm" autorun="sim" label="▶ Web Studio でモード遷移と点滅波形を表示" />
 
-## 3. FSM 状態遷移図と状態名波形のクロスプローブ
+## 3. FSM 状態遷移図とシンボリック状態名波形の連動
 
-Web Studio または VS Code 拡張（`vscode-nsx`）で上記プロジェクトを開くと、次の機能を利用できます：
+Web Studio で上のプロジェクトを開くと、FSM ならではの可視化が働きます：
 
-1. **FSM ビュー（`nsx diagram --kind fsm`）**：初期状態 `ST_IDLE` から各状態への遷移辺と条件ガードが自動レイアウトされます。状態ノードや遷移矢印をクリックすると、対応する `state` / `goto` のソース行へ即座にジャンプします。
-2. **状態ラベル付き4値波形**：数値エンコーディング（`0, 1, 2, 3`）ではなく、`ST_IDLE` → `ST_LEN` → `ST_DATA` → `ST_VERIFY` → `ST_IDLE` のようにシンボリックな状態名で波形トラックが描画されます。
-3. **状態機械の名前空間**：状態名（`ST_IDLE` など）はその状態機械の `first_state`・`state`・`goto`（および遷移記法 `ST_LEN();`）でのみ解決されます（`NSX-1.2-011`）。外部へビジー状態を出力する場合は、上の `busy_r` レジスタのように状態遷移に合わせてレジスタ出力を更新します。
+1. **ACTIVITY と FSM の2種類の図**：既定の **ACTIVITY** では4つの `state` 内部の分岐ロジックが並び、図上部の **FSM** ボタンを押すと `MODE_OFF` → `MODE_SLOW` → `MODE_FAST` → `MODE_SOLID` → `MODE_OFF` のきれいな状態遷移図に切り替わります。状態ノードをクリックすると該当の `state` 行へ即座にジャンプします。
+2. **状態名がそのまま読める波形**：波形画面の `FSM` 行には、`0, 1, 2, 3` のような生の数値ではなく **`MODE_OFF` → `MODE_SLOW` → `MODE_FAST` → `MODE_SOLID`** と状態名が直接表示され、その下の `led` 信号の点滅速度が変わる様子と一目で照らし合わせられます。
 
-次章では、複数の処理をリレーまたは並行起動できる手続き（`proc_name` / `proc`）と、1行ずつサイクルを進める逐次動作（`seq`）を学びます。
+次章では、「トリガが来たら『パッ・パッ・ピーッ』のような決まった発光パターンを1ステップずつ再生して自動停止する」回路を、手続き（`proc`）と逐次動作（`seq`）で記述します。

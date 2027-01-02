@@ -193,6 +193,35 @@ function buildDebugLookup(
     }
   }
 
+  const activityDiag = diagrams?.activity;
+  if (activityDiag) {
+    const actStates: string[] = [];
+    for (const node of activityDiag.nodes) {
+      if (node.kind !== 'activity_trigger') continue;
+      const stName = node.properties['state_name'];
+      if (stName && !actStates.includes(stName)) {
+        actStates.push(stName);
+      }
+      const procName = node.properties['proc_name'];
+      if (procName) {
+        registerMeta([`__proc_${procName}_active`, `proc ${procName}`, procName], {
+          logicalName: `proc ${procName}`,
+          kind: 'proc',
+          loc: node.loc,
+        });
+      }
+    }
+    if (actStates.length > 0 && fsmStatesFallback.length === 0) {
+      fsmStatesFallback = actStates;
+      registerMeta(['FSM', '__fsm_0'], {
+        logicalName: 'FSM',
+        kind: 'fsm',
+        enumLabels: fsmStatesFallback,
+        loc: activityDiag.loc,
+      });
+    }
+  }
+
   return { bySymbol, fsmStatesFallback, instanceNames };
 }
 

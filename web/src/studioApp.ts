@@ -4,7 +4,9 @@ import {
   mountNsxWorkspace,
   type DebugMapJson as UiDebugMapJson,
   type DiagramGraphJson as UiDiagramGraphJson,
+  type DiagramKind as UiDiagramKind,
   type MountedNsxWorkspace,
+  type SourceLocation as UiSourceLocation,
 } from '@nsx/ui';
 import {
   NsxCancelledError,
@@ -60,6 +62,15 @@ import {
   updateEngineStatusPill,
 } from './ui/drawerView.js';
 import {
+  StudioTutorialController,
+  detectInitialStudioLocale,
+} from './ui/tutorialController.js';
+import type {
+  StudioLocale,
+  TutorialStepAction,
+  TutorialViewPreset,
+} from './ui/tutorialData.js';
+import {
   formatProjectHash,
   parseStudioLocationHash,
   type ParsedStudioHash,
@@ -108,9 +119,13 @@ export interface StudioCoordinatorLike {
 }
 
 export interface StudioWindowLike {
-  location: { hash: string; href: string };
+  location: { hash: string; href: string; search?: string };
   addEventListener(type: 'hashchange', listener: () => void): void;
-  navigator?: { clipboard?: { writeText?: (text: string) => Promise<void> } };
+  navigator?: {
+    clipboard?: { writeText?: (text: string) => Promise<void> };
+    languages?: readonly string[];
+    language?: string;
+  };
 }
 
 export interface NsxStudioAppOptions {
@@ -159,8 +174,12 @@ export class NsxStudioApp {
   private readonly crossProbeStore: CrossProbeController;
   private readonly mountedVisual: MountedNsxWorkspace;
   private readonly probeDecorations: Monaco.editor.IEditorDecorationsCollection;
+  private readonly svProbeDecorations: Monaco.editor.IEditorDecorationsCollection;
+  private readonly tutorial: StudioTutorialController;
 
   private latestAnalysis: AnalyzeResult | null = null;
+  private latestVerifyResult: VerifyResult | null = null;
+  private latestSimResult: SimulateResult | null = null;
   private analysisRevision = -1;
   private latestMarkers: FormattedMarkerDescriptor[] = [];
   private selectedTop = '';
@@ -194,6 +213,7 @@ export class NsxStudioApp {
     const sv = this.createSvPreviewEditor();
     this.svModel = sv.model;
     this.svEditor = sv.editor;
+    this.svProbeDecorations = this.svEditor.createDecorationsCollection();
 
     this.workspaceModels = new WorkspaceModelManager(
       monacoApi,
@@ -206,11 +226,13 @@ export class NsxStudioApp {
     );
 
     this.crossProbeStore = new CrossProbeController({
+      activeDiagramKind: 'activity',
       onRevealSource: (ev) => {
         this.revealNsxLocationInEditor(ev.file, ev.line, ev.column, true);
       },
       onSelectionChange: (snap) => {
         updateCrossProbeStatus(this.refs, snap);
+        this.syncSvPreviewHighlight(snap.activeSource);
       },
     });
     const mountFn = options?.mountVisual ?? mountNsxWorkspace;
@@ -221,6 +243,32 @@ export class NsxStudioApp {
     this.populateSampleSelector();
     this.registerEditorAndLanguageHooks();
     this.bindToolbarEvents();
+    this.tutorial = new StudioTutorialController(
+      doc,
+      detectInitialStudioLocale(this.win),
+      {
+        onSelectSample: (sampleId) => {
+          this.navigationEpoch += 1;
+          this.loadSample(sampleId);
+          void this.refreshLiveWorkspace();
+        },
+        getCurrentSampleId: () => this.refs.sampleSelect.value,
+        onApplyViewPreset: (preset) => {
+          this.applyTutorialViewPreset(preset);
+        },
+        onExecuteAction: (act) => {
+          void this.executeTutorialStepAction(act);
+        },
+        onLocaleChanged: (loc) => {
+          this.refreshLocalizedDrawers(loc);
+        },
+        onLayoutChanged: () => {
+          this.mountedVisual.render();
+          this.editor.layout();
+          this.svEditor.layout();
+        },
+      },
+    );
   }
 
   private createMainEditor(): Monaco.editor.IStandaloneCodeEditor {
@@ -274,10 +322,17 @@ export class NsxStudioApp {
       void this.onExternalHashChange();
     });
 
-    const initialAutorun = await this.hydrateFromLocationHash(
+    const hydrated = await this.hydrateFromLocationHash(
       this.win.location.hash,
       navEpoch,
     );
+    if (navEpoch !== this.navigationEpoch) {
+      return;
+    }
+    if (hydrated.locale) {
+      this.tutorial.setLocale(hydrated.locale);
+    }
+    this.tutorial.syncForParsedHash(hydrated.hasDeepLink, true);
 
     try {
       const ver = await this.coordinator.initEngine();
@@ -299,26 +354,30 @@ export class NsxStudioApp {
     if (!refreshed || navEpoch !== this.navigationEpoch) {
       return;
     }
-    if (initialAutorun) {
-      await this.executeAutorun(initialAutorun);
+    if (hydrated.autorun) {
+      await this.executeAutorun(hydrated.autorun);
     }
   }
 
   private async onExternalHashChange(): Promise<void> {
     const navEpoch = ++this.navigationEpoch;
-    const autorun = await this.hydrateFromLocationHash(
+    const hydrated = await this.hydrateFromLocationHash(
       this.win.location.hash,
       navEpoch,
     );
     if (navEpoch !== this.navigationEpoch) {
       return;
     }
+    if (hydrated.locale) {
+      this.tutorial.setLocale(hydrated.locale);
+    }
+    this.tutorial.syncForParsedHash(hydrated.hasDeepLink, false);
     const refreshed = await this.refreshLiveWorkspace();
     if (!refreshed || navEpoch !== this.navigationEpoch) {
       return;
     }
-    if (autorun) {
-      await this.executeAutorun(autorun);
+    if (hydrated.autorun) {
+      await this.executeAutorun(hydrated.autorun);
     }
   }
 
@@ -357,6 +416,8 @@ export class NsxStudioApp {
     this.workspaceRevision += 1;
     this.abortActiveActionForWorkspaceChange();
     this.latestAnalysis = null;
+    this.latestVerifyResult = null;
+    this.latestSimResult = null;
     this.analysisRevision = -1;
     this.latestMarkers = [];
 
@@ -364,35 +425,59 @@ export class NsxStudioApp {
     this.selectedTop = project.top ?? '';
     if (markCustom) {
       this.refs.sampleSelect.value = CUSTOM_PROJECT_OPTION;
+      this.refs.verifyBoundInput.value = '10';
+      this.refs.verifyProveInput.checked = Boolean(project.prove);
+      this.refs.simCyclesInput.value = '30';
     }
+    this.crossProbeStore.setActiveDiagramKind('activity');
     this.crossProbeStore.setWaveform(null);
     this.probeDecorations.clear();
-    renderVerifyDrawer(this.refs, null, (f, l, c) =>
-      this.revealNsxLocationInEditor(f, l, c, false),
+    this.svProbeDecorations.clear();
+    if (this.getRightViewMode() === 'waveform') {
+      this.switchRightView('diagram');
+    }
+    const loc = this.tutorial.getLocale();
+    renderVerifyDrawer(
+      this.refs,
+      null,
+      (f, l, c) => this.revealNsxLocationInEditor(f, l, c, false),
+      loc,
     );
-    renderSimDrawer(this.refs, null);
+    renderSimDrawer(this.refs, null, loc);
   }
 
-  private handleInvalidHashRecovery(message: string): undefined {
+  private handleInvalidHashRecovery(message: string): {
+    hasDeepLink: boolean;
+    autorun?: StudioAutorunAction;
+    locale?: StudioLocale;
+  } {
     this.showToast(`Invalid shared URL payload: ${message}`);
     if (this.workspaceModels.getVirtualFiles().length === 0) {
       this.loadSample(DEFAULT_SAMPLE_ID);
     }
-    return undefined;
+    return { hasDeepLink: false };
   }
 
   private async hydrateFromLocationHash(
     hash: string,
     navEpoch: number,
-  ): Promise<StudioAutorunAction | undefined> {
+  ): Promise<{
+    hasDeepLink: boolean;
+    autorun?: StudioAutorunAction;
+    locale?: StudioLocale;
+  }> {
     const parsed = await this.parseHashFn(hash);
     if (navEpoch !== this.navigationEpoch) {
-      return undefined;
+      return { hasDeepLink: false };
     }
     if (parsed.kind === 'project') {
       try {
         this.applyProjectToWorkspace(parsed.project, true);
-        return parsed.autorun;
+        return {
+          hasDeepLink: true,
+          ...(parsed.autorun ? { autorun: parsed.autorun } : {}),
+          ...(parsed.locale ? { locale: parsed.locale } : {}),
+        };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return this.handleInvalidHashRecovery(msg);
@@ -404,13 +489,20 @@ export class NsxStudioApp {
         this.showToast(`Unknown sample '${parsed.sampleId}'; loaded default.`);
       }
       this.loadSample(hit?.id ?? DEFAULT_SAMPLE_ID);
-      return parsed.autorun;
+      return {
+        hasDeepLink: true,
+        ...(parsed.autorun ? { autorun: parsed.autorun } : {}),
+        ...(parsed.locale ? { locale: parsed.locale } : {}),
+      };
     }
     if (parsed.kind === 'error') {
       return this.handleInvalidHashRecovery(parsed.message);
     }
     this.loadSample(DEFAULT_SAMPLE_ID);
-    return undefined;
+    return {
+      hasDeepLink: false,
+      ...(parsed.locale ? { locale: parsed.locale } : {}),
+    };
   }
 
   private async executeAutorun(action: StudioAutorunAction): Promise<void> {
@@ -419,10 +511,121 @@ export class NsxStudioApp {
     } else if (action === 'sim') {
       await this.handleSimulateClick();
     } else if (action === 'diagram') {
-      this.switchRightView('visual');
+      this.switchRightView('diagram');
       this.mountedVisual.render();
     } else if (action === 'analyze') {
       setActiveDrawerTab(this.refs, 'diagnostics');
+    }
+  }
+
+  private applyTutorialViewPreset(preset: TutorialViewPreset): void {
+    if (preset.diagramKind) {
+      this.crossProbeStore.setActiveDiagramKind(preset.diagramKind);
+    }
+    if (preset.drawerTab) {
+      setActiveDrawerTab(this.refs, preset.drawerTab);
+    }
+    if (preset.rightView) {
+      this.switchRightView(preset.rightView);
+    }
+  }
+
+  private refreshLocalizedDrawers(loc: StudioLocale): void {
+    if (this.latestMarkers.length === 0) {
+      renderDiagnosticsDrawer(
+        this.refs,
+        [],
+        {
+          onJumpToLocation: (f, l, c) =>
+            this.revealMonacoLocationInEditor(f, l, c, false),
+          onApplyFixIt: (fixits, file, versions) =>
+            this.applyFixIts(fixits, file, versions),
+        },
+        loc,
+      );
+    }
+    renderVerifyDrawer(
+      this.refs,
+      this.latestVerifyResult,
+      (f, l, c) => this.revealNsxLocationInEditor(f, l, c, false),
+      loc,
+    );
+    renderSimDrawer(this.refs, this.latestSimResult, loc);
+  }
+
+  private syncSvPreviewHighlight(loc: UiSourceLocation | null): void {
+    if (!loc || !loc.file || loc.line <= 0) {
+      this.svProbeDecorations.clear();
+      return;
+    }
+    const base = normalizeStudioPath(loc.file).split('/').pop() ?? '';
+    if (!base) {
+      this.svProbeDecorations.clear();
+      return;
+    }
+    const marker = `// ${base}:${loc.line}`;
+    const lineCount = this.svModel.getLineCount();
+    const matchedLines: number[] = [];
+    for (let ln = 1; ln <= lineCount; ln += 1) {
+      const text = this.svModel.getLineContent(ln);
+      if (text.trimEnd().endsWith(marker)) {
+        matchedLines.push(ln);
+      }
+    }
+    if (matchedLines.length === 0) {
+      this.svProbeDecorations.clear();
+      return;
+    }
+    this.svProbeDecorations.set(
+      matchedLines.map((ln) => ({
+        range: new this.monacoApi.Range(ln, 1, ln, 1),
+        options: {
+          isWholeLine: true,
+          className: 'nsx-crossprobe-line-highlight',
+        },
+      })),
+    );
+    this.svEditor.revealLineInCenter(matchedLines[0]!);
+  }
+
+  private async executeTutorialStepAction(
+    act: TutorialStepAction,
+  ): Promise<void> {
+    if (act.kind === 'crossprobe-demo') {
+      this.switchRightView(act.rightView ?? 'diagram');
+      const activeFile = this.workspaceModels.getActiveFilePath();
+      if (activeFile) {
+        this.revealMonacoLocationInEditor(activeFile, 14, 5, false);
+        this.crossProbeStore.selectSourceLocation(activeFile, 14, 5);
+      }
+      return;
+    }
+    if (act.kind === 'run-verify') {
+      if (act.sampleId && this.refs.sampleSelect.value !== act.sampleId) {
+        this.navigationEpoch += 1;
+        this.loadSample(act.sampleId);
+        await this.refreshLiveWorkspace();
+      }
+      if (typeof act.prove === 'boolean') {
+        this.refs.verifyProveInput.checked = act.prove;
+      }
+      await this.handleVerifyClick(act.rightViewAfter);
+      return;
+    }
+    if (act.kind === 'run-sim') {
+      if (act.sampleId && this.refs.sampleSelect.value !== act.sampleId) {
+        this.navigationEpoch += 1;
+        this.loadSample(act.sampleId);
+        await this.refreshLiveWorkspace();
+      }
+      if (act.diagramKind) {
+        this.crossProbeStore.setActiveDiagramKind(act.diagramKind);
+      }
+      await this.handleSimulateClick(act.rightViewAfter);
+      return;
+    }
+    if (act.kind === 'share-demo') {
+      await this.handleShareClick();
     }
   }
 
@@ -536,15 +739,42 @@ export class NsxStudioApp {
       setActiveDrawerTab(this.refs, 'sim'),
     );
 
+    this.refs.rightTabDiagram?.addEventListener('click', () =>
+      this.switchRightView('diagram'),
+    );
+    this.refs.rightTabWaveform?.addEventListener('click', () =>
+      this.switchRightView('waveform'),
+    );
     this.refs.rightTabVisual.addEventListener('click', () =>
       this.switchRightView('visual'),
     );
     this.refs.rightTabSv.addEventListener('click', () =>
       this.switchRightView('sv'),
     );
-    this.refs.rightTabSplit.addEventListener('click', () =>
-      this.switchRightView('split'),
-    );
+  }
+
+  private getRightViewMode(): RightViewMode {
+    const attr = this.refs.rightContent.getAttribute('data-view-mode');
+    if (
+      attr === 'diagram' ||
+      attr === 'waveform' ||
+      attr === 'visual' ||
+      attr === 'sv'
+    ) {
+      return attr;
+    }
+    return 'diagram';
+  }
+
+  private revealWaveformViewIfHidden(preferred?: RightViewMode): void {
+    if (preferred) {
+      this.switchRightView(preferred);
+      return;
+    }
+    const cur = this.getRightViewMode();
+    if (cur === 'sv' || cur === 'diagram') {
+      this.switchRightView('waveform');
+    }
   }
 
   private switchRightView(mode: RightViewMode): void {
@@ -623,12 +853,17 @@ export class NsxStudioApp {
         this.workspaceModels.getModelsMap(),
         this.latestMarkers,
       );
-      renderDiagnosticsDrawer(this.refs, this.latestMarkers, {
-        onJumpToLocation: (f, l, c) =>
-          this.revealMonacoLocationInEditor(f, l, c, false),
-        onApplyFixIt: (fixits, file, versions) =>
-          this.applyFixIts(fixits, file, versions),
-      });
+      renderDiagnosticsDrawer(
+        this.refs,
+        this.latestMarkers,
+        {
+          onJumpToLocation: (f, l, c) =>
+            this.revealMonacoLocationInEditor(f, l, c, false),
+          onApplyFixIt: (fixits, file, versions) =>
+            this.applyFixIts(fixits, file, versions),
+        },
+        this.tutorial.getLocale(),
+      );
 
       this.updateDiagramsAndSvPreview(bundle.diagrams, bundle.svPreview);
       return true;
@@ -642,7 +877,7 @@ export class NsxStudioApp {
   }
 
   private updateDiagramsAndSvPreview(
-    diagrams: Partial<Record<'block' | 'fsm' | 'flow', unknown>>,
+    diagrams: Partial<Record<UiDiagramKind, unknown>>,
     svPreview: {
       ok: boolean;
       topModule: string;
@@ -652,13 +887,15 @@ export class NsxStudioApp {
     },
   ): void {
     const currentKind = this.crossProbeStore.getSnapshot().activeDiagramKind;
-    const preferredKind = diagrams[currentKind]
+    const preferredKind: UiDiagramKind = diagrams[currentKind]
       ? currentKind
-      : diagrams.fsm
-        ? 'fsm'
-        : 'block';
+      : diagrams.activity
+        ? 'activity'
+        : diagrams.fsm
+          ? 'fsm'
+          : 'block';
     this.crossProbeStore.setDiagrams(
-      diagrams as Partial<Record<'block' | 'fsm' | 'flow', UiDiagramGraphJson>>,
+      diagrams as Partial<Record<UiDiagramKind, UiDiagramGraphJson>>,
       preferredKind,
     );
     if (svPreview.ok) {
@@ -784,7 +1021,7 @@ export class NsxStudioApp {
     }
   }
 
-  async handleVerifyClick(): Promise<void> {
+  async handleVerifyClick(preferredRightView?: RightViewMode): Promise<void> {
     const rev = this.workspaceRevision;
     const files = this.workspaceModels.getVirtualFiles();
     const top = this.selectedTop;
@@ -819,8 +1056,12 @@ export class NsxStudioApp {
       if (rev !== this.workspaceRevision) {
         return;
       }
-      renderVerifyDrawer(this.refs, res, (f, l, c) =>
-        this.revealNsxLocationInEditor(f, l, c, false),
+      this.latestVerifyResult = res;
+      renderVerifyDrawer(
+        this.refs,
+        res,
+        (f, l, c) => this.revealNsxLocationInEditor(f, l, c, false),
+        this.tutorial.getLocale(),
       );
       setActiveDrawerTab(this.refs, 'verify');
       if (res.ok && res.waveform) {
@@ -828,8 +1069,14 @@ export class NsxStudioApp {
         if (typeof res.violationCycle === 'number') {
           this.crossProbeStore.setSelectedCycle(res.violationCycle);
         }
+        this.revealWaveformViewIfHidden(preferredRightView);
       } else {
         this.crossProbeStore.setWaveform(null);
+        if (preferredRightView) {
+          this.switchRightView(preferredRightView);
+        } else if (this.getRightViewMode() === 'waveform') {
+          this.switchRightView('diagram');
+        }
       }
     } catch (err) {
       this.handleActionFailure(action, err);
@@ -855,7 +1102,7 @@ export class NsxStudioApp {
     return fresh.modules;
   }
 
-  async handleSimulateClick(): Promise<void> {
+  async handleSimulateClick(preferredRightView?: RightViewMode): Promise<void> {
     const rev = this.workspaceRevision;
     const files = this.workspaceModels.getVirtualFiles();
     const top = this.selectedTop;
@@ -904,7 +1151,8 @@ export class NsxStudioApp {
       if (rev !== this.workspaceRevision) {
         return;
       }
-      renderSimDrawer(this.refs, simResult);
+      this.latestSimResult = simResult;
+      renderSimDrawer(this.refs, simResult, this.tutorial.getLocale());
       setActiveDrawerTab(this.refs, 'sim');
       if (simDebugSv.ok && simDebugSv.debugMap) {
         this.crossProbeStore.setDebugMap(
@@ -912,6 +1160,7 @@ export class NsxStudioApp {
         );
       }
       this.crossProbeStore.setWaveform(simResult.waveform);
+      this.revealWaveformViewIfHidden(preferredRightView);
     } catch (err) {
       this.handleActionFailure(action, err);
     }
@@ -923,6 +1172,7 @@ export class NsxStudioApp {
       title: this.projectTitle,
       ...(this.selectedTop ? { top: this.selectedTop } : {}),
       activeFile: this.workspaceModels.getActiveFilePath(),
+      ...(this.refs.verifyProveInput.checked ? { prove: true } : {}),
       files: this.workspaceModels.getVirtualFiles(),
     };
     const hash = await formatProjectHash(project);

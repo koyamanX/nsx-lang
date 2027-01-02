@@ -2,6 +2,7 @@
 import { normalizeStudioPath } from './intelligence/formatters.js';
 
 export type StudioAutorunAction = 'verify' | 'sim' | 'diagram' | 'analyze';
+export type StudioHashLocale = 'ja' | 'en' | 'zh';
 
 export interface SharedStudioFile {
   path: string;
@@ -14,20 +15,23 @@ export interface SharedStudioProject {
   top?: string;
   activeFile?: string;
   autorun?: StudioAutorunAction;
+  prove?: boolean;
   files: Array<{ path: string; content: string }>;
 }
 
 export type ParsedStudioHash =
-  | { kind: 'none' }
+  | { kind: 'none'; locale?: StudioHashLocale }
   | {
       kind: 'project';
       project: SharedStudioProject;
       autorun?: StudioAutorunAction;
+      locale?: StudioHashLocale;
     }
   | {
       kind: 'sample';
       sampleId: string;
       autorun?: StudioAutorunAction;
+      locale?: StudioHashLocale;
     }
   | { kind: 'error'; message: string };
 
@@ -184,6 +188,7 @@ function validateSharedProject(raw: unknown): SharedStudioProject {
       ? { activeFile: rec['activeFile'] }
       : {}),
     ...(autorun ? { autorun } : {}),
+    ...(typeof rec['prove'] === 'boolean' ? { prove: rec['prove'] } : {}),
     files,
   };
 }
@@ -234,6 +239,19 @@ function parseHashParams(hash: string): Map<string, string> {
   return params;
 }
 
+function parseHashLocale(raw: string | undefined): StudioHashLocale | undefined {
+  const low = raw?.trim().toLowerCase();
+  if (low === 'ja' || low === 'en' || low === 'zh') return low;
+  return undefined;
+}
+
+function parseHashProve(raw: string | undefined): boolean | undefined {
+  const low = raw?.trim().toLowerCase();
+  if (low === 'true' || low === '1') return true;
+  if (low === 'false' || low === '0') return false;
+  return undefined;
+}
+
 export async function parseStudioLocationHash(
   hash: string,
 ): Promise<ParsedStudioHash> {
@@ -243,14 +261,22 @@ export async function parseStudioLocationHash(
       return { kind: 'none' };
     }
     const explicitAutorun = parseAutorunAction(params.get('autorun'));
+    const locale = parseHashLocale(params.get('lang'));
+    const explicitProve = parseHashProve(params.get('prove'));
     const projectPayload = params.get('project');
     if (projectPayload !== undefined) {
       const project = await decodeProjectPayload(projectPayload);
       const autorun = explicitAutorun ?? project.autorun;
+      const prove = explicitProve ?? project.prove;
       return {
         kind: 'project',
-        project: autorun ? { ...project, autorun } : project,
+        project: {
+          ...project,
+          ...(autorun ? { autorun } : {}),
+          ...(typeof prove === 'boolean' ? { prove } : {}),
+        },
         ...(autorun ? { autorun } : {}),
+        ...(locale ? { locale } : {}),
       };
     }
     const sampleId = params.get('sample');
@@ -259,9 +285,10 @@ export async function parseStudioLocationHash(
         kind: 'sample',
         sampleId,
         ...(explicitAutorun ? { autorun: explicitAutorun } : {}),
+        ...(locale ? { locale } : {}),
       };
     }
-    return { kind: 'none' };
+    return { kind: 'none', ...(locale ? { locale } : {}) };
   } catch (err) {
     return {
       kind: 'error',

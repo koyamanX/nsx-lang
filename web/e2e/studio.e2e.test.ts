@@ -142,9 +142,14 @@ describe('NSX Web Studio 1.0 Serverless Playwright E2E', () => {
         timeout: 30000,
       });
 
-      // 1. Default sample renders Monaco + Diagram SVG + -O0 SystemVerilog preview
+      // 1. Default sample renders Monaco + Activity Flowchart SVG (no Split View tab) + -O0 SystemVerilog preview
       await page.locator('[data-testid="monaco-editor"] .monaco-editor').waitFor();
-      await page.locator('[data-nsx-pane="diagram"] svg [data-node-id]').first().waitFor();
+      assert.equal(await page.locator('[data-testid="tab-split-view"]').count(), 0);
+      assert.equal(await page.locator('#nsx-right-content').getAttribute('data-view-mode'), 'diagram');
+      await page.locator('[data-nsx-pane="diagram"] svg[data-diagram-kind="activity"] [data-node-kind="activity_decision"]').first().waitFor();
+      await page.locator('[data-nsx-pane="diagram"] svg[data-diagram-kind="activity"] [data-node-kind="activity_fork"]').first().waitFor();
+      await page.locator('[data-nsx-pane="diagram"] svg[data-diagram-kind="activity"] [data-node-kind="activity_reg"]').first().waitFor();
+      await page.click('[data-testid="tab-sv-preview"]');
       await page.waitForFunction(() => {
         const svStatus = document.querySelector('[data-testid="sv-status"]')?.textContent ?? '';
         const svLines = (
@@ -170,8 +175,9 @@ describe('NSX Web Studio 1.0 Serverless Playwright E2E', () => {
       const violationLines = await page.locator('[data-nsx-pane="waveform"] svg .nsx-wave-violation-line').count();
       assert.ok(violationLines >= 1, 'Expected red violation cycle marker in counterexample waveform');
 
-      // 3. Select fsm-uart and click Simulate -> _display console + FSM enum state labels
+      // 3. Select fsm-uart, inspect SV enum, and click Simulate -> _display console + FSM enum state labels
       await page.selectOption('[data-testid="sample-select"]', 'fsm-uart');
+      await page.click('[data-testid="tab-sv-preview"]');
       await page.waitForFunction(() => {
         const svLines = (
           document.querySelector('[data-testid="sv-editor"]')?.textContent ?? ''
@@ -193,7 +199,8 @@ describe('NSX Web Studio 1.0 Serverless Playwright E2E', () => {
       assert.ok(waveSvgText?.includes('TX_START'), 'Expected TX_START enum state in waveform');
       assert.ok(waveSvgText?.includes('TX_DATA'), 'Expected TX_DATA enum state in waveform');
 
-      // 4. 3-way cross-probe: switch to FSM diagram view, click TX_START node & FSM waveform row
+      // 4. 3-way cross-probe: switch to Diagram & Wave ('visual'), select FSM diagram, click TX_START node & FSM waveform row
+      await page.click('[data-testid="tab-visual"]');
       await page.click('[data-toolbar-action="set-kind"][data-diagram-kind="fsm"]');
       const txStartNode = page
         .locator('[data-nsx-pane="diagram"] svg [data-node-id]')
@@ -344,6 +351,77 @@ describe('NSX Web Studio 1.0 Serverless Playwright E2E', () => {
         ).replace(/\u00a0/g, ' ');
         return lines.includes('y = a;');
       });
+
+      assert.deepEqual(telemetry.externalRequests, []);
+      assert.deepEqual(telemetry.pageErrors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it('auto-displays How-to-Use Tutorial Guide on bare launch, supports step execution, and switches Tutorial Mode', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: 'ja-JP',
+    });
+    const page = await context.newPage();
+    const telemetry = attachOfflineAndErrorGuards(page, baseUrl);
+
+    try {
+      await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+      await page.locator('[data-testid="engine-state"][data-state="ready"]').waitFor({
+        timeout: 30000,
+      });
+
+      // 1. Bare launch opens How-to-Use Quickstart Tour automatically in JA (6 steps)
+      const tutorialBar = page.locator('[data-testid="tutorial-bar"]');
+      await tutorialBar.waitFor({ state: 'visible' });
+      const stepBadge = await page.locator('[data-testid="tutorial-step-badge"]').textContent();
+      assert.ok(stepBadge?.includes('1 / 6'), `Expected step 1 / 6, got: ${stepBadge}`);
+      assert.equal(await page.locator('#nsx-right-content').getAttribute('data-view-mode'), 'diagram');
+
+      // 2. Step 2 automatically transitions right view to -O0 SystemVerilog ('sv')
+      await page.click('[data-testid="btn-tutorial-next"]');
+      const step2Badge = await page.locator('[data-testid="tutorial-step-badge"]').textContent();
+      assert.ok(step2Badge?.includes('2 / 6'), `Expected step 2 / 6, got: ${step2Badge}`);
+      assert.equal(await page.locator('#nsx-right-content').getAttribute('data-view-mode'), 'sv');
+
+      // 3. While viewing 'sv', running Simulate automatically transitions to 'waveform' view!
+      await page.click('[data-testid="btn-simulate"]');
+      await page.waitForFunction(() => {
+        const badge = document.querySelector('[data-testid="sim-status-badge"]');
+        return badge?.textContent?.trim() === 'PASSED';
+      });
+      assert.equal(await page.locator('#nsx-right-content').getAttribute('data-view-mode'), 'waveform');
+
+      // 4. Step 3 explains SMT formal verification and runs unbounded proof (PROVED)
+      await page.click('[data-testid="btn-tutorial-next"]');
+      const step3Badge = await page.locator('[data-testid="tutorial-step-badge"]').textContent();
+      assert.ok(step3Badge?.includes('3 / 6'), `Expected step 3 / 6, got: ${step3Badge}`);
+      await page.click('[data-testid="btn-tutorial-action"]');
+      await page.waitForFunction(() => {
+        const badge = document.querySelector('[data-testid="verify-verdict-badge"]');
+        return badge?.textContent?.trim() === 'PROVED';
+      });
+
+      // 5. Switch Tutorial Mode to NSX Basics Hands-On (6 lessons starting with Lesson 0 Hello World) and jump to FSM LED
+      await page.selectOption('[data-testid="tutorial-mode-select"]', 'nsx-basics');
+      const basicsBadge = await page.locator('[data-testid="tutorial-step-badge"]').textContent();
+      assert.ok(basicsBadge?.includes('1 / 6'), `Expected lesson 1 / 6, got: ${basicsBadge}`);
+      await page.waitForFunction(() => {
+        const sampleSel = document.querySelector<HTMLSelectElement>('[data-testid="sample-select"]');
+        return sampleSel?.value === 'hello-blink';
+      });
+      assert.equal(await page.locator('#nsx-right-content').getAttribute('data-view-mode'), 'diagram');
+      await page.click('[data-testid="tutorial-step-dot-4"]');
+      await page.waitForFunction(() => {
+        const sampleSel = document.querySelector<HTMLSelectElement>('[data-testid="sample-select"]');
+        return sampleSel?.value === 'led-mode-fsm';
+      });
+
+      // 6. Close tutorial guide -> switches mode to 'off'
+      await page.click('[data-testid="btn-tutorial-close"]');
+      assert.equal(await tutorialBar.isHidden(), true);
 
       assert.deepEqual(telemetry.externalRequests, []);
       assert.deepEqual(telemetry.pageErrors, []);
