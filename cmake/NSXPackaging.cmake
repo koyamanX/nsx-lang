@@ -1,5 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 if(NOT NSX_EMBED_BUILD_PATHS)
+  set(_nsx_shared_sdk_targets "")
+  foreach(_nsx_sdk_tgt IN ITEMS LLVMSupport MLIRIR CIRCTHW)
+    if(TARGET ${_nsx_sdk_tgt})
+      get_target_property(_nsx_sdk_tgt_type ${_nsx_sdk_tgt} TYPE)
+      if(_nsx_sdk_tgt_type STREQUAL "SHARED_LIBRARY")
+        list(APPEND _nsx_shared_sdk_targets "${_nsx_sdk_tgt}")
+      endif()
+    endif()
+  endforeach()
+  if(LLVM_ENABLE_SHARED_LIBS OR _nsx_shared_sdk_targets)
+    message(FATAL_ERROR
+      "NSX_EMBED_BUILD_PATHS is OFF (redistributable package mode), but the selected "
+      "CIRCT/MLIR/LLVM SDK in '${CIRCT_DIR}' was built with shared libraries "
+      "(${_nsx_shared_sdk_targets}). Stripping RPATH against a shared SDK produces "
+      "packaged binaries that fail to start on clean systems with missing libLLVM/libMLIR/libCIRCT .so errors. "
+      "Pass -DCMAKE_PREFIX_PATH=<path-to-circt-full-static> (e.g. circt-full-static-linux-x64.tar.gz), "
+      "or keep -DNSX_EMBED_BUILD_PATHS=ON for local development builds.")
+  endif()
+
   foreach(_nsx_tgt IN ITEMS nsx nsxc nsx-opt nsxd)
     if(TARGET ${_nsx_tgt})
       set_target_properties(${_nsx_tgt} PROPERTIES
@@ -21,6 +40,24 @@ if(NSX_BUNDLE_FIRTOOL)
     message(FATAL_ERROR
       "NSX_BUNDLE_FIRTOOL is ON but firtool executable could not be found. "
       "Set NSX_BUNDLE_FIRTOOL_PATH or ensure firtool is available in CIRCT SDK / PATH.")
+  endif()
+  if(NOT NSX_EMBED_BUILD_PATHS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(_nsx_readelf_exe NAMES readelf eu-readelf)
+    if(_nsx_readelf_exe)
+      execute_process(
+        COMMAND "${_nsx_readelf_exe}" -d "${_nsx_firtool_to_bundle}"
+        OUTPUT_VARIABLE _nsx_firtool_dyn
+        ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+      )
+      if(_nsx_firtool_dyn MATCHES "\\(NEEDED\\)[^\n]*\\[(lib(LLVM|MLIR|CIRCT|z3)[^]]*\\.so[^]]*)\\]")
+        message(FATAL_ERROR
+          "NSX_BUNDLE_FIRTOOL is ON with NSX_EMBED_BUILD_PATHS=OFF, but '${_nsx_firtool_to_bundle}' "
+          "dynamically links non-base library '${CMAKE_MATCH_1}', which will be missing on clean "
+          "target systems (and is not scanned by CPack shlibdeps for prebuilt PROGRAMS). "
+          "Pass -DNSX_BUNDLE_FIRTOOL_PATH=<path-to-standalone-firtool> from firrtl-bin-linux-x64.tar.gz.")
+      endif()
+    endif()
   endif()
   install(PROGRAMS "${_nsx_firtool_to_bundle}"
     DESTINATION "${CMAKE_INSTALL_BINDIR}"

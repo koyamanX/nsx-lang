@@ -39,9 +39,9 @@ module NSX_8_7_004 {
   action step = init
 
   val sampleElems: List[Vec4] = [
-    fromIntUnsigned(4, 3),
-    fromIntUnsigned(4, 7),
-    fromIntUnsigned(4, 12),
+    fromNat(4, 3),
+    fromNat(4, 7),
+    fromNat(4, 12),
   ]
 
   val nsx_8_7_004_inv = {
