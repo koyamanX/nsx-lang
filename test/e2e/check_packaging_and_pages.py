@@ -638,26 +638,36 @@ def verify_repo_pages_and_workflow_configs(repo_root: Path) -> None:
         expected_n = len(build_pages_site.EXPECTED_DOC_HTMLS)
         assert pages == expected_n and links == expected_n
 
-        # Version gating guard: v1.0.x hides RISC-V/patterns/stdlib (54 pages); v1.1+ exposes them (63 pages).
+        # Version gating guard: v1.0.x hides Modern NSX/RISC-V/patterns (54 pages); v1.1+ exposes them (84 pages) while keeping stdlib unpublished.
         assert len(build_pages_site.expected_doc_htmls_for_version("1.0.0")) == 54
-        assert len(build_pages_site.expected_doc_htmls_for_version("1.1.0")) == 63
-        leaked_riscv = site / "tutorial" / "riscv" / "index.html"
-        saved_riscv = leaked_riscv.read_text(encoding="utf-8") if leaked_riscv.is_file() else None
-        leaked_riscv.parent.mkdir(parents=True, exist_ok=True)
-        leaked_riscv.write_text("<html><body>leaked</body></html>\n", encoding="utf-8")
+        v1_1_htmls = build_pages_site.expected_doc_htmls_for_version("1.1.0")
+        assert len(v1_1_htmls) == 84
+        assert "stdlib/index.html" not in v1_1_htmls
         leaked_caught = False
         try:
             build_pages_site.verify_assembled_site(site, "/nsx-lang/", doc_version="1.0.0")
         except AssertionError as exc:
-            assert "tutorial/riscv/index.html" in str(exc), f"Unexpected leak error: {exc}"
+            assert "Unexpected HTML page emitted for version '1.0.0'" in str(exc), (
+                f"Unexpected leak error: {exc}"
+            )
             leaked_caught = True
-        finally:
-            if saved_riscv is not None:
-                leaked_riscv.write_text(saved_riscv, encoding="utf-8")
-            else:
-                leaked_riscv.unlink(missing_ok=True)
         if not leaked_caught:
             raise AssertionError("verify_assembled_site failed to reject v1.1-only page on 1.0.0")
+
+        # Unpublished stdlib guard: stdlib/index.html MUST be rejected even on v1.1.0.
+        leaked_stdlib = site / "stdlib" / "index.html"
+        leaked_stdlib.parent.mkdir(parents=True, exist_ok=True)
+        leaked_stdlib.write_text("<html><body>leaked stdlib</body></html>\n", encoding="utf-8")
+        stdlib_caught = False
+        try:
+            build_pages_site.verify_assembled_site(site, "/nsx-lang/", doc_version="1.1.0")
+        except AssertionError as exc:
+            assert "stdlib/index.html" in str(exc), f"Unexpected stdlib leak error: {exc}"
+            stdlib_caught = True
+        finally:
+            leaked_stdlib.unlink(missing_ok=True)
+        if not stdlib_caught:
+            raise AssertionError("verify_assembled_site failed to reject unpublished stdlib page on 1.1.0")
 
         # Regression guard: '../studio/' on root index.html escapes '/nsx-lang/' and MUST fail!
         (site / "index.html").write_text(

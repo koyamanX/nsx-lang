@@ -1,6 +1,6 @@
 {
   "name": "@nsx/ui",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Shared NSX interactive diagram renderer, 4-state waveform viewer, and 3-way cross-probing frontend components for VS Code and Web Studio",
   "license": "Apache-2.0",
   "type": "module",

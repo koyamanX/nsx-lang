@@ -2,7 +2,7 @@
   "name": "vscode-nsx",
   "displayName": "NSX Hardware Description Language",
   "description": "Syntax highlighting, nsxd language server, CodeLens verification & simulation, and interactive Diagram & 4-state Waveform viewers for NSX",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "nsx-lang",
   "license": "Apache-2.0",
   "repository": {

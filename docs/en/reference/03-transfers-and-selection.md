@@ -45,6 +45,7 @@ ram[waddr] := wdata;       // Synchronous memory write
 | `any { c1: s1 c2: s2 else: s3 }` | **Parallel independent guards** (`else:` when all false) | Mutually exclusive / one-hot decoders without priority cascade delay |
 
 - **Multi-bit guard semantics**: `if (x)` tests non-zero (`x != 0`), whereas `alt` / `any` guards test the LSB (`x[0]`, `NSX-3.3-004`). Always write explicit 1-bit comparisons (e.g., `mode == 2'd1` or `|mask`) for multi-bit values.
+- **Modern NSX `match` & `#[exhaustive] match` (`NSX-8.4`)**: Under `edition = "1.1"`, `match (target) { P1 : stmt1, P2 | P3 : stmt2, _ : default }` works as both statement and expression with `Enum::V`, `lo ..= hi` ranges, `?` don't-care bit literals, tuples `(a, b)`, and a required trailing `_`. Disjoint arms lower to parallel `any`; overlapping arms lower to source-order `alt`. Prefixing `#[exhaustive]` checks complete value coverage at compile time (`E4032`).
 
 ### Idiomatic Pattern: `func_self` + Single Bottom `alt` Aggregator
 

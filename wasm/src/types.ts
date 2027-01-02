@@ -83,6 +83,7 @@ export interface NsxDiagnostic {
 // ============================================================================
 
 export type CompatOption = 'nsx' | 'strict' | 'nsl';
+export type EditionOption = '1.0' | '1.1';
 export type CompileTargetOption = 'synth' | 'sim';
 export type ClockEdgeOption = 'rising' | 'falling';
 export type ResetPolarityOption = 'active-high' | 'active-low';
@@ -92,6 +93,7 @@ export type OptLevelOption = '0' | '1' | '2' | 'O0' | 'O1' | 'O2';
 export interface CommonCompileOptions {
   top?: string;
   compat?: CompatOption;
+  edition?: EditionOption;
   target?: CompileTargetOption;
   clockEdge?: ClockEdgeOption;
   resetPolarity?: ResetPolarityOption;

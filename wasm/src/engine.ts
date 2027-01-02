@@ -178,6 +178,7 @@ function buildCommonOptionsPayload(
   const scalarKeys: Array<keyof CommonCompileOptions> = [
     'top',
     'compat',
+    'edition',
     'target',
     'clockEdge',
     'resetPolarity',

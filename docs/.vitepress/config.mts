@@ -56,8 +56,14 @@ export default defineConfig({
   ignoreDeadLinks: false,
   cleanUrls: false,
   srcExclude: showV1_1Docs
-    ? []
-    : ['**/tutorial/riscv/**', '**/patterns/**', '**/stdlib/**'],
+    ? ['**/stdlib/**']
+    : [
+        '**/tutorial/modern-nsx/**',
+        '**/tutorial/riscv/**',
+        '**/patterns/**',
+        '**/stdlib/**',
+        '**/reference/09-modern-nsx.md',
+      ],
   head: [['script', {}, buildAutoLocaleHeadScript(pagesBase)]],
   locales: buildLocalesConfig(docVersionRaw, process.env.NSX_DOC_VERSIONS),
   vite: {

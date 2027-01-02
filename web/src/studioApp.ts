@@ -84,6 +84,7 @@ const CUSTOM_PROJECT_OPTION = '__custom__';
 export interface StudioCoordinatorLike {
   initEngine(): Promise<string>;
   getVersion(): string;
+  setEdition?(edition: '1.0' | '1.1'): void;
   cancelLiveRefresh(): void;
   cancelActiveAction(): void;
   analyzeModules(
@@ -183,6 +184,7 @@ export class NsxStudioApp {
   private analysisRevision = -1;
   private latestMarkers: FormattedMarkerDescriptor[] = [];
   private selectedTop = '';
+  private selectedEdition: '1.0' | '1.1' = '1.0';
   private projectTitle = 'NSX Web Studio Project';
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -423,6 +425,8 @@ export class NsxStudioApp {
 
     this.projectTitle = project.title ?? 'NSX Web Studio Project';
     this.selectedTop = project.top ?? '';
+    this.selectedEdition = project.edition === '1.1' ? '1.1' : '1.0';
+    this.coordinator.setEdition?.(this.selectedEdition);
     if (markCustom) {
       this.refs.sampleSelect.value = CUSTOM_PROJECT_OPTION;
       this.refs.verifyBoundInput.value = '10';
@@ -1172,6 +1176,7 @@ export class NsxStudioApp {
       title: this.projectTitle,
       ...(this.selectedTop ? { top: this.selectedTop } : {}),
       activeFile: this.workspaceModels.getActiveFilePath(),
+      ...(this.selectedEdition === '1.1' ? { edition: '1.1' } : {}),
       ...(this.refs.verifyProveInput.checked ? { prove: true } : {}),
       files: this.workspaceModels.getVirtualFiles(),
     };

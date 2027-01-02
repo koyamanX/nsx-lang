@@ -1088,4 +1088,54 @@ describe('Review regression guards: prove payload, autorun diagram, locale/hash 
     assert.equal(doc.getElementById('nsx-tutorial-bar')?.hidden, false);
     assert.ok(doc.getElementById('nsx-tutorial-step-badge')?.textContent.includes('2 / 6'));
   });
+
+  it('round-trips edition: 1.1 in #project payloads, forwards setEdition to coordinator, and preserves edition on Share', async () => {
+    const payload = await encodeProjectPayload({
+      v: 1,
+      title: 'Modern NSX Demo',
+      top: 'Top11',
+      activeFile: 'src/Top11.nsx',
+      edition: '1.1',
+      prove: true,
+      files: [
+        {
+          path: 'src/Top11.nsx',
+          content:
+            'declare Top11 { input bit<4> a; output bit<4> y; }\nmodule Top11 { y = a; }\n',
+        },
+      ],
+    });
+    const parsed = await parseStudioLocationHash(`#project=${payload}`);
+    assert.equal(parsed.kind, 'project');
+    if (parsed.kind === 'project') {
+      assert.equal(parsed.project.edition, '1.1');
+    }
+
+    const observedEditions: Array<'1.0' | '1.1'> = [];
+    const baseCoord = createStubCoordinator();
+    const coord = {
+      ...baseCoord,
+      setEdition(ed: '1.0' | '1.1') {
+        observedEditions.push(ed);
+      },
+    };
+    const doc = new FakeDocument();
+    const harness = createFakeMonacoHarness();
+    const win = createFakeWindow(`#project=${payload}`);
+    const app = new NsxStudioApp(doc as unknown as Document, harness.monacoApi, {
+      coordinator: coord,
+      windowTarget: win,
+      mountVisual: noopMountVisual,
+    });
+    await app.start();
+    await flushMicrotasks();
+
+    assert.deepEqual(observedEditions, ['1.1']);
+    await app.handleShareClick();
+    const reshared = await parseStudioLocationHash(win.location.hash);
+    assert.equal(reshared.kind, 'project');
+    if (reshared.kind === 'project') {
+      assert.equal(reshared.project.edition, '1.1');
+    }
+  });
 });

@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# nsx-lang — NSX 1.0
+# nsx-lang — NSX 1.1
 
 **動作主体で書く、形式検証・AIネイティブ HDL（Next Synthesis eXtended）**
 
-従来の「レジスタ主体」から **「動作主体」の単相同期設計** へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。
+従来の「レジスタ主体」から **「動作主体」の単相同期設計** へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。従来の NSX / NSL 構文との完全互換を保ちつつ、**モダン NSX** では `bit<W>`・`enum`・`#[exhaustive] match`・`const func`・`const if`/`const for`・ジェネリクス＆プロトコル適合・`pub`/`import` パッケージ・純粋 NSL 出力（`--emit-nsl`）を提供します。
 
 - **公式ドキュメント & チュートリアル**: https://koyamanx.github.io/nsx-lang/ （ソース: [docs/](docs/)）
 - **ゼロインストール NSX Web Studio**: https://koyamanx.github.io/nsx-lang/studio/ （ソース: [web/](web/)）
@@ -98,30 +98,30 @@ module TbSaturatingCounter {
 - **Linux（`x86_64`）**
   ```sh
   # Ubuntu / Debian (.deb)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.deb
-  sudo apt install ./nsx-1.0.0-linux-x86_64.deb
+  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
+  sudo apt install ./nsx-1.1.0-linux-x86_64.deb
 
   # Fedora / RHEL / Rocky Linux (.rpm)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.rpm
-  sudo dnf install ./nsx-1.0.0-linux-x86_64.rpm
+  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
+  sudo dnf install ./nsx-1.1.0-linux-x86_64.rpm
 
   # 任意の Linux (.tar.gz)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.tar.gz
-  mkdir -p ~/.local && tar -xzf nsx-1.0.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
+  mkdir -p ~/.local && tar -xzf nsx-1.1.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
   export PATH="$HOME/.local/bin:$PATH"
   ```
 - **macOS（Apple Silicon / `arm64`）**
   ```sh
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-macos-arm64.tar.gz
-  mkdir -p ~/.local && tar -xzf nsx-1.0.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
+  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
+  mkdir -p ~/.local && tar -xzf nsx-1.1.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
   export PATH="$HOME/.local/bin:$PATH"
   ```
 - **Windows（`x86_64` / PowerShell）**
   ```powershell
-  Invoke-WebRequest -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-windows-x86_64.zip" -OutFile "nsx-1.0.0-windows-x86_64.zip"
-  Expand-Archive -Path "nsx-1.0.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
+  Invoke-WebRequest -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" -OutFile "nsx-1.1.0-windows-x86_64.zip"
+  Expand-Archive -Path "nsx-1.1.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
   New-Item -ItemType Directory -Force -Path "$HOME\nsx" | Out-Null
-  Copy-Item -Path "$HOME\nsx-temp\nsx-1.0.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
+  Copy-Item -Path "$HOME\nsx-temp\nsx-1.1.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
   Remove-Item "$HOME\nsx-temp" -Recurse -Force
   $env:Path = "$HOME\nsx\bin;$env:Path"
   ```
@@ -130,7 +130,7 @@ module TbSaturatingCounter {
 
 同梱の Language Server **`nsxd`** により、リアルタイム診断・Lint 警告・解決済みビット幅ホバー・定義ジャンプ・参照検索・シンボルリネーム・コード整形（`nsx fmt`）を利用できます。
 
-- **VS Code（`vscode-nsx`）**: `curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/vscode-nsx-1.0.0.vsix && code --install-extension ./vscode-nsx-1.0.0.vsix`
+- **VS Code（`vscode-nsx`）**: `curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix && code --install-extension ./vscode-nsx-1.1.0.vsix`
 - **Neovim（`lazy.nvim` + Neovim 0.11+）**: `dir = "/usr/share/nsx/editors/vim"`（`.tar.gz` 展開時は `~/.local/share/nsx/editors/vim`）を指定し、`vim.lsp.config("nsxd", { cmd = { "nsxd", "--stdio" }, filetypes = { "nsx" }, root_markers = { "nsx.toml", ".git" } })` を有効化（詳細: [editors/vim/README.md](editors/vim/README.md)）
 - **Vim**: `mkdir -p ~/.vim/pack/nsx/start && ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx`
 - **Emacs**: `/usr/share/nsx/editors/emacs` の `nsx-mode.el` を読み込み `eglot-ensure` と連携（詳細: [editors/emacs/README.md](editors/emacs/README.md)）
@@ -439,7 +439,7 @@ circt-verilog --parse-only build/Acc.sv
 
 # ドキュメント内全コードブロック & パッケージング/Pages 構成の E2E 検査
 python3 test/e2e/check_docs.py --nsx build/nsx --nsxc build/nsxc --skip-dist
-python3 test/e2e/check_packaging_and_pages.py --build-dir build --expected-version 1.0.0
+python3 test/e2e/check_packaging_and_pages.py --build-dir build --expected-version 1.1.0
 ```
 
 ### 2. 言語仕様・CLI 適合試験スイート（1,431 ケース）と形式検証・RTM 検査
