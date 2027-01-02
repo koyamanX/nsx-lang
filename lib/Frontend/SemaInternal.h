@@ -134,6 +134,8 @@ struct SymbolEntry {
   bool hasSimReset = true;
   bool powerOnZero = false;
   bool isFsmState = false;
+  bool isProcActive = false;
+  bool isProcFormalReg = false;
   bool funcHasBody = false;
   bool procHasBody = false;
   bool stateHasBody = false;
@@ -161,6 +163,7 @@ struct RawGuardedStmt {
   std::vector<CondTerm> conds;
   GuardPathKey pathKey;
   bool dead = false;
+  bool isProcFormalWrite = false;
   const ExprAST *rhs = nullptr;
   unsigned rhsScopeId = 0;
   SourceLoc loc;
@@ -239,6 +242,32 @@ struct PureConstVal {
   double realVal = 0.0;
 };
 
+struct PureConstOpt {
+  bool has = false;
+  PureConstVal val{};
+  PureConstOpt() = default;
+  PureConstOpt(std::nullopt_t /*unused*/) {}   // NOLINT(*-explicit-conversions)
+  PureConstOpt(PureConstVal v)                 // NOLINT(*-explicit-conversions)
+      : has(true), val(std::move(v)) {}
+  explicit operator bool() const { return has; }
+  bool has_value() const { return has; }
+  const PureConstVal *operator->() const { return &val; }
+  const PureConstVal &operator*() const { return val; }
+};
+
+struct PureIntOpt {
+  bool has = false;
+  FeAPInt val = FeAPInt(256, 0);
+  PureIntOpt() = default;
+  PureIntOpt(std::nullopt_t /*unused*/) {}     // NOLINT(*-explicit-conversions)
+  PureIntOpt(FeAPInt v)                        // NOLINT(*-explicit-conversions)
+      : has(true), val(std::move(v)) {}
+  explicit operator bool() const { return has; }
+  bool has_value() const { return has; }
+  const FeAPInt *operator->() const { return &val; }
+  const FeAPInt &operator*() const { return val; }
+};
+
 struct ResolvedStructElem {
   bool matched = false;
   bool valid = false;
@@ -257,10 +286,10 @@ struct NonFuncCallInfo {
 // Shared constant/AST equivalence helpers (SemaConstEval.cpp)
 bool exprHasParseError(const ExprAST *e);
 bool exprContainsStringLit(const ExprAST *e);
-std::optional<PureConstVal> evalPureConstExpr(
+PureConstOpt evalPureConstExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
-std::optional<FeAPInt> evalPureIntExpr(
+PureIntOpt evalPureIntExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, std::optional<int32_t>> *params = nullptr);
 void decodeNamedBitsDigits(unsigned rawWidth, int radix,
@@ -501,6 +530,7 @@ private:
   FsmOwner currentRegionOwner_ = FsmOwner::Module;
   std::map<std::string, ProcRuntimeInfo> procs_;
   std::vector<std::string> procOrder_;
+  std::unordered_map<std::string, std::string> procFormalOwner_;
   std::vector<SeqStepFFInfo> seqStepFFs_;
   std::vector<ProcWaitFFInfo> procWaitFFs_;
   SeqScopeCtx *activeSeqCtx_ = nullptr;
@@ -562,6 +592,15 @@ private:
            decl_.hasParseError;
   }
 
+  bool isEdition11Strict(unsigned scopeId) const {
+    const ModuleAST *m =
+        (scopeId < scopes_.size() && scopes_[scopeId].mod)
+            ? scopes_[scopeId].mod
+            : &mod_;
+    return m->edition == LanguageEdition::V1_1 &&
+           config_.compatMode != CompatMode::Nsl;
+  }
+
   bool isIndexingScope(unsigned scopeId) const {
     return index_ != nullptr && scopeId == indexingScopeId_;
   }
@@ -602,6 +641,7 @@ private:
   // Top-level phases orchestrated by run()
   void registerTopScopeAndPorts(CoreModule &out);
   void checkWriteConflicts();
+  void checkProcFormalRegOwnership();
   void buildFuncDrives(
       std::unordered_map<std::string, std::vector<CoreGuardedValue>> &funcDrives);
   void prepareOutputShadowsAndSortWires(
@@ -714,6 +754,9 @@ private:
                                unsigned depth, unsigned wordW,
                                SymbolEntry &entry);
   void registerProcNameDecl(const DeclItemAST &d, unsigned scopeId);
+  void bindProcFormalReg(const std::string &pnFq, const std::string &pn,
+                         const std::string &procName, const SourceLoc &ploc,
+                         unsigned scopeId);
   std::vector<std::string> collectProcFormalRegs(const ControlPortDeclAST &pr,
                                                  unsigned scopeId);
   void registerStateNameDecl(const DeclItemAST &d, unsigned scopeId);
@@ -1001,6 +1044,9 @@ private:
                          const GuardPathKey &pathKey, bool isDeadBranch);
 
   // Statements & variable elaboration (SemaStmt.cpp)
+  void addWholeStructWireCombWrite(const std::string &targetFq,
+                                   const SymbolEntry &sym,
+                                   const RawGuardedStmt &gs);
   void addCombOrInoutWrite(const std::string &targetFq, RawGuardedStmt gs);
   void freezeCondStack(std::vector<CondTerm> &conds, const SourceLoc &loc);
   std::shared_ptr<CoreExpr> makeVarSliceSplice(

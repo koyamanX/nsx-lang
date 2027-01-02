@@ -1,0 +1,17 @@
+struct BadDefaultOrder<T = bit<8>, U> {
+    T first;
+    U second;
+};
+
+declare Top {
+    input a[8];
+    output y[8];
+}
+
+module Top {
+    y = a;
+}
+
+// SPEC: NSX-8.9-001, EBNF-112
+// EDITION: 1.1
+// EXPECT: reject

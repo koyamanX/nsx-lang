@@ -3,7 +3,7 @@
 layout: home
 
 hero:
-  name: "NSX 1.0"
+  name: "NSX 1.1"
   text: "Behavior-Centric, Formal-First & AI-Native HDL"
   tagline: "Move from register-centric boilerplate to behavior-centric, single-phase synchronous design—keep 100% cycle accuracy, prove safety with zero testbenches, and emit clean, readable SystemVerilog."
   actions:
@@ -24,12 +24,12 @@ features:
   - title: "4-State Sim & 3-View Diagrams"
     details: "Includes a built-in 4-state (0/1/X/Z) cycle simulator plus block, FSM, and procedure flow diagrams, linked by 3-way cross-probing across source code, circuit diagrams, and waveforms."
   - title: "Spec-Embedded AI-Native MCP"
-    details: "Embeds all 898 language spec rules and compliance tests into the binary (nsx mcp). Concise behavior-centric syntax plus spec-linked JSON diagnostics let AI agents design and self-repair without hallucination."
+    details: "Embeds all 968 language spec rules and compliance tests into the binary (nsx mcp). Concise behavior-centric syntax plus spec-linked JSON diagnostics let AI agents design and self-repair without hallucination."
   - title: "Fast Single-Binary Design Loop"
     details: "Unifies formatting, syntax checks, lint, formal proofs, coverage testing, and pre-synthesis area/depth (PPA) estimation into one fast CLI with zero external EDA startup wait."
 ---
 
-## Experience NSX 1.0 in One Click
+## Experience NSX 1.1 in One Click
 
 This example is an **8-bit Saturating Counter**—a common building block in audio/image clamping and performance counters that stops and holds at **`255` (`0xFF`)** instead of wrapping back to `0` on overflow.
 
@@ -91,7 +91,7 @@ module TbSaturatingCounter {
 ```
 :::
 
-<StudioLink target="home-quickstart" title="NSX 1.0 Quickstart: 8-bit Saturating Counter" top="SaturatingCounter" autorun="diagram" />
+<StudioLink target="home-quickstart" title="NSX 1.1 Quickstart: 8-bit Saturating Counter" top="SaturatingCounter" autorun="diagram" />
 
 ::: details New to HDLs (Hardware Description Languages)? Quick Guide for Software Engineers
 Circuits don't execute top-to-bottom—**every element runs in parallel on a single reference clock** (**single-phase synchronous**). Because NSX writes hardware in terms of "**which operations to trigger**" (**behavior-centric**), these 4 points let you read the code immediately:
@@ -104,23 +104,23 @@ Circuits don't execute top-to-bottom—**every element runs in parallel on a sin
 
 ## Installation {#installation}
 
-Download the prebuilt release package for your OS from [GitHub Releases](https://github.com/koyamanX/nsx-lang/releases). Every package bundles `nsx`, `nsxc`, `nsxd` (LSP server), `firtool`, the `nsx-std` standard library (`share/nsx/stdlib/`), and editor plugins for Vim / Neovim / Emacs (`share/nsx/editors/`).
+Download the prebuilt release package for your OS from [GitHub Releases](https://github.com/koyamanX/nsx-lang/releases). Every package bundles `nsx`, `nsxc`, `nsxd` (LSP server), `firtool`, and editor plugins for Vim / Neovim / Emacs (`share/nsx/editors/`).
 
 ::: code-group
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb package)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.deb
-sudo apt install ./nsx-1.0.0-linux-x86_64.deb
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
+sudo apt install ./nsx-1.1.0-linux-x86_64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm package)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.rpm
-sudo dnf install ./nsx-1.0.0-linux-x86_64.rpm
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
+sudo dnf install ./nsx-1.1.0-linux-x86_64.rpm
 
 # Generic Linux (.tar.gz archive)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.tar.gz
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
 mkdir -p ~/.local
-tar -xzf nsx-1.0.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+tar -xzf nsx-1.1.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
 
 nsx --version
@@ -128,9 +128,9 @@ nsx --version
 
 ```sh [macOS]
 # macOS (Apple Silicon / arm64)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-macos-arm64.tar.gz
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
 mkdir -p ~/.local
-tar -xzf nsx-1.0.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
+tar -xzf nsx-1.1.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
 
 nsx --version
@@ -139,12 +139,12 @@ nsx --version
 ```powershell [Windows]
 # Windows (x86_64 / PowerShell)
 Invoke-WebRequest `
-  -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-windows-x86_64.zip" `
-  -OutFile "nsx-1.0.0-windows-x86_64.zip"
+  -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" `
+  -OutFile "nsx-1.1.0-windows-x86_64.zip"
 
-Expand-Archive -Path "nsx-1.0.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
+Expand-Archive -Path "nsx-1.1.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
 New-Item -ItemType Directory -Force -Path "$HOME\nsx" | Out-Null
-Copy-Item -Path "$HOME\nsx-temp\nsx-1.0.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
+Copy-Item -Path "$HOME\nsx-temp\nsx-1.1.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
 Remove-Item "$HOME\nsx-temp" -Recurse -Force
 
 $env:Path = "$HOME\nsx\bin;$env:Path"
@@ -217,8 +217,8 @@ The bundled Language Server **`nsxd`** provides real-time syntax/semantic diagno
 
 ```sh [VS Code]
 # Download .vsix from GitHub Releases and install into VS Code
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/vscode-nsx-1.0.0.vsix
-code --install-extension ./vscode-nsx-1.0.0.vsix
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix
+code --install-extension ./vscode-nsx-1.1.0.vsix
 ```
 
 ```lua [Neovim (lazy.nvim)]
@@ -289,7 +289,7 @@ mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemin
 ::: details 7 Built-In Tools Exposed by `nsx mcp`
 `nsx mcp` runs a zero-dependency JSON-RPC 2.0 (stdio) MCP server exposing 7 hardware design tools:
 
-- **`nsx_spec_lookup`**: Zero-hallucination search across all 898 NSX language, EBNF, and CLI specification rules
+- **`nsx_spec_lookup`**: Zero-hallucination search across all 968 NSX language, EBNF, and CLI specification rules
 - **`nsx_check`**: Syntax, semantic, bit-width, and unconditional conflict checking with `spec_id` & Fix-it hints
 - **`nsx_lint`**: Static quality analysis (`W5001`–`W5005`) with structured Fix-its
 - **`nsx_verify`**: Built-in Bitwuzla BMC & k-induction safety proofs with counterexample reports

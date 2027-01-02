@@ -1,0 +1,13 @@
+declare BadLegacyBracket {
+    output y[8];
+}
+
+module BadLegacyBracket {
+    [8] reg r;
+    y = 8'd0;
+}
+
+// SPEC: NSX-8.1-001, EBNF-103
+// EDITION: 1.1
+// EXPECT: reject
+// CHECK-DETAIL: {"stage":"parse"}

@@ -33,12 +33,16 @@ const labels = computed(() => {
         'Start from Hello World (LED Blink) and learn combinational logic, automatic timers, FSMs, ',
       basicsAfterCode:
         ', and SMT formal verification across 6 executable chapters (Chapters 0–5) with 1-click Web Studio links.',
+      modernNsxTitle: 'Tutorial: Modern NSX',
+      modernNsxDesc:
+        'Learn Modern NSX extensions across 3 executable chapters: bit<W>, enum, #[exhaustive] match, const func / const for, arrays, generics, protocol conformance, pub / import packages, and --emit-nsl.',
       riscvTitle: 'Tutorial: RISC-V',
+      riscvDesc:
+        'Build and formally verify chibiV — a ~1,300-line Modern NSX Linux-capable RISC-V SoC (RV32IMA + Sv32 MMU + M/S/U) — across 5 executable chapters with 1-click Web Studio links.',
       patternsTitle: 'Design Patterns',
-      stdlibTitle: 'Standard Library',
       referenceTitle: 'Reference',
       referenceDesc:
-        'Complete 9-chapter NSX 1.0 language, toolchain, and diagnostic/error code reference covering every construct, runnable examples, nsx.toml, nsx CLI, nsxc, nsxd, nsx mcp, and all 59 diagnostic codes.',
+        'Complete 10-chapter NSX (core & Modern NSX) language, toolchain, and diagnostic/error code reference covering every construct, runnable examples, nsx.toml, nsx CLI, nsxc, nsxd, nsx mcp, and all 65 diagnostic codes.',
       devGuideTitle: 'Developer Guide',
       devGuideDesc:
         'Repository directory structure, branching workflow, and CONTRIBUTION.md sign-off / AI commit guidelines.',
@@ -55,12 +59,16 @@ const labels = computed(() => {
       basicsBeforeCode:
         '从 Hello World（LED 闪烁）起步，通过 6 章（第 0 章〜第 5 章）可执行电路与 Web Studio 一键链接，系统学习组合逻辑、自动定时器、FSM、',
       basicsAfterCode: ' 与 SMT 形式化验证。',
+      modernNsxTitle: '教程：现代 NSX',
+      modernNsxDesc:
+        '通过 3 章可执行电路与 Web Studio 链接掌握现代 NSX 语法：bit<W>、enum、#[exhaustive] match、const func / const for、数组、泛型与协议适配、pub / import 多包与 --emit-nsl。',
       riscvTitle: '教程：RISC-V',
+      riscvDesc:
+        '通过 5 章可执行电路与 Web Studio 一键链接，深入剖析仅约 1,300 行现代 NSX 编写、通过 SMT 形式化证明（PROVED）并能启动未修改 Linux 5.11 的 RISC-V SoC“chibiV（RV32IMA + Sv32 MMU + M/S/U）”。',
       patternsTitle: '设计模式',
-      stdlibTitle: '标准库',
       referenceTitle: '参考手册',
       referenceDesc:
-        '共 9 章完整涵盖 NSX 1.0 全部语言要素、可执行示例、nsx.toml / nsx / nsxc / nsxd / nsx mcp 工具链用法以及全部 59 个诊断与错误代码。',
+        '共 10 章完整涵盖 NSX（基础语法与现代 NSX 扩展）全部语言要素、可执行示例、nsx.toml / nsx / nsxc / nsxd / nsx mcp 工具链用法以及全部 65 个诊断与错误代码。',
       devGuideTitle: '开发者指南',
       devGuideDesc:
         '仓库目录结构、分支管理流程以及 CONTRIBUTION.md 签署与 AI 提交规范摘要。',
@@ -77,12 +85,16 @@ const labels = computed(() => {
       'Hello World（Lチカ）から組み合わせ回路・自動点滅タイマ・FSM・',
     basicsAfterCode:
       '・SMT形式検証までを全6章（第0章〜第5章）の実行可能な回路と Web Studio リンクで学びます。',
+    modernNsxTitle: 'チュートリアル：モダン NSX',
+    modernNsxDesc:
+      'bit<W>・enum・#[exhaustive] match・const func / const for・配列・ジェネリクス＆プロトコル適合・pub / import パッケージ・--emit-nsl を全3章の実行可能な回路と Web Studio リンクで学びます。',
     riscvTitle: 'チュートリアル：RISC-V',
+    riscvDesc:
+      '約 1,300 行のモダン NSX で記述され、SMT 形式証明（PROVED）と未改変 Linux 5.11 ブートを達成した RISC-V SoC「chibiV（RV32IMA + Sv32 MMU + M/S/U）」を全5章の実行可能な回路と Web Studio リンクで学びます。',
     patternsTitle: 'デザインパターン',
-    stdlibTitle: '標準ライブラリ',
     referenceTitle: 'リファレンス',
     referenceDesc:
-      'NSX 1.0 の全言語要素（宣言・演算子・転送・分岐・FSM・proc・seq・generate・テストベンチ）、ツールチェーン（nsx.toml・nsx・nsxc・nsxd・nsx mcp）、および全 59 件の診断・エラーコードを実行例付きで全9章にまとめています。',
+      'NSX（基本仕様およびモダン NSX 拡張）の全言語要素、ツールチェーン（nsx.toml・nsx・nsxc・nsxd・nsx mcp・--emit-nsl）、および全 65 件の診断・エラーコードを実行例付きで全10章にまとめています。',
     devGuideTitle: '開発者ガイド',
     devGuideDesc:
       'リポジトリのディレクトリ構造、ブランチ運用、および CONTRIBUTION.md のサインオフ・AI コミット規約をまとめています。',
@@ -96,9 +108,9 @@ const hrefs = computed(() => {
   const p = localePrefix.value;
   return {
     basics: withBase(`${p}tutorial/00-hello-world.html`),
+    modernNsx: withBase(`${p}tutorial/modern-nsx/01-types-enums-and-match.html`),
     riscv: withBase(`${p}tutorial/riscv/`),
     patterns: withBase(`${p}patterns/`),
-    stdlib: withBase(`${p}stdlib/`),
     reference: withBase(`${p}reference/`),
     devGuide: withBase(`${p}developer-guide/`),
     contact: withBase(`${p}contact/`),
@@ -125,19 +137,19 @@ const hrefs = computed(() => {
       </tr>
       <tr v-if="showV1_1">
         <td>
+          <a :href="hrefs.modernNsx">{{ labels.modernNsxTitle }}</a>
+        </td>
+        <td>{{ labels.modernNsxDesc }}</td>
+      </tr>
+      <tr v-if="showV1_1">
+        <td>
           <a :href="hrefs.riscv">{{ labels.riscvTitle }}</a>
         </td>
-        <td>{{ labels.wip }}</td>
+        <td>{{ labels.riscvDesc }}</td>
       </tr>
       <tr v-if="showV1_1">
         <td>
           <a :href="hrefs.patterns">{{ labels.patternsTitle }}</a>
-        </td>
-        <td>{{ labels.wip }}</td>
-      </tr>
-      <tr v-if="showV1_1">
-        <td>
-          <a :href="hrefs.stdlib">{{ labels.stdlibTitle }}</a>
         </td>
         <td>{{ labels.wip }}</td>
       </tr>

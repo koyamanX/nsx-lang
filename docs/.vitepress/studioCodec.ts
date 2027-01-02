@@ -16,6 +16,7 @@ export interface StudioProjectPayload {
   title: string;
   top: string;
   activeFile: string;
+  edition?: '1.0' | '1.1';
   autorun?: StudioAutorun;
   prove?: boolean;
   files: StudioVirtualFile[];
@@ -25,19 +26,11 @@ interface SnippetEntry {
   path: string;
   content: string;
   stdlib: string[];
+  edition?: '1.0' | '1.1';
   verifyProve: boolean;
 }
 
-const STDLIB_PACKAGES: Readonly<Record<string, readonly string[]>> = {
-  fifo: ['stdlib/fifo/include/fifo.nsxh', 'stdlib/fifo/src/fifo.nsx'],
-  arbiter: [
-    'stdlib/arbiter/include/arbiter.nsxh',
-    'stdlib/arbiter/src/arbiter.nsx',
-  ],
-  sram: ['stdlib/sram/include/sram.nsxh', 'stdlib/sram/src/sram.nsx'],
-  sync: ['stdlib/sync/include/sync.nsxh', 'stdlib/sync/src/sync.nsx'],
-  io: ['stdlib/io/include/io.nsxh', 'stdlib/io/src/io.nsx'],
-};
+const STDLIB_PACKAGES: Readonly<Record<string, readonly string[]>> = {};
 
 const DOC_DIRECTIVE_RE = /<!--\s*nsx-doc-test:\s*([\s\S]*?)-->/;
 const STUDIO_TAG_RE = /<StudioLink\b([\s\S]*?)\/>/g;
@@ -150,6 +143,7 @@ function collectPageTargets(
       path: posix.normalize(meta.path ?? defaultPath),
       content: tok.content,
       stdlib: splitCsv(meta.stdlib),
+      ...(meta.edition === '1.1' ? { edition: '1.1' as const } : {}),
       verifyProve: meta['verify-prove'] === 'true',
     };
     list.push(entry);
@@ -195,6 +189,10 @@ function buildPayloadFromAttrs(
   const files = [...stdlibFiles, ...userFiles];
   const activeFile = attrs['active-file'] ?? userFiles[0]?.path ?? 'src/main.nsx';
   const autorun = attrs.autorun as StudioAutorun | undefined;
+  const edition =
+    attrs.edition === '1.1' || filtered.some((e) => e.edition === '1.1')
+      ? ('1.1' as const)
+      : undefined;
   const expectVerify = attrs['expect-verify'] ?? '';
   const prove =
     attrs.prove === 'true' ||
@@ -207,6 +205,7 @@ function buildPayloadFromAttrs(
     title: attrs.title ?? targetKey,
     top: attrs.top ?? '',
     activeFile,
+    ...(edition ? { edition } : {}),
     ...(autorun ? { autorun } : {}),
     ...(prove ? { prove: true } : {}),
     files,

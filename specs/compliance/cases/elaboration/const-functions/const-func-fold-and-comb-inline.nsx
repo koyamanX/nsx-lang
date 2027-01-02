@@ -1,0 +1,76 @@
+const func compute_width(integer n) : integer {
+    integer acc;
+    acc = 0;
+    const for (i in 1..=n) {
+        acc = acc + i;
+    }
+    return acc;
+}
+
+func clamp_nonzero(bit<8> x) : bit<8> {
+    if (x == 8'd0) {
+        return 8'd1;
+    }
+    return x + 8'd2;
+}
+
+const OUT_W = compute_width(3) + 2;
+
+declare ConstFuncMod {
+    const BIAS = 8'd10;
+
+    const func add_bias(bit<8> v) : bit<8> {
+        wire t[8];
+        t = clamp_nonzero(v);
+        return t + BIAS;
+    }
+
+    input x[8];
+    input en;
+    output y[OUT_W];
+    output arg_evals[4];
+}
+
+module ConstFuncMod {
+    const func scale_local(bit<8> a, bit<8> b) : bit<8> {
+        match (a) {
+            8'd0: return b,
+            _: return a + b,
+        }
+    }
+
+    reg cnt[4] = 4'd0;
+    wire sx[8];
+    func_self read_x() : sx;
+
+    func read_x {
+        cnt := cnt + 4'd1;
+        return x;
+    }
+
+    if (en) {
+        y = scale_local(add_bias(read_x()), 8'd5);
+    } else {
+        y = add_bias(8'd0);
+    }
+    arg_evals = cnt;
+}
+
+// SPEC: NSX-8.8-001, NSX-8.8-003, NSX-8.8-004, EBNF-111
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: ConstFuncMod
+// DRIVE: x=0 en=0
+// SAMPLE: y arg_evals
+// CHECK: y=11 arg_evals=0
+// TICK:
+// DRIVE: x=3 en=1
+// SAMPLE: y arg_evals
+// CHECK: y=20 arg_evals=0
+// TICK:
+// DRIVE: x=0 en=1
+// SAMPLE: y arg_evals
+// CHECK: y=16 arg_evals=1
+// TICK:
+// SAMPLE: arg_evals
+// CHECK: arg_evals=2

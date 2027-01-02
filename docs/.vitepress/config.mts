@@ -56,8 +56,14 @@ export default defineConfig({
   ignoreDeadLinks: false,
   cleanUrls: false,
   srcExclude: showV1_1Docs
-    ? []
-    : ['**/tutorial/riscv/**', '**/patterns/**', '**/stdlib/**'],
+    ? ['**/stdlib/**']
+    : [
+        '**/tutorial/modern-nsx/**',
+        '**/tutorial/riscv/**',
+        '**/patterns/**',
+        '**/stdlib/**',
+        '**/reference/09-modern-nsx.md',
+      ],
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${pagesBase}favicon.svg` }],
     ['script', {}, buildAutoLocaleHeadScript(pagesBase)],

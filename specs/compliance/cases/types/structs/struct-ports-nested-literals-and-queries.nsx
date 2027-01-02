@@ -1,0 +1,56 @@
+enum Prio {
+    Low,
+    High,
+}
+
+struct Header {
+    Prio prio;
+    tag[3];
+};
+
+struct Packet {
+    Header hdr;
+    data[8];
+};
+
+const PKT_W = _widthof(Packet);
+const FIVE_W = _widthof(bit<5>);
+const CLOG_ONE = _clog2(1);
+const CLOG_EIGHT = _clog2(8);
+const CLOG_NINE = _clog2(9);
+
+declare StructPortLitMod {
+    input Packet pkt_in;
+    input tag[3];
+    output Packet pkt_out;
+    output raw_bits[PKT_W];
+    output query_sum[8];
+}
+
+module StructPortLitMod {
+    Header wire h;
+    Packet reg saved = Packet {
+        hdr = Header { prio = Prio::Low, tag = 3'd2 },
+        data = 8'h10,
+    };
+
+    h = Header { prio = Prio::High, tag };
+    saved := Packet { hdr = h, data = pkt_in.data + 8'd1 };
+    pkt_out = saved;
+    raw_bits = PKT_W'(saved);
+    query_sum = 8'(_widthof(pkt_in) + FIVE_W + CLOG_ONE + CLOG_EIGHT + CLOG_NINE);
+}
+
+// SPEC: NSX-8.6-001, NSX-8.6-002, NSX-8.6-004, NSX-8.6-005, NSX-8.6-006, EBNF-110
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: StructPortLitMod
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: pkt_in=37 tag=6
+// SAMPLE: pkt_out raw_bits query_sum
+// CHECK: pkt_out=528 raw_bits=528 query_sum=24
+// TICK:
+// SAMPLE: pkt_out raw_bits query_sum
+// CHECK: pkt_out=3622 raw_bits=3622 query_sum=24

@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -206,23 +207,32 @@ def verify_lifecycle_and_tool_schemas(client: PersistentMcpClient) -> None:
 
 
 def verify_spec_lookup_catalog(client: PersistentMcpClient) -> None:
-    """2. nsx_spec_lookup による全 898 項目の ID 検索・カテゴリ別集計・日本語/構文キーワード検索を検証する。"""
+    """2. nsx_spec_lookup による全仕様項目の ID 検索・カテゴリ別集計・日本語/構文キーワード検索を検証する。"""
+    repo_root = Path(__file__).resolve().parents[2]
+    expected_counts = {"NSX": 0, "EBNF": 0, "CLI": 0}
+    for doc in ("nsx-language-specification.md", "COMPATIBILITY_GUIDE.md", "cli.md"):
+        txt = (repo_root / "specs" / doc).read_text(encoding="utf-8")
+        for prefix in re.findall(r'<a id="(nsx|ebnf|cli)-[^"]+"></a>', txt):
+            expected_counts[prefix.upper()] += 1
+    expected_total = sum(expected_counts.values())
+
     total_sum = 0
-    expected_counts = {"NSX": 731, "EBNF": 86, "CLI": 81}
     for cat, exp_count in expected_counts.items():
         res = client.call_tool("nsx_spec_lookup", {"category": cat, "limit": 5})
         assert res["isError"] is False
         sc = res["structuredContent"]
-        assert sc["catalog_total"] == 898
+        assert sc["catalog_total"] == expected_total
         assert sc["total_matches"] == exp_count, f"{cat}: {sc['total_matches']} != {exp_count}"
         assert sc["returned_count"] == 5
         total_sum += sc["total_matches"]
-    assert total_sum == 898
+    assert total_sum == expected_total
 
     for exact_id, expect_cat, expect_substr in (
         ("NSX-5.3-017", "NSX", "E4031"),
+        ("NSX-8.4-001", "NSX", "match"),
         ("EBNF-006", "EBNF", "func_in"),
         ("CLI-1.9-001", "CLI", "nsx mcp"),
+        ("CLI-2.0-014", "CLI", "--emit-nsl"),
     ):
         exact = client.call_tool("nsx_spec_lookup", {"id": exact_id})["structuredContent"]
         assert exact["total_matches"] == 1

@@ -1,0 +1,17 @@
+#[unknown_attr]
+enum Mode {
+    A,
+    B,
+}
+
+declare BadAttr {
+    output y;
+}
+
+module BadAttr {
+    y = 1'b0;
+}
+
+// SPEC: NSX-8.1-006, EBNF-101
+// EDITION: 1.1
+// EXPECT: reject

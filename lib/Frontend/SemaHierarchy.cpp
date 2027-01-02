@@ -1003,6 +1003,51 @@ void ModuleElaborator::registerMemDecl(const DeclItemAST &d, unsigned scopeId) {
   }
 }
 
+void ModuleElaborator::bindProcFormalReg(const std::string &pnFq,
+                                         const std::string &pn,
+                                         const std::string &procName,
+                                         const SourceLoc &ploc,
+                                         unsigned scopeId) {
+  auto &sym = syms_.at(pnFq);
+  std::string procFq = qualify(scopeId, procName);
+  bool strict11 = isEdition11Strict(scopeId);
+  auto bindOwner = [&](const std::string &targetFq, bool checkDup) {
+    if (!strict11)
+      return;
+    // @req NSX-8.11-001
+    addReqOnce("NSX-8.11-001");
+    auto oit = procFormalOwner_.find(targetFq);
+    if (oit != procFormalOwner_.end()) {
+      if (checkDup) {
+        addReq("NSX-8.11-001");
+        std::string ownerDisp =
+            (oit->second == procFq) ? procName : displayNameFor(oit->second);
+        diag_.error("E4012", "sema", ploc,
+                    "'proc_name' formal parameter register '" + pn +
+                        "' is already bound to 'proc_name " + ownerDisp + "'",
+                    "NSX-8.11-001");
+      }
+      return;
+    }
+    procFormalOwner_[targetFq] = procFq;
+  };
+  if (sym.kind == SymbolEntry::Kind::Reg) {
+    sym.isProcFormalReg = true;
+    bindOwner(pnFq, /*checkDup=*/true);
+  } else if (sym.kind == SymbolEntry::Kind::StructVar && sym.structIsReg &&
+             sym.structArrayLen == 0) {
+    bindOwner(pnFq, /*checkDup=*/true);
+    const auto &layout = structDefs_.at(sym.structName);
+    for (const auto &ml : layout.members) {
+      std::string mFq = pnFq + "__m__" + ml.name;
+      auto mit = syms_.find(mFq);
+      if (mit != syms_.end())
+        mit->second.isProcFormalReg = true;
+      bindOwner(mFq, /*checkDup=*/false);
+    }
+  }
+}
+
 std::vector<std::string>
 ModuleElaborator::collectProcFormalRegs(const ControlPortDeclAST &pr,
                                         unsigned scopeId) {
@@ -1035,6 +1080,7 @@ ModuleElaborator::collectProcFormalRegs(const ControlPortDeclAST &pr,
                         "' must be a register in the same module");
       } else {
         addReqOnce("NSX-1.4-012");
+        bindProcFormalReg(pnFq, pn, pr.name, ploc, scopeId);
       }
     }
     formalRegs.push_back(pnFq);
@@ -1071,6 +1117,7 @@ void ModuleElaborator::registerProcNameDecl(const DeclItemAST &d,
     std::vector<std::string> formalRegs = collectProcFormalRegs(pr, scopeId);
     std::string actReg = allocCtrlReg("__proc_" + pr.name + "_active", pr.loc,
                                       scopeId, {1, "0", true});
+    syms_[actReg].isProcActive = true;
     std::string startW =
         allocCtrlWire("__proc_" + pr.name + "_start", pr.loc, scopeId, 1);
     std::string finishW =
@@ -1270,6 +1317,18 @@ void ModuleElaborator::registerVariableDecl(const DeclItemAST &d,
   }
 }
 
+namespace {
+
+bool isValidFuncSelfWireSym(const SymbolEntry &sym) {
+  if (sym.kind == SymbolEntry::Kind::Wire)
+    return sym.role.empty();
+  if (sym.kind == SymbolEntry::Kind::StructVar)
+    return !sym.structIsReg && sym.structArrayLen == 0;
+  return false;
+}
+
+} // namespace
+
 void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
                                               unsigned scopeId) {
   if (fs.name == "<invalid>")
@@ -1300,9 +1359,7 @@ void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
     } else {
       recordSymbolRef(scopeId,
                       {it->second.symbolId, ploc, pn, it->second.width, true});
-      if (!it->second.isPoisoned &&
-          (it->second.kind != SymbolEntry::Kind::Wire ||
-           !it->second.role.empty())) {
+      if (!it->second.isPoisoned && !isValidFuncSelfWireSym(it->second)) {
         diag_.error("E4012", "sema", ploc,
                     "'func_self' parameter '" + pn + "' must be a 'wire'");
       }
@@ -1319,9 +1376,7 @@ void ModuleElaborator::registerSingleFuncSelf(const ControlPortDeclAST &fs,
     } else {
       recordSymbolRef(scopeId, {it->second.symbolId, fs.returnLoc,
                                 fs.returnName, it->second.width, false});
-      if (!it->second.isPoisoned &&
-          (it->second.kind != SymbolEntry::Kind::Wire ||
-           !it->second.role.empty())) {
+      if (!it->second.isPoisoned && !isValidFuncSelfWireSym(it->second)) {
         diag_.error("E4012", "sema", fs.returnLoc,
                     "'func_self' return signal '" + fs.returnName +
                         "' must be a 'wire'");
@@ -1783,6 +1838,8 @@ void ModuleElaborator::registerDeclItem(const DeclItemAST &d,
     return;
   case DeclItemAST::Kind::Reg:
     registerRegDecl(d, scopeId);
+    return;
+  default:
     return;
   }
 }

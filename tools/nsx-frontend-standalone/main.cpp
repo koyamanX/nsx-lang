@@ -5,6 +5,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/DebugSVGen.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/NSLEmit.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/StructuredIR.h"
 #include "nsx/Lint/Lint.h"
@@ -25,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -43,6 +45,7 @@ struct StandaloneAppConfig {
   bool showHelp = false;
   bool showVersion = false;
   std::string outputPath;
+  std::string nslOutPath;
   std::string coreIrOutPath;
   std::string programIrOutPath;
   std::string structuredIrOutPath;
@@ -62,6 +65,8 @@ struct StandaloneAppConfig {
   bool proveMode = false;
   bool hasRhsCompatOverride = false;
   CompatMode rhsCompatOverride = CompatMode::Strict;
+  bool hasRhsEditionOverride = false;
+  LanguageEdition rhsEditionOverride = LanguageEdition::V1_0;
   std::string equivRhsTop;
   std::string equivJsonOutPath;
   std::vector<std::string> equivRhsFiles;
@@ -75,7 +80,7 @@ struct StandaloneAppConfig {
   bool hasOrphanEquivFlag() const {
     return equivRhsFiles.empty() &&
            (!equivRhsTop.empty() || !equivJsonOutPath.empty() ||
-            hasRhsCompatOverride);
+            hasRhsCompatOverride || hasRhsEditionOverride);
   }
   bool hasAnyEquivFlag() const {
     return isEquivMode() || hasOrphanEquivFlag();
@@ -102,6 +107,8 @@ void showStandaloneUsage() {
       << "  -I DIR / -D NAME[=V] / -U N  Preprocessor search/macro flags\n"
       << "  -O0 / -O1 / -O2              Optimization level (default: -O2)\n"
       << "  --debug                      Enable debug mode (implies -O0)\n"
+      << "  --edition 1.0|1.1            Language edition (default: 1.0)\n"
+      << "  --emit-nsl FILE              Write pure NSL source ('-' stdout)\n"
       << "  --emit-debug-map FILE        Write selected module debug map JSON ('-' stdout)\n"
       << "  --emit-structured-ir FILE    Write unflattened StructuredIR JSON ('-' stdout)\n"
       << "  --emit-debug-sv-decl FILE    Write -O0 1:1 debug SystemVerilog declarations ('-' stdout)\n"
@@ -169,8 +176,8 @@ bool reportDiagnostics(const DiagnosticEngine &diag,
 bool isSettingKeyFlag(std::string_view key) {
   return key == "clock-edge" || key == "reset-polarity" ||
          key == "reset-mode" || key == "clock-name" || key == "reset-name" ||
-         key == "target" || key == "compat" || key == "top" ||
-         key == "opt-level";
+         key == "target" || key == "compat" || key == "edition" ||
+         key == "top" || key == "opt-level";
 }
 
 bool handleAttachedPreprocessorFlag(const std::string &arg,
@@ -206,6 +213,52 @@ bool applyStandaloneRhsCompat(std::string_view val, StandaloneAppConfig &app) {
   std::cerr << "nsx-frontend-standalone: invalid --equiv-rhs-compat '" << val
             << "'\n";
   return false;
+}
+
+bool applyStandaloneRhsEdition(std::string_view val, StandaloneAppConfig &app) {
+  if (val == "1.0" || val == "1.1") {
+    app.hasRhsEditionOverride = true;
+    app.rhsEditionOverride =
+        (val == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+    return true;
+  }
+  std::cerr << "nsx-frontend-standalone: invalid --equiv-rhs-edition '" << val
+            << "'\n";
+  return false;
+}
+
+bool applyStandaloneFileEdition(std::string_view spec,
+                                StandaloneAppConfig &app) {
+  size_t eq = spec.rfind('=');
+  if (eq == std::string_view::npos || eq == 0U) {
+    std::cerr << "nsx-frontend-standalone: invalid --file-edition '" << spec
+              << "' (expected PATH=1.0|1.1)\n";
+    return false;
+  }
+  std::string_view pathPart = spec.substr(0, eq);
+  std::string_view edPart = spec.substr(eq + 1U);
+  if (edPart != "1.0" && edPart != "1.1") {
+    std::cerr << "nsx-frontend-standalone: invalid --file-edition '" << spec
+              << "' (expected PATH=1.0|1.1)\n";
+    return false;
+  }
+  app.fe.ppOpts.fileEditions[std::string(pathPart)] =
+      (edPart == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+  return true;
+}
+
+bool applyStandaloneFilePackage(std::string_view spec,
+                                StandaloneAppConfig &app) {
+  size_t eq = spec.rfind('=');
+  if (eq == std::string_view::npos || eq == 0U || eq + 1U >= spec.size()) {
+    std::cerr << "nsx-frontend-standalone: invalid --file-package '" << spec
+              << "' (expected PATH=PKG)\n";
+    return false;
+  }
+  std::string_view pathPart = spec.substr(0, eq);
+  std::string_view pkgPart = spec.substr(eq + 1U);
+  app.fe.ppOpts.filePackages[std::string(pathPart)] = std::string(pkgPart);
+  return true;
 }
 
 bool handleEquivValuedFlag(const std::string &arg, const std::string &val,
@@ -351,6 +404,15 @@ ValuedFlagResult handleDiagramValuedFlag(const std::string &arg,
 ValuedFlagResult handleEmitValuedFlag(const std::string &arg,
                                       const std::string &val,
                                       StandaloneAppConfig &app) {
+  if (arg == "--emit-nsl") {
+    if (val.empty()) {
+      std::cerr << "nsx-frontend-standalone: empty --emit-nsl path\n";
+      return ValuedFlagResult::Error;
+    }
+    app.fe.usedEmitFlag = true;
+    app.nslOutPath = val;
+    return ValuedFlagResult::Handled;
+  }
   if (arg == "--emit-debug-map") {
     if (val.empty()) {
       std::cerr << "nsx-frontend-standalone: empty --emit-debug-map path\n";
@@ -404,6 +466,12 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
     return true;
   if (arg == "--equiv-rhs-compat")
     return applyStandaloneRhsCompat(val, app);
+  if (arg == "--equiv-rhs-edition")
+    return applyStandaloneRhsEdition(val, app);
+  if (arg == "--file-edition")
+    return applyStandaloneFileEdition(val, app);
+  if (arg == "--file-package")
+    return applyStandaloneFilePackage(val, app);
   if (arg == "-I") {
     app.fe.ppOpts.includeDirs.push_back(val);
     return true;
@@ -442,6 +510,8 @@ bool handleValuedFlag(const std::string &arg, const std::string &val,
 
 bool requiresNextArg(const std::string &arg) {
   if (arg == "-I" || arg == "-D" || arg == "-U" || arg == "--output" ||
+      arg == "--emit-nsl" || arg == "--file-edition" ||
+      arg == "--file-package" ||
       arg == "--emit-debug-map" || arg == "--emit-structured-ir" ||
       arg == "--emit-debug-sv-decl" || arg == "--emit-debug-sv" ||
       arg == "--diagram-kind" ||
@@ -453,7 +523,8 @@ bool requiresNextArg(const std::string &arg) {
       arg == "--sim-stim" || arg == "--sim-wave" || arg == "--sim-json" ||
       arg == "--diagnostics-json" || arg == "--equiv-rhs" ||
       arg == "--lec-rhs" || arg == "--equiv-rhs-top" ||
-      arg == "--equiv-rhs-compat" || arg == "--equiv-json") {
+      arg == "--equiv-rhs-compat" || arg == "--equiv-rhs-edition" ||
+      arg == "--equiv-json") {
     return true;
   }
   return arg.rfind("--", 0) == 0 && isSettingKeyFlag(arg.substr(2));
@@ -504,35 +575,51 @@ bool handleFlagToggle(const std::string &arg, StandaloneAppConfig &app) {
   return false;
 }
 
-bool parseOneStandaloneArg(int argc, char **argv, int &index,
-                           StandaloneAppConfig &app) {
-  std::string arg = argv[index];
-  if (handleFlagToggle(arg, app) || handleAttachedPreprocessorFlag(arg, app))
-    return true;
+bool tryParseAttachedStandaloneOption(const std::string &arg,
+                                      StandaloneAppConfig &app, bool &matched) {
+  matched = true;
   if (arg.rfind("--equiv-rhs-compat=", 0) == 0)
     return applyStandaloneRhsCompat(arg.substr(19), app);
-  if (arg.rfind("--compat=", 0) == 0) {
+  if (arg.rfind("--equiv-rhs-edition=", 0) == 0)
+    return applyStandaloneRhsEdition(arg.substr(20), app);
+  if (arg.rfind("--file-edition=", 0) == 0)
+    return applyStandaloneFileEdition(arg.substr(15), app);
+  if (arg.rfind("--file-package=", 0) == 0)
+    return applyStandaloneFilePackage(arg.substr(15), app);
+  if (arg.rfind("--compat=", 0) == 0 || arg.rfind("--edition=", 0) == 0) {
+    bool isCompat = (arg.rfind("--compat=", 0) == 0);
     std::string err;
-    if (!applyFrontendSetting("compat", arg.substr(9), app.fe, err)) {
+    if (!applyFrontendSetting(isCompat ? "compat" : "edition",
+                              arg.substr(isCompat ? 9 : 10), app.fe, err)) {
       std::cerr << "nsx-frontend-standalone: " << err << "\n";
       return false;
     }
     return true;
   }
-  if (arg.rfind("--emit-debug-map=", 0) == 0)
-    return handleValuedFlag("--emit-debug-map", arg.substr(17), app);
-  if (arg.rfind("--emit-structured-ir=", 0) == 0)
-    return handleValuedFlag("--emit-structured-ir", arg.substr(21), app);
-  if (arg.rfind("--emit-debug-sv-decl=", 0) == 0)
-    return handleValuedFlag("--emit-debug-sv-decl", arg.substr(21), app);
-  if (arg.rfind("--emit-debug-sv=", 0) == 0)
-    return handleValuedFlag("--emit-debug-sv", arg.substr(16), app);
-  if (arg.rfind("--diagram-kind=", 0) == 0)
-    return handleValuedFlag("--diagram-kind", arg.substr(15), app);
-  if (arg.rfind("--diagram-format=", 0) == 0)
-    return handleValuedFlag("--diagram-format", arg.substr(17), app);
-  if (arg.rfind("--emit-diagram=", 0) == 0)
-    return handleValuedFlag("--emit-diagram", arg.substr(15), app);
+  size_t eq = arg.find('=');
+  if (eq != std::string::npos) {
+    std::string key = arg.substr(0, eq);
+    if (key == "--emit-nsl" || key == "--emit-debug-map" ||
+        key == "--emit-structured-ir" || key == "--emit-debug-sv-decl" ||
+        key == "--emit-debug-sv" || key == "--diagram-kind" ||
+        key == "--diagram-format" || key == "--emit-diagram") {
+      return handleValuedFlag(key, arg.substr(eq + 1U), app);
+    }
+  }
+  matched = false;
+  return true;
+}
+
+bool parseOneStandaloneArg(int argc, char **argv, int &index,
+                           StandaloneAppConfig &app) {
+  std::string arg = argv[index];
+  if (handleFlagToggle(arg, app) || handleAttachedPreprocessorFlag(arg, app))
+    return true;
+  bool attachedMatched = false;
+  if (!tryParseAttachedStandaloneOption(arg, app, attachedMatched))
+    return false;
+  if (attachedMatched)
+    return true;
   if (isInvalidOptimizationFlag(arg)) {
     std::cerr << "nsx-frontend-standalone: invalid optimization level '" << arg
               << "' (expected -O0, -O1, or -O2)\n";
@@ -555,7 +642,8 @@ bool parseOneStandaloneArg(int argc, char **argv, int &index,
 }
 
 bool standaloneHasOtherStdoutOutput(const StandaloneAppConfig &app) {
-  return app.coreIrOutPath == "-" || app.programIrOutPath == "-" ||
+  return app.nslOutPath == "-" || app.coreIrOutPath == "-" ||
+         app.programIrOutPath == "-" ||
          app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-" ||
          app.debugSvOutPath == "-" ||
          app.diagramOutPath == "-" ||
@@ -617,6 +705,7 @@ bool checkStandaloneDebugMapCollisions(
     return true;
   std::vector<ArtifactPathEntry> cands;
   appendStandaloneInputCandidates(app, extra, cands);
+  addStandaloneFileOutput(cands, "--emit-nsl output", app.nslOutPath);
   addStandaloneFileOutput(cands, "--emit-core-ir output", app.coreIrOutPath);
   addStandaloneFileOutput(cands, "--emit-program-core-ir output",
                           app.programIrOutPath);
@@ -666,13 +755,16 @@ bool checkStandaloneArtifactPath(const char *label, const std::string &path,
 bool checkStandaloneStructuredIrCollisions(
     const StandaloneAppConfig &app,
     const StandaloneDebugMapInputs &extra = {}) {
-  if (app.structuredIrOutPath.empty() && app.debugSvDeclOutPath.empty() &&
-      app.debugSvOutPath.empty() && app.diagramOutPath.empty()) {
+  if (app.nslOutPath.empty() && app.structuredIrOutPath.empty() &&
+      app.debugSvDeclOutPath.empty() && app.debugSvOutPath.empty() &&
+      app.diagramOutPath.empty()) {
     return true;
   }
   std::vector<ArtifactPathEntry> cands;
   appendStandaloneInputCandidates(app, extra, cands);
-  return checkStandaloneArtifactPath("--emit-structured-ir path",
+  return checkStandaloneArtifactPath("--emit-nsl path", app.nslOutPath,
+                                     cands) &&
+         checkStandaloneArtifactPath("--emit-structured-ir path",
                                      app.structuredIrOutPath, cands) &&
          checkStandaloneArtifactPath("--emit-debug-sv-decl path",
                                      app.debugSvDeclOutPath, cands) &&
@@ -710,9 +802,11 @@ collectActiveStandaloneOutputs(const StandaloneAppConfig &app) {
   }
   const bool forbidStdout =
       app.simMode || app.isSafetyVerifyMode() || app.isEquivMode() ||
-      app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-" ||
+      app.nslOutPath == "-" || app.structuredIrOutPath == "-" ||
+      app.debugSvDeclOutPath == "-" ||
       app.debugSvOutPath == "-" || app.diagramOutPath == "-";
   return {
+      makeStdoutCapableDestination("--emit-nsl", app.nslOutPath),
       makeStandaloneDest("--emit-core-ir", app.coreIrOutPath, forbidStdout),
       makeStandaloneDest("--emit-program-core-ir", app.programIrOutPath,
                          forbidStdout),
@@ -786,9 +880,11 @@ bool validateStandaloneDistinctOutputs(const StandaloneAppConfig &app) {
     std::cerr << "nsx-frontend-standalone: " << outErr << "\n";
     return false;
   }
-  if (!app.structuredIrOutPath.empty() || !app.debugSvDeclOutPath.empty() ||
+  if (!app.nslOutPath.empty() || !app.structuredIrOutPath.empty() ||
+      !app.debugSvDeclOutPath.empty() ||
       !app.debugSvOutPath.empty() || !app.diagramOutPath.empty()) {
     std::vector<OutputDestinationSpec> specs = {
+        {"--emit-nsl", app.nslOutPath, true},
         {"--emit-structured-ir", app.structuredIrOutPath, true},
         {"--emit-debug-sv-decl", app.debugSvDeclOutPath, true},
         {"--emit-debug-sv", app.debugSvOutPath, true},
@@ -863,10 +959,12 @@ bool validateStandaloneCli(const StandaloneAppConfig &app) {
     return false;
   }
   if ((app.preprocessMode || app.formatMode) &&
-      (!app.structuredIrOutPath.empty() || !app.debugSvDeclOutPath.empty() ||
-       !app.debugSvOutPath.empty())) {
+      (!app.nslOutPath.empty() || !app.structuredIrOutPath.empty() ||
+       !app.debugSvDeclOutPath.empty() || !app.debugSvOutPath.empty())) {
     const char *badFlag = "--emit-debug-sv";
-    if (!app.structuredIrOutPath.empty())
+    if (!app.nslOutPath.empty())
+      badFlag = "--emit-nsl";
+    else if (!app.structuredIrOutPath.empty())
       badFlag = "--emit-structured-ir";
     else if (!app.debugSvDeclOutPath.empty())
       badFlag = "--emit-debug-sv-decl";
@@ -1073,6 +1171,13 @@ makeStandaloneEquivRequest(const StandaloneAppConfig &app) {
     req.rhsFe.config.compatMode = app.rhsCompatOverride;
     req.rhsFe.ppOpts.compatMode = app.rhsCompatOverride;
   }
+  if (app.hasRhsEditionOverride) {
+    req.rhsFe.config.edition = app.rhsEditionOverride;
+    req.rhsFe.ppOpts.edition = app.rhsEditionOverride;
+  }
+  req.rhsFe.ppOpts.fileEditions.clear();
+  req.rhsFe.ppOpts.filePackages.clear();
+  req.rhsFe.ppOpts.defaultPackageName.clear();
   req.rhsFiles = app.equivRhsFiles;
   req.lhsTopFallback = app.fe.topName;
   req.equivJsonPath = app.equivJsonOutPath;
@@ -1118,7 +1223,7 @@ bool prepareStandaloneEquivIfRequested(const StandaloneAppConfig &app,
 }
 
 bool hasStandaloneStdoutPayload(const StandaloneAppConfig &app) {
-  return app.fe.config.emitDebugMapPath == "-" ||
+  return app.fe.config.emitDebugMapPath == "-" || app.nslOutPath == "-" ||
          app.structuredIrOutPath == "-" || app.debugSvDeclOutPath == "-" ||
          app.debugSvOutPath == "-" ||
          app.diagramOutPath == "-" ||
@@ -1268,6 +1373,16 @@ int executeCompileMode(StandaloneAppConfig &app) {
     return 1;
   if (app.lintMode)
     nsx::lint::runLintChecks(res.ast, res.index, res.program, res.diag);
+  if (!app.nslOutPath.empty()) {
+    std::string nslText =
+        lowerAndEmitPureNSL(res.ast, app.fe.config, res.diag, res.reqIds);
+    if (res.diag.hasError) {
+      (void)reportDiagnostics(res.diag, app.diagJsonOutPath);
+      return 1;
+    }
+    if (!emitDestination(app.nslOutPath, nslText))
+      return 1;
+  }
   const bool debugMapOk = emitStandaloneDebugMap(app, res);
   if (!app.structuredIrOutPath.empty() &&
       !emitDestination(app.structuredIrOutPath,

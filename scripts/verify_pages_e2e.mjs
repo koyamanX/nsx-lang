@@ -132,7 +132,12 @@ async function verifyVersionGatedLinks(page, expectV1_1) {
     0,
     'Expected UART tutorial link to be completely removed',
   );
-  for (const needle of ['tutorial/riscv', 'patterns/', 'stdlib/']) {
+  assert.equal(
+    await page.locator('a[href*="stdlib/"]').count(),
+    0,
+    'Expected unpublished stdlib link to remain hidden',
+  );
+  for (const needle of ['tutorial/modern-nsx/', 'tutorial/riscv', 'patterns/']) {
     const count = await page.locator(`a[href*="${needle}"]`).count();
     if (expectV1_1) {
       assert.ok(

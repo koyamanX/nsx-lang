@@ -108,6 +108,8 @@ struct PpaCliOptions {
   bool jsonOutput = false;
   bool hasCompatOverride = false;
   CompatMode compatOverride = CompatMode::Strict;
+  bool hasEditionOverride = false;
+  LanguageEdition editionOverride = LanguageEdition::V1_0;
   std::string topOverride;
   std::string yosysOverride;
   std::string firtoolOverride;
@@ -142,6 +144,20 @@ bool setPpaCompatFlag(std::string_view val, PpaCliOptions &opts) {
   // @req CLI-3.0-002
   std::cerr << "nsx ppa: invalid --compat '" << val
             << "' (expected 'strict' or 'nsl')\n";
+  return false;
+}
+
+bool setPpaEditionFlag(std::string_view val, PpaCliOptions &opts) {
+  if (val == "1.0" || val == "1.1") {
+    opts.hasEditionOverride = true;
+    opts.editionOverride =
+        (val == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+    return true;
+  }
+  // @req CLI-1.8-004
+  // @req CLI-3.0-002
+  std::cerr << "nsx ppa: invalid --edition '" << val
+            << "' (expected '1.0' or '1.1')\n";
   return false;
 }
 
@@ -181,6 +197,8 @@ bool parseAttachedPpaOption(const std::string &arg, PpaCliOptions &opts,
                               opts.firtoolOverride);
   if (arg.rfind("--compat=", 0) == 0)
     return setPpaCompatFlag(arg.substr(9), opts);
+  if (arg.rfind("--edition=", 0) == 0)
+    return setPpaEditionFlag(arg.substr(10), opts);
   if (arg.size() > 2U && arg[0] == '-' && arg[1] == 'I') {
     opts.includeDirs.push_back(arg.substr(2));
     return true;
@@ -213,6 +231,10 @@ bool parseSpacedPpaOption(const std::vector<std::string> &args, size_t &idx,
   if (arg == "--compat") {
     return consumeNextPpaValue(args, idx, "--compat", val) &&
            setPpaCompatFlag(val, opts);
+  }
+  if (arg == "--edition") {
+    return consumeNextPpaValue(args, idx, "--edition", val) &&
+           setPpaEditionFlag(val, opts);
   }
   if (arg == "-I") {
     if (!consumeNextPpaValue(args, idx, "-I", val))
@@ -373,6 +395,12 @@ void applyPpaCliOverrides(const PpaCliOptions &opts, const fs::path &callerCwd,
     feOpts.ppOpts.compatMode = opts.compatOverride;
     feOpts.usedCompatFlag = true;
   }
+  if (opts.hasEditionOverride) {
+    feOpts.config.edition = opts.editionOverride;
+    feOpts.ppOpts.edition = opts.editionOverride;
+    feOpts.ppOpts.fileEditions.clear();
+    feOpts.usedEditionFlag = true;
+  }
   for (const auto &inc : opts.includeDirs) {
     feOpts.ppOpts.includeDirs.push_back(
         resolveAgainstCallerCwd(callerCwd, inc).string());
@@ -435,7 +463,7 @@ bool preparePpaSession(const PpaCliOptions &opts, const fs::path &callerCwd,
   }
   ResolvedBuildPlan plan;
   if (!resolveBuildPlan(m, plan, err) ||
-      !applyManifestCircuitOptions(m.options, out.feOpts, err)) {
+      !applyManifestPlanEditions(m, plan, out.feOpts, err)) {
     std::cerr << "nsx ppa: " << err << "\n";
     return false;
   }
@@ -497,6 +525,7 @@ void buildNsxcSvArgs(const std::string &nsxcExe, const fs::path &callerCwd,
       "--compat",
       cfg.compatMode == CompatMode::Nsl ? "nsl" : "strict",
   };
+  appendNsxcEditionArgs(sess.feOpts, argvOut);
   if (cfg.debugMode)
     argvOut.emplace_back("--debug");
   argvOut.push_back(std::string("-") + optLevelToString(cfg.optLevel));

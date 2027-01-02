@@ -3,7 +3,7 @@
 layout: home
 
 hero:
-  name: "NSX 1.0"
+  name: "NSX 1.1"
   text: "動作主体で書く、形式検証・AIネイティブ HDL"
   tagline: "従来の「レジスタ主体」から「動作主体」の単相同期設計へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。"
   actions:
@@ -24,12 +24,12 @@ features:
   - title: "4値シミュレータ & 3ビュー構造図"
     details: "4値（0/1/X/Z）サイクルシミュレータと、ブロック図・状態遷移図・手続きフロー図を標準搭載。ソース行・回路図・波形の3方向クロスプローブで動作の流れを直感的に追えます。"
   - title: "仕様内蔵の AI ネイティブ MCP"
-    details: "全898項目の言語仕様と適合テストをバイナリに内蔵（nsx mcp）。動作主体の簡潔な構文と仕様ID付き JSON 診断により、AI がハルシネーションなく回路を設計・自己修復できます。"
+    details: "全968項目の言語仕様と適合テストをバイナリに内蔵（nsx mcp）。動作主体の簡潔な構文と仕様ID付き JSON 診断により、AI がハルシネーションなく回路を設計・自己修復できます。"
   - title: "単一バイナリで完結する高速ループ"
     details: "整形・構文検査・Lint・形式証明・カバレッジ計測・合成前の面積/段数見積もり（PPA）までを1つのコマンドに統合。外部 EDA の起動待ちなしに高速に試行錯誤できます。"
 ---
 
-## 1クリックで NSX 1.0 を体験する
+## 1クリックで NSX 1.1 を体験する
 
 例題は、上限 `255`（`0xFF`）に達すると `0` に巻き戻らず **`255` で止まる（飽和する）8ビット飽和カウンタ**（音声・画像のクランプ処理や計測カウンタの基本回路）です。
 
@@ -91,7 +91,7 @@ module TbSaturatingCounter {
 ```
 :::
 
-<StudioLink target="home-quickstart" title="NSX 1.0 クイックスタート: 8ビット飽和カウンタ" top="SaturatingCounter" autorun="diagram" />
+<StudioLink target="home-quickstart" title="NSX 1.1 クイックスタート: 8ビット飽和カウンタ" top="SaturatingCounter" autorun="diagram" />
 
 ::: details 初めて HDL（ハードウェア記述言語）を触るソフトウェアエンジニアの方へ
 回路は上から1行ずつではなく、**全要素が1つのクロックに揃って毎サイクル並列に動作**（**単相同期**）します。NSX は配線ではなく「**どの操作を起動するか**（**動作主体**）」で書けるため、次の4点だけで読めます：
@@ -104,23 +104,23 @@ module TbSaturatingCounter {
 
 ## インストール
 
-[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) からお使いの OS 向け配布パッケージをダウンロードして導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、標準ライブラリ `nsx-std`（`share/nsx/stdlib/`）、および Vim / Neovim / Emacs 用エディタプラグイン（`share/nsx/editors/`）が一式同梱されています。
+[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) からお使いの OS 向け配布パッケージをダウンロードして導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、および Vim / Neovim / Emacs 用エディタプラグイン（`share/nsx/editors/`）が一式同梱されています。
 
 ::: code-group
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb パッケージ)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.deb
-sudo apt install ./nsx-1.0.0-linux-x86_64.deb
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
+sudo apt install ./nsx-1.1.0-linux-x86_64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm パッケージ)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.rpm
-sudo dnf install ./nsx-1.0.0-linux-x86_64.rpm
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
+sudo dnf install ./nsx-1.1.0-linux-x86_64.rpm
 
 # 任意の Linux ディストリビューション (.tar.gz アーカイブ)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.tar.gz
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
 mkdir -p ~/.local
-tar -xzf nsx-1.0.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+tar -xzf nsx-1.1.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
 
 nsx --version
@@ -128,9 +128,9 @@ nsx --version
 
 ```sh [macOS]
 # macOS (Apple Silicon / arm64)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-macos-arm64.tar.gz
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
 mkdir -p ~/.local
-tar -xzf nsx-1.0.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
+tar -xzf nsx-1.1.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
 
 nsx --version
@@ -139,12 +139,12 @@ nsx --version
 ```powershell [Windows]
 # Windows (x86_64 / PowerShell)
 Invoke-WebRequest `
-  -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-windows-x86_64.zip" `
-  -OutFile "nsx-1.0.0-windows-x86_64.zip"
+  -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" `
+  -OutFile "nsx-1.1.0-windows-x86_64.zip"
 
-Expand-Archive -Path "nsx-1.0.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
+Expand-Archive -Path "nsx-1.1.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
 New-Item -ItemType Directory -Force -Path "$HOME\nsx" | Out-Null
-Copy-Item -Path "$HOME\nsx-temp\nsx-1.0.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
+Copy-Item -Path "$HOME\nsx-temp\nsx-1.1.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
 Remove-Item "$HOME\nsx-temp" -Recurse -Force
 
 $env:Path = "$HOME\nsx\bin;$env:Path"
@@ -217,8 +217,8 @@ cmake --install build --prefix "$HOME\nsx"
 
 ```sh [VS Code]
 # GitHub Releases から .vsix をダウンロードして VS Code に導入
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/vscode-nsx-1.0.0.vsix
-code --install-extension ./vscode-nsx-1.0.0.vsix
+curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix
+code --install-extension ./vscode-nsx-1.1.0.vsix
 ```
 
 ```lua [Neovim (lazy.nvim)]
@@ -289,7 +289,7 @@ mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemin
 ::: details nsx mcp が提供する 7 つの内蔵ツール
 `nsx mcp` は外部ランタイム不要の JSON-RPC 2.0（stdio）MCP サーバとして以下の7ツールを AI エージェントへ提供します：
 
-- **`nsx_spec_lookup`**：全898項目の NSX 言語仕様・EBNF・CLI 仕様をハルシネーションなしで即時検索
+- **`nsx_spec_lookup`**：全968項目の NSX 言語仕様・EBNF・CLI 仕様をハルシネーションなしで即時検索
 - **`nsx_check`**：構文・意味・ビット幅・確定競合を検査し、`spec_id` と自動修正候補（Fix-it）を返却
 - **`nsx_lint`**：静的品質警告（`W5001`〜`W5005`）と修正候補を返却
 - **`nsx_verify`**：内蔵 Bitwuzla による BMC / k-帰納法安全性証明と反例 JSON の生成

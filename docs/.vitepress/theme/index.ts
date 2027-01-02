@@ -3,6 +3,7 @@ import type { Theme } from 'vitepress';
 import DefaultTheme from 'vitepress/theme';
 import StudioLink from './components/StudioLink.vue';
 import DocStructureTable from './components/DocStructureTable.vue';
+import ChibiVDiagram from './components/ChibiVDiagram.vue';
 import Layout from './Layout.vue';
 import './custom.css';
 
@@ -50,6 +51,7 @@ const theme: Theme = {
   enhanceApp({ app }) {
     app.component('StudioLink', StudioLink);
     app.component('DocStructureTable', DocStructureTable);
+    app.component('ChibiVDiagram', ChibiVDiagram);
     installLocaleSwitcherPersistence();
   },
 };

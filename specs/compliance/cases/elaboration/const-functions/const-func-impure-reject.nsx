@@ -1,0 +1,18 @@
+const func bad_impure(bit<8> x) : bit<8> {
+    reg r[8] = 8'd0;
+    r := x;
+    return r;
+}
+
+declare BadConstFuncImpureMod {
+    input a[8];
+    output y[8];
+}
+
+module BadConstFuncImpureMod {
+    y = bad_impure(a);
+}
+
+// SPEC: NSX-8.8-002, EBNF-111
+// EDITION: 1.1
+// EXPECT: reject

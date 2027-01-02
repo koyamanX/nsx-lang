@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 8. ツールチェーンと `nsx.toml` リファレンス
 
-この章では、NSX 1.0 ツールチェーン一式（プロジェクト設定 `nsx.toml`、統合コマンド `nsx`、単体コンパイラ `nsxc`、Language Server `nsxd`、AI 連携 `nsx mcp`、および診断コード体系）の使い方をまとめます。
+この章では、NSX（基本仕様およびモダン NSX）ツールチェーン一式（プロジェクト設定 `nsx.toml`、統合コマンド `nsx`、単体コンパイラ `nsxc`、Language Server `nsxd`、AI 連携 `nsx mcp`、および診断コード体系）の使い方をまとめます。
 
 ## プロジェクトマニフェスト `nsx.toml`
 
@@ -13,12 +13,12 @@
 | --- | --- | --- |
 | `package.name` | 文字列（必須） | パッケージ名。`nsx build` の出力ファイル名 `target/<name>.sv` と依存解決名に使用 |
 | `package.version` | 文字列（任意） | バージョン文字列（既定 `"0.1.0"`） |
-| `package.edition` | 文字列（任意） | 言語エディション（既定 `"1.0"`） |
+| `package.edition` | 文字列（任意） | 言語エディション（`"1.0"` または `"1.1"`、省略時既定 `"1.0"`、`nsx new` は `"1.1"` を生成） |
 | `build.sources` | 文字列配列（必須） | 合成対象 `.nsx` ファイル一覧（配列順がコンパイル順） |
 | `build.top` | 文字列（任意） | 既定のトップモジュール名 |
-| `build.options` | 文字列配列（任意） | 回路・ビルド設定フラグ（下表の9項目のみ許可） |
+| `build.options` | 文字列配列（任意） | 回路・ビルド設定フラグ（下表の10項目のみ許可） |
 | `test.sources` | 文字列配列（任意） | テストベンチ `.nsx` ファイル一覧（`nsx build` からは分離、`nsx fmt` / `nsx sim` / `nsx test` に含む） |
-| `dependencies.<pkg>` | インラインテーブル（任意） | `{ path = "../dir" }` または `{ git = "URL", tag = "v1.0.0" }` / `{ git = "URL", rev = "SHA" }` |
+| `dependencies.<pkg>` | インラインテーブル（任意） | `{ path = "../dir" }` または `{ git = "URL", tag = "v1.1.0" }` / `{ git = "URL", rev = "SHA" }`（モダン NSX では `pub` / `import` で参照） |
 
 ### `build.options` で指定できる回路設定
 
@@ -31,6 +31,7 @@
 | `--reset-name` | 任意の識別子 | `p_reset` | 暗黙リセット端子名 |
 | `--target` | `synth` \| `sim` | `synth` | 合成向け / シミュレーション向け |
 | `--compat` | `strict` \| `nsl` | `strict` | NSX 厳格モード / NSL 後方互換モード |
+| `--edition` | `1.0` \| `1.1` | `1.0` | 適用する言語エディション（`package.edition` より優先） |
 | `-O0` / `-O1` / `-O2` | 最適化レベル | `-O2` | SystemVerilog 生成の最適化レベル（`-O0` は 1:1 デバッグ SV） |
 | `--debug` | フラグ | オフ | 最適化時もデバッグ可視性・マップ情報を保持 |
 
@@ -40,7 +41,7 @@
 [package]
 name = "my_acc"
 version = "0.1.0"
-edition = "1.0"
+edition = "1.1"
 
 [build]
 sources = ["src/step_acc.nsx"]
@@ -51,21 +52,21 @@ options = ["--reset-polarity", "active-low", "--reset-mode", "sync"]
 sources = ["tests/tb_step_acc.nsx"]
 
 [dependencies]
-nsx_std_sync = { path = "/usr/share/nsx/stdlib/sync" }
+# common_ip = { path = "../common_ip" }
 ```
 
 ## 統合プロジェクトツール `nsx` 全サブコマンド
 
 | サブコマンド | 主なオプション | 用途と終了コード |
 | --- | --- | --- |
-| `nsx new <NAME>` | — | 新規プロジェクト（`nsx.toml` + `src/main.nsx`）を雛形生成 |
+| `nsx new <NAME>` | — | 新規プロジェクト（`edition = "1.1"` の `nsx.toml` + `src/main.nsx`）を雛形生成 |
 | `nsx fmt` | `--check`, `--lines START:END [FILE]` | `build.sources` と `test.sources` を標準書式に整形（`--check`: `0`=差分なし, `1`=差分あり, `2`=エラー） |
 | `nsx check` | `-O0`, `-O1`, `-O2`, `--debug` | 出力を生成せず構文・意味・ビット幅・確定競合を高速検査 |
 | `nsx lint` | `--deny-warnings`, `--diagnostics-json FILE` | 静的品質検査 `W5001`〜`W5005`（`--deny-warnings` で警告を終了コード `1` として扱う） |
 | `nsx verify` | `--top NAME`, `--bound K`, `--prove`, `--wave FILE`, `--emit-smt2 FILE`, `--json` | 内蔵 Bitwuzla による BMC / k-帰納法安全性証明（`0`=安全/証明済, `1`=違反/未確定, `2`=実行不可） |
 | `nsx sim` | `--top NAME`, `--max-cycles N`, `--reset-cycles N`, `--sim-stim FILE`, `--wave FILE`, `--fast`, `--verilator PATH`, `--json` | 4値サイクルシミュレーション実行（`.vcd` / `.json` 波形、`--fast` で Verilator 高速実行） |
 | `nsx test` | `--filter PAT`, `--max-cycles N`, `--reset-cycles N`, `-j N`, `--coverage`, `--coverage-json FILE`, `--fast`, `--json` | パッケージ内全 `simulation` テストを並列実行し、行・ガード・FSM カバレッジを集計 |
-| `nsx build` | `-O0`, `-O1`, `-O2`（既定）, `--debug`, `--emit-debug-map FILE` | `target/<package.name>.sv` へ SystemVerilog を生成（`-O2` 合成向け / `-O0 --debug` デバッグ向け） |
+| `nsx build` | `-O0`, `-O1`, `-O2`（既定）, `--debug`, `--emit-debug-map FILE`, `--emit-nsl [FILE]` | `target/<package.name>.sv` へ SystemVerilog を生成（`--emit-nsl` 指定時は純粋 NSL ソースも出力） |
 | `nsx lec` | `<LHS> <RHS> [--prove] [--wave FILE]`, `--codegen [--backend smt\|lean]` | 2回路間（NSL → NSX 移行やリファクタ前後）の論理等価性証明、または生成 HDL の翻訳検証 |
 | `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top NAME`, `--output FILE` | 階層ブロック図・FSM 状態遷移図・手続きフロー図を生成 |
 | `nsx ppa` | `--top NAME`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--json` | Yosys 連携でゲート数・FF/メモリビット数・最大論理段数（NSX 信号逆対応付き）を見積もり |
@@ -100,6 +101,7 @@ nsx ppa --top StepAcc
 nsxc --check src/step_acc.nsx                           # 検査のみ
 nsxc -E -I include -D DATA_W=16 src/step_acc.nsx        # プリプロセス展開結果を表示
 nsxc --compat nsl --output out.sv legacy.nsl            # NSL 互換モードで変換
+nsxc --edition 1.1 --emit-nsl out.nsl src/main.nsx      # モダン NSX を純粋 NSL へ脱糖出力
 nsxc -O0 --debug --output dbg.sv src/step_acc.nsx       # デバッグ出力 + dbg.debug.json
 nsxc --diagnostics-json diag.json --check src/main.nsx  # 診断を JSON 出力
 ```
@@ -125,7 +127,7 @@ nsxd --stdio --log-stderr  # サーバ内部ログを stderr へ出力（エデ�
 
 ## 診断コード体系と代表的な対処
 
-全 59 件の診断・エラーコード（`E1000`〜`E5003`・`W1010`/`I1010`/`H1010`・`W5001`〜`W5005`・`V6000`〜`V6203`）、CLI 終了コード、JSON スキーマ、および Before/After 修正例の詳細は **[第9章：診断コード・エラーコード一覧](./08-diagnostics-and-error-codes.md)** を参照してください。
+全 65 件の診断・エラーコード（`E1000`〜`E5003`・`W1010`/`I1010`/`H1010`・`W5001`〜`W5005`・`V6000`〜`V6203`）、CLI 終了コード、JSON スキーマ、および Before/After 修正例の詳細は **[第9章：診断コード・エラーコード一覧](./08-diagnostics-and-error-codes.md)** を参照してください。
 
 | コード帯 | 検査段階 | 代表例と対処方法 |
 | --- | --- | --- |

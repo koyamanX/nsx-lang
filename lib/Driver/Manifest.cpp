@@ -56,7 +56,7 @@ struct CircuitOptionRule {
   bool isIdentifier;
 };
 
-constexpr std::array<CircuitOptionRule, 7> kCircuitOptionRules = {{
+constexpr std::array<CircuitOptionRule, 8> kCircuitOptionRules = {{
     {"--clock-edge", "rising", "falling", false},
     {"--reset-polarity", "active-high", "active-low", false},
     {"--reset-mode", "async", "sync", false},
@@ -64,6 +64,7 @@ constexpr std::array<CircuitOptionRule, 7> kCircuitOptionRules = {{
     {"--reset-name", "", "", true},
     {"--target", "synth", "sim", false},
     {"--compat", "strict", "nsl", false},
+    {"--edition", "1.0", "1.1", false},
 }};
 
 const CircuitOptionRule *findCircuitOptionRule(std::string_view opt) {
@@ -535,9 +536,9 @@ struct ManifestTomlParser {
       errOut = "nsx.toml: [package].version must not be empty";
       return false;
     }
-    if (out.packageEdition != "1.0") {
+    if (out.packageEdition != "1.0" && out.packageEdition != "1.1") {
       errOut = "nsx.toml: unsupported [package].edition '" +
-               out.packageEdition + "' (only '1.0' is supported)";
+               out.packageEdition + "' (expected '1.0' or '1.1')";
       return false;
     }
     if (!seenBuild || !seenSources || out.sources.empty()) {
@@ -1286,14 +1287,35 @@ void appendUniqueIncludeDir(const fs::path &dir,
     outDirs.push_back(dir.lexically_normal().string());
 }
 
+std::string effectivePackageEdition(const Manifest &pkg) {
+  std::string ed = pkg.packageEdition;
+  for (size_t i = 0; i < pkg.options.size(); ++i) {
+    const std::string &opt = pkg.options[i];
+    if (opt == "--edition" && i + 1U < pkg.options.size()) {
+      ed = pkg.options[++i];
+    } else if (opt.rfind("--edition=", 0) == 0) {
+      ed = opt.substr(10);
+    }
+  }
+  return ed;
+}
+
 void populateBuildPlanOutputs(std::vector<Manifest> &&orderedPackages,
                               ResolvedBuildPlan &planOut) {
   planOut.packages = std::move(orderedPackages);
   planOut.compileSources.clear();
+  planOut.sourceEditions.clear();
+  planOut.sourcePackages.clear();
   planOut.includeDirs.clear();
 
   if (planOut.packages.size() == 1) {
-    planOut.compileSources = planOut.packages.front().sources;
+    const auto &pkg = planOut.packages.front();
+    const std::string pkgEd = effectivePackageEdition(pkg);
+    planOut.compileSources = pkg.sources;
+    for (const auto &src : pkg.sources) {
+      planOut.sourceEditions.emplace_back(src, pkgEd);
+      planOut.sourcePackages.emplace_back(src, pkg.packageName);
+    }
     return;
   }
 
@@ -1303,6 +1325,7 @@ void populateBuildPlanOutputs(std::vector<Manifest> &&orderedPackages,
 
   for (size_t i = 0; i < planOut.packages.size(); ++i) {
     const Manifest &pkg = planOut.packages[i];
+    const std::string pkgEd = effectivePackageEdition(pkg);
     const bool isRoot = (i + 1 == planOut.packages.size());
     if (!isRoot) {
       appendUniqueIncludeDir(pkg.rootDir, seenIncludeDirs, planOut.includeDirs);
@@ -1313,8 +1336,12 @@ void populateBuildPlanOutputs(std::vector<Manifest> &&orderedPackages,
     for (const auto &src : pkg.sources) {
       fs::path absSrc = (pkg.rootDir / src).lexically_normal();
       std::string canonSrc = canonicalizePathKey(absSrc);
-      if (seenSources.insert(canonSrc).second)
-        planOut.compileSources.push_back(isRoot ? src : absSrc.string());
+      if (seenSources.insert(canonSrc).second) {
+        std::string entry = isRoot ? src : absSrc.string();
+        planOut.sourceEditions.emplace_back(entry, pkgEd);
+        planOut.sourcePackages.emplace_back(entry, pkg.packageName);
+        planOut.compileSources.push_back(std::move(entry));
+      }
     }
   }
 }
@@ -1334,6 +1361,12 @@ bool validateCircuitOptions(const std::vector<std::string> &opts,
     if (opt.rfind("--compat=", 0) == 0) {
       const CircuitOptionRule *rule = findCircuitOptionRule("--compat");
       if (!checkCircuitOptionValue(*rule, opt.substr(9), errOut))
+        return false;
+      continue;
+    }
+    if (opt.rfind("--edition=", 0) == 0) {
+      const CircuitOptionRule *rule = findCircuitOptionRule("--edition");
+      if (!checkCircuitOptionValue(*rule, opt.substr(10), errOut))
         return false;
       continue;
     }

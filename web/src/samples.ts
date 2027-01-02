@@ -760,7 +760,7 @@ const PROC_PIPELINE_FILES: readonly SharedStudioFile[] = [
   },
 ];
 
-const STDLIB_FIFO_FILES: readonly SharedStudioFile[] = [
+const SYNC_FIFO_FILES: readonly SharedStudioFile[] = [
   {
     path: 'include/fifo.nsxh',
     content: [
@@ -1160,17 +1160,17 @@ export const STUDIO_SAMPLES: readonly StudioSampleDefinition[] = [
     files: PROC_PIPELINE_FILES,
   },
   {
-    id: 'stdlib-fifo',
-    title: 'Stdlib SyncFifo (FWFT Memory)',
-    badge: 'Stdlib',
-    description: 'Show-ahead synchronous FIFO from stdlib/fifo with memory and pointer logic.',
+    id: 'sync-fifo',
+    title: 'SyncFifo (FWFT Memory)',
+    badge: 'Memory',
+    description: 'Show-ahead synchronous FIFO with memory and circular pointer logic.',
     top: 'SyncFifo',
     simTop: 'TbSyncFifo',
     activeFile: 'src/SyncFifo.nsx',
     expectVerifyStatus: 'SAFE',
     defaultVerifyBound: 10,
     defaultMaxCycles: 25,
-    files: STDLIB_FIFO_FILES,
+    files: SYNC_FIFO_FILES,
   },
   {
     id: 'smt-conflict',

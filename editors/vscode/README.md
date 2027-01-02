@@ -46,7 +46,7 @@ npm run typecheck
 npm test
 npm run package
 
-code --install-extension vscode-nsx-1.0.0.vsix
+code --install-extension vscode-nsx-1.1.0.vsix
 ```
 
 ## License

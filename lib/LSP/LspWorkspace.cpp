@@ -622,8 +622,26 @@ void LspWorkspace::populateManifestUnitSources(
     }
   }
 
+  nsx::fe::LanguageEdition rootEd = (rootManifest.packageEdition == "1.1")
+                                        ? nsx::fe::LanguageEdition::V1_1
+                                        : nsx::fe::LanguageEdition::V1_0;
+  feOpts.compile.edition = rootEd;
+  feOpts.preprocessor.edition = rootEd;
+  feOpts.preprocessor.defaultPackageName = rootManifest.packageName;
   applyManifestOptionsToFrontend(rootManifest.options,
                                  !rootManifest.testSources.empty(), feOpts);
+  if (plan.packages.size() > 1U) {
+    for (const auto &[src, edStr] : plan.sourceEditions) {
+      fs::path absP = (rootManifest.rootDir / src).lexically_normal();
+      feOpts.preprocessor.fileEditions[absP.string()] =
+          (edStr == "1.1") ? nsx::fe::LanguageEdition::V1_1
+                           : nsx::fe::LanguageEdition::V1_0;
+    }
+    for (const auto &[src, pkgNm] : plan.sourcePackages) {
+      fs::path absP = (rootManifest.rootDir / src).lexically_normal();
+      feOpts.preprocessor.filePackages[absP.string()] = pkgNm;
+    }
+  }
   std::unordered_set<std::string> seenInc;
   for (const auto &inc : plan.includeDirs)
     appendUniqueDir(fs::path(inc), seenInc, feOpts.preprocessor.includeDirs);

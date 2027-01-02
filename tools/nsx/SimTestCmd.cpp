@@ -274,7 +274,8 @@ bool applySimCompatValue(const std::string &raw, SimCmdConfig &cfg) {
 
 bool isSimCircuitSettingKey(std::string_view key) {
   return key == "clock-edge" || key == "reset-polarity" ||
-         key == "reset-mode" || key == "clock-name" || key == "reset-name";
+         key == "reset-mode" || key == "clock-name" || key == "reset-name" ||
+         key == "edition";
 }
 
 bool applySimCircuitSetting(const std::string &key, const std::string &val,
@@ -646,7 +647,7 @@ int prepareSimCompileSetup(const SimCmdConfig &cfg, const fs::path &callerCwd,
   }
   ResolvedBuildPlan plan;
   if (!resolveBuildPlan(m, plan, err) ||
-      !applyManifestCircuitOptions(m.options, setup.feOpts, err)) {
+      !applyManifestPlanEditions(m, plan, setup.feOpts, err)) {
     std::cerr << "nsx sim: " << err << "\n";
     return 2;
   }
@@ -1294,7 +1295,7 @@ bool executeFastTestsInThreadPool(const FastTestSuiteCtx &sctx,
 
   FrontendCompileOptions feOpts;
   feOpts.ppOpts.includeDirs = sctx.plan.includeDirs;
-  if (!applyManifestCircuitOptions(sctx.manifest.options, feOpts, errOut))
+  if (!applyManifestPlanEditions(sctx.manifest, sctx.plan, feOpts, errOut))
     return false;
   feOpts.config.target = CompileTarget::Sim;
   std::vector<std::string> compileSources =
@@ -2306,7 +2307,7 @@ int compileTestProject(const Manifest &m, const ResolvedBuildPlan &plan,
   FrontendCompileOptions feOpts;
   feOpts.buildSemanticIndex = true;
   feOpts.ppOpts.includeDirs = plan.includeDirs;
-  if (!applyManifestCircuitOptions(m.options, feOpts, err)) {
+  if (!applyManifestPlanEditions(m, plan, feOpts, err)) {
     std::cerr << "nsx test: " << err << "\n";
     return 2;
   }

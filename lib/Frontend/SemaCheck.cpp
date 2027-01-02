@@ -137,6 +137,7 @@ void collectMemberAccessDeps(
 void collectCalleeSymbolDeps(
     const std::optional<std::string> &fqOpt,
     const std::unordered_map<std::string, SymbolEntry> &syms,
+    const std::unordered_map<std::string, StructLayout> &structDefs,
     std::set<std::string> &deps) {
   if (!fqOpt)
     return;
@@ -151,6 +152,10 @@ void collectCalleeSymbolDeps(
     return;
   if (rit->second.kind == SymbolEntry::Kind::Inout)
     deps.insert(rit->second.resolvedWire);
+  else if (rit->second.kind == SymbolEntry::Kind::StructVar &&
+           !rit->second.structIsReg && rit->second.structArrayLen == 0)
+    collectStructMemberDeps(sym.funcReturn,
+                            structDefs.at(rit->second.structName), deps);
   else if (rit->second.kind == SymbolEntry::Kind::Wire ||
            rit->second.kind == SymbolEntry::Kind::Output)
     deps.insert(sym.funcReturn);
@@ -158,7 +163,40 @@ void collectCalleeSymbolDeps(
 
 } // namespace
 
+void ModuleElaborator::checkProcFormalRegOwnership() {
+  if (procFormalOwner_.empty())
+    return;
+  std::set<std::tuple<std::string, unsigned, unsigned, std::string>> reported;
+  for (const auto &[regFq, ownerProcFq] : procFormalOwner_) {
+    auto wit = regWrites_.find(regFq);
+    if (wit == regWrites_.end())
+      continue;
+    for (const auto &w : wit->second) {
+      if (w.isProcFormalWrite)
+        continue;
+      auto key =
+          std::make_tuple(w.loc.file, w.loc.line, w.loc.column, ownerProcFq);
+      if (!reported.insert(key).second)
+        continue;
+      // @req NSX-8.11-001
+      addReq("NSX-8.11-001");
+      std::string regDisp = displayNameFor(regFq);
+      std::string ownerDisp = displayNameFor(ownerProcFq);
+      std::string msg = "register '";
+      msg.reserve(96U + regDisp.size() + (ownerDisp.size() * 2U));
+      msg.append(regDisp);
+      msg.append("' is owned by 'proc_name ");
+      msg.append(ownerDisp);
+      msg.append("' and cannot be written directly outside calling '");
+      msg.append(ownerDisp);
+      msg.push_back('\'');
+      diag_.error("E4012", "sema", w.loc, msg, "NSX-8.11-001");
+    }
+  }
+}
+
 void ModuleElaborator::checkWriteConflicts() {
+  checkProcFormalRegOwnership();
   // 4. Static parallel duplicate write checks (E4031, E4032, E4033) & comb cycles (E4030).
   // @req NSX-5.3-006
   addReqOnce("NSX-5.3-006");
@@ -334,7 +372,7 @@ void ModuleElaborator::collectDeps(const ExprAST *e, unsigned scopeId,
   }
   if (e->kind == ExprAST::Kind::Call) {
     collectCalleeSymbolDeps(resolveCalleeFq(e, scopeId, /*emitDiag=*/false),
-                            syms_, deps);
+                            syms_, structDefs_, deps);
     for (const auto &ca : e->callArgs)
       collectDeps(ca.expr.get(), scopeId, deps);
     return;

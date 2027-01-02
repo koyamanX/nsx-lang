@@ -23,8 +23,8 @@ class CaseError(ValueError):
 # as reserved so that a misspelt assertion cannot silently become a pass.
 DIRECTIVE = re.compile(r"[ \t]*//[ \t]*([A-Z][A-Z0-9_-]*):[ \t]*(.*)")
 TAG = re.compile(r"[ \t]*//[ \t]*([A-Z][A-Z0-9_-]*)\b")
-METADATA = {"SPEC", "EXPECT", "TOP", "RESET", "RESET-MODE", "TARGET", "CLOCK-NAME", "RESET-NAME",
-            "CLOCK-PERIOD-NS", "FIRST-EDGE-NS"}
+METADATA = {"SPEC", "EXPECT", "TOP", "RESET", "RESET-MODE", "TARGET", "EDITION",
+            "CLOCK-NAME", "RESET-NAME", "CLOCK-PERIOD-NS", "FIRST-EDGE-NS"}
 EVENTS = {"TICK", "RESET-ON", "RESET-OFF", "DRIVE", "SAMPLE"}
 DIAGNOSTIC_MODES = {"DIAG", "DIAG-SET", "DIAG-SUBSET"}
 KEYWORDS = METADATA | EVENTS | DIAGNOSTIC_MODES | {"CHECK", "CHECK-PORTS", "CHECK-EVENTS", "CHECK-DETAIL",
@@ -60,7 +60,7 @@ class Case:
                 "top": self.metadata.get("TOP"), "reset": self.metadata.get("RESET", "positive"),
                 "actions": self.actions}
         config = {key.lower().replace("-", "_"): self.metadata[key]
-                  for key in ("CLOCK-NAME", "RESET-NAME", "RESET-MODE", "TARGET", "CLOCK-PERIOD-NS", "FIRST-EDGE-NS") if key in self.metadata}
+                  for key in ("CLOCK-NAME", "RESET-NAME", "RESET-MODE", "TARGET", "EDITION", "CLOCK-PERIOD-NS", "FIRST-EDGE-NS") if key in self.metadata}
         if config:
             request["config"] = config
         observe = set(self.observations)
@@ -241,6 +241,8 @@ def read_case(path):
                     raise ValueError("RESET-MODE requires sync or async")
                 elif kind == "TARGET" and value not in ("synth", "sim"):
                     raise ValueError("TARGET requires synth or sim")
+                elif kind == "EDITION" and value not in ("1.0", "1.1"):
+                    raise ValueError("EDITION requires 1.0 or 1.1")
                 elif kind in ("CLOCK-PERIOD-NS", "FIRST-EDGE-NS"):
                     if not re.fullmatch(r"[0-9]+", value) or (kind == "CLOCK-PERIOD-NS" and int(value) == 0):
                         raise ValueError(f"invalid time in {kind}")

@@ -14,7 +14,6 @@ on:
       - 'cmake/**'
       - 'packaging/**'
       - '.skills/nsx-design/**'
-      - 'stdlib/**'
       - 'packages/ui/**'
       - 'editors/**'
       - 'scripts/run_nslsamples_suite.py'
@@ -105,7 +104,6 @@ jobs:
               "cmake/",
               "packaging/",
               ".skills/nsx-design/",
-              "stdlib/",
               "packages/ui/",
               "editors/",
           )
@@ -204,10 +202,8 @@ jobs:
             ls -la dist
             dpkg-deb -c dist/*.deb | grep -q "usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md"
             dpkg-deb -c dist/*.deb | grep -q "usr/bin/nsxd"
-            dpkg-deb -c dist/*.deb | grep -q "usr/share/nsx/stdlib/sync/nsx.toml"
             rpm -qlp dist/*.rpm | grep -q "/usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md"
             rpm -qlp dist/*.rpm | grep -q "/usr/bin/nsxd"
-            rpm -qlp dist/*.rpm | grep -q "/usr/share/nsx/stdlib/sync/nsx.toml"
 
             rm -rf /tmp/nsx-tgz-smoke
             mkdir -p /tmp/nsx-tgz-smoke
@@ -242,13 +238,9 @@ jobs:
             apt-get update
             apt-get install -y --no-install-recommends /dist/*.deb
             test -f /usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
-            test -f /usr/share/nsx/stdlib/README.md
-            test -f /usr/share/nsx/stdlib/sync/nsx.toml
             mkdir -p /tmp/demo_work && cd /tmp/demo_work
-            nsx new demo && cd demo && nsx check && nsx fmt --check && nsx build
+            nsx new demo && cd demo && nsx check && nsx fmt --check && nsx verify --prove && nsx build
             grep -q "module main" target/demo.sv
-            cp -r /usr/share/nsx/stdlib/sync /tmp/demo_work/sync
-            cd /tmp/demo_work/sync && nsx verify --prove && nsx test
           '
           python3 test/e2e/check_packaging_and_pages.py \
             --expected-version "${NSX_PKG_VERSION}" \
@@ -264,13 +256,9 @@ jobs:
             set -euo pipefail
             dnf install -y --setopt=tsflags= /dist/*.rpm
             test -f /usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
-            test -f /usr/share/nsx/stdlib/README.md
-            test -f /usr/share/nsx/stdlib/sync/nsx.toml
             mkdir -p /tmp/demo_work && cd /tmp/demo_work
-            nsx new demo && cd demo && nsx check && nsx fmt --check && nsx build
+            nsx new demo && cd demo && nsx check && nsx fmt --check && nsx verify --prove && nsx build
             grep -q "module main" target/demo.sv
-            cp -r /usr/share/nsx/stdlib/sync /tmp/demo_work/sync
-            cd /tmp/demo_work/sync && nsx verify --prove && nsx test
           '
           python3 test/e2e/check_packaging_and_pages.py \
             --expected-version "${NSX_PKG_VERSION}" \
@@ -511,19 +499,14 @@ jobs:
           docker run --rm "${IMAGE}:${NSX_DOCKER_TAG}" bash -ec '
             set -euo pipefail
             test -f /usr/local/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
-            test -f /usr/local/share/nsx/stdlib/README.md
-            test -f /usr/local/share/nsx/stdlib/sync/nsx.toml
             cd /workspace
             nsx new demo
             cd demo
             nsx check
             nsx fmt --check
+            nsx verify --prove
             nsx build
             grep -q "module main" target/demo.sv
-            cp -r /usr/local/share/nsx/stdlib/sync /workspace/sync_smoke
-            cd /workspace/sync_smoke
-            nsx verify --prove
-            nsx test
           '
           python3 test/e2e/check_packaging_and_pages.py \
             --expected-version "${NSX_PKG_VERSION}" \

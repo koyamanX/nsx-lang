@@ -1,0 +1,33 @@
+declare ConstForMod {
+    input x[4];
+    output rev[4];
+    output sum_inc[8];
+}
+
+module ConstForMod {
+    variable vrev[4];
+    variable acc[8];
+
+    vrev = 4'd0;
+    const for (i in 0..4) {
+        vrev = vrev | (({3'd0, x[3 - i]}) << i);
+    }
+    rev = vrev;
+
+    acc = 8'd0;
+    const for (k in 1..=4) {
+        acc = acc + 8'(k);
+    }
+    const for (empty_i in 5..2) {
+        acc = 8'd255;
+    }
+    sum_inc = acc;
+}
+
+// SPEC: NSX-8.1-004, NSX-8.2-005, NSX-8.2-006, EBNF-104
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: ConstForMod
+// DRIVE: x=12
+// SAMPLE: rev sum_inc
+// CHECK: rev=3 sum_inc=10

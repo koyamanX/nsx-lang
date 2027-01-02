@@ -1,0 +1,57 @@
+import math_lib::{ OpKind, Pair, apply_op, make_pair };
+import math_lib::OpKind;
+import pipe_lib::*;
+
+declare PkgImportMod {
+    input raw_op[2];
+    input x[8];
+    input step_en;
+    output cur_y[8];
+    output prev_lo[8];
+    output tag_out[4];
+}
+
+module PkgImportMod {
+    DelayCell<Pair<bit<8>>> delay_inst;
+    wire computed[8];
+
+    computed = add_internal(apply_op(OpKind'(raw_op), x));
+    if (step_en) {
+        delay_inst.step(make_pair::<bit<8>>(computed, x));
+    }
+
+    cur_y = computed;
+    prev_lo = delay_inst.dout.lo;
+    tag_out = PIPE_TAG;
+}
+
+// SPEC: NSX-8.10-001, NSX-8.10-002, NSX-8.10-003, NSX-8.10-004, EBNF-113
+// EDITION: 1.1
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx pub const BASE_BIAS = 8'd5;
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx const PRIV_FACTOR = 8'd3;
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx const func priv_scale(bit<8> x) : bit<8> { return (x * PRIV_FACTOR) + BASE_BIAS; }
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx pub enum OpKind : bit<2> { Pass = 0, Scale = 1, Wrap = 2, }
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx pub struct Pair<T> { T lo; T hi; };
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx pub const func make_pair<T>(T a, T b) : Pair<T> { return Pair::<T> { lo = a, hi = b }; }
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx pub const func apply_op(OpKind k, bit<8> x) : bit<8> {
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx     return match (k) { OpKind::Pass: x, OpKind::Scale: priv_scale(x), OpKind::Wrap: x + BASE_BIAS, _: 8'd0, };
+// EXTRA-SOURCE: pkg-math_lib-ops.nsx }
+// EXTRA-SOURCE: pkg-pipe_lib-delay.nsx const PRIV_FACTOR = 8'd100;
+// EXTRA-SOURCE: pkg-pipe_lib-delay.nsx const func priv_scale(bit<8> x) : bit<8> { return x + PRIV_FACTOR; }
+// EXTRA-SOURCE: pkg-pipe_lib-delay.nsx pub declare DelayCell<T> { input T din; output T dout; func_in step(din); }
+// EXTRA-SOURCE: pkg-pipe_lib-delay.nsx pub module DelayCell<T> { T reg r = T'(0); func step { r := din; } dout = r; }
+// EXTRA-SOURCE: pkg-pipe_lib-delay.nsx pub const PIPE_TAG = 4'd7;
+// EXTRA-SOURCE: pkg-main_pkg-helper.nsx const INTERNAL_DELTA = 8'd2;
+// EXTRA-SOURCE: pkg-main_pkg-helper.nsx const func add_internal(bit<8> v) : bit<8> { return v + INTERNAL_DELTA; }
+// EXPECT: accept
+// TOP: PkgImportMod
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: raw_op=1 x=10 step_en=1
+// SAMPLE: cur_y prev_lo tag_out
+// CHECK: cur_y=37 prev_lo=0 tag_out=7
+// TICK:
+// DRIVE: raw_op=2 x=4 step_en=0
+// SAMPLE: cur_y prev_lo tag_out
+// CHECK: cur_y=11 prev_lo=37 tag_out=7

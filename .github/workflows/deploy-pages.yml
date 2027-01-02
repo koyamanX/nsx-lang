@@ -10,7 +10,6 @@ on:
       - 'wasm/**'
       - 'packages/ui/**'
       - 'editors/vscode/syntaxes/**'
-      - 'stdlib/**'
       - 'include/nsx/**'
       - 'lib/**'
       - 'cmake/**'

@@ -7,6 +7,7 @@
 
 - 使用 `func name { ... return expr; }` 实现 `func_in` / `func_self` 逻辑；调用支持位置实参和命名实参 `u.op(b = y, a = x)`。
 - 在表达式中读取控制端口名可得其 1 位激活状态；父模块可用 `func u.done { ... }` 响应子模块的 `func_out`。
+- **现代 NSX 控制端口数组与编码枚举**：在 `edition = "1.1"` 下，`func_in f[N](arg): ret;`、`func_out` 与 `func_self` 均支持数组化并通过 `const for (k in 0 .. N) { func f[k] { ... } }` 定义（`NSX-8.7-002`〜`003`、`E4034`）；`enum` + `#[encoding(onehot|gray)]` 提供类型安全的状态/模式编码。
 
 ## 有限状态机（`state_name`、`first_state`、`state`、`goto`）
 
@@ -43,6 +44,7 @@ finish();                     // 结束当前过程（也支持 finish;、Worker
 ```
 
 - **接力（`Q(x);`）与并行派生（`Q.invoke(x);`）的区别（`NSX-4.2-014`〜`017`、`NSX-4.2-030`）**：在 `proc P` 本体内直接调用 `Q(...)` 会在下拍启动 `Q` 并于周期末**自动结束 `P`**；使用 `Q.invoke(...)` 则可在**不结束 `P`** 的前提下并行派生 `Q`（在顺序 `func` 内启动 `proc` 时也必须使用 `.invoke`）。在 `func` 体内调用不会结束调用方 `proc`，应由 `func_self` 仅返回计算结果并在 `proc` 本体内直接调用 `Q(...)` / `finish()`。
+- **现代 NSX 形参寄存器独占所有权（`NSX-8.11-001`）**：在 `edition = "1.1"` 严格模式（`--compat=strict`）下，将同一寄存器重复绑定至多个 `proc_name` 形参，或在过程调用之外直接对其进行 `:=` 写入会在编译期报错 `E4012`。
 
 ## 示例：FSM 与 `proc` 协同（`FsmProcDemo`）
 

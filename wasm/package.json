@@ -1,6 +1,6 @@
 {
   "name": "@nsx/wasm",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Single-bundle Emscripten WebAssembly engine and non-blocking WebWorker TypeScript SDK for NSX (Frontend, Format, Lint, Bitwuzla Verify, 4-state Sim, Diagram, and 1:1 SystemVerilog preview)",
   "license": "Apache-2.0",
   "type": "module",

@@ -1,0 +1,12 @@
+declare MismatchGenericPair<T, const N> {
+    input T x;
+    output T y;
+}
+
+module MismatchGenericPair<T> {
+    y = x;
+}
+
+// SPEC: NSX-8.9-004, EBNF-112
+// EDITION: 1.1
+// EXPECT: reject

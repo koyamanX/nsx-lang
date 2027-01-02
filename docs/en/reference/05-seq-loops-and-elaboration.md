@@ -8,6 +8,7 @@ This chapter covers step-by-step `seq` blocks, `label_name` / `goto`, runtime `f
 - Each top-level statement in `seq { ... }` runs in **1 clock cycle** from top to bottom.
 - Group same-cycle parallel operations in `{ a := 1; b := 2; }`, or wait 1 cycle with `;`.
 - **Re-Entry Guard**: A bare module-level `seq` re-enters step 0 every cycle. Place one-shot sequencers inside a `func` or `proc` and guard re-entry (e.g., `if (~Runner) { Runner(); }`).
+- **Modern NSX Single-Step Statements**: Under `edition = "1.1"`, both a `match` statement (`NSX-8.4-007`) and a dynamic-index array write `arr[idx] := v;` (`NSX-8.7-005`) placed directly inside `seq` consume exactly 1 execution step.
 
 ## Position Labels (`label_name`) & `seq` Jumps (`goto`)
 
@@ -34,6 +35,7 @@ proc Runner seq {
 - **`integer k;`**: Elaboration-time integer counter evaluated in source order.
 - **`variable rev_v[4];`**: Elaboration-time vector built bit-by-bit or slice-by-slice (`rev_v[k] = ...`, `rev_v[h : l] = ...`).
 - **`generate (k = 0; k < N; k++) { ... }`**: Statically unrolls repeated wiring, bit reversals, or child instance array connections (`Child lane[N];`) at compile time.
+- **Modern NSX Elaboration (`const`, `const if`, `const for`, `const func`)**: Under `edition = "1.1"`, prefer scoped `const N = 4;`, `const if (cond) { ... } else { ... }` (untaken branches skip name resolution), `const for (k in 0 .. N) { ... }` (`..=` inclusive), and pure `const func` (folding constants and inlining 0-cycle combinational logic; `NSX-8.2`, `NSX-8.8`).
 
 ## Example: `generate` Bit-Reversal & `proc` + `seq` Loops (`SeqGenDemo`)
 

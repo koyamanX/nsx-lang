@@ -1,0 +1,17 @@
+struct Box<T> {
+    T val;
+};
+
+declare ArgKindMismatchMod {
+    input a[8];
+    output y[8];
+}
+
+module ArgKindMismatchMod {
+    Box<4> wire bad_w;
+    y = a;
+}
+
+// SPEC: NSX-8.9-002, EBNF-112
+// EDITION: 1.1
+// EXPECT: reject

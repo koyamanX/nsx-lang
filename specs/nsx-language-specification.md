@@ -1379,6 +1379,120 @@ module CountWhile {
 
 各仕様番号と対応する試験入力は適合試験の索引で確認できる。[仕様番号と試験入力の対応](compliance/coverage.csv)・[適合試験の実行方法](compliance/README.md)
 
+## 第8章　Edition 1.1 言語拡張
+
+**関連EBNF**　[EBNF-100 Edition 1.1 ソース](#ebnf-100)、[EBNF-101 属性](#ebnf-101)、[EBNF-102 定数宣言](#ebnf-102)、[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-104 コンパイル時反復展開](#ebnf-104)、[EBNF-105 列挙型定義](#ebnf-105)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)、[EBNF-107 パターンマッチ](#ebnf-107)、[EBNF-108 マッチパターン](#ebnf-108)、[EBNF-109 制御端子配列と型付きメモリ](#ebnf-109)、[EBNF-110 構造体値リテラルと型クエリ](#ebnf-110)、[EBNF-111 純粋関数定義](#ebnf-111)、[EBNF-112 ジェネリクスとインターフェース適合](#ebnf-112)
+
+本章は、言語エディション `"1.1"` を指定したコンパイル単位に適用する拡張構文と意味規則、および純粋な NSL への還元条件を定める。
+
+### 8.1　エディション、字句、属性
+
+**関連EBNF**　[EBNF-100 Edition 1.1 ソース](#ebnf-100)、[EBNF-101 属性](#ebnf-101)、[EBNF-108 マッチパターン](#ebnf-108)
+
+- <a id="nsx-8.1-001"></a>**NSX-8.1-001** `[SHALL]` コンパイラは、言語エディション `"1.0"` と `"1.1"` を区別し、エディション `"1.0"` では第1章から第7章および付録A・B.1〜B.8の規則だけを適用し、エディション `"1.1"` ではそれらに加えて本章および付録B.9の規則を適用しなければならない。
+- <a id="nsx-8.1-002"></a>**NSX-8.1-002** `[SHALL NOT]` エディション `"1.1"` の通常モード（`--compat=strict`）では、[付録A.2の予約語一覧](#reserved-identifiers)に加えて `match`、`pub`、`in` を識別子に使ってはならない。
+- <a id="nsx-8.1-003"></a>**NSX-8.1-003** `[SHALL]` エディション `"1.1"` の前処理では、コメントの外で行頭の空白に続いて `#[` が現れた行を前処理指令として扱わず、属性の開始字句として字句解析へ渡さなければならない。
+- <a id="nsx-8.1-004"></a>**NSX-8.1-004** `[SHALL]` エディション `"1.1"` の字句解析は、`::`、`..=`、`..`、`#[`、および単独の `_` をそれぞれ一つの字句として読まなければならない。 `[SHALL]` 十進数字列の直後に `..` が続く場合、字句解析は実数リテラルではなく符号なし十進整数 `UINT` と `..` または `..=` に分割して読まなければならない。
+- <a id="nsx-8.1-005"></a>**NSX-8.1-005** `[SHALL]` エディション `"1.1"` では、`match` のパターン位置に限り、2進・8進・16進の基数付きビット列リテラルの桁にドントケアを表す `?` を認めなければならない。 `[SHALL NOT]` パターン以外の式でビット列リテラルに `?` を使ってはならない。
+- <a id="nsx-8.1-006"></a>**NSX-8.1-006** `[SHALL]` コンパイラは、`#[名前]` または `#[名前(引数)]` の属性を直後の `enum` 定義または `match` 式・`match` 文に対する指定として解釈し、未定義の属性名、不正な引数、または対象外の構文への属性付与を検出した場合はエラーを報告しなければならない。
+
+### 8.2　コンパイル時定数と条件・反復展開
+
+**関連EBNF**　[EBNF-102 定数宣言](#ebnf-102)、[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-104 コンパイル時反復展開](#ebnf-104)
+
+- <a id="nsx-8.2-001"></a>**NSX-8.2-001** `[SHALL]` コンパイラは、トップレベル、`declare` 内、または `module` 内の `const [型] 名前 = 式;` を展開時に値が確定する不変定数の宣言として扱わなければならない。右辺の式が展開時に確定しない場合、または `const` で宣言した名前を転送・書き込み・更新の対象に指定した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.2-002"></a>**NSX-8.2-002** `[SHALL]` `declare M` 内で宣言した `const` 定数は、対応する同名の `module M` のスコープから再宣言なしで参照できなければならない。
+- <a id="nsx-8.2-003"></a>**NSX-8.2-003** `[SHALL]` コンパイラは、`struct` 定義内、`declare` 内、`module` の内部宣言部、および動作文・動作記述の位置に置く `const if (条件) { … }`（連なる `else const if` および `else` を含む）について、全分岐の構文を検査した上で、条件を展開時の整数式として評価しなければならない。条件が展開時に確定しない場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.2-004"></a>**NSX-8.2-004** `[SHALL]` `const if` では、最初に非ゼロと評価された条件に対応するブロック（すべてゼロで `else` がある場合は `else` ブロック）だけを展開して名前解決および型・幅検査を適用し、選ばれなかったブロックを展開および名前解決の対象から除外しなければならない。 `[SHALL NOT]` 宣言位置の `const if` の波括弧によって名前を隠すスコープを作ってはならない。
+- <a id="nsx-8.2-005"></a>**NSX-8.2-005** `[SHALL]` `const for (名前 in 下限 .. 上限) { … }` は `下限 <= i < 上限`、`const for (名前 in 下限 ..= 上限) { … }` は `下限 <= i <= 上限` を満たす各整数 `i` について、`名前` をループ本体内の不変の展開時整数 `i` に束縛して本体を順に展開しなければならない。下限または上限が展開時に確定しない場合、またはループ本体内で `名前` に代入した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.2-006"></a>**NSX-8.2-006** `[SHALL]` `const for` の区間が空（`..` で `下限 >= 上限`、`..=` で `下限 > 上限`）の場合、生成する動作の数は0でなければならない。 `[SHALL NOT]` `const for` の反復展開によって回路のクロックサイクルを消費してはならない。
+
+### 8.3　列挙型
+
+**関連EBNF**　[EBNF-101 属性](#ebnf-101)、[EBNF-105 列挙型定義](#ebnf-105)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)
+
+- <a id="nsx-8.3-001"></a>**NSX-8.3-001** `[SHALL]` トップレベルの `enum E [: bit | : bit<W>] { V1 [= e1], … }` は、各バリアントを `E::Vi` で参照する列挙型 `E` を定義しなければならない。バリアントが0個の場合、または同一 `enum` 内でバリアント名が重複する場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.3-002"></a>**NSX-8.3-002** `[SHALL]` `enum` に基底型 `: bit`（基底幅 `1`）または `: bit<W>` を指定した場合、`W` は展開時に確定する正の整数でなければならない。基底型の指定を省略した場合、基底幅は `#[encoding(onehot)]` 指定時にバリアント数 `N`、それ以外（既定の `#[encoding(binary)]` または `#[encoding(gray)]`）では `N == 1` のとき `1`、`N >= 2` のとき `ceil(log2(N))` でなければならない。
+- <a id="nsx-8.3-003"></a>**NSX-8.3-003** `[SHALL]` `#[encoding(binary)]`（または符号化属性省略時）においてバリアントの明示値を省略した場合、先頭バリアントの値は `0`、後続バリアントの値は直前のバリアントの値に `1` を加えた値としなければならない。`#[encoding(onehot)]` では `i` 番目（0始まり）のバリアントの値を `1 << i`、`#[encoding(gray)]` では `i ^ (i >> 1)` とし、これら2つの符号化属性とバリアントの明示値指定を併用した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.3-004"></a>**NSX-8.3-004** `[SHALL]` `enum` の各バリアントの値は `0` 以上 `2^W - 1` 以下に収まり、かつ同一 `enum` 内で互いに異ならなければならない。範囲外の値または重複する値がある場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.3-005"></a>**NSX-8.3-005** `[SHALL]` コンパイラは、列挙型 `E` を指定した入出力端子（`input E p;`、`output E p;`、`inout E p;`）、内部配線（`E wire w;`）、およびレジスタ（`E reg r [= 初期値];`）の宣言を認め、そのビット幅を `E` の基底幅 `W` としなければならない。
+- <a id="nsx-8.3-006"></a>**NSX-8.3-006** `[SHALL NOT]` 異なる列挙型同士、または列挙型と通常のビット列・整数との間で、暗黙の転送・初期化・等値比較を行ってはならない。 `[SHALL]` ビット列・整数から列挙型 `E` への変換には明示型変換 `E'(式)` を、列挙型から幅 `W` のビット列への変換には `W'(式)`（または `(W)'(式)`、`bit<W>'(式)`、`W == 1` の `bit'(式)`）を用いなければならない。
+
+### 8.4　パターンマッチ
+
+**関連EBNF**　[EBNF-107 パターンマッチ](#ebnf-107)、[EBNF-108 マッチパターン](#ebnf-108)
+
+- <a id="nsx-8.4-001"></a>**NSX-8.4-001** `[SHALL]` `match (対象) { パターン : 本体, … }` は、値の式位置では選択されたアームの式の値を返す `match` 式として、動作文の位置では選択されたアームの動作を有効にする `match` 文として動作しなければならない。対象式（コンマ区切りのタプル対象を含む）は、`match` が有効なサイクルに高々1回だけ評価しなければならない。
+- <a id="nsx-8.4-002"></a>**NSX-8.4-002** `[SHALL]` `match` の各パターンには、対象式の型と整合する列挙バリアント `E::V`、整数・ビット列リテラル、ドントケア桁 `?` を含むビット列パターン、閉区間範囲 `下限 ..= 上限`（展開時定数かつ `下限 <= 上限`）、OR パターン `P1 | P2`、タプルパターン `(P1, P2, …)`、またはワイルドカード `_` のみを認めなければならない。単一の識別子だけをパターンに書いた場合、または型・幅・要素数が不整合な場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.4-003"></a>**NSX-8.4-003** `[SHALL]` すべての `match` 式および `match` 文の最後のアームのパターンは、ワイルドカード `_`（または `_` を含む OR パターン）でなければならない。最後のアームに `_` がない場合、または最後より前のアームに `_` が含まれる場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.4-004"></a>**NSX-8.4-004** `[SHALL]` `#[exhaustive]` 属性を付与した `match` では、最後のアームの `_` を除く先行アーム群で対象型のすべての有効値（列挙型 `E` では全定義バリアント、ビット列型では全ビット値）が網羅されていなければならず、未網羅の値がある場合はエラーを報告しなければならない。
+- <a id="nsx-8.4-005"></a>**NSX-8.4-005** `[SHALL]` 先行するアーム群のパターン集合に完全に包含されて決して選択されない到達不能なアーム（末尾の `_` 単体を除く）がある場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.4-006"></a>**NSX-8.4-006** `[SHALL]` `match` の `_` を除く全アームのパターン集合が互いに素である場合、成立したアームの動作または式を並列選択（`any` と `else:` に等価）として有効にしなければならない。アーム間に重なりがある場合は、成立するアームのうち記述順で最初のアームの動作または式を優先選択（`alt` と `else:` に等価）として有効にしなければならない。
+- <a id="nsx-8.4-007"></a>**NSX-8.4-007** `[SHALL]` `seq` の直下に置いた `match` 文には全体で1つの実行ステップを割り当て、後続の動作を次の実行ステップで有効にしなければならない。
+
+### 8.5　純粋 NSL への還元
+
+**関連EBNF**　[EBNF-093 ソース](#ebnf-093)、[EBNF-100 Edition 1.1 ソース](#ebnf-100)
+
+- <a id="nsx-8.5-001"></a>**NSX-8.5-001** `[SHALL]` コンパイラは、エディション `"1.1"` の有効な回路を、外部入出力端子および制御端子のサイクルごとの観測動作を保ったまま、第1章から第6章の規則および識別子制約（先頭 `_` 禁止、`__` 禁止、回路記述の予約語40語の排他）を満たす純粋な NSL 記述へ変換できなければならない。
+
+### 8.6　組み込みビット列型、第一級複合型、構造体値リテラル、型クエリ
+
+**関連EBNF**　[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)、[EBNF-109 制御端子配列と型付きメモリ](#ebnf-109)、[EBNF-110 構造体値リテラルと型クエリ](#ebnf-110)、[EBNF-112 ジェネリクスとインターフェース適合](#ebnf-112)
+
+- <a id="nsx-8.6-001"></a>**NSX-8.6-001** `[SHALL]` コンパイラは、`struct` 定義のメンバ型として組み込みビット列型（`bit`・`bit<W>`）、定義済みの列挙型、および構造体型（入れ子の複合型）を認め、先頭メンバを最上位ビット側とする宣言順の連結として総ビット幅を定めなければならない。未定義または自身を含む循環的な構造体型をメンバに指定した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.6-002"></a>**NSX-8.6-002** `[SHALL]` コンパイラは、構造体型 `S` を指定した入出力端子（`input S p;`、`output S p;`、`inout S p;`）の宣言、同じ構造体型 `S` を持つ値の転送、および `.` によるメンバ・入れ子メンバの参照を認めなければならない。 `[SHALL NOT]` 異なる構造体型同士、または構造体型と列挙型の間で暗黙の転送や比較を行ってはならない。
+- <a id="nsx-8.6-003"></a>**NSX-8.6-003** `[SHALL]` コンパイラは、前置型 `T`（`bit`、`bit<W>`、列挙型、または構造体型）を指定したメモリ宣言 `T mem m[深さ] [= { 初期値, … }];` を認め、1語のビット幅を `T` の総ビット幅とし、`m[番地]` の読み出しおよび `m[番地] := 値;` の書き込みを型 `T` の値として検査しなければならない。
+- <a id="nsx-8.6-004"></a>**NSX-8.6-004** `[SHALL]` 構造体値リテラル `S { メンバ名 = 式, … }`（メンバ名と同名の識別子を渡す省略形 `メンバ名` を含む）は、構造体型 `S` の展開後の全メンバを過不足および重複なく初期化し、`S` の宣言順に上位ビットから連結した `S` 型の値を生成しなければならない。未知のメンバ名、メンバの欠落・重複、またはメンバの型・ビット幅との不整合がある場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.6-005"></a>**NSX-8.6-005** `[SHALL]` 組み込み関数 `_widthof(対象)` は、指定された型（`bit`、`bit<W>`、列挙型、構造体型）または幅が確定した信号・定数式の総ビット幅を展開時の正の整数として返さなければならない。対象が未定義またはビット幅を持たない場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.6-006"></a>**NSX-8.6-006** `[SHALL]` 組み込み関数 `_clog2(N)` は、展開時に確定する正の整数 `N` に対して `N == 1` のとき `0`、`N >= 2` のとき `ceil(log2(N))` を展開時の整数として返さなければならない。引数が展開時に確定しない場合、または `0` 以下の場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.6-007"></a>**NSX-8.6-007** `[SHALL]` コンパイラは、組み込みのビット列型 `bit`（1ビット、`bit<1>` と同義）および `bit<W>`（`W` は展開時に確定する正の整数）を値型として認め、単一要素の入出力端子・構造体メンバ・内部 `wire`・`reg`・`variable` 宣言における前置型 `bit<W>`（または `bit`）指定を後置幅 `[W]`（または幅省略の1ビット）指定と同義の信号として、また型変換 `bit<W>'(式)`・`bit<W>#(式)`（および `bit'(式)`・`bit#(式)`）を幅 `W`（または `1`）への符号なし・符号付き幅変換として扱わなければならない。`W` が展開時に確定しない場合、または `0` 以下の場合、コンパイラはエラーを報告しなければならない。
+
+### 8.7　配列の一般化と動的信号インデックス
+
+**関連EBNF**　[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)、[EBNF-107 パターンマッチ](#ebnf-107)、[EBNF-109 制御端子配列と型付きメモリ](#ebnf-109)
+
+- <a id="nsx-8.7-001"></a>**NSX-8.7-001** `[SHALL]` 入出力端子宣言、構造体メンバ宣言、および内部 `wire`・`reg` 宣言において、前置型 `T`（`bit`、`bit<W>`、列挙型、または構造体型）を伴う `x[N]` は型 `T` の要素数 `N` の配列を、前置型を伴わない2段添字 `x[N][W]` はビット幅 `W` の要素数 `N` の配列（`bit<W>` を前置した `x[N]` と同義）を宣言しなければならない。`N` または `W` が展開時に確定しないかもしくは `0` 以下の場合、または前置型 `T` を伴う宣言に2段添字 `x[N][W]` を指定した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.7-002"></a>**NSX-8.7-002** `[SHALL]` 制御端子配列 `func_in f[N](引数…) [: 戻り値];`、`func_out f[N](引数…) [: 戻り値];`、および `func_self f[N](引数…) [: 戻り値];` は、要素数 `N`（展開時に確定する正の整数）の制御端子群を宣言しなければならない。仮引数および戻り値に指定する各識別子は同じ要素数 `N` の入出力端子配列（`func_self` では `wire` 配列）でなければならず、各 `0 <= k < N` について `f[k]` を対応する `引数[k]` および `戻り値[k]` に束縛しなければならない。要素数が一致しない場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.7-003"></a>**NSX-8.7-003** `[SHALL]` 入出力端子配列 `p[k]` および制御端子配列 `f[k]`（呼び出し `f[k](…)`、起動参照 `f[k]`、および動作本体 `func f[k]`・`func u.f[k]`・`func u[m].f[k]` を含む）の添字 `k` は、`0 <= k < N` を満たす展開時の整数でなければならない。添字が展開時に確定しない場合、または範囲外の場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.7-004"></a>**NSX-8.7-004** `[SHALL]` 要素数 `N` の内部配列（`wire arr[N][W]`・`T wire arr[N]`、`reg arr[N][W]`・`T reg arr[N]`、および構造体変数のメンバ配列）に対する実行時信号式 `idx` を用いた読み出し `arr[idx]` は、`idx` を高々1回評価した上で、`0 <= idx < N` のとき第 `idx` 要素の値を返し、`idx >= N` のとき値を不定としなければならない。
+- <a id="nsx-8.7-005"></a>**NSX-8.7-005** `[SHALL]` 要素数 `N` の内部配列に対する実行時信号式 `idx` を用いた組合せ転送 `arr[idx] = 式;` または同期書き込み `arr[idx] := 式;`（メンバへの書き込み `arr[idx].m := 式;` を含む）は、`idx` および右辺の式を高々1回評価した上で、`0 <= idx < N` のとき第 `idx` 要素のみを対象として駆動または更新しなければならない。 `[SHALL NOT]` `idx >= N` のときはどの要素も駆動・更新してはならない。 `[SHALL]` `seq` の直下に置いた動的添字書き込みには全体で1つの実行ステップを割り当てなければならない。
+
+### 8.8　純粋関数 `const func`
+
+**関連EBNF**　[EBNF-100 Edition 1.1 ソース](#ebnf-100)、[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-111 純粋関数定義](#ebnf-111)
+
+- <a id="nsx-8.8-001"></a>**NSX-8.8-001** `[SHALL]` トップレベルの `const func 名前(仮引数…) : 戻り値型 { … }`（トップレベルでは `const` を省略した `func` も同義）、`declare` 内の `const func`、および `module` 内の `const func` は、記憶要素および副作用を持たない純粋関数を定義しなければならない。`declare M` 内で定義した `const func` は、対応する同名の `module M` から再定義なしで呼び出せなければならない。
+- <a id="nsx-8.8-002"></a>**NSX-8.8-002** `[SHALL NOT]` `const func` の本体内で、`reg`・`mem`・制御端子・手続き・状態機械・子インスタンスの宣言、同期書き込み `:=`、増減式 `++`・`--`、逐次動作 `seq`・`while`・`for`、`goto`、`finish`、シミュレーション動作、制御端子・手続き・状態の呼び出し、または直接・間接の再帰呼び出しを行ってはならない。 `[SHALL]` 違反がある場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.8-003"></a>**NSX-8.8-003** `[SHALL]` `const func` の本体は、`const if` および `const for` の展開後に到達可能なすべての実行経路で、戻り値型と整合する `return 式;` に到達しなければならず、`return` に到達しない経路がある場合はエラーを報告しなければならない。
+- <a id="nsx-8.8-004"></a>**NSX-8.8-004** `[SHALL]` `const func` の呼び出しは、すべての実引数が展開時に確定する定数である場合は展開時に評価して定数値を返し、実行時信号を含む場合はクロックサイクルを消費しない同一サイクルの組合せ論理として実引数を各々高々1回評価し、最初に到達する `return 式;` の値を返さなければならない。
+
+### 8.9　ジェネリクスとインターフェース適合（単相化）
+
+**関連EBNF**　[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-105 列挙型定義](#ebnf-105)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)、[EBNF-110 構造体値リテラルと型クエリ](#ebnf-110)、[EBNF-111 純粋関数定義](#ebnf-111)、[EBNF-112 ジェネリクスとインターフェース適合](#ebnf-112)
+
+- <a id="nsx-8.9-001"></a>**NSX-8.9-001** `[SHALL]` トップレベルの `struct`、`enum`、`declare`、`module`、および純粋関数 `const func`（トップレベルの `func`、`declare` 内・`module` 内の `const func` を含む）は、識別子の直後に `<仮パラメータ, …>` として1個以上のジェネリック仮パラメータを宣言できなければならない。各仮パラメータは、値型パラメータ `T [= 既定型]`、コンパイル時定数パラメータ `const N [= 既定整数式]`、またはプロトコル制約付きモジュールパラメータ `M : Proto [= 既定モジュール型]`（`declare` および `module` のみ）のいずれかでなければならない。仮パラメータ名が重複する場合、または既定値を持つ仮パラメータの後ろに既定値を持たない仮パラメータを置いた場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.9-002"></a>**NSX-8.9-002** `[SHALL]` ジェネリック宣言を参照する型指定・子インスタンス配置・プロトコル指定では `名前<実引数, …>` を用い、式中の構造体値リテラル・列挙バリアント参照・型変換・純粋関数呼び出しでは `名前::<実引数, …>` を用いて実引数を位置順または `仮パラメータ名 = 実引数` で束縛しなければならない。位置指定と名前付き指定を混在させた場合、必須の実引数が不足する場合、または仮パラメータの種別と実引数が一致しない場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.9-003"></a>**NSX-8.9-003** `[SHALL]` コンパイラは、トップモジュールから到達可能なジェネリック `struct`・`enum`・`declare`・`module`・`const func` の実引数組ごとに独立した具体定義へ単相化し、実引数組が異なる具体型同士を互いに異なる型として検査しなければならない。 `[SHALL NOT]` 再帰的または無限に連鎖するジェネリック実体化を行ってはならない。 `[SHALL]` 循環的な単相化を検出した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.9-004"></a>**NSX-8.9-004** `[SHALL]` 同名の `declare` と `module` の組（`: Proto` 継承を用いない組）では、ジェネリック仮パラメータの個数、順序、および各種別（値型・`const`・プロトコル制約）が一致しなければならず、不整合がある場合はエラーを報告しなければならない。
+- <a id="nsx-8.9-005"></a>**NSX-8.9-005** `[SHALL]` 同名の `declare` を持たない `module Impl[<…>] : Proto[<…>] { … }` は、指定されたプロトコル `declare Proto`（実引数適用後）の全入出力端子、制御端子、`const` 定数、および `const func` を自身の外部インターフェースとして継承しなければならない。同名の `declare Impl` が同時に存在する場合、または未定義の `Proto` を指定した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.9-006"></a>**NSX-8.9-006** `[SHALL]` プロトコル制約 `M : Proto[<…>]` に対する実引数モジュール `Actual[<…>]` は、`module Actual : Proto[<…>]` による明示継承、または自身の `declare Actual[<…>]` が実引数適用後の `Proto[<…>]` のすべての入出力端子および制御端子を同一の名前・方向・型（またはビット幅）・配列要素数・仮引数対応および戻り値対応で備える構造的適合のいずれかを満たさなければならない。適合しないモジュールを実引数に指定した場合、コンパイラはエラーを報告しなければならない。
+
+### 8.10　パッケージ名前空間・公開修飾子 `pub`・インポート宣言
+
+**関連EBNF**　[EBNF-100 Edition 1.1 ソース](#ebnf-100)、[EBNF-113 インポート宣言](#ebnf-113)
+
+- <a id="nsx-8.10-001"></a>**NSX-8.10-001** `[SHALL]` 複数パッケージからなるビルドでは、各ソースファイルのトップレベル宣言（`enum`、`struct`、`const`、`const func`、`declare`、`module`）は自身のパッケージ名（`nsx.toml` の `package.name`）を名前空間として所属し、同一パッケージに属する複数ソースファイル間では `pub` 指定および `import` 宣言なしで相互に参照できなければならない。
+- <a id="nsx-8.10-002"></a>**NSX-8.10-002** `[SHALL]` トップレベルの `enum`、`struct`、`const`、`const func`（`func` を含む）、`declare`、および `module` に付与した公開修飾子 `pub` は、当該シンボルを所属パッケージの外部へ公開しなければならない。 `[SHALL NOT]` `pub` を伴わない他パッケージのトップレベル宣言を、パッケージの外部から `import` または直接参照してはならない。 `[SHALL]` 非公開シンボルを他パッケージから参照した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.10-003"></a>**NSX-8.10-003** `[SHALL]` トップレベルの `import パッケージ名::シンボル名;`、`import パッケージ名::{シンボル名, …};`、および `import パッケージ名::*;` は、指定された依存パッケージの公開（`pub`）トップレベルシンボルを当該ソースファイルのスコープへ導入しなければならない。未知のパッケージ名、存在しないシンボル名、または `import` していない他パッケージのシンボルを参照した場合、コンパイラはエラーを報告しなければならない。
+- <a id="nsx-8.10-004"></a>**NSX-8.10-004** `[SHALL]` `import` によって導入されたシンボル名が、同一パッケージ内のトップレベル宣言、または別のパッケージから `import` された異なるシンボルと衝突する場合、コンパイラはエラーを報告しなければならない。 `[SHALL NOT]` 同一シンボルへの重複 `import` を衝突とみなしてはならない。
+
+### 8.11　手続き仮引数レジスタの所有制約
+
+**関連EBNF**　[EBNF-065 手続き宣言](#ebnf-065)、[EBNF-086 手続き指定](#ebnf-086)
+
+- <a id="nsx-8.11-001"></a>**NSX-8.11-001** `[SHALL NOT]` エディション `"1.1"` の通常モード（`--compat=strict`）では、同一レジスタ（構造体レジスタおよびそのメンバを含む）を同一または異なる `proc_name` の複数箇所の仮引数に束縛してはならず、`proc_name` の仮引数に束縛されたレジスタ（構造体レジスタおよびそのメンバを含む）に対して、その手続きへの実引数渡しを伴う手続き起動以外の同期書き込みを行ってはならない。 `[SHALL]` コンパイラは、これらの違反を検出した場合にエラーを報告しなければならない。
+
 ## 付録A　部分文法と回路例
 
 **関連EBNF**　[EBNF-031 unit](#ebnf-031)、[EBNF-032 iface](#ebnf-032)、[EBNF-035 body](#ebnf-035)、[EBNF-038 stmt](#ebnf-038)、[EBNF-039 expr](#ebnf-039)
@@ -2437,4 +2551,316 @@ whitespace = ? pattern /[ \t\f\r\n]/ ? ;
 line_comment = ? pattern /\/\/[^\r\n]*(?=[\r\n]|$)/ ? ;
 block_comment = ? pattern /\/\*(?:[^*]|\*(?!\/))*\*\// ? ;
 END = ? end of input ? ;
+```
+
+### B.9　Edition 1.1 の生成規則
+
+**関連EBNF**　[EBNF-100 Edition 1.1 ソース](#ebnf-100)、[EBNF-101 属性](#ebnf-101)、[EBNF-102 定数宣言](#ebnf-102)、[EBNF-103 コンパイル時条件展開](#ebnf-103)、[EBNF-104 コンパイル時反復展開](#ebnf-104)、[EBNF-105 列挙型定義](#ebnf-105)、[EBNF-106 Edition 1.1 の式と型変換](#ebnf-106)、[EBNF-107 パターンマッチ](#ebnf-107)、[EBNF-108 マッチパターン](#ebnf-108)、[EBNF-109 制御端子配列と型付きメモリ](#ebnf-109)、[EBNF-110 構造体値リテラルと型クエリ](#ebnf-110)、[EBNF-111 純粋関数定義](#ebnf-111)、[EBNF-112 ジェネリクスとインターフェース適合](#ebnf-112)、[EBNF-113 インポート宣言](#ebnf-113)
+
+エディション `"1.1"` を指定したソースファイル全体の構文は `edition_1_1_source_file` で定める（[第8章](#nsx-8.1-001)）。
+
+<a id="ebnf-100"></a>
+
+#### EBNF-100　Edition 1.1 ソース
+
+```ebnf
+edition_1_1_source_file = { top_item_1_1 } END ;
+top_item_1_1 = [ attribute_list ] [ "pub" ] ( enum_definition | struct_definition_1_1
+    | declare_1_1 | module_1_1 | const_declaration | const_func_definition
+    | top_pure_func_definition )
+    | import_declaration_1_1
+    | parameter_declaration ;
+```
+
+<a id="ebnf-101"></a>
+
+#### EBNF-101　属性
+
+```ebnf
+attribute_list = attribute { attribute } ;
+attribute = "#[" name [ "(" [ name { "," name } ] ")" ] "]" ;
+```
+
+<a id="ebnf-102"></a>
+
+#### EBNF-102　定数宣言
+
+```ebnf
+const_declaration = "const" [ "integer" | type_ref_1_1 ] name "=" expression_1_1 ";" ;
+width_1_1 = expression_1_1 ;
+```
+
+<a id="ebnf-103"></a>
+
+#### EBNF-103　コンパイル時条件展開
+
+```ebnf
+struct_definition_1_1 = "struct" name [ generic_params_1_1 ] "{" struct_item_1_1 { struct_item_1_1 } "}" ";" ;
+struct_item_1_1 = [ type_ref_1_1 ] signal_1_1 { "," signal_1_1 } ";"
+    | const_if_struct ;
+signal_1_1 = name [ "[" width_1_1 "]" [ "[" width_1_1 "]" ] ] ;
+const_if_struct = "const" "if" "(" expression_1_1 ")" "{" { struct_item_1_1 } "}"
+    [ "else" ( const_if_struct | "{" { struct_item_1_1 } "}" ) ] ;
+
+declare_1_1 = "declare" name [ generic_params_1_1 ] [ module_modifier ] "{" { declare_item_1_1 } "}" ;
+declare_item_1_1 = parameter_declaration | const_declaration | const_func_definition
+    | io_port_declaration_1_1 | control_port_decl_1_1 | const_if_declare ;
+io_port_declaration_1_1 = ( "input" | "output" | "inout" )
+    [ type_ref_1_1 ] signal_1_1 { "," signal_1_1 } ";" ;
+const_if_declare = "const" "if" "(" expression_1_1 ")" "{" { declare_item_1_1 } "}"
+    [ "else" ( const_if_declare | "{" { declare_item_1_1 } "}" ) ] ;
+
+module_1_1 = "module" name [ generic_params_1_1 ] [ ":" type_ref_1_1 ]
+    "{" { internal_decl_1_1 } { behavior_1_1 } "}" ;
+internal_decl_1_1 = wire_decl_1_1 | reg_decl_1_1 | memory_decl_1_1 | typed_mem_decl_1_1
+    | typed_var_decl_1_1 | module_instantiation_1_1 | elaboration_decl_1_1
+    | self_control_port_decl_1_1 | procedure_declaration
+    | state_name_declaration | label_declaration | initial_state_declaration
+    | const_declaration | const_func_definition | const_if_internal_decl ;
+wire_decl_1_1 = "wire" signal_1_1 { "," signal_1_1 } ";" ;
+reg_decl_1_1 = "reg" reg_declarator_1_1 { "," reg_declarator_1_1 } ";" ;
+reg_declarator_1_1 = signal_1_1 [ "=" expression_1_1 ] ;
+memory_decl_1_1 = "mem" memory_declarator_1_1 { "," memory_declarator_1_1 } ";" ;
+memory_declarator_1_1 = name "[" width_1_1 "]" [ "[" width_1_1 "]" ]
+    [ "=" "{" expression_1_1 { "," expression_1_1 } "}" ] ;
+typed_var_decl_1_1 = type_ref_1_1
+    ( "wire" signal_1_1 { "," signal_1_1 }
+    | "reg" typed_reg_item_1_1 { "," typed_reg_item_1_1 }
+    | "variable" typed_reg_item_1_1 { "," typed_reg_item_1_1 } ) ";" ;
+typed_reg_item_1_1 = signal_1_1
+    [ "=" ( expression_1_1 | "{" expression_1_1 { "," expression_1_1 } "}" ) ] ;
+module_instantiation_1_1 = type_ref_1_1 instance_declarator_1_1 { "," instance_declarator_1_1 } ";" ;
+instance_declarator_1_1 = name [ "[" width_1_1 "]" | "(" param_binding_list_1_1 ")" ] ;
+param_binding_list_1_1 = named_param_binding_1_1 { "," named_param_binding_1_1 }
+    | param_val_1_1 { "," param_val_1_1 } ;
+named_param_binding_1_1 = name "=" param_val_1_1 ;
+param_val_1_1 = expression_1_1 | string_literal ;
+elaboration_decl_1_1 = "integer" name { "," name } ";"
+    | "variable" signal_1_1 { "," signal_1_1 } ";" ;
+const_if_internal_decl = "const" "if" "(" expression_1_1 ")" "{" { internal_decl_1_1 } "}"
+    [ "else" ( const_if_internal_decl | "{" { internal_decl_1_1 } "}" ) ] ;
+
+behavior_1_1 = statement_1_1 | control_port_body_1_1 | procedure_body_1_1
+    | state_body_1_1 | generate_statement_1_1 | initial_block_1_1
+    | const_if_behavior | const_for_behavior ;
+const_if_behavior = "const" "if" "(" expression_1_1 ")" "{" { behavior_1_1 } "}"
+    [ "else" ( const_if_behavior | "{" { behavior_1_1 } "}" ) ] ;
+```
+
+<a id="ebnf-104"></a>
+
+#### EBNF-104　コンパイル時反復展開
+
+```ebnf
+const_for_behavior = "const" "for" "(" name "in" expression_1_1 ( ".." | "..=" ) expression_1_1 ")"
+    "{" { behavior_1_1 } "}" ;
+const_for_statement = "const" "for" "(" name "in" expression_1_1 ( ".." | "..=" ) expression_1_1 ")"
+    "{" { statement_1_1 } "}" ;
+```
+
+<a id="ebnf-105"></a>
+
+#### EBNF-105　列挙型定義
+
+```ebnf
+enum_definition = "enum" name [ generic_params_1_1 ] [ ":" bit_type_1_1 ]
+    "{" enum_variant_list "}" [ ";" ] ;
+enum_variant_list = enum_variant { "," enum_variant } [ "," ] ;
+enum_variant = name [ "=" expression_1_1 ] ;
+```
+
+<a id="ebnf-106"></a>
+
+#### EBNF-106　Edition 1.1 の式と型変換
+
+```ebnf
+expression_1_1 = conditional_expr_1_1 | match_expression | logical_or_expr_1_1 ;
+conditional_expr_1_1 = "if" "(" expression_1_1 ")" expression_1_1 "else" expression_1_1 ;
+logical_or_expr_1_1 = logical_and_expr_1_1 { "||" logical_and_expr_1_1 } ;
+logical_and_expr_1_1 = bitwise_or_expr_1_1 { "&&" bitwise_or_expr_1_1 } ;
+bitwise_or_expr_1_1 = bitwise_and_xor_expr_1_1 { "|" bitwise_and_xor_expr_1_1 } ;
+bitwise_and_xor_expr_1_1 = equality_expr_1_1 { ( "&" | "^" ) equality_expr_1_1 } ;
+equality_expr_1_1 = relational_expr_1_1 { equality_operator relational_expr_1_1 } ;
+relational_expr_1_1 = shift_expr_1_1 { relational_operator shift_expr_1_1 } ;
+shift_expr_1_1 = additive_expr_1_1 { shift_operator additive_expr_1_1 } ;
+additive_expr_1_1 = mult_expr_1_1 { ( "+" | "-" ) mult_expr_1_1 } ;
+mult_expr_1_1 = unary_expr_1_1 { ( "*" | "/" ) unary_expr_1_1 } ;
+unary_expr_1_1 = ( "!" | "~" | "&" | "|" | "^" | "~&" | "~|" | "~^" | "-" ) unary_expr_1_1
+    | increment_decrement_expression | replication_1_1 | concatenation_1_1 | primary_expr_1_1 ;
+replication_1_1 = ( UINT | name | "(" expression_1_1 ")" | constant_fn_call_1_1 ) "{" expression_1_1 "}" ;
+concatenation_1_1 = "{" expression_1_1 { "," expression_1_1 } "}" ;
+primary_expr_1_1 = enum_variant_ref | match_expression
+    | struct_literal_1_1 { postfix_tail_1_1 }
+    | type_query_call_1_1 | constant_fn_call_1_1
+    | control_port_call_1_1 { postfix_tail_1_1 }
+    | width_cast_1_1 { postfix_tail_1_1 }
+    | member_ref_1_1 | value_select_1_1
+    | "(" expression_1_1 ")" { postfix_tail_1_1 }
+    | name | UINT | real_literal | bit_string_literal | simulation_value ;
+postfix_tail_1_1 = "." name | select_suffix_1_1 ;
+enum_variant_ref = ( name | turbofish_type_1_1 ) "::" name ;
+width_cast_1_1 = ( UINT | name | bit_type_1_1 | turbofish_type_1_1 | "(" expression_1_1 ")" | constant_fn_call_1_1 | type_query_call_1_1 )
+    ( "'" | "#" ) ( "(" expression_1_1 ")" | concatenation_1_1 | primary_expr_1_1 ) ;
+select_suffix_1_1 = "[" ( expression_1_1 | expression_1_1 ":" expression_1_1 ) "]" ;
+value_select_1_1 = name select_suffix_1_1 { select_suffix_1_1 } ;
+member_ref_1_1 = name { select_suffix_1_1 } "." name { "." name | select_suffix_1_1 } ;
+control_port_call_1_1 = ( name | turbofish_type_1_1 | value_select_1_1 | member_ref_1_1 ) "(" [ arg_1_1 { "," arg_1_1 } ] ")" ;
+arg_1_1 = expression_1_1 | name "=" expression_1_1 ;
+constant_fn_call_1_1 = ( "_int" | "_real" | "_sqrt" | "_log10" ) "(" expression_1_1 ")"
+    | "_pow" "(" expression_1_1 "," expression_1_1 ")" ;
+```
+
+<a id="ebnf-107"></a>
+
+#### EBNF-107　パターンマッチ
+
+```ebnf
+statement_1_1 = ";" | [ attribute_list ] simple_stmt_1_1 | parallel_block_1_1 | selection_stmt_1_1
+    | if_stmt_1_1 | match_statement | const_if_stmt | const_for_statement
+    | sequential_block_1_1 | loop_stmt_1_1 | goto_statement ;
+const_if_stmt = "const" "if" "(" expression_1_1 ")" "{" { statement_1_1 } "}"
+    [ "else" ( const_if_stmt | "{" { statement_1_1 } "}" ) ] ;
+parallel_block_1_1 = "{" { internal_decl_1_1 } { behavior_1_1 } "}" ;
+selection_stmt_1_1 = ( "alt" | "any" ) "{"
+    guarded_stmt_1_1 { guarded_stmt_1_1 } [ "else" ":" statement_1_1 ] "}" ;
+guarded_stmt_1_1 = expression_1_1 ":" statement_1_1 ;
+if_stmt_1_1 = "if" "(" expression_1_1 ")" statement_1_1 [ "else" statement_1_1 ] ;
+sequential_block_1_1 = "seq" "{" { internal_decl_1_1 } { position_label | statement_1_1 } "}" ;
+loop_stmt_1_1 = ( "while" "(" expression_1_1 ")" | "for" "(" for_header_1_1 ")" )
+    "{" statement_1_1 { statement_1_1 } "}" ;
+for_header_1_1 = [ for_init_1_1 ] ";" [ expression_1_1 ] ";" [ for_update_1_1 ] | for_init_1_1 ;
+for_init_1_1 = for_init_item_1_1 { "," for_init_item_1_1 } ;
+for_init_item_1_1 = name ":=" expression_1_1 | expression_1_1 ;
+for_update_1_1 = increment_decrement_expression | name ":=" expression_1_1 ;
+control_port_body_1_1 = "func" ( name | value_select_1_1 | member_ref_1_1 ) statement_1_1 ;
+procedure_body_1_1 = "proc" name statement_1_1 ;
+state_body_1_1 = "state" name statement_1_1 ;
+generate_statement_1_1 = "generate" "(" name "=" expression_1_1 ";" expression_1_1 ";"
+    name ( "++" | "--" | "=" expression_1_1 ) ")" statement_1_1 ;
+initial_block_1_1 = "_init" "{" { statement_1_1 } "}" ;
+
+simple_action_1_1 = assign_action_1_1 | increment_decrement_expression
+    | control_port_call_1_1 | "return" expression_1_1
+    | name "." "invoke" "(" [ expression_1_1 { "," expression_1_1 } ] ")"
+    | "finish" [ "(" ")" ] | name "." "finish" "(" ")" | "finish" name
+    | ( "_display" | "_write" ) "(" string_literal { "," expression_1_1 } ")"
+    | "_monitor" "(" string_literal "," expression_1_1 { "," expression_1_1 } ")"
+    | ( "_finish" | "_stop" ) [ "(" [ string_literal { "," expression_1_1 } ] ")" ]
+    | ( "_readmemb" | "_readmemh" ) "(" string_literal "," name ")"
+    | "_delay" "(" expression_1_1 ")" ;
+assign_target_1_1 = name | value_select_1_1 | member_ref_1_1 ;
+assign_action_1_1 = ( assign_target_1_1
+    | "." "{" assign_target_1_1 "," assign_target_1_1 { "," assign_target_1_1 } "}" )
+    ( "=" | ":=" ) expression_1_1 ;
+simple_stmt_1_1 = simple_action_1_1 ";" ;
+
+match_targets_1_1 = expression_1_1 { "," expression_1_1 } ;
+match_expression = [ attribute_list ] "match" "(" match_targets_1_1 ")"
+    "{" match_expr_arm { ( "," | ";" ) match_expr_arm } [ "," | ";" ] "}" ;
+match_expr_arm = match_pattern ":" expression_1_1 ;
+match_statement = [ attribute_list ] "match" "(" match_targets_1_1 ")"
+    "{" match_stmt_arm_list "}" ;
+match_stmt_arm_list = match_stmt_block_arm [ match_stmt_arm_list ]
+    | match_pattern ":" simple_action_1_1 [ ( "," | ";" ) [ match_stmt_arm_list ] ] ;
+match_stmt_block_arm = match_pattern ":"
+    ( parallel_block_1_1 [ "," | ";" ]
+    | ";" [ "," ]
+    | ( selection_stmt_1_1 | if_stmt_1_1 | match_statement | const_if_stmt
+      | const_for_statement | sequential_block_1_1 | loop_stmt_1_1 | goto_statement ) [ "," ] ) ;
+```
+
+<a id="ebnf-108"></a>
+
+#### EBNF-108　マッチパターン
+
+```ebnf
+match_pattern = match_pattern_item { "|" match_pattern_item } ;
+match_pattern_item = "_"
+    | enum_variant_ref
+    | pattern_range_bound "..=" pattern_range_bound
+    | pattern_atom
+    | "(" match_pattern "," match_pattern { "," match_pattern } ")" ;
+pattern_range_bound = [ "-" ] ( UINT | bit_string_literal ) | enum_variant_ref ;
+pattern_atom = [ "-" ] UINT | bit_string_literal | pattern_bit_string_literal ;
+pattern_bit_string_literal = ( "0b" | "0B" ) pattern_binary_digits
+    | ( "0o" | "0O" ) pattern_octal_digits
+    | ( "0x" | "0X" ) pattern_hex_digits
+    | ( UINT | ID ) { token_separator } ( ( "'b" | "'B" ) pattern_binary_digits
+                                        | ( "'o" | "'O" ) pattern_octal_digits
+                                        | ( "'h" | "'H" ) pattern_hex_digits ) ;
+pattern_binary_digits = [ binary_value_digits digit_separator ] "?" { digit_separator pattern_binary_digit } ;
+pattern_octal_digits = [ octal_value_digits digit_separator ] "?" { digit_separator pattern_octal_digit } ;
+pattern_hex_digits = [ hex_value_digits digit_separator ] "?" { digit_separator pattern_hex_digit } ;
+pattern_binary_digit = binary_value_digit | "?" ;
+pattern_octal_digit = octal_value_digit | "?" ;
+pattern_hex_digit = hex_value_digit | "?" ;
+```
+
+<a id="ebnf-109"></a>
+
+#### EBNF-109　制御端子配列と型付きメモリ
+
+```ebnf
+control_port_decl_1_1 = ( "func_in" | "func_out" )
+    control_declarator_1_1 { "," control_declarator_1_1 } [ ":" name ] ";" ;
+self_control_port_decl_1_1 = "func_self"
+    control_declarator_1_1 { "," control_declarator_1_1 } [ ":" name ] ";" ;
+control_declarator_1_1 = name [ "[" width_1_1 "]" ] [ "(" [ name { "," name } ] ")" ] ;
+typed_mem_decl_1_1 = type_ref_1_1 "mem"
+    typed_mem_item_1_1 { "," typed_mem_item_1_1 } ";" ;
+typed_mem_item_1_1 = name "[" width_1_1 "]"
+    [ "=" "{" expression_1_1 { "," expression_1_1 } "}" ] ;
+```
+
+<a id="ebnf-110"></a>
+
+#### EBNF-110　構造体値リテラルと型クエリ
+
+```ebnf
+struct_literal_1_1 = ( type_name | turbofish_type_1_1 )
+    "{" struct_field_init_1_1 { "," struct_field_init_1_1 } [ "," ] "}" ;
+struct_field_init_1_1 = name "=" expression_1_1 | name ;
+type_query_call_1_1 = "_widthof" "(" ( type_ref_1_1 | expression_1_1 ) ")"
+    | "_clog2" "(" expression_1_1 ")" ;
+```
+
+<a id="ebnf-111"></a>
+
+#### EBNF-111　純粋関数定義
+
+```ebnf
+const_func_definition = "const" "func" name [ generic_params_1_1 ]
+    "(" [ const_func_param { "," const_func_param } ] ")"
+    ":" const_func_type "{" { internal_decl_1_1 } { behavior_1_1 } "}" ;
+top_pure_func_definition = "func" name [ generic_params_1_1 ]
+    "(" [ const_func_param { "," const_func_param } ] ")"
+    ":" const_func_type "{" { internal_decl_1_1 } { behavior_1_1 } "}" ;
+const_func_param = const_func_type name ;
+const_func_type = "integer" | type_ref_1_1 ;
+```
+
+<a id="ebnf-112"></a>
+
+#### EBNF-112　ジェネリクスとインターフェース適合
+
+```ebnf
+generic_params_1_1 = "<" generic_param_1_1 { "," generic_param_1_1 } [ "," ] ">" ;
+generic_param_1_1 = "const" name [ "=" generic_const_expr_1_1 ]
+    | name ":" type_ref_1_1 [ "=" type_ref_1_1 ]
+    | name [ "=" type_ref_1_1 ] ;
+bit_type_1_1 = "bit" [ "<" generic_const_expr_1_1 ">" ] ;
+type_ref_1_1 = bit_type_1_1 | name [ generic_args_1_1 ] ;
+turbofish_type_1_1 = name "::" generic_args_1_1 ;
+generic_args_1_1 = "<" generic_arg_1_1 { "," generic_arg_1_1 } [ "," ] ">" ;
+generic_arg_1_1 = [ name "=" ] ( type_ref_1_1 | generic_const_expr_1_1 ) ;
+generic_const_expr_1_1 = additive_expr_1_1 { "<<" additive_expr_1_1 } ;
+```
+
+<a id="ebnf-113"></a>
+
+#### EBNF-113　インポート宣言
+
+```ebnf
+import_declaration_1_1 = "import" name "::"
+    ( name | "*" | "{" name { "," name } [ "," ] "}" ) ";" ;
 ```

@@ -1,0 +1,36 @@
+enum Mode {
+    M0,
+    M1,
+    M2,
+}
+
+declare ExhaustiveOk {
+    input Mode m;
+    input bits[2];
+    output y1[8];
+    output y2[8];
+}
+
+module ExhaustiveOk {
+    #[exhaustive]
+    y1 = match (m) {
+        Mode::M0: 8'd1,
+        Mode::M1 | Mode::M2: 8'd2,
+        _: 8'd0,
+    };
+
+    #[exhaustive]
+    match (bits) {
+        2'd0..=2'd1: y2 = 8'd10,
+        2'b1?: y2 = 8'd20,
+        _: y2 = 8'd0,
+    }
+}
+
+// SPEC: NSX-8.4-003, NSX-8.4-004
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: ExhaustiveOk
+// DRIVE: m=2 bits=3
+// SAMPLE: y1 y2
+// CHECK: y1=2 y2=20

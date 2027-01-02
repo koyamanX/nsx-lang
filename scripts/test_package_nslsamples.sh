@@ -117,10 +117,6 @@ verify_prefix_layout() {
       exit 1
     fi
   done
-  if [[ ! -f "${pfx}/share/nsx/stdlib/README.md" || ! -f "${pfx}/share/nsx/stdlib/sync/nsx.toml" ]]; then
-    echo "error: missing packaged stdlib in package prefix: ${pfx}/share/nsx/stdlib" >&2
-    exit 1
-  fi
   for doc in LICENSE.md NOTICE.md README.md THIRD_PARTY_NOTICES.md; do
     if [[ ! -f "${pfx}/share/doc/nsx-lang/${doc}" ]]; then
       echo "error: missing required legal/doc file in package prefix: ${pfx}/share/doc/nsx-lang/${doc}" >&2
@@ -297,7 +293,6 @@ if [[ -n "$DEBFILE" ]]; then
       apt-get update -qq
       apt-get install -y -qq --no-install-recommends /pkg/nsx.deb python3 ${SIM_PKGS}
       test -f /usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
-      test -f /usr/share/nsx/stdlib/README.md
       test -x /usr/bin/nsxd
       test -x /usr/bin/firtool
       python3 /scripts/run_nslsamples_suite.py \
@@ -330,7 +325,6 @@ if [[ -n "$RPMFILE" ]]; then
       set -euo pipefail
       dnf install -y -q --setopt=tsflags= /pkg/nsx.rpm python3 ${SIM_PKGS}
       test -f /usr/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
-      test -f /usr/share/nsx/stdlib/README.md
       test -x /usr/bin/nsxd
       test -x /usr/bin/firtool
       python3 /scripts/run_nslsamples_suite.py \
@@ -359,7 +353,6 @@ if [[ -n "$DOCKER_IMAGE" ]]; then
       apt-get update -qq
       apt-get install -y -qq --no-install-recommends python3 ${SIM_PKGS}
       test -f /usr/local/share/doc/nsx-lang/THIRD_PARTY_NOTICES.md
-      test -f /usr/local/share/nsx/stdlib/README.md
       test -x /usr/local/bin/nsxd
       test -x /usr/local/bin/firtool
       python3 /scripts/run_nslsamples_suite.py \

@@ -4,6 +4,14 @@ set(NSX_FRONTEND_SOURCES
   Preprocessor.cpp
   Lexer.cpp
   Parser.cpp
+  ParserExtensions.cpp
+  Packages.cpp
+  Monomorphize.cpp
+  FrontendLowering.cpp
+  MatchLowering.cpp
+  ArraysAndStructs.cpp
+  ConstFunc.cpp
+  NSLEmit.cpp
   CoreIR.cpp
   StructuredIR.cpp
   DebugSVGen.cpp

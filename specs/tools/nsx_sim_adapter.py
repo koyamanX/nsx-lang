@@ -12,6 +12,7 @@ from nsx_adapter_common import (
     NSXC_BIN,
     NsxcResult,
     REPO_ROOT,
+    collect_file_package_flags,
     read_adapter_request,
     write_adapter_reply,
     write_request_workspace,
@@ -138,6 +139,8 @@ def build_driver_command(
         argv.extend(["--emit-core-ir", str(core_path)])
     if req.get("top"):
         argv.extend(["--top", str(req["top"])])
+    if cfg.get("edition"):
+        argv.extend(["--edition", str(cfg["edition"])])
     if cfg.get("clock_edge"):
         argv.extend(["--clock-edge", str(cfg["clock_edge"])])
     if req.get("source_dir"):
@@ -153,6 +156,7 @@ def build_driver_command(
     else:
         argv.append("--check")
 
+    argv.extend(collect_file_package_flags(req, tmp_dir, src_path))
     argv.append(str(src_path))
     for aux in req.get("extra_sources", []):
         argv.append(str(tmp_dir / aux))

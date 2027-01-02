@@ -1,0 +1,31 @@
+// SPEC: NSX-8.11-001
+// EDITION: 1.1
+// TOP: ProcFormalSharedRegReject
+// EXPECT: reject
+// DIAG-SUBSET: E4012
+
+declare ProcFormalSharedRegReject {
+    input go;
+    input din[8];
+    output q[8];
+}
+
+module ProcFormalSharedRegReject {
+    reg shared_r[8] = 8'd0;
+    proc_name P1(shared_r);
+    proc_name P2(shared_r);
+
+    if (go & (~P1) & (~P2)) {
+        P1(din);
+    }
+
+    proc P1 {
+        P2(shared_r + 8'd1);
+    }
+
+    proc P2 {
+        finish();
+    }
+
+    q = shared_r;
+}

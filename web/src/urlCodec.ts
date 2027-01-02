@@ -14,6 +14,7 @@ export interface SharedStudioProject {
   title?: string;
   top?: string;
   activeFile?: string;
+  edition?: '1.0' | '1.1';
   autorun?: StudioAutorunAction;
   prove?: boolean;
   files: Array<{ path: string; content: string }>;
@@ -178,6 +179,10 @@ function validateSharedProject(raw: unknown): SharedStudioProject {
   }
   const files = validateSharedFiles(rec['files']);
   const autorun = parseAutorunAction(rec['autorun']);
+  const edition =
+    rec['edition'] === '1.0' || rec['edition'] === '1.1'
+      ? (rec['edition'] as '1.0' | '1.1')
+      : undefined;
   return {
     v: 1,
     ...(typeof rec['title'] === 'string' && rec['title']
@@ -187,6 +192,7 @@ function validateSharedProject(raw: unknown): SharedStudioProject {
     ...(typeof rec['activeFile'] === 'string' && rec['activeFile']
       ? { activeFile: rec['activeFile'] }
       : {}),
+    ...(edition ? { edition } : {}),
     ...(autorun ? { autorun } : {}),
     ...(typeof rec['prove'] === 'boolean' ? { prove: rec['prove'] } : {}),
     files,
@@ -252,6 +258,12 @@ function parseHashProve(raw: string | undefined): boolean | undefined {
   return undefined;
 }
 
+function parseHashEdition(raw: string | undefined): '1.0' | '1.1' | undefined {
+  const trimmed = raw?.trim();
+  if (trimmed === '1.0' || trimmed === '1.1') return trimmed;
+  return undefined;
+}
+
 export async function parseStudioLocationHash(
   hash: string,
 ): Promise<ParsedStudioHash> {
@@ -263,15 +275,18 @@ export async function parseStudioLocationHash(
     const explicitAutorun = parseAutorunAction(params.get('autorun'));
     const locale = parseHashLocale(params.get('lang'));
     const explicitProve = parseHashProve(params.get('prove'));
+    const explicitEdition = parseHashEdition(params.get('edition'));
     const projectPayload = params.get('project');
     if (projectPayload !== undefined) {
       const project = await decodeProjectPayload(projectPayload);
       const autorun = explicitAutorun ?? project.autorun;
       const prove = explicitProve ?? project.prove;
+      const edition = explicitEdition ?? project.edition;
       return {
         kind: 'project',
         project: {
           ...project,
+          ...(edition ? { edition } : {}),
           ...(autorun ? { autorun } : {}),
           ...(typeof prove === 'boolean' ? { prove } : {}),
         },

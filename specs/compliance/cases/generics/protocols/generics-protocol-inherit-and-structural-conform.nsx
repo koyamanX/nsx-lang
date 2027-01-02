@@ -1,0 +1,104 @@
+declare StorageProto<T, const DEPTH> {
+    const AW = _clog2(DEPTH);
+
+    const func clamp_addr(bit<AW> a) : bit<AW> {
+        return a;
+    }
+
+    input addr[AW];
+    input T wdata;
+    output T rdata;
+    func_in write(addr, wdata);
+    func_in read(addr) : rdata;
+}
+
+module RegStorage<T, const DEPTH> : StorageProto<T, DEPTH> {
+    T reg cells[DEPTH] = 0;
+
+    func write {
+        cells[clamp_addr(addr)] := wdata;
+    }
+
+    func read {
+        return cells[clamp_addr(addr)];
+    }
+}
+
+declare XorStorage<const DEPTH> {
+    const AW = _clog2(DEPTH);
+    input addr[AW];
+    input wdata[8];
+    output rdata[8];
+    func_in write(addr, wdata);
+    func_in read(addr) : rdata;
+}
+
+module XorStorage<const DEPTH> {
+    reg cells[DEPTH][8] = 0;
+
+    func write {
+        cells[addr] := wdata ^ 8'd15;
+    }
+
+    func read {
+        return cells[addr];
+    }
+}
+
+declare StorageClient<T, const DEPTH, Bank : StorageProto<T, DEPTH> = RegStorage<T, DEPTH>> {
+    const AW = _clog2(DEPTH);
+    input idx[AW];
+    input T din;
+    input we;
+    output T dout;
+}
+
+module StorageClient<T, const DEPTH, Bank : StorageProto<T, DEPTH> = RegStorage<T, DEPTH>> {
+    Bank store;
+
+    if (we) {
+        store.write(idx, din);
+    }
+    dout = store.read(idx);
+}
+
+declare ProtoConformMod {
+    input addr[2];
+    input val[8];
+    input we;
+    output reg_out[8];
+    output xor_out[8];
+}
+
+module ProtoConformMod {
+    StorageClient<bit<8>, 4> default_client;
+    StorageClient<bit<8>, 4, XorStorage<4>> custom_client;
+
+    default_client.idx = addr;
+    default_client.din = val;
+    default_client.we = we;
+    reg_out = default_client.dout;
+
+    custom_client.idx = addr;
+    custom_client.din = val;
+    custom_client.we = we;
+    xor_out = custom_client.dout;
+}
+
+// SPEC: NSX-8.9-001, NSX-8.9-002, NSX-8.9-005, NSX-8.9-006, EBNF-112
+// EDITION: 1.1
+// EXPECT: accept
+// TOP: ProtoConformMod
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: addr=2 val=16 we=1
+// TICK:
+// DRIVE: addr=1 val=5 we=1
+// TICK:
+// DRIVE: addr=2 val=0 we=0
+// SAMPLE: reg_out xor_out
+// CHECK: reg_out=16 xor_out=31
+// DRIVE: addr=1 val=0 we=0
+// SAMPLE: reg_out xor_out
+// CHECK: reg_out=5 xor_out=10
