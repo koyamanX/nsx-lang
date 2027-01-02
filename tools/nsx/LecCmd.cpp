@@ -1417,15 +1417,23 @@ void appendNsxcEditionArgs(const FrontendCompileOptions &feOpts,
     argsOut.emplace_back(
         feOpts.config.edition == LanguageEdition::V1_1 ? "1.1" : "1.0");
   }
+  auto pushSpecFlag = [&argsOut](const char *flag, const std::string &lhs,
+                                 const std::string &rhs) {
+    argsOut.emplace_back(flag);
+    std::string spec;
+    spec.reserve(lhs.size() + 1U + rhs.size());
+    spec.append(lhs);
+    spec.push_back('=');
+    spec.append(rhs);
+    argsOut.push_back(std::move(spec));
+  };
   for (const auto &[src, edStr] :
        collectSortedFileEditionSpecs(feOpts.ppOpts.fileEditions)) {
-    argsOut.emplace_back("--file-edition");
-    argsOut.push_back(src + "=" + edStr);
+    pushSpecFlag("--file-edition", src, edStr);
   }
   for (const auto &[src, pkgNm] :
        collectSortedFilePackageSpecs(feOpts.ppOpts.filePackages)) {
-    argsOut.emplace_back("--file-package");
-    argsOut.push_back(src + "=" + pkgNm);
+    pushSpecFlag("--file-package", src, pkgNm);
   }
 }
 

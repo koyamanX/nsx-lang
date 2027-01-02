@@ -182,12 +182,15 @@ void ModuleElaborator::checkProcFormalRegOwnership() {
       addReq("NSX-8.11-001");
       std::string regDisp = displayNameFor(regFq);
       std::string ownerDisp = displayNameFor(ownerProcFq);
-      diag_.error("E4012", "sema", w.loc,
-                  "register '" + regDisp + "' is owned by 'proc_name " +
-                      ownerDisp +
-                      "' and cannot be written directly outside calling '" +
-                      ownerDisp + "'",
-                  "NSX-8.11-001");
+      std::string msg = "register '";
+      msg.reserve(96U + regDisp.size() + (ownerDisp.size() * 2U));
+      msg.append(regDisp);
+      msg.append("' is owned by 'proc_name ");
+      msg.append(ownerDisp);
+      msg.append("' and cannot be written directly outside calling '");
+      msg.append(ownerDisp);
+      msg.push_back('\'');
+      diag_.error("E4012", "sema", w.loc, msg, "NSX-8.11-001");
     }
   }
 }

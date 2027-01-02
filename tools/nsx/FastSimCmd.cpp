@@ -287,11 +287,11 @@ void hashCompileConfiguration(llvm::SHA256 &sha,
                   cfg.edition == LanguageEdition::V1_1 ? "1.1" : "1.0");
   for (const auto &[src, edStr] :
        collectSortedFileEditionSpecs(feOpts.ppOpts.fileEditions)) {
-    hashTaggedField(sha, "file_ed", src + "=" + edStr);
+    hashTaggedField(sha, "file_ed", formatMacroDefinePair(src, edStr));
   }
   for (const auto &[src, pkgNm] :
        collectSortedFilePackageSpecs(feOpts.ppOpts.filePackages)) {
-    hashTaggedField(sha, "file_pkg", src + "=" + pkgNm);
+    hashTaggedField(sha, "file_pkg", formatMacroDefinePair(src, pkgNm));
   }
   if (!feOpts.ppOpts.defaultPackageName.empty())
     hashTaggedField(sha, "default_pkg", feOpts.ppOpts.defaultPackageName);
@@ -1194,21 +1194,22 @@ void buildNsxcSimCodegenArgs(const FastSimBuildContext &bctx,
   for (const auto &[src, edStr] :
        collectSortedFileEditionSpecs(fe.ppOpts.fileEditions)) {
     argsOut.emplace_back("--file-edition");
-    argsOut.push_back(resolveRelative(bctx.compileBaseDir, src).string() + "=" +
-                      edStr);
+    argsOut.push_back(formatMacroDefinePair(
+        resolveRelative(bctx.compileBaseDir, src).string(), edStr));
   }
   for (const auto &[src, pkgNm] :
        collectSortedFilePackageSpecs(fe.ppOpts.filePackages)) {
     argsOut.emplace_back("--file-package");
-    argsOut.push_back(resolveRelative(bctx.compileBaseDir, src).string() + "=" +
-                      pkgNm);
+    argsOut.push_back(formatMacroDefinePair(
+        resolveRelative(bctx.compileBaseDir, src).string(), pkgNm));
   }
   if (!fe.ppOpts.defaultPackageName.empty()) {
     for (const auto &src : *bctx.compileSources) {
       if (fe.ppOpts.filePackages.find(src) == fe.ppOpts.filePackages.end()) {
         argsOut.emplace_back("--file-package");
-        argsOut.push_back(resolveRelative(bctx.compileBaseDir, src).string() +
-                          "=" + fe.ppOpts.defaultPackageName);
+        argsOut.push_back(formatMacroDefinePair(
+            resolveRelative(bctx.compileBaseDir, src).string(),
+            fe.ppOpts.defaultPackageName));
       }
     }
   }

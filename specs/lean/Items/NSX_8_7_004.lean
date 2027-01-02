@@ -76,7 +76,7 @@ theorem nsx_8_7_004 {σ : Type}
   | false =>
       simp [evalDynamicArrayRead4]
   | true =>
-      refine ⟨by decide, by simp, ?_⟩
+      refine ⟨by simp [evalDynamicArrayRead4], by simp, ?_⟩
       intro _
       refine ⟨rfl, rfl, ?_, ?_⟩
       · intro h

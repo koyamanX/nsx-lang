@@ -176,7 +176,7 @@ module Sv32Mmu<const TLB_ENTRIES = 4> {
     const TLB_DATA_W = 1 + TLB_TAG_W + 30;
 
     mem tlb_mem[TLB_ENTRIES][TLB_DATA_W];
-    reg tlb_rd_raw[TLB_DATA_W];
+    reg tlb_rd_raw[TLB_DATA_W] = 0;
     reg tlb_rd_r[TLB_DATA_W] = 0;
     reg tlb_valid[TLB_ENTRIES] = 0;
     reg tlb_v_raw = 1'b0;
@@ -196,7 +196,7 @@ module Sv32Mmu<const TLB_ENTRIES = 4> {
 
     tlb_ridx = wreq.vaddr[11 + TLB_IDX_W : 12];
     fill_idx = fill_vaddr[11 + TLB_IDX_W : 12];
-    tlb_rd_raw := tlb_mem[tlb_ridx];
+    tlb_rd_raw := if (tlb_valid[tlb_ridx]) tlb_mem[tlb_ridx] else TLB_DATA_W'(0);
     tlb_v_raw := tlb_valid[tlb_ridx];
 
     func translate {

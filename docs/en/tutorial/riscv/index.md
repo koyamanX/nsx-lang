@@ -135,10 +135,16 @@ declare MiniRv32 {
 
 module MiniRv32 {
     // Dual-bank synchronous-read register file (same BRAM/LUTRAM pattern as chibiV)
-    mem rf_a[32][32];
-    mem rf_b[32][32];
-    reg rf_rs1_raw[32];
-    reg rf_rs2_raw[32];
+    mem rf_a[32][32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    };
+    mem rf_b[32][32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    };
+    reg rf_rs1_raw[32] = 32'd0;
+    reg rf_rs2_raw[32] = 32'd0;
 
     // Pipeline stage registers owned 1-to-1 by each proc_name
     reg booted = 1'b0;

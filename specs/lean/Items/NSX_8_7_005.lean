@@ -93,7 +93,7 @@ theorem nsx_8_7_005 {α σ : Type}
   | false =>
       simp [evalDynamicArrayWrite, seqStepCost]
   | true =>
-      refine ⟨by decide, by decide, rfl, ?_⟩
+      refine ⟨by simp [evalDynamicArrayWrite], by simp [evalDynamicArrayWrite], rfl, ?_⟩
       intro _
       refine ⟨?_, ?_⟩
       · intro hlt

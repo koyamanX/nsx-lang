@@ -1051,17 +1051,25 @@ EncodedProperty makeAuxLemma(SMTEncoder &enc, const CoreReg &regA,
   return p;
 }
 
-std::vector<EncodedProperty>
-buildAuxControlMutexLemmas(const CoreModule &mod, SMTEncoder &enc) {
+bool isAuxProcActiveReg(const CoreReg &r) {
+  return r.isProcActive && r.width == 1U && r.hasReset && r.hasInit &&
+         !r.initHasZ && canonicalLowerHex(r.initHexVal) == "0";
+}
+
+bool shareClockAndReset(const CoreReg &a, const CoreReg &b) {
+  return a.clockSignal == b.clockSignal && a.resetSignal == b.resetSignal;
+}
+
+void collectAuxControlRegs(
+    const CoreModule &mod, SMTEncoder &enc,
+    std::vector<const CoreReg *> &procActRegs,
+    std::vector<std::pair<const CoreReg *, bool>> &bootFlags) {
   constexpr size_t kMaxAuxProcActRegs = 64U;
   constexpr size_t kMaxAuxBootRegs = 16U;
-  std::vector<const CoreReg *> procActRegs;
-  std::vector<std::pair<const CoreReg *, bool>> bootFlags;
   for (const auto &r : mod.registers) {
     if (!enc.hasSignal(0, r.name))
       continue;
-    if (r.isProcActive && r.width == 1U && r.hasReset && r.hasInit &&
-        !r.initHasZ && canonicalLowerHex(r.initHexVal) == "0") {
+    if (isAuxProcActiveReg(r)) {
       if (procActRegs.size() < kMaxAuxProcActRegs)
         procActRegs.push_back(&r);
       continue;
@@ -1070,30 +1078,34 @@ buildAuxControlMutexLemmas(const CoreModule &mod, SMTEncoder &enc) {
     if (bootFlags.size() < kMaxAuxBootRegs && isMonotonicBootFlag(r, initZero))
       bootFlags.emplace_back(&r, initZero);
   }
+}
+
+std::vector<EncodedProperty>
+buildAuxControlMutexLemmas(const CoreModule &mod, SMTEncoder &enc) {
+  std::vector<const CoreReg *> procActRegs;
+  std::vector<std::pair<const CoreReg *, bool>> bootFlags;
+  collectAuxControlRegs(mod, enc, procActRegs, bootFlags);
+
   std::vector<EncodedProperty> aux;
   for (size_t i = 0; i < procActRegs.size(); ++i) {
     for (size_t j = i + 1U; j < procActRegs.size(); ++j) {
-      if (procActRegs[i]->clockSignal != procActRegs[j]->clockSignal ||
-          procActRegs[i]->resetSignal != procActRegs[j]->resetSignal) {
-        continue;
+      if (shareClockAndReset(*procActRegs[i], *procActRegs[j])) {
+        aux.push_back(
+            makeAuxLemma(enc, *procActRegs[i], *procActRegs[j], false));
       }
-      aux.push_back(makeAuxLemma(enc, *procActRegs[i], *procActRegs[j], false));
     }
   }
   for (const auto &[bReg, initZero] : bootFlags) {
     for (const CoreReg *actReg : procActRegs) {
-      if (bReg->clockSignal != actReg->clockSignal ||
-          bReg->resetSignal != actReg->resetSignal) {
-        continue;
-      }
-      aux.push_back(makeAuxLemma(enc, *bReg, *actReg, initZero));
+      if (shareClockAndReset(*bReg, *actReg))
+        aux.push_back(makeAuxLemma(enc, *bReg, *actReg, initZero));
     }
   }
   return aux;
 }
 
-void runKInductionPhase(const CoreModule &mod, unsigned maxBound,
-                        std::vector<PropertyVerificationResult> &results) {
+std::vector<size_t> collectPendingKInductionIndices(
+    std::vector<PropertyVerificationResult> &results) {
   std::vector<size_t> pending;
   for (size_t i = 0; i < results.size(); ++i) {
     if (results[i].status == PropertyStatus::SafeBounded) {
@@ -1101,6 +1113,44 @@ void runKInductionPhase(const CoreModule &mod, unsigned maxBound,
       pending.push_back(i);
     }
   }
+  return pending;
+}
+
+void seedAuxControlLemmas(const CoreModule &mod, SMTEncoder &enc,
+                          std::vector<EncodedProperty> &encoded,
+                          std::vector<size_t> &closedSet) {
+  auto aux = buildAuxControlMutexLemmas(mod, enc);
+  for (auto &lemma : aux) {
+    closedSet.push_back(encoded.size());
+    encoded.push_back(std::move(lemma));
+  }
+}
+
+void recordKInductionStepProofs(
+    unsigned k, size_t numUserProps, const std::vector<size_t> &closedSet,
+    std::vector<size_t> &pending, std::vector<size_t> &proved,
+    std::vector<PropertyVerificationResult> &results) {
+  std::unordered_set<size_t> newlyProved(closedSet.begin(), closedSet.end());
+  for (size_t idx : closedSet) {
+    if (idx >= numUserProps)
+      proved.push_back(idx);
+  }
+  std::vector<size_t> stillPending;
+  for (size_t idx : pending) {
+    if (newlyProved.count(idx) > 0U) {
+      results[idx].status = PropertyStatus::Proved;
+      results[idx].inductionDepth = k;
+      proved.push_back(idx);
+    } else {
+      stillPending.push_back(idx);
+    }
+  }
+  pending = std::move(stillPending);
+}
+
+void runKInductionPhase(const CoreModule &mod, unsigned maxBound,
+                        std::vector<PropertyVerificationResult> &results) {
+  std::vector<size_t> pending = collectPendingKInductionIndices(results);
   if (pending.empty())
     return;
 
@@ -1132,32 +1182,14 @@ void runKInductionPhase(const CoreModule &mod, unsigned maxBound,
     std::vector<size_t> closedSet = pending;
     if (k == 1U && !auxSeeded) {
       auxSeeded = true;
-      auto aux = buildAuxControlMutexLemmas(mod, enc);
-      for (auto &lemma : aux) {
-        closedSet.push_back(encoded.size());
-        encoded.push_back(std::move(lemma));
-      }
+      seedAuxControlLemmas(mod, enc, encoded, closedSet);
     }
     (void)pruneNonInductiveCandidates(tm, solver, encoded, k, proved,
                                       closedSet);
     if (closedSet.empty())
       continue;
-    std::unordered_set<size_t> newlyProved(closedSet.begin(), closedSet.end());
-    for (size_t idx : closedSet) {
-      if (idx >= numUserProps)
-        proved.push_back(idx);
-    }
-    std::vector<size_t> stillPending;
-    for (size_t idx : pending) {
-      if (newlyProved.count(idx) > 0U) {
-        results[idx].status = PropertyStatus::Proved;
-        results[idx].inductionDepth = k;
-        proved.push_back(idx);
-      } else {
-        stillPending.push_back(idx);
-      }
-    }
-    pending = std::move(stillPending);
+    recordKInductionStepProofs(k, numUserProps, closedSet, pending, proved,
+                               results);
   }
 }
 

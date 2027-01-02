@@ -328,7 +328,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: vscode-nsx-vsix
-          path: editors/vscode/vscode-nsx-1.0.0.vsix
+          path: editors/vscode/vscode-nsx-*.vsix
           if-no-files-found: error
 
   docs-site:
