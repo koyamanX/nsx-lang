@@ -104,21 +104,21 @@ module TbSaturatingCounter {
 
 ## インストール
 
-[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) からお使いの OS 向け配布パッケージをダウンロードして導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、および Vim / Neovim / Emacs 用エディタプラグイン（`share/nsx/editors/`）が一式同梱されています。
+[GitHub Releases](https://github.com/nsx-lang/nsx-lang/releases) からお使いの OS 向け配布パッケージをダウンロードして導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、および Vim / Neovim / Emacs 用エディタプラグイン（`share/nsx/editors/`）が一式同梱されています。
 
 ::: code-group
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb パッケージ)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
 sudo apt install ./nsx-1.1.0-linux-x86_64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm パッケージ)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
 sudo dnf install ./nsx-1.1.0-linux-x86_64.rpm
 
 # 任意の Linux ディストリビューション (.tar.gz アーカイブ)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
 mkdir -p ~/.local
 tar -xzf nsx-1.1.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
@@ -128,7 +128,7 @@ nsx --version
 
 ```sh [macOS]
 # macOS (Apple Silicon / arm64)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
 mkdir -p ~/.local
 tar -xzf nsx-1.1.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
@@ -139,7 +139,7 @@ nsx --version
 ```powershell [Windows]
 # Windows (x86_64 / PowerShell)
 Invoke-WebRequest `
-  -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" `
+  -Uri "https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" `
   -OutFile "nsx-1.1.0-windows-x86_64.zip"
 
 Expand-Archive -Path "nsx-1.1.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
@@ -154,7 +154,7 @@ nsx --version
 :::
 
 :::: details ソースコードからローカルビルドする場合
-CIRCT SDK（`firtool-1.164.0`）を配置して CMake + Ninja でビルドできます（Bitwuzla SMT ソルバは初回自動取得。詳細は [README.md](https://github.com/koyamanX/nsx-lang/blob/develop/README.md) を参照）：
+CIRCT SDK（`firtool-1.164.0`）を配置して CMake + Ninja でビルドできます（Bitwuzla SMT ソルバは初回自動取得。詳細は [README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md) を参照）：
 
 ::: code-group
 
@@ -164,7 +164,7 @@ sudo apt-get update && sudo apt-get install -y --no-install-recommends \
   git ca-certificates curl tar xz-utils build-essential clang lld cmake ninja-build \
   python3 verilator z3 libz3-dev zlib1g-dev libxml2-dev
 
-git clone https://github.com/koyamanX/nsx-lang.git && cd nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git && cd nsx-lang
 curl -fsSL -o /tmp/circt.tar.gz \
   https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz && \
 mkdir -p .tools/circt && tar -xzf /tmp/circt.tar.gz -C .tools/circt && rm -f /tmp/circt.tar.gz
@@ -179,7 +179,7 @@ cmake --install build --prefix ~/.local
 # macOS (Apple Silicon / arm64, Xcode Command Line Tools + Homebrew)
 brew install git curl cmake ninja python verilator z3
 
-git clone https://github.com/koyamanX/nsx-lang.git && cd nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git && cd nsx-lang
 curl -fsSL -o /tmp/circt-static.tar.gz \
   https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-macos-arm64.tar.gz && \
 mkdir -p .tools/circt && tar -xzf /tmp/circt-static.tar.gz -C .tools/circt && rm -f /tmp/circt-static.tar.gz
@@ -192,7 +192,7 @@ cmake --install build --prefix ~/.local
 
 ```powershell [Windows]
 # Windows (x86_64 / Visual Studio 2022 C++ Build Tools + CMake + Ninja + 7-Zip)
-git clone https://github.com/koyamanX/nsx-lang.git; Set-Location nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git; Set-Location nsx-lang
 Invoke-WebRequest -Uri "https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-windows-x64.zip" -OutFile "$env:TEMP\circt.zip"
 New-Item -ItemType Directory -Path ".tools/circt" -Force | Out-Null
 & "C:\Program Files\7-Zip\7z.exe" x "$env:TEMP\circt.zip" "-o.tools/circt" -y
@@ -217,7 +217,7 @@ cmake --install build --prefix "$HOME\nsx"
 
 ```sh [VS Code]
 # GitHub Releases から .vsix をダウンロードして VS Code に導入
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix
 code --install-extension ./vscode-nsx-1.1.0.vsix
 ```
 
@@ -417,5 +417,5 @@ module main {
 
 ## コミュニティ & お問い合わせ
 
-- **ディスカッション・質問・提案**：NSX の使い方に関する質問、設計の相談、機能要望やフィードバックは **[GitHub Discussions](https://github.com/koyamanX/nsx-lang/discussions)** へお寄せください。
-- **メールフォーム（個別のお問い合わせ）**：[お問い合わせページ](./contact/index.md)（現在準備中）
+- **ディスカッション・質問・提案**：NSX の使い方に関する質問、設計の相談、機能要望やフィードバックは **[GitHub Discussions](https://github.com/nsx-lang/nsx-lang/discussions)** へお寄せください。
+- **メール・個別のお問い合わせ**：[お問い合わせページ](./contact/index.md)（`contact@nsx-lang.org`）

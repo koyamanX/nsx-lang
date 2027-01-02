@@ -1419,7 +1419,7 @@ def sync_board_statuses(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    default_repo = os.environ.get("GITHUB_REPOSITORY", "koyamanX/nsx-lang")
+    default_repo = os.environ.get("GITHUB_REPOSITORY", "nsx-lang/nsx-lang")
     default_owner = default_repo.split("/", 1)[0]
     default_proj_num = int(os.environ.get("NSX_PROJECT_NUMBER", "11"))
 

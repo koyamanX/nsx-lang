@@ -385,12 +385,12 @@ module TbChibiVMmioSubsys {
 
 ## 4. 完整版 chibiV 的全芯片 SMT 证明与 Linux 5.11 启动
 
-整合上述 4 个模块的完整 SoC 托管于 [koyamanX/chibiV](https://github.com/koyamanX/chibiV)。在本地安装 `nsx`（1.1+）与 Docker 后即可一键复现形式化证明与交互式 Linux 5.11 Shell。
+整合上述 4 个模块的完整 SoC 托管于 [nsx-lang/chibiV](https://github.com/nsx-lang/chibiV)。在本地安装 `nsx`（1.1+）与 Docker 后即可一键复现形式化证明与交互式 Linux 5.11 Shell。
 
 ### 步骤 1：格式检查、Lint、SMT 证明与 32 项自检仿真
 
 ```sh
-git clone https://github.com/koyamanX/chibiV.git
+git clone https://github.com/nsx-lang/chibiV.git
 cd chibiV
 
 # 1. 一键运行 nsx fmt --check / nsx check / nsx lint --deny-warnings / nsx verify --prove / nsx test

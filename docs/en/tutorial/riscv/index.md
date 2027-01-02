@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Chapter 0: Building a RISC-V CPU in NSX & Minimal Core (chibiV)
 
-In this track, we use **[chibiV](https://github.com/koyamanX/chibiV)** (Apache-2.0 licensed) — a practical Linux-capable RISC-V SoC written in Modern NSX — to see how NSX makes building a RISC-V CPU simple, readable, and provably bug-free across 5 hands-on chapters.
+In this track, we use **[chibiV](https://github.com/nsx-lang/chibiV)** (Apache-2.0 licensed) — a practical Linux-capable RISC-V SoC written in Modern NSX — to see how NSX makes building a RISC-V CPU simple, readable, and provably bug-free across 5 hands-on chapters.
 
 ## 1. What Does a CPU Actually Do? Why NSX Makes It Easy
 
@@ -51,7 +51,7 @@ Following this exact style all the way through builds `chibiV` — a complete RI
 | `0x1110_0000` - `0x111F_FFFF` | 1 MiB | `syscon` (Power) | Write `0x5555` for clean poweroff, `0x7777` for reboot |
 
 > [!NOTE]
-> **Repository & FPGA Deployment Note**: [koyamanX/chibiV](https://github.com/koyamanX/chibiV) is actively maintained in its own repository. While `ChibiVSoc`'s CPU core and peripherals are synthesizable RTL, its 64 MiB main memory (`ram_*`) is exposed as external ports. Verilator Linux simulation attaches a C++ RAM model; **running Linux on a physical FPGA board additionally requires an external SDRAM / DDR memory controller** and board pin wrapper (small bare-metal programs can run directly on internal FPGA Block RAM).
+> **Repository & FPGA Deployment Note**: [nsx-lang/chibiV](https://github.com/nsx-lang/chibiV) is actively maintained in its own repository. While `ChibiVSoc`'s CPU core and peripherals are synthesizable RTL, its 64 MiB main memory (`ram_*`) is exposed as external ports. Verilator Linux simulation attaches a C++ RAM model; **running Linux on a physical FPGA board additionally requires an external SDRAM / DDR memory controller** and board pin wrapper (small bare-metal programs can run directly on internal FPGA Block RAM).
 
 ## 3. Run a 100-Line Minimal RISC-V CPU in Your Browser (`MiniRv32`)
 

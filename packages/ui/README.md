@@ -17,4 +17,4 @@ Shared visualization and 3-way cross-probing frontend library for NSX (`editors/
 
 ## License
 
-Apache-2.0 — see [LICENSE.md](https://github.com/koyamanX/nsx-lang/blob/develop/LICENSE.md) and [NOTICE.md](https://github.com/koyamanX/nsx-lang/blob/develop/NOTICE.md) (also bundled as `LICENSE.md` and `NOTICE.md` in the published `@nsx/ui` package).
+Apache-2.0 — see [LICENSE.md](https://github.com/nsx-lang/nsx-lang/blob/develop/LICENSE.md) and [NOTICE.md](https://github.com/nsx-lang/nsx-lang/blob/develop/NOTICE.md) (also bundled as `LICENSE.md` and `NOTICE.md` in the published `@nsx/ui` package).

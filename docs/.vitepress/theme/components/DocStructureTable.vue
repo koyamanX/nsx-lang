@@ -48,7 +48,7 @@ const labels = computed(() => {
         'Repository directory structure, branching workflow, and CONTRIBUTION.md sign-off / AI commit guidelines.',
       contactTitle: 'Contact',
       wip: 'Coming Soon',
-      contactDesc: 'GitHub Discussions & Contact Form (Coming Soon)',
+      contactDesc: 'GitHub Discussions & Email Contact Form (contact@nsx-lang.org)',
     };
   }
   if (localeKey.value === 'zh') {
@@ -74,7 +74,7 @@ const labels = computed(() => {
         '仓库目录结构、分支管理流程以及 CONTRIBUTION.md 签署与 AI 提交规范摘要。',
       contactTitle: '联系我们',
       wip: '准备中',
-      contactDesc: 'GitHub Discussions 社区与联系表单（准备中）',
+      contactDesc: 'GitHub Discussions 社区与邮件联系表单（contact@nsx-lang.org）',
     };
   }
   return {
@@ -100,7 +100,7 @@ const labels = computed(() => {
       'リポジトリのディレクトリ構造、ブランチ運用、および CONTRIBUTION.md のサインオフ・AI コミット規約をまとめています。',
     contactTitle: 'お問い合わせ',
     wip: '準備中',
-    contactDesc: 'GitHub Discussions 案内・メールフォーム（準備中）',
+    contactDesc: 'GitHub Discussions 案内・メールお問い合わせフォーム（contact@nsx-lang.org）',
   };
 });
 

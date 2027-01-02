@@ -3,9 +3,10 @@
 
 ## Community (GitHub Discussions)
 
-For questions about using NSX, circuit design discussions, feature proposals, and feedback, please visit **[GitHub Discussions](https://github.com/koyamanX/nsx-lang/discussions)**.
+For questions about using NSX, circuit design discussions, feature proposals, and feedback, please visit **[GitHub Discussions](https://github.com/nsx-lang/nsx-lang/discussions)**.
 
-## Contact Form
+## Email & Contact Form
 
-> [!NOTE]
-> Coming soon.
+For private inquiries, security reports, or partnership requests not suited for public GitHub Discussions, email `contact@nsx-lang.org` directly or compose a message with the form below.
+
+<ContactForm />

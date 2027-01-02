@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 第0章：用 NSX 打造 RISC-V CPU 与最小核心（chibiV）
 
-本教程以采用现代 NSX 编写的实用 RISC-V SoC **[chibiV](https://github.com/koyamanX/chibiV)**（Apache-2.0 许可）为主线，分 5 章演示如何借助 NSX 清晰、安全、简洁地从零搭建一颗 RISC-V CPU。
+本教程以采用现代 NSX 编写的实用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)**（Apache-2.0 许可）为主线，分 5 章演示如何借助 NSX 清晰、安全、简洁地从零搭建一颗 RISC-V CPU。
 
 ## 1. CPU 到底在做什么？为什么用 NSX 更容易写
 
@@ -51,7 +51,7 @@ CPU 听起来庞大，但它的核心工作其实非常简单——**不断从�
 | `0x1110_0000` - `0x111F_FFFF` | 1 MiB | `syscon`（电源控制） | 写入 `0x5555` 优雅关机，`0x7777` 重启 |
 
 > [!NOTE]
-> **关于仓库与实机 FPGA 部署**：[koyamanX/chibiV](https://github.com/koyamanX/chibiV) 作为独立仓库持续更新。`ChibiVSoc` 的核心与外设均可直接综合，但 64 MiB 主存（`ram_*`）以外部端口引出。Linux 仿真时连接的是 Verilator C++ 内存模型，**若要部署到实机 FPGA 开发板运行 Linux，需额外连接板载 SDRAM / DDR 内存控制器等外围接口**（小型裸机程序可直接连接 FPGA 片内 Block RAM 运行）。
+> **关于仓库与实机 FPGA 部署**：[nsx-lang/chibiV](https://github.com/nsx-lang/chibiV) 作为独立仓库持续更新。`ChibiVSoc` 的核心与外设均可直接综合，但 64 MiB 主存（`ram_*`）以外部端口引出。Linux 仿真时连接的是 Verilator C++ 内存模型，**若要部署到实机 FPGA 开发板运行 Linux，需额外连接板载 SDRAM / DDR 内存控制器等外围接口**（小型裸机程序可直接连接 FPGA 片内 Block RAM 运行）。
 
 ## 3. 先在浏览器里跑通 100 行最小 RISC-V CPU（`MiniRv32`）
 

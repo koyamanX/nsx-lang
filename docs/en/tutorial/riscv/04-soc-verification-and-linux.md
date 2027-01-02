@@ -385,12 +385,12 @@ module TbChibiVMmioSubsys {
 
 ## 4. Full-SoC Formal Proof & Booting Unmodified Linux 5.11
 
-The complete SoC combining all 4 modules is hosted at [koyamanX/chibiV](https://github.com/koyamanX/chibiV). With `nsx` (1.1+) and Docker installed locally, you can reproduce everything from formal proof to an interactive Linux 5.11 shell.
+The complete SoC combining all 4 modules is hosted at [nsx-lang/chibiV](https://github.com/nsx-lang/chibiV). With `nsx` (1.1+) and Docker installed locally, you can reproduce everything from formal proof to an interactive Linux 5.11 shell.
 
 ### Step 1: Format, Lint, SMT Formal Proof & 32-Test Simulation
 
 ```sh
-git clone https://github.com/koyamanX/chibiV.git
+git clone https://github.com/nsx-lang/chibiV.git
 cd chibiV
 
 # 1. Run nsx fmt --check, nsx check, nsx lint --deny-warnings, nsx verify --prove, and nsx test

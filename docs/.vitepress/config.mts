@@ -82,10 +82,11 @@ export default defineConfig({
     },
   },
   themeConfig: {
+    logo: '/favicon.svg',
     socialLinks: [
       {
         icon: 'github',
-        link: 'https://github.com/koyamanX/nsx-lang',
+        link: 'https://github.com/nsx-lang/nsx-lang',
         ariaLabel: 'GitHub Repository',
       },
     ],
