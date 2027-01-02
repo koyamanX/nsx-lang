@@ -34,6 +34,110 @@ class SpecRecord:
     text: str
     example_case: str = ""
     example_snippet: str = ""
+    search_keywords: str = ""
+
+
+_JP_EN_GLOSSARY: tuple[tuple[str, str], ...] = (
+    ("符号拡張", "sign extend sign-extend sext #"),
+    ("ゼロ拡張", "zero extend zero-extend zext"),
+    ("符号付き", "signed two's-complement"),
+    ("符号なし", "unsigned signed signedness"),
+    ("乗算", "multiply multiplication mul product *"),
+    ("除算", "divide division div quotient /"),
+    ("剰余", "modulo remainder mod %"),
+    ("加減算", "add addition subtract subtraction arithmetic + -"),
+    ("加算", "add addition sum +"),
+    ("減算", "subtract subtraction difference -"),
+    ("算術", "arithmetic"),
+    ("大小比較", "relational compare comparison < <= > >="),
+    ("等値", "equality equal == !="),
+    ("比較", "compare comparison"),
+    ("右シフト", "right shift right-shift >>"),
+    ("左シフト", "left shift left-shift <<"),
+    ("シフト", "shift << >>"),
+    ("連結", "concat concatenation {}"),
+    ("複製", "replicate replication"),
+    ("切り捨て", "truncate truncation narrowing"),
+    ("切り詰め", "truncate truncation narrowing"),
+    ("幅の決定", "bit width bit-width sizing inference"),
+    ("ビット幅", "bit width bit-width"),
+    ("幅変換", "width cast conversion resize"),
+    ("縮約", "reduction unary"),
+    ("論理否定", "logical not !"),
+    ("ビット否定", "bitwise not invert ~"),
+    ("三項", "ternary conditional if else"),
+    ("条件式", "conditional expression if else"),
+    ("レジスタ", "register reg flip-flop ff :="),
+    ("メモリ", "memory mem ram sram bram array"),
+    ("配列", "array index"),
+    ("配線", "wire net combinational ="),
+    ("組み合わせ", "combinational comb"),
+    ("組合せ", "combinational comb"),
+    ("同期書込", "synchronous write register memory :="),
+    ("同期", "synchronous sync clock"),
+    ("非同期", "asynchronous async"),
+    ("クロック", "clock clk edge posedge negedge"),
+    ("リセット", "reset rst init initial"),
+    ("状態機械", "fsm finite state machine state_name first_state goto"),
+    ("状態遷移", "fsm state transition goto"),
+    ("初期状態", "initial first state first_state"),
+    ("手続き", "procedure proc proc_name pipeline finish invoke"),
+    ("直列", "sequential seq step delay"),
+    ("優先選択", "priority select selection alt"),
+    ("選択文", "selection branch alt any else"),
+    ("並列", "parallel any"),
+    ("制御端子", "control port func_in func_out func_self"),
+    ("階層", "hierarchy submodule instance port"),
+    ("パラメータ", "parameter param_int param_str"),
+    ("ジェネリクス", "generics generic template const type"),
+    ("単相化", "monomorphize monomorphization specialization"),
+    ("構造体", "struct bundle member"),
+    ("列挙", "enum variant match exhaustive"),
+    ("パッケージ", "package import pub module"),
+    ("定数関数", "const func compile-time function"),
+    ("競合", "conflict collision hazard"),
+    ("多重駆動", "multi-driver multiple driver conflict"),
+    ("同時書込", "parallel double write collision hazard"),
+    ("範囲外", "out-of-bounds oob bounds index address"),
+    ("到達不能", "unreachable dead fsm state"),
+    ("脱出不能", "deadlock inescapable fsm state"),
+    ("循環", "cycle loop circular"),
+    ("前処理", "preprocessor include define macro ifdef"),
+    ("識別子", "identifier name naming"),
+    ("予約語", "reserved keyword"),
+    ("リテラル", "literal number constant hex binary"),
+    ("シミュレーション", "simulation sim testbench four-state 4-state"),
+    ("テストベンチ", "testbench simulation test"),
+    ("カバレッジ", "coverage line guard fsm transition"),
+    ("波形", "waveform vcd wave trace"),
+    ("形式検証", "formal verification smt bitwuzla bmc k-induction prove safety"),
+    ("有界モデル検査", "bounded model checking bmc formal verify"),
+    ("帰納法", "k-induction unbounded formal proof prove"),
+    ("反例", "counterexample witness trace"),
+    ("等価", "equivalence lec miter codegen translation validation"),
+    ("翻訳等価", "translation validation codegen equivalence sv"),
+    ("整形", "format formatter fmt indent"),
+    ("静的品質", "lint static quality warning W5001 W5002 W5003 W5004 W5005"),
+    ("構造図", "diagram schematic block fsm flow svg mermaid elk"),
+    ("面積", "ppa area gate cells ff memory logic depth critical path yosys"),
+    ("論理段数", "logic depth levels critical path timing ppa yosys"),
+    ("クリティカルパス", "critical path timing logic depth startpoint endpoint"),
+    ("マニフェスト", "manifest nsx.toml package dependencies"),
+    ("依存", "dependency dependencies git path"),
+    ("互換", "compatibility legacy nsl strict"),
+    ("診断", "diagnostic error warning fix-it json"),
+    ("更新", "update upgrade release sha256"),
+)
+
+
+def _build_english_keywords(section: str, text: str) -> str:
+    haystack = f"{section}\n{text}"
+    seen: dict[str, None] = {}
+    for jp_term, en_words in _JP_EN_GLOSSARY:
+        if jp_term in haystack:
+            for w in en_words.split():
+                seen.setdefault(w, None)
+    return " ".join(seen.keys())
 
 
 def _kind_for_id(ident: str) -> str:
@@ -226,11 +330,13 @@ def generate_inc_text(ordered_records: list[SpecRecord]) -> str:
         "  const char *text;",
         "  const char *exampleCase;",
         "  const char *exampleSnippet;",
+        "  const char *searchKeywords;",
         "};",
         "",
         "static constexpr EmbeddedSpecEntry kEmbeddedSpecEntries[] = {",
     ]
     for rec in ordered_records:
+        kw = rec.search_keywords or _build_english_keywords(rec.section, rec.text)
         out.append(
             "  {"
             f"{_cpp_raw(rec.item_id)}, "
@@ -241,7 +347,8 @@ def generate_inc_text(ordered_records: list[SpecRecord]) -> str:
             f"{_cpp_raw(rec.tag)}, "
             f"{_cpp_raw(rec.text)}, "
             f"{_cpp_raw(rec.example_case)}, "
-            f"{_cpp_raw(rec.example_snippet)}"
+            f"{_cpp_raw(rec.example_snippet)}, "
+            f"{_cpp_raw(kw)}"
             "},"
         )
     out.append("};")

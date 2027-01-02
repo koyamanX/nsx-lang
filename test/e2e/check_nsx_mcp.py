@@ -247,6 +247,33 @@ def verify_spec_lookup_catalog(client: PersistentMcpClient) -> None:
             kw.lower() in (it["text"] + " " + it["section"]).lower() for it in kw_sc["items"]
         )
 
+    for en_query, expected_ids in (
+        ("signed multiply", {"NSX-2.2-025", "NSX-2.3-002"}),
+        ("sign-extend", {"NSX-2.3-003"}),
+        ("k-induction", {"CLI-1.4-001", "CLI-1.4-003"}),
+        ("out-of-bounds", {"NSX-2.4-023", "NSX-1.4-022"}),
+    ):
+        en_sc = client.call_tool(
+            "nsx_spec_lookup", {"query": en_query, "limit": 10}
+        )["structuredContent"]
+        assert en_sc["total_matches"] >= 1, f"expected English matches for {en_query!r}"
+        got_ids = {it["id"] for it in en_sc["items"]}
+        assert got_ids & expected_ids, (
+            f"expected one of {expected_ids} in top results for {en_query!r}, got {got_ids}"
+        )
+        for it in en_sc["items"]:
+            assert {"id", "category", "document", "section", "text"} <= set(it.keys())
+            assert "searchKeywords" not in it and "search_keywords" not in it
+
+    # Word-boundary matching prevents short HDL abbreviations (`ff`) from
+    # matching unrelated substrings (`difference` in subtraction rules).
+    ff_sc = client.call_tool("nsx_spec_lookup", {"query": "ff", "limit": 50})[
+        "structuredContent"
+    ]
+    assert ff_sc["total_matches"] >= 1
+    ff_ids = {it["id"] for it in ff_sc["items"]}
+    assert "NSX-2.3-004" not in ff_ids and "NSX-2.3-005" not in ff_ids, ff_ids
+
 
 def verify_agent_check_and_lint_phase(client: PersistentMcpClient) -> None:
     """3. バグ入りコード検査 -> spec_id 逆引き -> Lint Fix-it (W5001/W5003) 検出を検証する。"""
@@ -478,6 +505,34 @@ def _verify_agent_ppa_calls(
     assert summary["area_score"] >= summary["gate_cells"]
     assert summary["max_logic_depth"] > 0
     assert psc["critical_path"]["logic_depth"] == summary["max_logic_depth"]
+
+    dsp_mul_src = (
+        "declare McpDspMac {\n"
+        "    input a[16], b[16], c[32];\n"
+        "    output y[32];\n"
+        "}\n"
+        "module McpDspMac {\n"
+        "    reg acc[32] = 32'd0;\n"
+        "    acc := (32'(a) * 32'(b)) + c;\n"
+        "    y = acc;\n"
+        "}\n"
+    )
+    ppa_dsp = client.call_tool(
+        "nsx_ppa",
+        {
+            "source": dsp_mul_src,
+            "top": "McpDspMac",
+            "opt_level": "O2",
+            "yosys": yosys_bin,
+            "keep_dsp": True,
+        },
+    )
+    assert ppa_dsp["isError"] is False, ppa_dsp
+    dsp_sc = ppa_dsp["structuredContent"]
+    assert dsp_sc["passed"] is True and dsp_sc["keep_dsp"] is True
+    assert dsp_sc["summary"]["dsp_cells"] == 1
+    assert dsp_sc["modules"][0]["dsp_cells"] == 1
+
 
 
 def verify_manifest_ownership_target_and_compat(

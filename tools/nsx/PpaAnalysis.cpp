@@ -87,6 +87,8 @@ std::string stripRtlilSlash(std::string_view raw) {
   return std::string(raw);
 }
 
+constexpr std::string_view kDspMulCellType = "__nsx_dsp_mul";
+
 bool isGateFfCellType(std::string_view ty) {
   return ty.rfind("$_DFF", 0) == 0 || ty.rfind("$_SDFF", 0) == 0 ||
          ty.rfind("$_ALDFF", 0) == 0 || ty.rfind("$_DLATCH", 0) == 0 ||
@@ -95,6 +97,10 @@ bool isGateFfCellType(std::string_view ty) {
 
 bool isMemoryMacroCellType(std::string_view ty) {
   return ty == "$mem_v2" || ty == "$mem";
+}
+
+bool isDspMacroCellType(std::string_view ty) {
+  return ty == kDspMulCellType || stripRtlilSlash(ty) == kDspMulCellType;
 }
 
 const CoreModule *findCoreModuleByName(const CoreProgram &prog,
@@ -468,6 +474,7 @@ bool parseYosysStatJson(const std::string &statText,
   }
 
   metrics.combCells = 0;
+  metrics.dspCells = 0;
   metrics.ffBits = 0;
   if (const auto *byType = modObj->getObject("num_cells_by_type")) {
     for (const auto &kv : *byType) {
@@ -477,6 +484,8 @@ bool parseYosysStatJson(const std::string &statText,
       std::string cellTy = kv.first.str();
       if (isGateFfCellType(cellTy))
         metrics.ffBits += static_cast<uint64_t>(cnt);
+      else if (isDspMacroCellType(cellTy))
+        metrics.dspCells += static_cast<uint64_t>(cnt);
       else if (cellTy.rfind("$_", 0) == 0)
         metrics.combCells += static_cast<uint64_t>(cnt);
     }
@@ -615,8 +624,10 @@ void indexGateCombCell(std::string cellName, const llvm::json::Object &conns,
     std::string portName = ckv.first.str();
     auto pBits = extractConnBitIds(ckv.second.getAsArray());
     if (portName == "Y") {
-      if (!pBits.empty() && pBits[0] >= 0)
-        idxOut.bitDriverCombCell[pBits[0]] = cellName;
+      for (int yb : pBits) {
+        if (yb >= 0)
+          idxOut.bitDriverCombCell[yb] = cellName;
+      }
       continue;
     }
     for (int b : pBits) {
@@ -641,7 +652,7 @@ void indexSingleNetlistCell(
     return;
   if (isGateFfCellType(cType))
     indexGateFfCell(cellName, *conns, *idxOut);
-  else if (cType.rfind("$_", 0) == 0)
+  else if (cType.rfind("$_", 0) == 0 || isDspMacroCellType(cType))
     indexGateCombCell(std::move(cellName), *conns, *idxOut);
 }
 
@@ -1115,19 +1126,45 @@ collectReachablePpaModules(const CoreProgram &coreProg,
   return std::move(ctx.ordered);
 }
 
+std::string buildYosysDspBlackboxSv() {
+  return "(* blackbox *)\n"
+         "module __nsx_dsp_mul #(\n"
+         "  parameter A_SIGNED = 0,\n"
+         "  parameter B_SIGNED = 0,\n"
+         "  parameter A_WIDTH = 1,\n"
+         "  parameter B_WIDTH = 1,\n"
+         "  parameter Y_WIDTH = 1\n"
+         ") (\n"
+         "  input [A_WIDTH-1:0] A,\n"
+         "  input [B_WIDTH-1:0] B,\n"
+         "  output [Y_WIDTH-1:0] Y\n"
+         ");\n"
+         "endmodule\n";
+}
+
 // @req CLI-1.8-001
 // @req CLI-1.8-002
 std::string
-buildYosysPpaScript(const std::vector<PpaTargetModule> &targetModules) {
+buildYosysPpaScript(const std::vector<PpaTargetModule> &targetModules,
+                    bool keepDsp) {
   std::ostringstream ys;
+  if (keepDsp)
+    ys << "read_verilog -sv dsp_bb.sv\n";
   ys << "read_verilog -sv mod.sv\n"
      << "design -save orig\n";
   for (size_t i = 0; i < targetModules.size(); ++i) {
     const std::string &mName = targetModules[i].moduleName;
     ys << "design -load orig\n"
-       << "hierarchy -check -top \\" << mName << "\n"
-       << "synth -top \\" << mName << " -nofsm -nordff -run :fine\n"
-       << "opt -fast -full\n"
+       << "hierarchy -check -top \\" << mName << "\n";
+    if (keepDsp) {
+      ys << "synth -top \\" << mName
+         << " -nofsm -nordff -noalumacc -run :fine\n"
+         << "chtype -set \\__nsx_dsp_mul t:$mul\n"
+         << "alumacc\n";
+    } else {
+      ys << "synth -top \\" << mName << " -nofsm -nordff -run :fine\n";
+    }
+    ys << "opt -fast -full\n"
        << "techmap\n"
        << "opt -fast\n"
        << "abc -fast\n"
@@ -1149,8 +1186,10 @@ bool extractYosysPpaReport(const fs::path &workDir,
     errOut = "no target modules available for PPA extraction";
     return false;
   }
+  const bool keepDsp = reportOut.keepDsp;
   reportOut = PpaReport{};
   reportOut.topModule = topMod.name;
+  reportOut.keepDsp = keepDsp;
   auto topSymMap = buildSvSymbolMap(topMod, structProg);
 
   for (size_t i = 0; i < targetModules.size(); ++i) {

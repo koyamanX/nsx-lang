@@ -804,8 +804,10 @@ bool parsePpaOptLevelArg(const llvm::json::Object &args, std::string &flagOut,
 std::vector<std::string>
 buildPpaSubcommandArgs(const McpCommonInputs &inputs,
                        const PreparedMcpUnit &prep, const std::string &optFlag,
-                       const std::string &yosysOverride) {
+                       const std::string &yosysOverride, bool keepDsp) {
   std::vector<std::string> ppaArgv = {"--json", optFlag};
+  if (keepDsp)
+    ppaArgv.emplace_back("--keep-dsp");
   if (!prep.feOpts.topName.empty()) {
     ppaArgv.emplace_back("--top");
     ppaArgv.push_back(prep.feOpts.topName);
@@ -841,15 +843,17 @@ int invokeCapturedPpa(const char *argv0, const fs::path &baseDir,
 
 McpToolOutcome runPpaTool(const char *argv0, const llvm::json::Object &args) {
   static const std::unordered_set<std::string_view> kKeys = {
-      "source",       "filename", "files",     "path", "manifest_dir",
-      "top",          "compat",   "opt_level", "yosys"};
+      "source", "filename",  "files",    "path", "manifest_dir",
+      "top",    "compat",    "opt_level", "yosys", "keep_dsp"};
   std::string err;
   McpCommonInputs inputs;
   std::string optFlag;
   std::string yosysOverride;
+  bool keepDsp = false;
   if (!checkAllowedArgKeys(args, kKeys, "nsx_ppa", err) ||
       !parseCommonMcpInputs(args, inputs, err) ||
-      !parsePpaOptLevelArg(args, optFlag, err)) {
+      !parsePpaOptLevelArg(args, optFlag, err) ||
+      !readOptionalBoolArg(args, "keep_dsp", keepDsp, err)) {
     return makeInvalidParams(std::move(err));
   }
   if (const llvm::json::Value *yv = args.get("yosys")) {
@@ -877,7 +881,8 @@ McpToolOutcome runPpaTool(const char *argv0, const llvm::json::Object &args) {
                                 std::move(diagArr));
   }
 
-  auto ppaArgv = buildPpaSubcommandArgs(inputs, prep, optFlag, yosysOverride);
+  auto ppaArgv =
+      buildPpaSubcommandArgs(inputs, prep, optFlag, yosysOverride, keepDsp);
   std::string capturedOut;
   std::string capturedErr;
   if (invokeCapturedPpa(argv0, prep.baseDir, ppaArgv, capturedOut,
@@ -1017,15 +1022,24 @@ void appendDiagramAndPpaToolSchemas(llvm::json::Array &tools) {
 
   tools.push_back(makeHardwareToolSchema(
       "nsx_ppa",
-      "Estimate early PPA (gate cells, combinational cells, flip-flop bits, "
-      "memory bits, area score, and critical-path logic depth back-annotated "
-      "to NSX signal names) via Yosys synthesis.",
+      "Estimate early PPA (gate cells, combinational cells, optional FPGA DSP "
+      "multiplier blocks, flip-flop bits, memory bits, area score, and "
+      "critical-path logic depth back-annotated to NSX signal names) via Yosys "
+      "synthesis.",
       llvm::json::Object{
           {"opt_level",
            llvm::json::Object{
                {"type", "string"},
                {"enum", llvm::json::Array{"O0", "O1", "O2", "debug"}},
                {"default", "O2"},
+           }},
+          {"keep_dsp",
+           llvm::json::Object{
+               {"type", "boolean"},
+               {"default", false},
+               {"description",
+                "Preserve multipliers ($mul) as 1-level FPGA DSP blackbox "
+                "blocks instead of expanding them into gate cells."},
            }},
           {"yosys", llvm::json::Object{{"type", "string"}}},
       }));

@@ -187,8 +187,11 @@ private:
                                 const std::string &identMsg,
                                 const std::string &semiMsg);
   DeclItemAST parseFirstStateDecl();
-  void parseStructVarInitializer(StructVarItemAST &item, bool isReg);
-  StructVarItemAST parseOneStructVarItem(bool isReg);
+  bool isStandaloneBraceInitList() const;
+  void parseStructVarInitializer(StructVarItemAST &item, bool allowInit,
+                                 bool allowMemberInitList = true);
+  StructVarItemAST parseOneStructVarItem(bool allowInit,
+                                         bool allowMemberInitList = true);
   DeclItemAST parseStructVarDecl();
   SubmodArgAST parseOneSubmodParam(bool &seenPos, bool &seenNamed);
   void parseSubmodInstParams(SubmodInstItemAST &inst);

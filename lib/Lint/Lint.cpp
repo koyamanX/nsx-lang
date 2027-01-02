@@ -65,6 +65,11 @@ struct LintExprType {
   bool valid = false;
   bool isUnsized = false;
   bool isExplicitCast = false;
+  unsigned maxActiveBits = 0;
+
+  unsigned effectiveActiveBits() const {
+    return (maxActiveBits > 0U && maxActiveBits < t) ? maxActiveBits : t;
+  }
 };
 
 struct SymRecord {
@@ -134,6 +139,7 @@ struct UnitLintEnv {
   std::unordered_set<std::string> definedModules;
   std::unordered_set<std::string> filesWithE4030;
   std::unordered_set<std::string> emittedWarningKeys;
+  bool isLoweredAst = false;
 };
 
 SourceLoc makeIdentSpanLoc(const SourceLoc &raw, const std::string &ident) {
@@ -665,16 +671,18 @@ private:
   unsigned resolveIndexedOrAstWidth(const SourceLoc &loc,
                                     const ExprAST *widthExpr,
                                     int64_t fallbackWidth) const {
-    if (const auto *sem =
-            env_.index.findDeclarationAt(loc.file, loc.line, loc.column)) {
-      if (sem->widthResolved && sem->width.t >= 1)
-        return sem->width.t;
-    }
     if (widthExpr) {
       if (auto ev = tryEvalConstInt(widthExpr, constInts_)) {
         if (*ev >= 1 && *ev <= 65535)
           return static_cast<unsigned>(*ev);
       }
+    }
+    if (env_.isLoweredAst)
+      return (fallbackWidth >= 1) ? static_cast<unsigned>(fallbackWidth) : 1U;
+    if (const auto *sem =
+            env_.index.findDeclarationAt(loc.file, loc.line, loc.column)) {
+      if (sem->widthResolved && sem->width.t >= 1)
+        return sem->width.t;
     }
     return (fallbackWidth >= 1) ? static_cast<unsigned>(fallbackWidth) : 1U;
   }
@@ -1175,10 +1183,13 @@ private:
 
     bool truncated = false;
     if (!rhsTy.isUnsized) {
-      if (rhsTy.t > targetWidth && !rhsTy.isExplicitCast) {
+      unsigned effWidth = (rhsTy.sign == LintSignKind::Signed)
+                              ? rhsTy.t
+                              : rhsTy.effectiveActiveBits();
+      if (effWidth > targetWidth && !rhsTy.isExplicitCast) {
         emitLintWarning(env_, "W5003", rhs->loc,
                         "implicit bit-width truncation from " +
-                            std::to_string(rhsTy.t) + " bits to " +
+                            std::to_string(effWidth) + " bits to " +
                             std::to_string(targetWidth) + " bits");
         truncated = true;
       }
@@ -1211,6 +1222,8 @@ private:
   tryResolveUnsizedExprType(const ExprAST *e) const {
     if (auto ev = tryEvalConstInt(e, constInts_))
       return makeUnsizedConstExprType(*ev);
+    if (env_.isLoweredAst)
+      return std::nullopt;
     if (const auto *ei =
             env_.index.findExprAt(e->loc.file, e->loc.line, e->loc.column)) {
       if (ei->widthResolved) {
@@ -1381,6 +1394,25 @@ private:
     return res;
   }
 
+  void checkWideningCastSelfTruncation(const ExprAST *valAst,
+                                       const LintExprType &subTy, unsigned cw) {
+    if (!valAst || !subTy.valid || subTy.isUnsized || subTy.isExplicitCast)
+      return;
+    unsigned subActive = (subTy.sign == LintSignKind::Signed)
+                             ? subTy.t
+                             : subTy.effectiveActiveBits();
+    if (subActive > subTy.s && cw > subTy.s) {
+      emitLintWarning(
+          env_, "W5003", valAst->loc,
+          "widening cast (" + std::to_string(cw) +
+              " bits) evaluates operand in " + std::to_string(subTy.s) +
+              "-bit self-determined context, losing upper " +
+              std::to_string(subActive - subTy.s) + " bits of " +
+              std::to_string(subActive) +
+              "-bit result (widen operands before '*')");
+    }
+  }
+
   LintExprType analyzeWidthCast(const ExprAST *e, bool asValueUsed,
                                 std::set<std::string> *combDepsOut) {
     LintExprType res;
@@ -1395,15 +1427,22 @@ private:
       }
       valAst = e->children[1].get();
     }
+    LintExprType subTy;
     if (valAst)
-      (void)analyzeExpr(valAst, asValueUsed, combDepsOut);
+      subTy = analyzeExpr(valAst, asValueUsed, combDepsOut);
     cw = std::max(1U, cw);
+    if (asValueUsed)
+      checkWideningCastSelfTruncation(valAst, subTy, cw);
     res.t = cw;
     res.v = cw;
     res.s = cw;
     res.sign = e->isSignedCast ? LintSignKind::Signed : LintSignKind::Unsigned;
     res.valid = true;
     res.isExplicitCast = true;
+    if (!e->isSignedCast && subTy.valid && subTy.sign != LintSignKind::Signed) {
+      unsigned subAct = subTy.isUnsized ? subTy.t : subTy.effectiveActiveBits();
+      res.maxActiveBits = std::min(cw, std::max(1U, subAct));
+    }
     return res;
   }
 
@@ -1417,10 +1456,13 @@ private:
         LintExprType ct = analyzeExpr(ch.get(), asValueUsed, combDepsOut);
         if (!ct.valid || ct.isUnsized)
           return LintExprType{};
-        if (asValueUsed && ct.t > ct.s && !ct.isExplicitCast) {
+        unsigned ctAct = (ct.sign == LintSignKind::Signed)
+                             ? ct.t
+                             : ct.effectiveActiveBits();
+        if (asValueUsed && ctAct > ct.s && !ct.isExplicitCast) {
           emitLintWarning(env_, "W5003", ch->loc,
                           "implicit bit-width truncation from " +
-                              std::to_string(ct.t) + " bits to " +
+                              std::to_string(ctAct) + " bits to " +
                               std::to_string(ct.s) +
                               " bits inside concatenation");
         }
@@ -1444,10 +1486,13 @@ private:
         elemTy.isUnsized) {
       return res;
     }
-    if (asValueUsed && elemTy.t > elemTy.s && !elemTy.isExplicitCast) {
+    unsigned elemAct = (elemTy.sign == LintSignKind::Signed)
+                           ? elemTy.t
+                           : elemTy.effectiveActiveBits();
+    if (asValueUsed && elemAct > elemTy.s && !elemTy.isExplicitCast) {
       emitLintWarning(env_, "W5003", e->children[1]->loc,
                       "implicit bit-width truncation from " +
-                          std::to_string(elemTy.t) + " bits to " +
+                          std::to_string(elemAct) + " bits to " +
                           std::to_string(elemTy.s) +
                           " bits inside replication");
     }
@@ -1784,6 +1829,74 @@ private:
     return LintExprType{1, 1, 1, LintSignKind::Unsigned, true, true, false};
   }
 
+  static bool areBothOperandsNonSigned(const LintExprType &lhs,
+                                       const LintExprType &rhs) {
+    return lhs.sign != LintSignKind::Signed && rhs.sign != LintSignKind::Signed;
+  }
+
+  static LintExprType evalAddSubBinaryType(BinaryOpKind op,
+                                           const LintExprType &lhs,
+                                           const LintExprType &rhs) {
+    bool propSigned =
+        (lhs.sign == LintSignKind::Signed &&
+         (rhs.sign == LintSignKind::Signed || rhs.sign == LintSignKind::Neutral));
+    unsigned rt = rhs.isUnsized ? lhs.s : rhs.t;
+    unsigned rv = rhs.isUnsized ? lhs.s : rhs.v;
+    unsigned mt = std::max(lhs.t, rt);
+    unsigned mv = std::max(lhs.v, rv);
+    unsigned act = mt;
+    if (op == BinaryOpKind::Add && !propSigned &&
+        areBothOperandsNonSigned(lhs, rhs)) {
+      unsigned lAct =
+          lhs.isUnsized ? std::min(mt, lhs.t) : lhs.effectiveActiveBits();
+      unsigned rAct =
+          rhs.isUnsized ? std::min(lhs.s, rhs.t) : rhs.effectiveActiveBits();
+      act = std::min(mt, std::max(lAct, rAct) + 1U);
+    }
+    return LintExprType{mt, mv, mt,
+                        propSigned ? LintSignKind::Signed
+                                   : LintSignKind::Unsigned,
+                        true, false, false, act};
+  }
+
+  static LintExprType evalMulBinaryType(const LintExprType &lhs,
+                                        const LintExprType &rhs) {
+    unsigned rt = rhs.isUnsized ? lhs.v : rhs.t;
+    unsigned rv = rhs.isUnsized ? lhs.v : rhs.v;
+    unsigned mv = std::max(lhs.v, rv);
+    unsigned fullT = lhs.t + rt;
+    unsigned act = fullT;
+    if (areBothOperandsNonSigned(lhs, rhs)) {
+      unsigned lAct = lhs.isUnsized ? lhs.t : lhs.effectiveActiveBits();
+      unsigned rAct =
+          rhs.isUnsized ? std::min(lhs.v, rhs.t) : rhs.effectiveActiveBits();
+      act = std::min(fullT, lAct + rAct);
+    }
+    return LintExprType{fullT, mv, mv, LintSignKind::Unsigned, true, false,
+                        false, act};
+  }
+
+  static LintExprType evalBitwiseBinaryType(BinaryOpKind op,
+                                            const LintExprType &lhs,
+                                            const LintExprType &rhs) {
+    unsigned rt = rhs.isUnsized ? lhs.v : rhs.t;
+    unsigned rv = rhs.isUnsized ? lhs.v : rhs.v;
+    unsigned mt = std::max(lhs.t, rt);
+    unsigned mv = std::max(lhs.v, rv);
+    unsigned act = mt;
+    if (areBothOperandsNonSigned(lhs, rhs)) {
+      unsigned lAct =
+          lhs.isUnsized ? std::min(mt, lhs.t) : lhs.effectiveActiveBits();
+      unsigned rAct =
+          rhs.isUnsized ? std::min(lhs.v, rhs.t) : rhs.effectiveActiveBits();
+      act = (op == BinaryOpKind::BitAnd) ? std::min(lAct, rAct)
+                                         : std::max(lAct, rAct);
+      act = std::min(mt, std::max(1U, act));
+    }
+    return LintExprType{mt, mv, mv, LintSignKind::Unsigned, true, false, false,
+                        act};
+  }
+
   LintExprType analyzeBinaryExpr(const ExprAST *e, bool asValueUsed,
                                  std::set<std::string> *combDepsOut) {
     if (e->children.size() != 2)
@@ -1801,39 +1914,16 @@ private:
     if (asValueUsed)
       checkBinarySignMixing(e, lhs, rhs);
 
-    bool propSigned =
-        (lhs.sign == LintSignKind::Signed &&
-         (rhs.sign == LintSignKind::Signed || rhs.sign == LintSignKind::Neutral));
-
     switch (e->binaryOp) {
     case BinaryOpKind::Add:
-    case BinaryOpKind::Sub: {
-      unsigned rt = rhs.isUnsized ? lhs.s : rhs.t;
-      unsigned rv = rhs.isUnsized ? lhs.s : rhs.v;
-      unsigned mt = std::max(lhs.t, rt);
-      unsigned mv = std::max(lhs.v, rv);
-      return LintExprType{mt, mv, mt,
-                          propSigned ? LintSignKind::Signed
-                                     : LintSignKind::Unsigned,
-                          true, false, false};
-    }
-    case BinaryOpKind::Mul: {
-      unsigned rt = rhs.isUnsized ? lhs.v : rhs.t;
-      unsigned rv = rhs.isUnsized ? lhs.v : rhs.v;
-      unsigned mv = std::max(lhs.v, rv);
-      return LintExprType{lhs.t + rt, mv, mv, LintSignKind::Unsigned, true,
-                          false, false};
-    }
+    case BinaryOpKind::Sub:
+      return evalAddSubBinaryType(e->binaryOp, lhs, rhs);
+    case BinaryOpKind::Mul:
+      return evalMulBinaryType(lhs, rhs);
     case BinaryOpKind::BitAnd:
     case BinaryOpKind::BitOr:
-    case BinaryOpKind::BitXor: {
-      unsigned rt = rhs.isUnsized ? lhs.v : rhs.t;
-      unsigned rv = rhs.isUnsized ? lhs.v : rhs.v;
-      unsigned mt = std::max(lhs.t, rt);
-      unsigned mv = std::max(lhs.v, rv);
-      return LintExprType{mt, mv, mv, LintSignKind::Unsigned, true, false,
-                          false};
-    }
+    case BinaryOpKind::BitXor:
+      return evalBitwiseBinaryType(e->binaryOp, lhs, rhs);
     case BinaryOpKind::Shl:
     case BinaryOpKind::Shr: {
       unsigned sv = rhs.isUnsized ? lhs.t : lhs.v;
@@ -2123,6 +2213,32 @@ private:
     activeGuardDeps_.resize(prevLen);
   }
 
+  void walkSelectionBranchesStmt(const StmtAST *st) {
+    const bool isAlt = (st->kind == StmtAST::Kind::Alt);
+    const size_t baseLen = activeGuardDeps_.size();
+    std::set<std::string> allCondDeps;
+    for (const auto &br : st->branches) {
+      std::set<std::string> cDeps;
+      (void)analyzeExpr(br.cond.get(), /*asValueUsed=*/true, &cDeps);
+      const size_t armPrevLen = activeGuardDeps_.size();
+      for (const auto &d : cDeps) {
+        activeGuardDeps_.push_back(d);
+        allCondDeps.insert(d);
+      }
+      walkStmt(br.body.get());
+      if (!isAlt)
+        activeGuardDeps_.resize(armPrevLen);
+    }
+    if (st->elseBranch) {
+      if (!isAlt) {
+        for (const auto &d : allCondDeps)
+          activeGuardDeps_.push_back(d);
+      }
+      walkStmt(st->elseBranch.get());
+    }
+    activeGuardDeps_.resize(baseLen);
+  }
+
   void walkIfOrBranchStmt(const StmtAST *st) {
     if (st->kind == StmtAST::Kind::If) {
       std::set<std::string> cDeps;
@@ -2135,8 +2251,7 @@ private:
       activeGuardDeps_.resize(prevLen);
       return;
     }
-    for (const auto &br : st->branches)
-      walkGuardedBody(br.cond.get(), br.body.get());
+    walkSelectionBranchesStmt(st);
   }
 
   void walkBlockOrSeqStmt(const StmtAST *st) {
@@ -2891,6 +3006,7 @@ void runLintChecks(const SourceUnitAST &rawAst, const SemanticIndex &index,
                    const LintOptions &options) {
   SourceUnitAST loweredStorage;
   const SourceUnitAST *astPtr = &rawAst;
+  bool isLoweredAst = false;
   if (rawAst.edition == LanguageEdition::V1_1) {
     CompileConfig scratchCfg;
     scratchCfg.edition = LanguageEdition::V1_1;
@@ -2898,11 +3014,14 @@ void runLintChecks(const SourceUnitAST &rawAst, const SemanticIndex &index,
     std::vector<std::string> scratchReqs;
     loweredStorage =
         lowerFrontendSourceUnit(rawAst, scratchCfg, scratchDiag, scratchReqs);
-    if (!scratchDiag.hasError)
+    if (!scratchDiag.hasError) {
       astPtr = &loweredStorage;
+      isLoweredAst = true;
+    }
   }
   const SourceUnitAST &ast = *astPtr;
-  UnitLintEnv env{ast, index, core, options, diag, {}, {}, {}, {}, {}, {}, {}};
+  UnitLintEnv env{
+      ast, index, core, options, diag, {}, {}, {}, {}, {}, {}, {}, isLoweredAst};
   populateUnitLintEnv(env);
 
   std::unordered_set<std::string> seenModules;

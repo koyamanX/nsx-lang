@@ -60,7 +60,7 @@ sources = ["tests/tb_step_acc.nsx"]
 | Subcommand | Key Options | Purpose & Exit Codes |
 | --- | --- | --- |
 | `nsx new <NAME>` | — | Scaffold a new project (`edition = "1.1"` `nsx.toml` + `src/main.nsx`) |
-| `nsx fmt` | `--check`, `--lines START:END [FILE]` | Format `build.sources` & `test.sources` (`--check`: `0`=clean, `1`=diff, `2`=error) |
+| `nsx fmt` | `--check`, `--build-only`, `--lines START:END [FILE]` | Format `build.sources` & `test.sources` (`--build-only`: `build.sources` only; `--check`: `0`=clean, `1`=diff, `2`=error) |
 | `nsx check` | `-O0`, `-O1`, `-O2`, `--debug` | Fast syntax, width & unconditional conflict check without codegen |
 | `nsx lint` | `--deny-warnings`, `--diagnostics-json FILE` | Static quality checks `W5001`–`W5005` (`--deny-warnings` exits `1` on warnings) |
 | `nsx verify` | `--top`, `--bound K`, `--prove`, `--wave FILE`, `--emit-smt2 FILE`, `--json` | Bitwuzla BMC / k-induction safety proof (`0`=safe/proved, `1`=violated/inconclusive, `2`=tool error) |
@@ -68,8 +68,8 @@ sources = ["tests/tb_step_acc.nsx"]
 | `nsx test` | `--filter`, `--max-cycles`, `-j N`, `--coverage`, `--coverage-json`, `--fast`, `--json` | Run package `simulation` testbenches in parallel with line/guard/FSM coverage |
 | `nsx build` | `-O0`, `-O1`, `-O2` (default), `--debug`, `--emit-debug-map FILE`, `--emit-nsl [FILE]` | Emit SystemVerilog to `target/<package.name>.sv` (and pure NSL when `--emit-nsl` is passed) |
 | `nsx lec` | `<LHS> <RHS> [--prove] [--wave FILE]`, `--codegen [--backend smt\|lean]` | Circuit equivalence proof (refactors / NSL migration) or codegen translation validation |
-| `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top`, `--output FILE` | Generate block, FSM, or procedural flow diagrams |
-| `nsx ppa` | `--top`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--json` | Early Yosys gate/FF/memory area & critical-path depth estimate mapped to NSX signals |
+| `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top`, `-o` / `--output FILE` | Generate block, FSM, or procedural flow diagrams |
+| `nsx ppa` | `--top`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--keep-dsp`, `--json` | Early Yosys gate/DSP (`--keep-dsp`)/FF/memory area & critical-path depth estimate mapped to NSX signals |
 | `nsx mcp` | `--help` | Start JSON-RPC 2.0 MCP server over stdio for AI coding agents |
 | `nsx update` | `--check`, `--yes` / `-y`, `--version TAG`, `--install-type TYPE`, `--json` | Auto-detect installation type (`deb`/`rpm`/`archive`/`source`) and upgrade from GitHub Releases with SHA-256 verification (`0`=ok, `1`=refused/verify failed, `2`=error) |
 

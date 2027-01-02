@@ -1054,12 +1054,14 @@ bool FrontendLowerer::tryExpandTypedArrayVarDecl(
 
   for (const auto &v : svd.vars) {
     std::unique_ptr<ExprAST> initTpl;
-    if (v.hasInit && v.initExpr) {
-      auto lowInit = lowerExpr(v.initExpr.get(), env);
+    std::unique_ptr<ExprAST> synthInit;
+    if (const ExprAST *ie =
+            resolveTypedVarInitExpr(v, elemType, synthInit)) {
+      auto lowInit = lowerExpr(ie, env);
       std::string ctxMsg = "in initializer of '";
       ctxMsg.append(v.name).append("'");
       checkTypeCompatibility(elemType, lowInit.type, v.initLoc, ctxMsg);
-      auto constInit = evalConstExpr(v.initExpr.get(), env.consts, &env);
+      auto constInit = evalConstExpr(ie, env.consts, &env);
       initTpl = constInit ? makeBitsLitExpr(elemType.width, constInit->intVal,
                                             v.initLoc)
                           : std::move(lowInit.expr);
@@ -1352,7 +1354,7 @@ LoweredExprResult applyStepsOnFlatValue(
                   st.loc),
               SigType{SigType::Kind::Bits, fi->width, ""}};
     }
-    if ((*(&steps))[stepIdx + 1].isMember ||
+    if (steps[stepIdx + 1].isMember ||
         steps[stepIdx + 1].sliceLoExpr != nullptr) {
       low.diag().error("E4016", "sema", st.loc,
                        "struct member array '" + fi->name +
@@ -1683,7 +1685,7 @@ std::unique_ptr<ExprAST> resolveChildInstanceRef(
 }
 
 bool resolveChildPortArrayElem(FrontendLowerer &low,
-                                 ModuleLoweringEnv &env,
+                                 const ModuleLoweringEnv &env,
                                  const ArrayInfo &pai,
                                  const std::vector<AccessStep> &steps,
                                  size_t memberStep,
@@ -2090,7 +2092,7 @@ bool FrontendLowerer::tryLowerComplexAccessExpr(const ExprAST *e,
       lookupStructRoot(*this, env, root->name, sigT, isIoPort);
   if (!si)
     return false;
-  if (isIoPort) {
+  if (isIoPort || env.flatStructVars.count(root->name) > 0) {
     out = applyStepsOnFlatValue(
         *this, env, {makeIdentExpr(root->name, root->loc), sigT}, steps, 0);
     return true;

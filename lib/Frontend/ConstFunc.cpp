@@ -272,8 +272,14 @@ void execConstFuncStructVarDecl(FrontendLowerer &low,
       initCv.enumType = vt.typeName;
     else if (vt.kind == SigType::Kind::Struct)
       initCv.structType = vt.typeName;
-    if (v.hasInit && v.initExpr) {
-      auto rv = low.evalConstExpr(v.initExpr.get(), state.env);
+    std::unique_ptr<ExprAST> synthInit;
+    const ExprAST *ie = low.resolveTypedVarInitExpr(v, vt, synthInit);
+    if (v.hasInit && !ie) {
+      state.failed = true;
+      return;
+    }
+    if (ie) {
+      auto rv = low.evalConstExpr(ie, state.env);
       if (!rv || !coerceConstToType(vt, *rv, initCv)) {
         state.failed = true;
         return;
@@ -643,9 +649,13 @@ bool execInlineStructVarDecl(FrontendLowerer &low,
     sym.varType[v.name] = vt;
     std::unique_ptr<ExprAST> initE = FrontendLowerer::makeBitsLitExpr(
         vt.width, FeAPInt(vt.width, 0), v.loc);
-    if (v.hasInit && v.initExpr) {
+    std::unique_ptr<ExprAST> synthInit;
+    const ExprAST *ie = low.resolveTypedVarInitExpr(v, vt, synthInit);
+    if (v.hasInit && !ie)
+      return false;
+    if (ie) {
       syncBindingsFromSymState(sym, env);
-      auto li = low.lowerExpr(v.initExpr.get(), env);
+      auto li = low.lowerExpr(ie, env);
       if (!low.checkTypeCompatibility(vt, li.type, v.initLoc,
                                       "in local initializer")) {
         return false;

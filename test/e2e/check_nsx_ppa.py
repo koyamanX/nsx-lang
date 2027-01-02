@@ -824,6 +824,75 @@ def verify_deep_hierarchy_dual_mem_and_specializations(
     assert j_mux["summary"]["comb_cells"] > 50 and j_mux["summary"]["max_logic_depth"] > 5
 
 
+def verify_keep_dsp_mode(nsx_bin: Path, work: Path, env: dict[str, str]) -> None:
+    """`nsx ppa --keep-dsp` で乗算器 ($mul) が 1 段 DSP ブラックボックスとして保持され、DSP Cells 列・dsp_cells・クリティカルパス逆対応付けが機能することを検証する。"""
+    dsp_src = (
+        "declare DspLane {\n"
+        "    input a[16], b[16], c[32];\n"
+        "    output mac_y[32];\n"
+        "}\n"
+        "module DspLane {\n"
+        "    reg acc_r[32] = 32'd0;\n"
+        "    acc_r := (32'(a) * 32'(b)) + c;\n"
+        "    mac_y = acc_r;\n"
+        "}\n"
+        "declare DspTop {\n"
+        "    input x0[16], y0[16], x1[16], y1[16];\n"
+        "    output z[32];\n"
+        "}\n"
+        "module DspTop {\n"
+        "    DspLane u0, u1;\n"
+        "    u0.a = x0;\n"
+        "    u0.b = y0;\n"
+        "    u0.c = 32'd1;\n"
+        "    u1.a = x1;\n"
+        "    u1.b = y1;\n"
+        "    u1.c = u0.mac_y;\n"
+        "    z = u1.mac_y;\n"
+        "}\n"
+    )
+    dsp_file = work / "dsp_mac.nsx"
+    dsp_file.write_text(dsp_src, encoding="utf-8")
+
+    r_blast = invoke_ppa(nsx_bin, ["--top", "DspTop", "--json", str(dsp_file)], cwd=work, env=env)
+    assert r_blast.returncode == 0, r_blast.stderr
+    j_blast = json.loads(r_blast.stdout)
+    assert "keep_dsp" not in j_blast
+    assert "dsp_cells" not in j_blast["summary"]
+
+    r_dsp_js = invoke_ppa(
+        nsx_bin, ["--top", "DspTop", "--keep-dsp", "--json", str(dsp_file)], cwd=work, env=env
+    )
+    assert r_dsp_js.returncode == 0, r_dsp_js.stderr
+    j_dsp = json.loads(r_dsp_js.stdout)
+    assert j_dsp["keep_dsp"] is True
+    assert j_dsp["summary"]["dsp_cells"] == 2, j_dsp["summary"]
+    dsp_mods = {m["module"]: m for m in j_dsp["modules"]}
+    assert dsp_mods["DspLane"]["dsp_cells"] == 1
+    assert dsp_mods["DspTop"]["dsp_cells"] == 2
+    assert j_dsp["summary"]["gate_cells"] < j_blast["summary"]["gate_cells"]
+    assert j_dsp["summary"]["max_logic_depth"] < j_blast["summary"]["max_logic_depth"]
+
+    cp_dsp = j_dsp["critical_path"]
+    assert cp_dsp["logic_depth"] == j_dsp["summary"]["max_logic_depth"]
+    assert cp_dsp["startpoint"]["kind"] in ("input", "reg"), cp_dsp
+    assert cp_dsp["endpoint"]["kind"] == "reg", cp_dsp
+    assert cp_dsp["endpoint"]["nsx_name"].startswith(("u0.acc_r[", "u1.acc_r[")), cp_dsp
+
+    r_dsp_tbl = invoke_ppa(
+        nsx_bin, ["--top", "DspTop", "--keep-dsp", str(dsp_file)], cwd=work, env=env
+    )
+    assert r_dsp_tbl.returncode == 0, r_dsp_tbl.stderr
+    assert "DSP Cells" in r_dsp_tbl.stdout
+    total_lines = [
+        ln.strip().split()
+        for ln in r_dsp_tbl.stdout.splitlines()
+        if ln.strip().startswith("Total ")
+    ]
+    assert len(total_lines) == 1 and len(total_lines[0]) == 7, total_lines
+    assert int(total_lines[0][3]) == 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsx", type=Path, required=True)
@@ -855,6 +924,7 @@ def main() -> int:
         verify_hierarchical_deep_vs_pipelined_and_manifest(nsx_bin, work, env)
         verify_nsl_compat_and_yosys_synth_failure(nsx_bin, work, env)
         verify_deep_hierarchy_dual_mem_and_specializations(nsx_bin, work, env)
+        verify_keep_dsp_mode(nsx_bin, work, env)
 
     print("[nsx_ppa_e2e] ALL live Yosys PPA & critical-path back-annotation checks PASSED.")
     return 0

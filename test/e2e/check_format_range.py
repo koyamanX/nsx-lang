@@ -374,6 +374,44 @@ def verify_comments_preprocessor_and_long_expressions(nsx_bin: Path, root: Path)
     assert invoke_nsx(nsx_bin, ["fmt", "--check", "--lines", "1:999", "src/expr.nsl"], proj).returncode == 0
 
 
+def verify_build_only_and_missing_test_hint(nsx_bin: Path, root: Path) -> None:
+    proj = root / "build_only_pkg"
+    (proj / "src").mkdir(parents=True, exist_ok=True)
+    (proj / "nsx.toml").write_text(
+        '[package]\nname = "build_only_pkg"\n\n'
+        '[build]\nsources = ["src/rtl.nsx"]\n\n'
+        '[test]\nsources = ["tests/tb_not_created_yet.nsx"]\n',
+        encoding="utf-8",
+    )
+    messy_rtl = b"declare Rtl{input a;output y;}\nmodule Rtl{y=a;}\n"
+    rtl_path = proj / "src/rtl.nsx"
+    rtl_path.write_bytes(messy_rtl)
+
+    # Default `nsx fmt` exits with 2 when `[test].sources` is missing, with actionable hint
+    default_fail = invoke_nsx(nsx_bin, ["fmt"], proj)
+    assert default_fail.returncode == 2
+    assert "--build-only" in default_fail.stderr, default_fail.stderr
+
+    # `--build-only` formats and checks `[build].sources` without requiring `[test].sources`
+    chk_dirty = invoke_nsx(nsx_bin, ["fmt", "--check", "--build-only"], proj)
+    assert chk_dirty.returncode == 1 and "src/rtl.nsx" in chk_dirty.stdout
+    fmt_ok = invoke_nsx(nsx_bin, ["fmt", "--build-only"], proj)
+    assert fmt_ok.returncode == 0, fmt_ok.stderr
+    assert rtl_path.read_bytes() != messy_rtl
+    chk_clean = invoke_nsx(nsx_bin, ["fmt", "--check", "--build-only"], proj)
+    assert chk_clean.returncode == 0 and chk_clean.stdout == ""
+
+    # When `[test].sources` exists and is unformatted, `--build-only` leaves it untouched
+    (proj / "tests").mkdir(parents=True, exist_ok=True)
+    messy_tb = b"declare Tb simulation{}\nmodule Tb{_init{_finish(\"ok\");}}\n"
+    tb_path = proj / "tests/tb_not_created_yet.nsx"
+    tb_path.write_bytes(messy_tb)
+    assert invoke_nsx(nsx_bin, ["fmt", "--check", "--build-only"], proj).returncode == 0
+    assert invoke_nsx(nsx_bin, ["fmt", "--build-only"], proj).returncode == 0
+    assert tb_path.read_bytes() == messy_tb
+    assert invoke_nsx(nsx_bin, ["fmt", "--check"], proj).returncode == 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--nsx", type=Path, required=True, help="Path to built nsx binary")
@@ -388,6 +426,7 @@ def main() -> int:
         verify_single_line_expansion_and_multi_file_selection(nsx_bin, root)
         verify_boundaries_clamping_straddling_and_cli_errors(nsx_bin, root)
         verify_comments_preprocessor_and_long_expressions(nsx_bin, root)
+        verify_build_only_and_missing_test_hint(nsx_bin, root)
 
     print("[fmt-range-e2e] all E2E range-formatting checks passed")
     return 0

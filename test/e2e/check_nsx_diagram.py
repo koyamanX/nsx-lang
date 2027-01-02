@@ -683,6 +683,23 @@ def verify_cli_modes_and_errors(
     assert res_mmd.returncode == 0, res_mmd.stderr
     assert mmd_out.read_text(encoding="utf-8").startswith("flowchart LR\n")
 
+    # Short `-o FILE` and `-oFILE` aliases for `--output`
+    short_mmd = work / "short_o.mmd"
+    res_short_o = invoke_cmd(
+        [str(nsx_bin), "diagram", "-I", str(inc_dir), "-o", str(short_mmd)],
+        cwd=proj,
+    )
+    assert res_short_o.returncode == 0, res_short_o.stderr
+    assert short_mmd.read_text(encoding="utf-8").startswith("flowchart LR\n")
+
+    joined_svg = work / "joined_o.svg"
+    res_joined_o = invoke_cmd(
+        [str(nsx_bin), "diagram", "-I", str(inc_dir), f"-o{joined_svg}"],
+        cwd=proj,
+    )
+    assert res_joined_o.returncode == 0, res_joined_o.stderr
+    verify_svg_xml(joined_svg.read_text(encoding="utf-8"), "block", "TopMod")
+
     # Compile error preserves pre-existing --output file and exits with 1
     broken = work / "broken.nsx"
     broken.write_text(
@@ -703,6 +720,7 @@ def verify_cli_modes_and_errors(
         ["--kind", "unknown", str(proj / "rtl" / "top.nsx")],
         ["--format", "dot", str(proj / "rtl" / "top.nsx")],
         ["--unknown-flag"],
+        ["-o"],
         ["--output", str(work / "unknown.ext"), str(proj / "rtl" / "top.nsx")],
         ["--format", "json", "--output", str(work), str(proj / "rtl" / "top.nsx")],
         [

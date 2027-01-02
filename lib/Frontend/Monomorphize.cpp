@@ -341,12 +341,12 @@ private:
                                 const std::string &protoDeclName,
                                 const std::string &protoDisplayName,
                                 const SourceLoc &loc);
-  bool checkProtocolPortsConform(const DeclareInfo &actualInfo,
-                                 const DeclareInfo &protoInfo,
-                                 std::string &reasonOut) const;
-  bool checkProtocolCtrlPortsConform(const DeclareInfo &actualInfo,
-                                     const DeclareInfo &protoInfo,
-                                     std::string &reasonOut) const;
+  static bool checkProtocolPortsConform(const DeclareInfo &actualInfo,
+                                        const DeclareInfo &protoInfo,
+                                        std::string &reasonOut);
+  static bool checkProtocolCtrlPortsConform(const DeclareInfo &actualInfo,
+                                            const DeclareInfo &protoInfo,
+                                            std::string &reasonOut);
 
   EnumDefAST buildConcreteEnum(const EnumDefAST &ed,
                                const std::string &concreteName,
@@ -405,7 +405,7 @@ private:
   void transformConstIfStmtInto(const StmtAST *st, SubstContext &ctx,
                                 bool isGenericContext,
                                 std::vector<std::unique_ptr<StmtAST>> &out);
-  void transformConstForStmtInto(const StmtAST *st, SubstContext &ctx,
+  void transformConstForStmtInto(const StmtAST *st, const SubstContext &ctx,
                                  bool isGenericContext,
                                  std::vector<std::unique_ptr<StmtAST>> &out);
   void transformStmtExprFields(const StmtAST *st, const SubstContext &ctx,
@@ -1061,10 +1061,8 @@ std::string Monomorphizer::resolveConstFuncSpecialize(
     return {};
   }
   if (emitLocalToCtx) {
-    for (const auto &[k, v] : ctx.consts) {
-      if (calleeCtx.consts.count(k) == 0)
-        calleeCtx.consts[k] = v;
-    }
+    for (const auto &[k, v] : ctx.consts)
+      calleeCtx.consts.try_emplace(k, v);
   }
   std::string scopeTag = emitLocalToCtx ? "lfunc:" : "func:";
   std::string specKey = scopeTag + fn.name + ":" + tupleKey;
@@ -1275,7 +1273,7 @@ bool Monomorphizer::instantiateProtocolForConformance(
 
 bool Monomorphizer::checkProtocolPortsConform(
     const DeclareInfo &actualInfo, const DeclareInfo &protoInfo,
-    std::string &reasonOut) const {
+    std::string &reasonOut) {
   for (const auto &pname : protoInfo.scalarPorts) {
     if (actualInfo.scalarPorts.count(pname) == 0) {
       reasonOut = "missing scalar I/O port '" + pname + "'";
@@ -1311,7 +1309,7 @@ bool Monomorphizer::checkProtocolPortsConform(
 
 bool Monomorphizer::checkProtocolCtrlPortsConform(
     const DeclareInfo &actualInfo, const DeclareInfo &protoInfo,
-    std::string &reasonOut) const {
+    std::string &reasonOut) {
   for (const auto &cname : protoInfo.scalarCtrlPorts) {
     if (actualInfo.scalarCtrlPorts.count(cname) == 0) {
       reasonOut = "missing control port '" + cname + "'";
@@ -2077,7 +2075,7 @@ void Monomorphizer::transformConstIfStmtInto(
 }
 
 void Monomorphizer::transformConstForStmtInto(
-    const StmtAST *st, SubstContext &ctx, bool isGenericContext,
+    const StmtAST *st, const SubstContext &ctx, bool isGenericContext,
     std::vector<std::unique_ptr<StmtAST>> &out) {
   bool bodyHasGen = std::any_of(
       st->stmts.begin(), st->stmts.end(),

@@ -1061,7 +1061,7 @@ bool shareClockAndReset(const CoreReg &a, const CoreReg &b) {
 }
 
 void collectAuxControlRegs(
-    const CoreModule &mod, SMTEncoder &enc,
+    const CoreModule &mod, const SMTEncoder &enc,
     std::vector<const CoreReg *> &procActRegs,
     std::vector<std::pair<const CoreReg *, bool>> &bootFlags) {
   constexpr size_t kMaxAuxProcActRegs = 64U;

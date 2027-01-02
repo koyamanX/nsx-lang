@@ -1446,9 +1446,11 @@ bool findAndLoadManifest(Manifest &out, std::string &errOut) {
 // @req CLI-1.0-002
 // @req CLI-1.0-009
 // @req CLI-1.1-007
-std::vector<std::string> collectFormatSources(const Manifest &m) {
+std::vector<std::string> collectFormatSources(const Manifest &m,
+                                              bool includeTestSources) {
   std::vector<std::string> result;
-  result.reserve(m.sources.size() + m.testSources.size());
+  result.reserve(m.sources.size() +
+                 (includeTestSources ? m.testSources.size() : 0U));
   std::unordered_set<std::string> seen;
   auto addList = [&](const std::vector<std::string> &list) {
     for (const auto &rel : list) {
@@ -1461,7 +1463,8 @@ std::vector<std::string> collectFormatSources(const Manifest &m) {
     }
   };
   addList(m.sources);
-  addList(m.testSources);
+  if (includeTestSources)
+    addList(m.testSources);
   return result;
 }
 

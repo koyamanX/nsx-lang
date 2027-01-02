@@ -31,6 +31,7 @@ struct PpaModuleMetrics {
   std::string moduleName;
   uint64_t gateCells = 0;
   uint64_t combCells = 0;
+  uint64_t dspCells = 0;
   uint64_t ffBits = 0;
   uint64_t memoryBits = 0;
   uint64_t maxLogicDepth = 0;
@@ -39,6 +40,7 @@ struct PpaModuleMetrics {
 struct PpaReport {
   std::string topModule;
   std::string yosysVersion;
+  bool keepDsp = false;
   PpaModuleMetrics summary;
   PpaCriticalPath criticalPath;
   std::vector<PpaModuleMetrics> modules;
@@ -55,8 +57,11 @@ collectReachablePpaModules(const nsx::fe::CoreProgram &coreProg,
                            const nsx::fe::StructuredProgram &structProg,
                            const nsx::fe::CoreModule &topMod);
 
+std::string buildYosysDspBlackboxSv();
+
 std::string
-buildYosysPpaScript(const std::vector<PpaTargetModule> &targetModules);
+buildYosysPpaScript(const std::vector<PpaTargetModule> &targetModules,
+                    bool keepDsp = false);
 
 bool extractYosysPpaReport(const std::filesystem::path &workDir,
                            const std::vector<PpaTargetModule> &targetModules,

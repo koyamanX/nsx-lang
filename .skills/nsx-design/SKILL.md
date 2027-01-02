@@ -32,16 +32,16 @@ description: NSX（Edition 1.0 / 1.1）でCPU・バス・ペリフェラル・�
 ## 4. 共有レジスタの競合回避（`alt` 集約パターン）
 
 - 複数のステージや条件から更新されうる共有レジスタ（ステータス、テーブル、FIFO カウンタ、予約フラグ等）は、各 `proc` や並列ブロックから直接 `:=` せず（`E4032` / `V6001` の原因）、`func_self` イベントを発火させてモジュール末尾の **`alt { ... }` 1箇所** に優先順位付きで更新を集約する。
-- **ガードと到達性の注意**:
+- **ガードの注意**:
   - Edition 1.1 の実行時 `const func` 呼び出しは `alt` やループのガード条件に直接書けない（`E4035`）ため、事前に `wire` へ束縛するか `if / else` を使う。
-  - `nsx lint` の FSM 到達性検査（`W5004`）は `alt` の `else:` 枝内の `goto` を追跡しないため、`goto` を含む状態遷移分岐には `if / else if / else` を使う。
 
 ## 5. 信号宣言・スコープ・命名規約
 
 - **1行1宣言**: `wire` / `reg` / `input` / `output` / `const` / `proc_name` / `state_name` / `struct` メンバのカンマ区切り宣言は行わず、すべて1行1宣言とする。
 - **最小スコープ宣言とブロック先頭配置**: 単一の `proc`・`state`・`func`・`{ ... }` ブロック内でのみ使う信号はモジュール先頭に置かず、使用するブロック内で宣言する。モジュール直下には複数ブロック間で共有する `reg` / `wire` と `func_self` ポート用 `wire` のみを置く。なお、`module` および `{ ... }` / `seq { ... }` ブロック内では **すべての宣言を動作文より前（ブロック先頭）に置く**（`EBNF-002`・`EBNF-012`・`EBNF-016`）。
-- **明示的ビット幅・初期値・命名**:
+- **明示的ビット幅・乗算全積・初期値・命名**:
   - 配列・メモリ添字の暗黙幅切り詰め警告（`W5003`）や範囲外アクセス（`V6004`）を防ぐため、インデックス幅の `wire idx[IDX_W];` を明示的に切り出してから添字に使う。
+  - 乗算の全積（`A_W + B_W` ビット）を幅変換・連結等で使う場合、`W'(a * b)` は乗算が自己決定幅 `max(A_W, B_W)` で評価されて上位ビットを失う（`W5003`）ため、**`(A_W + B_W)'(a) * (A_W + B_W)'(b)` のようにオペランド側を先に幅拡張**する。
   - `reg` 初期値には幅変換キャスト式ではなく整数定数式またはビットリテラル（例：`0`、`8'h00`、`{ 2'b01, 6'd0 }`）を直接指定する（`E4010`）。
   - 信号名は `<stage/role>_<meaning>`（例：`fetch_xlat`、`mem_vaddr`、`rx_wptr`、`csr_rdata`）のように役割と意味を統一する。
 
@@ -54,20 +54,20 @@ description: NSX（Edition 1.0 / 1.1）でCPU・バス・ペリフェラル・�
 ## 7. 論理合成（Fmax・面積）を意識した設計
 
 - **2次元 `reg` 配列 vs `mem`（Block RAM 推論）**: リセット付き2次元レジスタ配列は全ビットが FF＋大規模 LUT マルチプレクサに展開されるため、エントリ数や読出しポートが増えるとセル数が急増し配線遅延で Fmax を律速する。リセット不要かつ同期読出しにできる記憶構造（レジスタファイル、大容量 FIFO、キャッシュ/TLB データ部、オンチップ RAM）は `mem`（Edition 1.0: `mem arr[DEPTH][W];`、Edition 1.1: `T mem arr[DEPTH];`）を用いて Block RAM 推論に乗せる。
-- **同期メモリ境界のパイプライン分割**: 同期 RAM の読出しデータ `rdata` を同サイクル内でデコード・演算・アドレス変換まで通して次サイクルの RAM アドレスへ戻す構成はクリティカルパスになりやすい。高 Fmax を狙う場合はフェッチ出力またはメモリアクセス段に `proc` パイプライン境界を1段追加し、`nsx_ppa` / `nsx ppa` で論理段数を確認する。
+- **同期メモリ境界のパイプライン分割**: 同期 RAM の読出しデータ `rdata` を同サイクル内でデコード・演算・アドレス変換まで通して次サイクルの RAM アドレスへ戻す構成はクリティカルパスになりやすい。高 Fmax を狙う場合はフェッチ出力またはメモリアクセス段に `proc` パイプライン境界を1段追加し、`nsx_ppa` / `nsx ppa`（FPGA DSP 乗算器を使う回路は `keep_dsp=true` / `--keep-dsp`）で論理段数と DSP 数を確認する。
 
 ## 8. 標準検証手順（MCP 優先・CLI 併用）
 
 RTL の追加・変更後は必ず以下の順序で検証を完走させる（`nsx mcp` 接続時は対応 MCP ツールを優先使用）。
 
-1. **整形**: `nsx fmt && nsx fmt --check`
+1. **整形**: `nsx fmt && nsx fmt --check`（テストベンチ作成前に RTL のみ整形する場合は `nsx fmt --build-only`）
 2. **構文・型・確定競合検査**: `nsx_check`（CLI: `nsx check`）— エラー 0 件
 3. **静的品質検査（警告ゼロ）**: `nsx_lint(deny_warnings=true)`（CLI: `nsx lint --deny-warnings`）— `W5001`〜`W5005` ゼロ
 4. **SMT 安全性証明（k-帰納法）**: `nsx_verify(prove=true)`（CLI: `nsx verify --prove`）— 暗黙安全性 5 項目（`V6001`〜`V6005`）が `PROVED` であることを確認。`VIOLATED` 時は `include_wave=true`（`--wave`）で反例サイクルを確認し、`alt` 集約や境界ガードで根本修正する
 5. **4値シミュレーション & カバレッジ**: `nsx_test(include_coverage=true)`（CLI: `nsx test --coverage`）— 正常系・境界値・同時競合・非デフォルトパラメータを検証
 6. **RTL 生成・構造図・PPA・等価性**:
-   - `nsx build` および `nsx_diagram(kind="flow")`（CLI: `nsx diagram --kind flow --top <TopModule>`）
-   - 面積・Fmax チューニング時は `nsx_ppa`（CLI: `nsx ppa`）
+   - `nsx build` および `nsx_diagram(kind="flow")`（CLI: `nsx diagram --kind flow --top <TopModule> -o flow.mmd`）
+   - 面積・Fmax チューニング時は `nsx_ppa`（CLI: `nsx ppa`、FPGA DSP 利用時は `keep_dsp=true` / `nsx ppa --keep-dsp`）
    - リファクタリングや NSL/Verilog 移行時は `nsx lec <old.nsx> <new.nsx>` または `nsx lec --codegen` で等価性を証明
 
 ## 9. 詳細リファレンス

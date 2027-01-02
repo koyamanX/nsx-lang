@@ -27,6 +27,9 @@
       "type": "string",
       "minLength": 1
     },
+    "keep_dsp": {
+      "type": "boolean"
+    },
     "summary": {
       "$ref": "#/$defs/ppaMetrics"
     },
@@ -58,6 +61,10 @@
           "minimum": 0
         },
         "comb_cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dsp_cells": {
           "type": "integer",
           "minimum": 0
         },
@@ -162,6 +169,10 @@
           "minimum": 0
         },
         "comb_cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dsp_cells": {
           "type": "integer",
           "minimum": 0
         },

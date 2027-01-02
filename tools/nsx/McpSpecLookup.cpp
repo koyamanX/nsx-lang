@@ -38,6 +38,7 @@ struct NormalizedSpecEntry {
   std::string textLower;
   std::string exampleCaseLower;
   std::string exampleSnippetLower;
+  std::string searchKeywordsLower;
 };
 
 struct ScoredEntry {
@@ -138,6 +139,7 @@ const std::vector<NormalizedSpecEntry> &getNormalizedCatalog() {
           toAsciiLower(e.text),
           toAsciiLower(e.exampleCase),
           toAsciiLower(e.exampleSnippet),
+          toAsciiLower(e.searchKeywords),
       });
     }
     return vec;
@@ -197,7 +199,27 @@ bool matchesSectionFilter(const NormalizedSpecEntry &ne,
          ne.idLower.rfind(prefixCli, 0) == 0;
 }
 
-int scoreSingleToken(const NormalizedSpecEntry &ne, std::string_view tok) {
+bool matchesSearchKeyword(std::string_view keywords, std::string_view tok) {
+  if (keywords.empty() || tok.empty())
+    return false;
+  size_t pos = 0;
+  while (pos < keywords.size()) {
+    while (pos < keywords.size() && keywords[pos] == ' ')
+      ++pos;
+    if (pos >= keywords.size())
+      break;
+    size_t end = keywords.find(' ', pos);
+    if (end == std::string_view::npos)
+      end = keywords.size();
+    std::string_view word = keywords.substr(pos, end - pos);
+    if (word == tok || (tok.size() >= 4U && word.rfind(tok, 0) == 0))
+      return true;
+    pos = end;
+  }
+  return false;
+}
+
+int scoreAtomicToken(const NormalizedSpecEntry &ne, std::string_view tok) {
   int pts = 0;
   if (ne.idLower == tok)
     pts += 1000;
@@ -210,11 +232,39 @@ int scoreSingleToken(const NormalizedSpecEntry &ne, std::string_view tok) {
     pts += 25;
   if (ne.textLower.find(tok) != std::string::npos)
     pts += 40;
+  if (matchesSearchKeyword(ne.searchKeywordsLower, tok))
+    pts += 35;
   if (ne.exampleCaseLower.find(tok) != std::string::npos ||
       ne.exampleSnippetLower.find(tok) != std::string::npos) {
     pts += 15;
   }
   return pts;
+}
+
+int scoreSingleToken(const NormalizedSpecEntry &ne, std::string_view tok) {
+  int direct = scoreAtomicToken(ne, tok);
+  if (direct > 0 || tok.size() < 3U || tok.front() == '-' ||
+      tok.find('-') == std::string_view::npos) {
+    return direct;
+  }
+  int sum = 0;
+  size_t pos = 0;
+  while (pos < tok.size()) {
+    size_t dash = tok.find('-', pos);
+    std::string_view part = (dash == std::string_view::npos)
+                                ? tok.substr(pos)
+                                : tok.substr(pos, dash - pos);
+    if (!part.empty()) {
+      int partScore = scoreAtomicToken(ne, part);
+      if (partScore == 0)
+        return 0;
+      sum += partScore;
+    }
+    if (dash == std::string_view::npos)
+      break;
+    pos = dash + 1U;
+  }
+  return sum / 2;
 }
 
 ScoredEntry scoreEntryAgainstTokens(const NormalizedSpecEntry &ne,
