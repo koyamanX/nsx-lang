@@ -1352,7 +1352,7 @@ LoweredExprResult applyStepsOnFlatValue(
                   st.loc),
               SigType{SigType::Kind::Bits, fi->width, ""}};
     }
-    if ((*(&steps))[stepIdx + 1].isMember ||
+    if (steps[stepIdx + 1].isMember ||
         steps[stepIdx + 1].sliceLoExpr != nullptr) {
       low.diag().error("E4016", "sema", st.loc,
                        "struct member array '" + fi->name +
@@ -1683,7 +1683,7 @@ std::unique_ptr<ExprAST> resolveChildInstanceRef(
 }
 
 bool resolveChildPortArrayElem(FrontendLowerer &low,
-                                 ModuleLoweringEnv &env,
+                                 const ModuleLoweringEnv &env,
                                  const ArrayInfo &pai,
                                  const std::vector<AccessStep> &steps,
                                  size_t memberStep,

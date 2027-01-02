@@ -22,6 +22,7 @@ template <typename T> struct OptVal {
   bool has = false;
   T val{};
   OptVal() = default;
+  // cppcheck-suppress noExplicitConstructor
   OptVal(T v) : has(true), val(std::move(v)) {} // NOLINT(*-explicit-conversions)
   explicit operator bool() const { return has; }
   const T *operator->() const { return &val; }
@@ -420,7 +421,7 @@ public:
       const std::unordered_map<std::string, ConstValue> &constEnv,
       std::unordered_set<std::string> &usedLeafNames, StructDefAST &outSd,
       StructInfo &sInfo);
-  void finalizeStructLayout(StructInfo &sInfo);
+  static void finalizeStructLayout(StructInfo &sInfo);
   void expandControlPortDecl(
       const ControlPortDeclAST &cp,
       const std::unordered_map<std::string, ConstValue> &cEnv,
@@ -502,8 +503,8 @@ private:
       const std::unordered_map<std::string, ConstValue> &cEnv,
       DeclareInfo &dInfo);
 
-  void collectUsedNamesInStmt(const StmtAST *st,
-                              std::unordered_set<std::string> &names);
+  static void collectUsedNamesInStmt(const StmtAST *st,
+                                     std::unordered_set<std::string> &names);
   void initModuleLoweringEnv(const ModuleAST &m, const SourceUnitAST &outUnit,
                                ModuleLoweringEnv &env);
   void lowerModuleConstDecl(const ConstDeclAST &cd, ModuleLoweringEnv &env);
@@ -539,8 +540,8 @@ private:
                                 const SourceLoc &loc, unsigned resolvedW,
                                 ModuleLoweringEnv &env,
                                 std::vector<std::unique_ptr<StmtAST>> &out);
-  LoweredExprResult lowerNamedBitsLitExpr(const ExprAST *e,
-                                              ModuleLoweringEnv &env);
+  static LoweredExprResult
+  lowerNamedBitsLitExpr(const ExprAST *e, const ModuleLoweringEnv &env);
   LoweredExprResult lowerNamedBitsOrIdentExpr(const ExprAST *e,
                                                   ModuleLoweringEnv &env);
   bool tryLowerNamedTypeCastExpr(const ExprAST *e, ModuleLoweringEnv &env,

@@ -21,7 +21,6 @@ AttributeAST Parser::parseOneAttribute() {
   addReq("NSX-8.1-006");
   Token openTok = advance(); // '#['
   AttributeAST attr;
-  attr.loc = openTok.loc;
   attr.name = parseIdent("expected attribute name after '#['");
   if (match(TokKind::LParen)) {
     attr.hasParens = true;

@@ -67,7 +67,6 @@ struct ImportedBinding {
   std::string pkg;
   std::string origName;
   std::string canonName;
-  SourceLoc importLoc;
 };
 
 struct PkgFileScope {
@@ -145,8 +144,8 @@ private:
   std::vector<GenericArgAST>
   rewriteGenericArgs(const std::vector<GenericArgAST> &args,
                      const PkgFileScope &scope);
-  void addGenericParamsToShadow(const std::vector<GenericParamAST> &gps,
-                                PkgFileScope &scope);
+  static void addGenericParamsToShadow(const std::vector<GenericParamAST> &gps,
+                                       PkgFileScope &scope);
   std::vector<GenericParamAST>
   rewriteGenericParams(const std::vector<GenericParamAST> &params,
                        PkgFileScope &scope);
@@ -400,7 +399,7 @@ bool PackageResolver::bindSingleImportedSymbol(
   auto [it, inserted] = fMap.emplace(
       targetSym.origName,
       ImportedBinding{imp.targetPackage, targetSym.origName,
-                        targetSym.canonName, errLoc});
+                      targetSym.canonName});
   if (!inserted) {
     addReq("NSX-8.10-004");
     if (it->second.pkg != imp.targetPackage ||

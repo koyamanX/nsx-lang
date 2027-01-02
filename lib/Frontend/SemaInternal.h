@@ -246,7 +246,9 @@ struct PureConstOpt {
   bool has = false;
   PureConstVal val{};
   PureConstOpt() = default;
+  // cppcheck-suppress noExplicitConstructor
   PureConstOpt(std::nullopt_t /*unused*/) {}   // NOLINT(*-explicit-conversions)
+  // cppcheck-suppress noExplicitConstructor
   PureConstOpt(PureConstVal v)                 // NOLINT(*-explicit-conversions)
       : has(true), val(std::move(v)) {}
   explicit operator bool() const { return has; }
@@ -259,7 +261,9 @@ struct PureIntOpt {
   bool has = false;
   FeAPInt val = FeAPInt(256, 0);
   PureIntOpt() = default;
+  // cppcheck-suppress noExplicitConstructor
   PureIntOpt(std::nullopt_t /*unused*/) {}     // NOLINT(*-explicit-conversions)
+  // cppcheck-suppress noExplicitConstructor
   PureIntOpt(FeAPInt v)                        // NOLINT(*-explicit-conversions)
       : has(true), val(std::move(v)) {}
   explicit operator bool() const { return has; }

@@ -1561,7 +1561,7 @@ bool isBuiltinMathCallee(const ExprAST *callee) {
          n == "_log10";
 }
 
-bool resolveCtrlArrayIndex(FrontendLowerer &low, ModuleLoweringEnv &env,
+bool resolveCtrlArrayIndex(FrontendLowerer &low, const ModuleLoweringEnv &env,
                              const CtrlArrayInfo &cai, const ExprAST *idxE,
                              std::string &fnNameOut) {
   low.addReq("NSX-8.7-003");
@@ -1888,7 +1888,7 @@ LoweredExprResult FrontendLowerer::lowerSelectOrOperatorExpr(
 }
 
 LoweredExprResult FrontendLowerer::lowerNamedBitsLitExpr(
-    const ExprAST *e, ModuleLoweringEnv &env) {
+    const ExprAST *e, const ModuleLoweringEnv &env) {
   auto cit = env.consts.find(e->name);
   if (cit == env.consts.end() || cit->second.intVal.isNegative() ||
       cit->second.intVal.isZero() ||
@@ -2200,7 +2200,6 @@ void FrontendLowerer::lowerTypedVarDeclInto(
     const StructVarDeclAST &svd, const SourceLoc &loc, ModuleLoweringEnv &env,
     std::vector<std::unique_ptr<StmtAST>> &out) {
   unsigned resolvedW = 1U;
-  std::string enumType;
   bool isStruct = false;
 
   SigType targetType;
@@ -2221,8 +2220,7 @@ void FrontendLowerer::lowerTypedVarDeclInto(
     addReq("NSX-8.3-005");
     const auto &ei = enums_.at(svd.structName);
     resolvedW = ei.width;
-    enumType = ei.name;
-    targetType = SigType{SigType::Kind::Enum, resolvedW, enumType};
+    targetType = SigType{SigType::Kind::Enum, resolvedW, ei.name};
   } else {
     isStruct = true;
     auto sit = structs_.find(svd.structName);
