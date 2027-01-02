@@ -6,7 +6,7 @@ import NSX.SVIR
 
 ANSI ポート付き `module`（パラメータ宣言・オーバーライド対応）、`typedef struct packed`、`typedef enum`、
 `wire`/`var logic`/`reg`/`logic`/`int`、`assign`、`always` / `always_ff` / `always_comb`、
-`initial`、`case`、`for`、ブロックスコープ静的/自動局所変数、エスケープ識別子、
+`initial`、`case` / `casez` / `casex`、`for`、ブロックスコープ静的/自動局所変数、エスケープ識別子、
 階層子モジュールインスタンス展開を解析し `SVModule` を返す。
 -/
 
@@ -51,8 +51,8 @@ private def parseBasedMasks (width? : Option Nat) (radix : Char) (digits : Strin
     | 'h' | 'H' => 4
     | _ => 1
   if radix == 'd' || radix == 'D' then
-    let hasZ := clean.any fun c => c == 'z' || c == 'Z'
-    let hasX := clean.any fun c => c == 'x' || c == 'X' || c == '?'
+    let hasZ := clean.any fun c => c == 'z' || c == 'Z' || c == '?'
+    let hasX := clean.any fun c => c == 'x' || c == 'X'
     if hasX || hasZ then
       if clean.length != 1 then
         throw s!"invalid X/Z decimal literal digits '{digits}'"
@@ -87,9 +87,9 @@ private def parseBasedMasks (width? : Option Nat) (radix : Char) (digits : Strin
     let step := fun (st : Nat × Nat × Nat) (ch : Char) =>
       let (v, z, x) := st
       let full := (1 <<< bpd) - 1
-      if ch == 'z' || ch == 'Z' then
+      if ch == 'z' || ch == 'Z' || ch == '?' then
         (v <<< bpd, (z <<< bpd) ||| full, x <<< bpd)
-      else if ch == 'x' || ch == 'X' || ch == '?' then
+      else if ch == 'x' || ch == 'X' then
         (v <<< bpd, z <<< bpd, (x <<< bpd) ||| full)
       else
         let d :=
@@ -105,8 +105,8 @@ private def parseBasedMasks (width? : Option Nat) (radix : Char) (digits : Strin
         pure explicitW
       | none =>
         pure (Nat.max 32 parsedW)
-    let topZ := match clean.toList.head? with | some c => (c == 'z' || c == 'Z') | none => false
-    let topX := match clean.toList.head? with | some c => (c == 'x' || c == 'X' || c == '?') | none => false
+    let topZ := match clean.toList.head? with | some c => (c == 'z' || c == 'Z' || c == '?') | none => false
+    let topX := match clean.toList.head? with | some c => (c == 'x' || c == 'X') | none => false
     let (zf, xf) :=
       if targetW > parsedW then
         let fill := (((1 <<< (targetW - parsedW)) - 1) <<< parsedW)
@@ -234,7 +234,7 @@ private partial def tokenizeSV (src : String) : Except String (Array SVTok) := d
         toks := toks.push (.num effW (Nat.toDigits 16 (nv &&& maskW) |>.asString) "0" "0" true)
     else if c == '\'' && i + 1 < n &&
             (chars[i + 1]! == '0' || chars[i + 1]! == '1' ||
-             chars[i + 1]! == 'z' || chars[i + 1]! == 'Z' ||
+             chars[i + 1]! == 'z' || chars[i + 1]! == 'Z' || chars[i + 1]! == '?' ||
              chars[i + 1]! == 'x' || chars[i + 1]! == 'X') &&
             !(i + 2 < n && (chars[i + 2]!.isAlphanum || chars[i + 2]! == '_' || chars[i + 2]! == '?')) then
       i := i + 1
@@ -1319,8 +1319,11 @@ private partial def parseStmt (tenv : TypeEnv) (st : PState) :
     if s0.peek == .ident "unique" || s0.peek == .ident "priority" then
       s0 := s0.advance.2
     let (ckw, sAfterCase) ← expectIdent s0
-    if ckw != "case" then
-      throw s!"unsupported case statement variant '{ckw}' (only 2-state/exact 'case' is supported)"
+    let caseOp ← match ckw with
+      | "case" => pure "==="
+      | "casez" => pure "===z"
+      | "casex" => pure "===x"
+      | _ => throw s!"unsupported case statement variant '{ckw}'"
     let s1 ← expectSym sAfterCase "("
     let (selExpr, s2) ← parseExpr tenv s1
     let mut s ← expectSym s2 ")"
@@ -1352,7 +1355,7 @@ private partial def parseStmt (tenv : TypeEnv) (st : PState) :
     | .ident "endcase" =>
       let sEnd := s.advance.2
       let folded := arms.foldr (fun (vals, body) accOpt =>
-        let cond := match vals.map (fun v => SVExpr.bin "===" selExpr v) with
+        let cond := match vals.map (fun v => SVExpr.bin caseOp selExpr v) with
           | [] => SVExpr.lit 1 "0" "0" "0" false
           | hd :: tl => tl.foldl (fun c x => SVExpr.bin "||" c x) hd
         some (SVStmt.ifElse cond body accOpt)) defStmt?

@@ -792,6 +792,37 @@ def verify_deep_hierarchy_dual_mem_and_specializations(
     )
     assert r_bad_ft.returncode == 2
 
+    # 5. 多分岐動的スライス MUX（バイト抽出 4 分岐・ALU 8 分岐）が -O2 で 2 次元 packed array を生成せず Yosys 0.33 等でも正常合成されることを確認する。
+    mux_file = work / "multiway_dynamic_mux.nsx"
+    mux_file.write_text(
+        "declare MultiwayDynamicMux {\n"
+        "    input off[2], fn[3], word[32], rhs[32];\n"
+        "    output lane[8], res[32];\n"
+        "}\n"
+        "module MultiwayDynamicMux {\n"
+        "    wire b[8];\n"
+        "    b = if (off == 2'd0) word[7:0]\n"
+        "        else if (off == 2'd1) word[15:8]\n"
+        "        else if (off == 2'd2) word[23:16]\n"
+        "        else word[31:24];\n"
+        "    lane = b;\n"
+        "    res = if (fn == 3'd0) (word + rhs)\n"
+        "          else if (fn == 3'd1) (word - rhs)\n"
+        "          else if (fn == 3'd2) (word ^ rhs)\n"
+        "          else if (fn == 3'd3) (word | rhs)\n"
+        "          else if (fn == 3'd4) (word & rhs)\n"
+        "          else if (fn == 3'd5) {24'd0, b}\n"
+        "          else if (fn == 3'd6) {b, word[23:0]}\n"
+        "          else ~word;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    r_mux = invoke_ppa(nsx_bin, ["--json", "-O2", str(mux_file)], cwd=work, env=env)
+    assert r_mux.returncode == 0, r_mux.stderr
+    j_mux = json.loads(r_mux.stdout)
+    assert j_mux["top_module"] == "MultiwayDynamicMux"
+    assert j_mux["summary"]["comb_cells"] > 50 and j_mux["summary"]["max_logic_depth"] > 5
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

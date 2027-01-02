@@ -171,7 +171,7 @@ partial def SVExpr.isSignedExpr (isSignedId : String → Bool := fun _ => false)
     | _ => false
   | .bin op l r =>
     match op with
-    | "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">=" | "&&" | "||" => false
+    | "==" | "!=" | "===" | "!==" | "===z" | "===x" | "<" | "<=" | ">" | ">=" | "&&" | "||" => false
     | "<<" | ">>" | "<<<" | ">>>" => l.isSignedExpr isSignedId isMem
     | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "~^" | "^~" =>
       l.isSignedExpr isSignedId isMem && r.isSignedExpr isSignedId isMem
@@ -202,7 +202,7 @@ partial def SVExpr.selfWidth (widths : String → Nat) (isMem : String → Bool 
     | _ => 1
   | .bin op l r =>
     match op with
-    | "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">=" | "&&" | "||" => 1
+    | "==" | "!=" | "===" | "!==" | "===z" | "===x" | "<" | "<=" | ">" | ">=" | "&&" | "||" => 1
     | "<<" | ">>" | "<<<" | ">>>" => l.selfWidth widths isMem
     | _ => Nat.max (l.selfWidth widths isMem) (r.selfWidth widths isMem)
   | .ternary _ t f => Nat.max (t.selfWidth widths isMem) (f.selfWidth widths isMem)
@@ -224,7 +224,7 @@ partial def SVExpr.eval4 (widths : String → Nat) (env : CoreIR.Env4) (ctxW : N
     let w := Nat.max 1 ctxW
     if ch == '1' then List.replicate w Bit4.B1
     else if ch == '0' then Vec4.allZero w
-    else if ch == 'z' || ch == 'Z' then Vec4.allZ w
+    else if ch == 'z' || ch == 'Z' || ch == '?' then Vec4.allZ w
     else Vec4.allX w
   | .ident nm =>
     let sw := widths nm
@@ -348,6 +348,15 @@ partial def SVExpr.eval4 (widths : String → Nat) (env : CoreIR.Env4) (ctxW : N
       let lv := resizeVecCtx bothSig (l.eval4 widths env cmpW isMem isSignedId (some bothSig)) cmpW
       let rv := resizeVecCtx bothSig (r.eval4 widths env cmpW isMem isSignedId (some bothSig)) cmpW
       let res := [Bit4.ofBool (if op == "===" then lv == rv else lv != rv)]
+      Vec4.resizeUnsigned res (Nat.max ctxW 1)
+    | "===z" | "===x" =>
+      let cmpW := Nat.max (l.selfWidth widths isMem) (r.selfWidth widths isMem)
+      let bothSig := l.isSignedExpr isSignedId isMem && r.isSignedExpr isSignedId isMem
+      let lv := resizeVecCtx bothSig (l.eval4 widths env cmpW isMem isSignedId (some bothSig)) cmpW
+      let rv := resizeVecCtx bothSig (r.eval4 widths env cmpW isMem isSignedId (some bothSig)) cmpW
+      let isWild (b : Bit4) : Bool := b == Bit4.BZ || (op == "===x" && b == Bit4.BX)
+      let matched := (lv.zip rv).all fun (lb, rb) => isWild lb || isWild rb || lb == rb
+      let res := [Bit4.ofBool matched]
       Vec4.resizeUnsigned res (Nat.max ctxW 1)
     | "==" | "!=" | "<" | "<=" | ">" | ">=" =>
       let cmpW := Nat.max (l.selfWidth widths isMem) (r.selfWidth widths isMem)
@@ -792,12 +801,18 @@ partial def SVExpr.isGuaranteedTwoState (widths : String → Nat)
      op == "~|" || op == "~^" || op == "^~") &&
       arg.isGuaranteedTwoState widths isMem isSignedId isDriven2State
   | .bin op l r =>
-    (op == "+" || op == "-" || op == "*" || op == "&" || op == "|" || op == "^" ||
-     op == "~^" || op == "^~" || op == "<<" || op == ">>" || op == "<<<" || op == ">>>" ||
-     op == "==" || op == "!=" || op == "===" || op == "!==" ||
-     op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||") &&
-      l.isGuaranteedTwoState widths isMem isSignedId isDriven2State &&
-      r.isGuaranteedTwoState widths isMem isSignedId isDriven2State
+    if op == "===z" || op == "===x" then
+      let patOk := match r with
+        | .lit .. | .fillLit .. => true
+        | _ => r.isGuaranteedTwoState widths isMem isSignedId isDriven2State
+      l.isGuaranteedTwoState widths isMem isSignedId isDriven2State && patOk
+    else
+      (op == "+" || op == "-" || op == "*" || op == "&" || op == "|" || op == "^" ||
+       op == "~^" || op == "^~" || op == "<<" || op == ">>" || op == "<<<" || op == ">>>" ||
+       op == "==" || op == "!=" || op == "===" || op == "!==" ||
+       op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||") &&
+        l.isGuaranteedTwoState widths isMem isSignedId isDriven2State &&
+        r.isGuaranteedTwoState widths isMem isSignedId isDriven2State
   | .ternary c t f =>
     c.isGuaranteedTwoState widths isMem isSignedId isDriven2State &&
       t.isGuaranteedTwoState widths isMem isSignedId isDriven2State &&
@@ -859,6 +874,16 @@ partial def SVExpr.validate2State (widths : String → Nat)
       if !l.isGuaranteedTwoState widths isMem isSignedId isDriven2State ||
          !r.isGuaranteedTwoState widths isMem isSignedId isDriven2State then
         throw s!"SV 4-state case comparison '{op}' on potentially X/Z operands cannot be lowered to 2-state BitVec proof"
+    else if op == "===z" || op == "===x" then
+      l.validate2State widths isMem isSignedId isDriven2State
+      if !l.isGuaranteedTwoState widths isMem isSignedId isDriven2State then
+        throw s!"SV 4-state casez/casex comparison '{op}' on potentially X/Z selector cannot be lowered to 2-state BitVec proof"
+      match r with
+      | .lit .. | .fillLit .. => pure ()
+      | _ =>
+        r.validate2State widths isMem isSignedId isDriven2State
+        if !r.isGuaranteedTwoState widths isMem isSignedId isDriven2State then
+          throw s!"SV 4-state casez/casex pattern in '{op}' on non-literal potentially X/Z operand cannot be lowered to 2-state BitVec proof"
     else if op == "+" || op == "-" || op == "*" || op == "&" || op == "|" || op == "^" ||
             op == "~^" || op == "^~" || op == "<<" || op == ">>" || op == "<<<" || op == ">>>" ||
             op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" ||
@@ -1001,6 +1026,40 @@ partial def SVExpr.toLeanBV (widths : String → Nat) (renameIdent : String → 
     | _ => s!"0#{Nat.max 1 ctxW}"
   | .bin op l r =>
     match op with
+    | "===z" | "===x" =>
+      let cmpW := Nat.max 1 (Nat.max (l.selfWidth widths isMem) (r.selfWidth widths isMem))
+      let bothSig := l.isSignedExpr isSignedId isMem && r.isSignedExpr isSignedId isMem
+      let ls := l.toLeanBV widths renameIdent cmpW isMem isSignedId (some bothSig)
+      let condStr := match r with
+        | .lit rw hv zv xv rSig =>
+          let sw := Nat.max 1 rw
+          let base := Vec4.fromHexMasks sw hv zv (zv != "0") xv (xv != "0")
+          let rv := resizeVecCtx (rSig && bothSig) base cmpW
+          if op == "===z" && rv.any (· == Bit4.BX) then
+            "false"
+          else
+            let isWild (b : Bit4) : Bool := b == Bit4.BZ || (op == "===x" && b == Bit4.BX)
+            let (careMask, patVal, _) := rv.foldl (fun (mAcc, vAcc, bitPos) b =>
+              let m' := if isWild b then mAcc else mAcc ||| (1 <<< bitPos)
+              let v' := if b == Bit4.B1 then vAcc ||| (1 <<< bitPos) else vAcc
+              (m', v', bitPos + 1)) (0, 0, 0)
+            let allMask := (1 <<< cmpW) - 1
+            if careMask == 0 then "true"
+            else if careMask == allMask then s!"({ls}) == ({patVal}#{cmpW})"
+            else s!"(({ls}) &&& ({careMask}#{cmpW})) == ({patVal}#{cmpW})"
+        | .fillLit ch =>
+          if ch == 'z' || ch == 'Z' || ch == '?' || (op == "===x" && (ch == 'x' || ch == 'X')) then
+            "true"
+          else if ch == 'x' || ch == 'X' then
+            "false"
+          else
+            let rs := r.toLeanBV widths renameIdent cmpW isMem isSignedId (some bothSig)
+            s!"({ls}) == ({rs})"
+        | _ =>
+          let rs := r.toLeanBV widths renameIdent cmpW isMem isSignedId (some bothSig)
+          s!"({ls}) == ({rs})"
+      let b1 := s!"(if {condStr} then 1#1 else 0#1)"
+      emitSetWidth 1 (Nat.max ctxW 1) b1
     | "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">=" =>
       let cmpW := Nat.max (l.selfWidth widths isMem) (r.selfWidth widths isMem)
       let bothSig := l.isSignedExpr isSignedId isMem && r.isSignedExpr isSignedId isMem
