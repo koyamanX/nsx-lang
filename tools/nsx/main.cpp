@@ -45,7 +45,7 @@ void printHelp() {
             << "Commands:\n"
             << "  new <NAME>      Create a new NSX project directory\n"
             << "  fmt [options]   Format project files in build.sources and test.sources\n"
-            << "                  (--check, --lines START:END [FILE])\n"
+            << "                  (--check, --build-only, --lines START:END [FILE])\n"
             << "  lint [options]  Run static quality checks (W5001..W5005) on project sources\n"
             << "                  (--deny-warnings, --diagnostics-json FILE)\n"
             << "  check [options] Run syntax and semantic checks on project sources\n"
@@ -65,9 +65,9 @@ void printHelp() {
             << "                  validation (--codegen [--backend smt|lean] [FILE...])\n"
             << "  diagram [opts]  Generate block, FSM, or procedural flow diagram\n"
             << "                  (--kind block|fsm|flow, --format json|svg|mermaid,\n"
-            << "                   --top NAME, --output FILE [FILE...])\n"
+            << "                   --top NAME, -o/--output FILE [FILE...])\n"
             << "  ppa [options]   Estimate gate area, FF/memory bits, and critical-path depth via Yosys\n"
-            << "                  (--top NAME, --yosys PATH, -O0|-O1|-O2|--debug,\n"
+            << "                  (--top NAME, --yosys PATH, -O0|-O1|-O2|--debug, --keep-dsp,\n"
             << "                   --compat strict|nsl, -I DIR, -D NAME[=VALUE], --json [FILE...])\n"
             << "  mcp             Start Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio\n"
             << "                  (nsx_spec_lookup, nsx_check, nsx_lint, nsx_verify,\n"
@@ -295,6 +295,7 @@ struct FmtFile {
 
 struct FmtOptions {
   bool checkOnly = false;
+  bool buildOnly = false;
   bool hasLineRange = false;
   bool hasTargetFile = false;
   int startLine = 0;
@@ -346,6 +347,10 @@ bool parseFmtArgs(const std::vector<std::string> &args, FmtOptions &opts) {
     if (a == "--check") {
       // @req CLI-1.0-003
       opts.checkOnly = true;
+      continue;
+    }
+    if (a == "--build-only") {
+      opts.buildOnly = true;
       continue;
     }
     if (a == "--lines") {
@@ -423,12 +428,28 @@ buildFmtPreprocessorOptions(const Manifest &m,
   return ppOpts;
 }
 
+bool isMissingTestOnlyFmtTarget(const Manifest &m, const std::string &rel,
+                                const fs::path &absP) {
+  std::error_code ec;
+  if (fs::exists(absP, ec))
+    return false;
+  std::string normKey = absP.lexically_normal().generic_string();
+  for (const auto &bs : m.sources) {
+    if ((m.rootDir / bs).lexically_normal().generic_string() == normKey)
+      return false;
+  }
+  return std::find(m.testSources.begin(), m.testSources.end(), rel) !=
+         m.testSources.end();
+}
+
 // @req CLI-1.0-009
 // @req CLI-1.2-003
 bool loadAndCheckFmtSources(const Manifest &m,
                             const std::vector<std::string> &depIncludeDirs,
+                            bool includeTestSources,
                             std::vector<FmtFile> &files) {
-  std::vector<std::string> targets = collectFormatSources(m);
+  std::vector<std::string> targets =
+      collectFormatSources(m, includeTestSources);
   files.reserve(targets.size());
 
   PreprocessorOptions ppOpts = buildFmtPreprocessorOptions(m, depIncludeDirs);
@@ -442,6 +463,10 @@ bool loadAndCheckFmtSources(const Manifest &m,
     if (!readTextFile(absP, orig, err)) {
       // @req CLI-1.2-004
       std::cerr << "nsx fmt: " << err << "\n";
+      if (includeTestSources && isMissingTestOnlyFmtTarget(m, rel, absP)) {
+        std::cerr << "  hint: create '" << rel
+                  << "' or pass '--build-only' to format only build.sources\n";
+      }
       return false;
     }
 
@@ -504,7 +529,10 @@ bool resolveRangeTargetIndex(const std::vector<FmtFile> &files,
     }
   }
   std::cerr << "nsx fmt: target file '" << opts.targetFile
-            << "' is not listed in build.sources or test.sources\n";
+            << "' is not listed in "
+            << (opts.buildOnly ? "build.sources"
+                               : "build.sources or test.sources")
+            << "\n";
   return false;
 }
 
@@ -580,7 +608,7 @@ int cmdFmt(const std::vector<std::string> &args) {
   }
 
   std::vector<FmtFile> files;
-  if (!loadAndCheckFmtSources(m, plan.includeDirs, files))
+  if (!loadAndCheckFmtSources(m, plan.includeDirs, !opts.buildOnly, files))
     return 2;
 
   std::vector<size_t> changedIndices;

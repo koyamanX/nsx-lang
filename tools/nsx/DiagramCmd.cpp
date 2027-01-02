@@ -153,6 +153,8 @@ bool tryParseAttachedDiagramOpt(const std::string &arg, DiagramCmdConfig &cfg,
     return applyDiagramTopOpt(arg.substr(6), cfg);
   if (arg.rfind("--output=", 0) == 0)
     return applyDiagramOutputOpt(arg.substr(9), cfg);
+  if (arg.size() > 2U && arg[0] == '-' && arg[1] == 'o')
+    return applyDiagramOutputOpt(arg.substr(2), cfg);
   if (arg.size() > 2U && arg[0] == '-' && arg[1] == 'I') {
     cfg.includeDirs.push_back(arg.substr(2));
     return true;
@@ -190,8 +192,8 @@ bool parseSingleDiagramArg(const std::vector<std::string> &args, size_t &idx,
   if (arg == "--top")
     return fetchNextDiagramArg(args, idx, "--top", val) &&
            applyDiagramTopOpt(val, cfg);
-  if (arg == "--output")
-    return fetchNextDiagramArg(args, idx, "--output", val) &&
+  if (arg == "--output" || arg == "-o")
+    return fetchNextDiagramArg(args, idx, arg.c_str(), val) &&
            applyDiagramOutputOpt(val, cfg);
   if (arg == "-I") {
     if (!fetchNextDiagramArg(args, idx, "-I", val))

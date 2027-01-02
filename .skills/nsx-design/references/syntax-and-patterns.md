@@ -49,7 +49,6 @@ module SatAccum {
 
 - パイプラインレジスタは `struct` と `Struct reg` で定義し、`proc_name` へ渡す（`wire` は禁止：`NSX-5.3-027`）。
 - `func_self` は次値の計算・`return` のみ行い、次段 `proc(...)` / `finish()` は必ず `proc` 本体から直接呼ぶ（`NSX-4.2-014`）。
-- `goto` を含む状態遷移分岐には `alt` の `else:` ではなく `if / else` を使う（`W5004` 対策）。
 
 ```nsx
 // SPDX-License-Identifier: Apache-2.0

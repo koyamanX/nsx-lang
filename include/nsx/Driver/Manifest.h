@@ -53,8 +53,9 @@ bool loadManifestFromFile(const std::filesystem::path &manifestFile,
 /// Searches upward from current working directory for nsx.toml and parses it.
 bool findAndLoadManifest(Manifest &out, std::string &errOut);
 
-/// Collects deduplicated own-package sources (build.sources + test.sources) for `nsx fmt`.
-std::vector<std::string> collectFormatSources(const Manifest &m);
+/// Collects deduplicated own-package sources (build.sources + optional test.sources) for `nsx fmt`.
+std::vector<std::string> collectFormatSources(const Manifest &m,
+                                              bool includeTestSources = true);
 
 /// Resolves [dependencies] recursively in topological order, detecting cycles and errors.
 bool resolveBuildPlan(const Manifest &rootManifest, ResolvedBuildPlan &planOut,

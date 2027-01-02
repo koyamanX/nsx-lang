@@ -60,7 +60,7 @@ sources = ["tests/tb_step_acc.nsx"]
 | サブコマンド | 主なオプション | 用途と終了コード |
 | --- | --- | --- |
 | `nsx new <NAME>` | — | 新規プロジェクト（`edition = "1.1"` の `nsx.toml` + `src/main.nsx`）を雛形生成 |
-| `nsx fmt` | `--check`, `--lines START:END [FILE]` | `build.sources` と `test.sources` を標準書式に整形（`--check`: `0`=差分なし, `1`=差分あり, `2`=エラー） |
+| `nsx fmt` | `--check`, `--build-only`, `--lines START:END [FILE]` | `build.sources` と `test.sources` を標準書式に整形（`--build-only` で `build.sources` のみ対象、`--check`: `0`=差分なし, `1`=差分あり, `2`=エラー） |
 | `nsx check` | `-O0`, `-O1`, `-O2`, `--debug` | 出力を生成せず構文・意味・ビット幅・確定競合を高速検査 |
 | `nsx lint` | `--deny-warnings`, `--diagnostics-json FILE` | 静的品質検査 `W5001`〜`W5005`（`--deny-warnings` で警告を終了コード `1` として扱う） |
 | `nsx verify` | `--top NAME`, `--bound K`, `--prove`, `--wave FILE`, `--emit-smt2 FILE`, `--json` | 内蔵 Bitwuzla による BMC / k-帰納法安全性証明（`0`=安全/証明済, `1`=違反/未確定, `2`=実行不可） |
@@ -68,8 +68,8 @@ sources = ["tests/tb_step_acc.nsx"]
 | `nsx test` | `--filter PAT`, `--max-cycles N`, `--reset-cycles N`, `-j N`, `--coverage`, `--coverage-json FILE`, `--fast`, `--json` | パッケージ内全 `simulation` テストを並列実行し、行・ガード・FSM カバレッジを集計 |
 | `nsx build` | `-O0`, `-O1`, `-O2`（既定）, `--debug`, `--emit-debug-map FILE`, `--emit-nsl [FILE]` | `target/<package.name>.sv` へ SystemVerilog を生成（`--emit-nsl` 指定時は純粋 NSL ソースも出力） |
 | `nsx lec` | `<LHS> <RHS> [--prove] [--wave FILE]`, `--codegen [--backend smt\|lean]` | 2回路間（NSL → NSX 移行やリファクタ前後）の論理等価性証明、または生成 HDL の翻訳検証 |
-| `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top NAME`, `--output FILE` | 階層ブロック図・FSM 状態遷移図・手続きフロー図を生成 |
-| `nsx ppa` | `--top NAME`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--json` | Yosys 連携でゲート数・FF/メモリビット数・最大論理段数（NSX 信号逆対応付き）を見積もり |
+| `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top NAME`, `-o` / `--output FILE` | 階層ブロック図・FSM 状態遷移図・手続きフロー図を生成 |
+| `nsx ppa` | `--top NAME`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--keep-dsp`, `--json` | Yosys 連携でゲート数・DSP 数（`--keep-dsp`）・FF/メモリビット数・最大論理段数（NSX 信号逆対応付き）を見積もり |
 | `nsx mcp` | `--help` | AI コーディングエージェント向け MCP（JSON-RPC 2.0 / stdio）サーバを起動 |
 | `nsx update` | `--check`, `--yes` / `-y`, `--version TAG`, `--install-type TYPE`, `--json` | 導入種別（`deb`/`rpm`/`archive`/`source`）を自動判定し、最新リリースを SHA-256 検証付きで更新（`0`=最新/更新完了, `1`=拒否/検証失敗, `2`=実行不可） |
 

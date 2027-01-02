@@ -20,13 +20,13 @@
 
 | ツール | 固有引数と推奨値 | 用途 |
 | --- | --- | --- |
-| `nsx_spec_lookup` | `query`、`id`、`category`（`"NSX" \| "EBNF" \| "CLI"`）、`section`、`limit` | 言語仕様・EBNF・CLI 仕様の原文と適合試験例を即時照会 |
+| `nsx_spec_lookup` | `query`（日英キーワード対応）、`id`、`category`（`"NSX" \| "EBNF" \| "CLI"`）、`section`、`limit` | 言語仕様・EBNF・CLI 仕様の原文と適合試験例を即時照会 |
 | `nsx_check` | （共通引数のみ） | 構文・意味・ビット幅・確定競合を検査し `spec_id` と Fix-it を返却 |
 | `nsx_lint` | `deny_warnings: true`、`rules: ["W5001", ...]` | 静的品質警告 `W5001`〜`W5005` を検査 |
 | `nsx_verify` | `prove: true`、`bound: 20`、`checks`、`include_wave: false\|true` | Bitwuzla による BMC / k-帰納法安全性証明と反例波形 JSON の生成 |
 | `nsx_test` | `include_coverage: true`、`include_wave`、`filter`、`max_cycles`、`reset_cycles` | 4値シミュレーション実行・カバレッジ集計・波形取得 |
 | `nsx_diagram` | `kind: "block" \| "fsm" \| "flow"`、`format: "json" \| "mermaid" \| "svg"` | 階層ブロック図・FSM 図・手続きフロー図を生成 |
-| `nsx_ppa` | `opt_level: "O0" \| "O1" \| "O2" \| "debug"`、`yosys` | Yosys 合成によるゲート数・FF/メモリビット・論理段数見積もり |
+| `nsx_ppa` | `opt_level: "O0" \| "O1" \| "O2" \| "debug"`、`keep_dsp: false\|true`、`yosys` | Yosys 合成によるゲート数・DSP数（`keep_dsp`）・FF/メモリビット・論理段数見積もり |
 
 ## 2. 主要診断コードと修正レシピ
 
@@ -51,8 +51,8 @@
 | --- | --- | --- |
 | `W5001` | 未使用シンボル（`wire` / `reg` / `mem` / `proc_name` / `state_name`） | 不要宣言を削除。Edition 1.1 `const func` 内は `<Type> variable x = expr;` を使用 |
 | `W5002` | 未駆動の `wire` / `output`、または未更新の `reg` | 全出力・`wire` を駆動し、定数扱いの `reg` は `const` / `param_int` や `wire` に変更 |
-| `W5003` | 暗黙の幅切り詰め・符号混在 | `wire idx[IDX_W];` で明示スライス、または `W'(expr)` / `W#(expr)` で明示幅変換 |
-| `W5004` | FSM 到達不能・脱出不能状態 | `goto` 分岐を `alt` の `else:` ではなく `if / else if / else` で記述し、孤立状態を解消 |
+| `W5003` | 暗黙の幅切り詰め・乗算結果の狭幅評価後キャスト・符号混在 | `wire idx[IDX_W];` で明示スライス、`W'(expr)` / `W#(expr)` で明示幅変換。乗算全積は `W'(a) * W'(b)` とオペランド側を先に拡張 |
+| `W5004` | FSM 到達不能・脱出不能状態 | 初期状態からの遷移経路と各状態からの脱出遷移（`goto` / `finish()`）を確認し孤立状態を解消 |
 | `W5005` | 組合せ論理ループ | ループ経路に `reg`（`:=`）を挿入して同期境界で切る |
 
 ### SMT 形式検証違反（`V6001`〜`V6005`）

@@ -106,6 +106,7 @@ struct ScopedEnvVar {
 
 struct PpaCliOptions {
   bool jsonOutput = false;
+  bool keepDsp = false;
   bool hasCompatOverride = false;
   CompatMode compatOverride = CompatMode::Strict;
   bool hasEditionOverride = false;
@@ -259,6 +260,10 @@ bool parsePpaCliArgs(const std::vector<std::string> &args, PpaCliOptions &out) {
     const std::string &arg = args[i];
     if (arg == "--json") {
       out.jsonOutput = true;
+      continue;
+    }
+    if (arg == "--keep-dsp") {
+      out.keepDsp = true;
       continue;
     }
     if (applyOptOrDebugFlag(arg, probeCfg)) {
@@ -595,9 +600,14 @@ int emitSvViaNsxc(const std::string &nsxcExe, const fs::path &callerCwd,
 
 int executeYosysBatch(const std::string &yosysExe,
                       const std::vector<PpaTargetModule> &targetModules,
-                      const fs::path &workDir) {
-  std::string ysScript = buildYosysPpaScript(targetModules);
+                      const fs::path &workDir, bool keepDsp) {
+  std::string ysScript = buildYosysPpaScript(targetModules, keepDsp);
   std::string ioErr;
+  if (keepDsp &&
+      !writeTextFile(workDir / "dsp_bb.sv", buildYosysDspBlackboxSv(), ioErr)) {
+    std::cerr << "nsx ppa: " << ioErr << "\n";
+    return 2;
+  }
   if (!writeTextFile(workDir / "ppa.ys", ysScript, ioErr)) {
     std::cerr << "nsx ppa: " << ioErr << "\n";
     return 2;
@@ -661,20 +671,26 @@ std::string renderPpaHumanTable(const PpaReport &rep) {
   auto writeRow = [&](const std::string &name, const PpaModuleMetrics &m) {
     os << std::left << std::setw(static_cast<int>(modColW)) << name << "  "
        << std::right << std::setw(10) << m.gateCells << "  " << std::setw(10)
-       << m.combCells << "  " << std::setw(8) << m.ffBits << "  "
-       << std::setw(11) << m.memoryBits << "  " << std::setw(9)
-       << m.maxLogicDepth << "\n";
+       << m.combCells << "  ";
+    if (rep.keepDsp)
+      os << std::setw(9) << m.dspCells << "  ";
+    os << std::setw(8) << m.ffBits << "  " << std::setw(11) << m.memoryBits
+       << "  " << std::setw(9) << m.maxLogicDepth << "\n";
   };
   auto writeRule = [&]() {
-    os << std::string(modColW, '-') << "  ----------  ----------  --------  "
-       << "-----------  ---------\n";
+    os << std::string(modColW, '-') << "  ----------  ----------  ";
+    if (rep.keepDsp)
+      os << "---------  ";
+    os << "--------  -----------  ---------\n";
   };
 
   os << std::left << std::setw(static_cast<int>(modColW)) << "Module" << "  "
      << std::right << std::setw(10) << "Gate Cells" << "  " << std::setw(10)
-     << "Comb Cells" << "  " << std::setw(8) << "FF Bits" << "  "
-     << std::setw(11) << "Memory Bits" << "  " << std::setw(9) << "Max Depth"
-     << "\n";
+     << "Comb Cells" << "  ";
+  if (rep.keepDsp)
+    os << std::setw(9) << "DSP Cells" << "  ";
+  os << std::setw(8) << "FF Bits" << "  " << std::setw(11) << "Memory Bits"
+     << "  " << std::setw(9) << "Max Depth\n";
   writeRule();
   for (const auto &m : rep.modules)
     writeRow(m.moduleName, m);
@@ -704,11 +720,15 @@ std::string renderPpaJsonReport(const PpaReport &rep) {
   std::ostringstream os;
   os << "{\"schema_version\":\"1.0\","
      << "\"top_module\":\"" << jsonEscape(rep.topModule) << "\","
-     << "\"yosys_version\":\"" << jsonEscape(rep.yosysVersion) << "\","
-     << "\"summary\":{"
+     << "\"yosys_version\":\"" << jsonEscape(rep.yosysVersion) << "\",";
+  if (rep.keepDsp)
+    os << "\"keep_dsp\":true,";
+  os << "\"summary\":{"
      << "\"gate_cells\":" << rep.summary.gateCells << ","
-     << "\"comb_cells\":" << rep.summary.combCells << ","
-     << "\"ff_bits\":" << rep.summary.ffBits << ","
+     << "\"comb_cells\":" << rep.summary.combCells << ",";
+  if (rep.keepDsp)
+    os << "\"dsp_cells\":" << rep.summary.dspCells << ",";
+  os << "\"ff_bits\":" << rep.summary.ffBits << ","
      << "\"memory_bits\":" << rep.summary.memoryBits << ","
      << "\"max_logic_depth\":" << rep.summary.maxLogicDepth << "},"
      << "\"critical_path\":{"
@@ -724,8 +744,10 @@ std::string renderPpaJsonReport(const PpaReport &rep) {
     const auto &m = rep.modules[i];
     os << "{\"module\":\"" << jsonEscape(m.moduleName) << "\","
        << "\"gate_cells\":" << m.gateCells << ","
-       << "\"comb_cells\":" << m.combCells << ","
-       << "\"ff_bits\":" << m.ffBits << ","
+       << "\"comb_cells\":" << m.combCells << ",";
+    if (rep.keepDsp)
+      os << "\"dsp_cells\":" << m.dspCells << ",";
+    os << "\"ff_bits\":" << m.ffBits << ","
        << "\"memory_bits\":" << m.memoryBits << ","
        << "\"max_logic_depth\":" << m.maxLogicDepth << "}";
   }
@@ -760,11 +782,13 @@ int runPpaSynthesisBackend(const PpaBackendContext &ctx,
 
   auto targetModules = collectReachablePpaModules(
       feRes.program, feRes.structuredProgram, topMod);
-  int yosysRc = executeYosysBatch(ctx.yosysExe, targetModules, tmpWork.path);
+  int yosysRc = executeYosysBatch(ctx.yosysExe, targetModules, tmpWork.path,
+                                  ctx.cliOpts.keepDsp);
   if (yosysRc != 0)
     return yosysRc;
 
   PpaReport report;
+  report.keepDsp = ctx.cliOpts.keepDsp;
   std::string extractErr;
   if (!extractYosysPpaReport(tmpWork.path, targetModules,
                              feRes.structuredProgram, topMod, report,

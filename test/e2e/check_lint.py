@@ -775,6 +775,132 @@ def verify_w5003_generic_const_if_specializations(nsx: Path, workdir: Path) -> N
     assert len(bad_diags) == 1 and bad_diags[0]["code"] == "W5003", bad_diags
 
 
+def verify_alt_any_else_and_multiply_widening_regressions(nsx: Path, workdir: Path) -> None:
+    # 1. Clean alt/any with else: branches reading signals, driving wires/regs, and transitioning FSM
+    clean_else_src = (
+        "declare ElseClean {\n"
+        "    input c0, c1, x[8], y[8];\n"
+        "    output out_alt[8], out_any[8], st_done;\n"
+        "}\n"
+        "module ElseClean {\n"
+        "    wire only_in_alt_else[8], only_in_any_else[8];\n"
+        "    reg acc_r[8] = 8'd0;\n"
+        "    state_name IDLE, WORK, FINISH;\n"
+        "    first_state IDLE;\n"
+        "    only_in_alt_else = x ^ 8'h5A;\n"
+        "    only_in_any_else = y ^ 8'hA5;\n"
+        "    alt {\n"
+        "        c0: out_alt = x;\n"
+        "        else: out_alt = only_in_alt_else;\n"
+        "    }\n"
+        "    any {\n"
+        "        c1: out_any = y;\n"
+        "        else: out_any = only_in_any_else + acc_r;\n"
+        "    }\n"
+        "    state IDLE {\n"
+        "        st_done = 1'b0;\n"
+        "        alt {\n"
+        "            c0: goto IDLE;\n"
+        "            else: {\n"
+        "                acc_r := x;\n"
+        "                goto WORK;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    state WORK {\n"
+        "        st_done = 1'b0;\n"
+        "        any {\n"
+        "            c1: goto IDLE;\n"
+        "            else: goto FINISH;\n"
+        "        }\n"
+        "    }\n"
+        "    state FINISH {\n"
+        "        st_done = 1'b1;\n"
+        "        goto IDLE;\n"
+        "    }\n"
+        "}\n"
+    )
+    proc_clean, diags_clean = run_project_lint(
+        nsx, workdir, "alt_any_else_clean", clean_else_src, deny_warnings=True
+    )
+    assert proc_clean.returncode == 0 and diags_clean == [], (proc_clean.stderr, diags_clean)
+
+    # 2. Genuine W5003 truncation and W5005 combinational cycle inside alt else: must be caught
+    buggy_else_src = (
+        "declare CombBox interface {\n"
+        "    input a[8];\n"
+        "    output y[8];\n"
+        "}\n"
+        "declare ElseBuggy {\n"
+        "    input sel, wide_in[16];\n"
+        "    output narrow_out[8], cyc_out[8];\n"
+        "}\n"
+        "module ElseBuggy {\n"
+        "    CombBox b1, b2;\n"
+        "    wire mid[8];\n"
+        "    b1.a = b2.y;\n"
+        "    mid = b1.y;\n"
+        "    alt {\n"
+        "        sel: {\n"
+        "            narrow_out = 8'd0;\n"
+        "            b2.a = 8'd0;\n"
+        "        }\n"
+        "        else: {\n"
+        "            narrow_out = wide_in;\n"
+        "            b2.a = mid;\n"
+        "        }\n"
+        "    }\n"
+        "    cyc_out = mid;\n"
+        "}\n"
+    )
+    _, diags_else_bug = run_project_lint(nsx, workdir, "alt_else_bugs", buggy_else_src)
+    else_codes = {d["code"] for d in diags_else_bug}
+    assert "W5003" in else_codes and "W5005" in else_codes, diags_else_bug
+
+    # 3. Pre-widened unsigned multiply/MAC and explicit truncating cast are clean;
+    #    lossy widening cast 26'(a8 * b16) and overflowing pre-widened product warn W5003.
+    clean_mul_src = (
+        "declare MulClean {\n"
+        "    input w0[8], w1[8], z0[16], z1[16];\n"
+        "    output interp[26], low16[16];\n"
+        "}\n"
+        "module MulClean {\n"
+        "    interp = (26'(w0) * 26'(z0)) + (26'(w1) * 26'(z1));\n"
+        "    low16 = 16'(w0 * z0);\n"
+        "}\n"
+    )
+    proc_mul_ok, diags_mul_ok = run_project_lint(
+        nsx, workdir, "mul_prewidened_clean", clean_mul_src, deny_warnings=True
+    )
+    assert proc_mul_ok.returncode == 0 and diags_mul_ok == [], (
+        proc_mul_ok.stderr,
+        diags_mul_ok,
+    )
+
+    lossy_mul_src = (
+        "declare MulLossy {\n"
+        "    input a8[8], b16[16];\n"
+        "    output bad_cast[26], bad_narrow[16], bad_cat[41];\n"
+        "}\n"
+        "module MulLossy {\n"
+        "    bad_cast = 26'(a8 * b16);\n"
+        "    bad_narrow = 24'(a8) * 24'(b16);\n"
+        "    bad_cat = { 1'b0, 20'(a8) * 20'(b16) };\n"
+        "}\n"
+    )
+    _, diags_mul_bad = run_project_lint(nsx, workdir, "mul_widening_lossy", lossy_mul_src)
+    w5003_reasons = [d["reason"] for d in diags_mul_bad if d["code"] == "W5003"]
+    assert len(w5003_reasons) == 3, diags_mul_bad
+    assert any(
+        "widening cast (26 bits) evaluates operand in 16-bit self-determined context" in r
+        for r in w5003_reasons
+    ), w5003_reasons
+    assert any("24 bits to 16 bits" in r for r in w5003_reasons), w5003_reasons
+    assert any(
+        "24 bits to 20 bits inside concatenation" in r for r in w5003_reasons
+    ), w5003_reasons
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     repo_root = Path(__file__).resolve().parents[2]
@@ -793,6 +919,7 @@ def main() -> int:
         verify_w5004_fsm_unreachable_and_deadlock(nsx_bin, workdir)
         verify_w5005_intra_module_comb_cycles(nsx_bin, standalone_bin, workdir)
         verify_nsx_new_and_vendored_dep_isolation(nsx_bin, workdir)
+        verify_alt_any_else_and_multiply_widening_regressions(nsx_bin, workdir)
 
     print("nsx_lint_e2e: all W5001..W5005 and CLI checks passed")
     return 0

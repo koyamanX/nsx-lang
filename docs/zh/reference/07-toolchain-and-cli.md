@@ -35,7 +35,7 @@ sources = ["tests/tb_step_acc.nsx"]
 | 子命令 | 常用选项 | 用途与退出码 |
 | --- | --- | --- |
 | `nsx new <NAME>` | — | 创建新工程目录（`edition = "1.1"` 的 `nsx.toml` + `src/main.nsx`） |
-| `nsx fmt` | `--check`, `--lines START:END [FILE]` | 格式化源码（`--check`：`0`=无差异、`1`=有差异、`2`=错误） |
+| `nsx fmt` | `--check`, `--build-only`, `--lines START:END [FILE]` | 格式化源码（`--build-only` 仅格式化 `build.sources`；`--check`：`0`=无差异、`1`=有差异、`2`=错误） |
 | `nsx check` | `-O0`, `-O1`, `-O2`, `--debug` | 不生成代码，高速执行语法、位宽与确定性冲突检查 |
 | `nsx lint` | `--deny-warnings`, `--diagnostics-json FILE` | 静态质量检查 `W5001`〜`W5005` |
 | `nsx verify` | `--top`, `--bound K`, `--prove`, `--wave FILE`, `--emit-smt2 FILE`, `--json` | Bitwuzla 有界 / k-归纳法安全证明（`0`=安全/已证、`1`=违例/未定、`2`=执行错误） |
@@ -43,8 +43,8 @@ sources = ["tests/tb_step_acc.nsx"]
 | `nsx test` | `--filter`, `--max-cycles`, `-j N`, `--coverage`, `--coverage-json`, `--fast`, `--json` | 并行运行全部 `simulation` 测试平台并汇总覆盖率 |
 | `nsx build` | `-O0`, `-O1`, `-O2`（默认）, `--debug`, `--emit-debug-map FILE`, `--emit-nsl [FILE]` | 输出至 `target/<package.name>.sv`（附加 `--emit-nsl` 时同步输出纯 NSL 源码） |
 | `nsx lec` | `<LHS> <RHS> [--prove] [--wave FILE]`, `--codegen [--backend smt\|lean]` | 两电路逻辑等价证明（重构/NSL 迁移）或代码生成翻译验证 |
-| `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top`, `--output FILE` | 生成框图、FSM 状态图或过程流程图 |
-| `nsx ppa` | `--top`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--json` | 通过 Yosys 估算门数、FF/存储位宽与关键路径逻辑深度 |
+| `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top`, `-o` / `--output FILE` | 生成框图、FSM 状态图或过程流程图 |
+| `nsx ppa` | `--top`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--keep-dsp`, `--json` | 通过 Yosys 估算门数、DSP 数（`--keep-dsp`）、FF/存储位宽与关键路径逻辑深度 |
 | `nsx mcp` | `--help` | 启动面向 AI 编程代理的 MCP（JSON-RPC 2.0 / stdio）服务器 |
 | `nsx update` | `--check`, `--yes` / `-y`, `--version TAG`, `--install-type TYPE`, `--json` | 自动识别安装方式（`deb`/`rpm`/`archive`/`source`），校验 SHA-256 并从发布版本自动升级（`0`=成功/已是最新、`1`=拒绝/校验失败、`2`=执行错误） |
 
