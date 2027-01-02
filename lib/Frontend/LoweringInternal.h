@@ -294,6 +294,7 @@ struct ModuleLoweringEnv {
   std::unordered_map<std::string, std::vector<std::string>> ctrlParams;
   std::unordered_map<std::string, std::string> ctrlReturn;
   std::unordered_set<std::string> usedNames;
+  std::unordered_set<std::string> flatStructVars;
   std::vector<SignalDeclAST> helperWires;
   std::vector<std::unique_ptr<StmtAST>> pendingPreStmts;
   std::string currentFuncName;
@@ -333,6 +334,14 @@ public:
   void processTopStruct(const StructDefAST &sd, SourceUnitAST &outUnit);
   void processTopDeclare(const DeclareAST &d, SourceUnitAST &outUnit);
 
+  OptVal<ConstValue> evalConstConcatExpr(
+      const ExprAST *e,
+      const std::unordered_map<std::string, ConstValue> &constEnv,
+      const ModuleLoweringEnv *modEnv = nullptr);
+  OptVal<ConstValue> evalConstReplicateExpr(
+      const ExprAST *e,
+      const std::unordered_map<std::string, ConstValue> &constEnv,
+      const ModuleLoweringEnv *modEnv = nullptr);
   OptVal<ConstValue> evalConstExpr(
       const ExprAST *e,
       const std::unordered_map<std::string, ConstValue> &constEnv,
@@ -388,6 +397,9 @@ public:
                                const char *reqTag);
   bool validateNoInvalidAttrs(const std::vector<AttributeAST> &attrs,
                               const char *targetKind);
+  const ExprAST *
+  resolveTypedVarInitExpr(const StructVarItemAST &v, const SigType &targetType,
+                          std::unique_ptr<ExprAST> &scratchOut);
 
   // Match lowering (MatchLowering.cpp)
   LoweredExprResult lowerMatchExpr(const ExprAST *e,

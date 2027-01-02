@@ -134,6 +134,7 @@ struct UnitLintEnv {
   std::unordered_set<std::string> definedModules;
   std::unordered_set<std::string> filesWithE4030;
   std::unordered_set<std::string> emittedWarningKeys;
+  bool isLoweredAst = false;
 };
 
 SourceLoc makeIdentSpanLoc(const SourceLoc &raw, const std::string &ident) {
@@ -665,16 +666,18 @@ private:
   unsigned resolveIndexedOrAstWidth(const SourceLoc &loc,
                                     const ExprAST *widthExpr,
                                     int64_t fallbackWidth) const {
-    if (const auto *sem =
-            env_.index.findDeclarationAt(loc.file, loc.line, loc.column)) {
-      if (sem->widthResolved && sem->width.t >= 1)
-        return sem->width.t;
-    }
     if (widthExpr) {
       if (auto ev = tryEvalConstInt(widthExpr, constInts_)) {
         if (*ev >= 1 && *ev <= 65535)
           return static_cast<unsigned>(*ev);
       }
+    }
+    if (env_.isLoweredAst)
+      return (fallbackWidth >= 1) ? static_cast<unsigned>(fallbackWidth) : 1U;
+    if (const auto *sem =
+            env_.index.findDeclarationAt(loc.file, loc.line, loc.column)) {
+      if (sem->widthResolved && sem->width.t >= 1)
+        return sem->width.t;
     }
     return (fallbackWidth >= 1) ? static_cast<unsigned>(fallbackWidth) : 1U;
   }
@@ -1211,6 +1214,8 @@ private:
   tryResolveUnsizedExprType(const ExprAST *e) const {
     if (auto ev = tryEvalConstInt(e, constInts_))
       return makeUnsizedConstExprType(*ev);
+    if (env_.isLoweredAst)
+      return std::nullopt;
     if (const auto *ei =
             env_.index.findExprAt(e->loc.file, e->loc.line, e->loc.column)) {
       if (ei->widthResolved) {
@@ -2891,6 +2896,7 @@ void runLintChecks(const SourceUnitAST &rawAst, const SemanticIndex &index,
                    const LintOptions &options) {
   SourceUnitAST loweredStorage;
   const SourceUnitAST *astPtr = &rawAst;
+  bool isLoweredAst = false;
   if (rawAst.edition == LanguageEdition::V1_1) {
     CompileConfig scratchCfg;
     scratchCfg.edition = LanguageEdition::V1_1;
@@ -2898,11 +2904,14 @@ void runLintChecks(const SourceUnitAST &rawAst, const SemanticIndex &index,
     std::vector<std::string> scratchReqs;
     loweredStorage =
         lowerFrontendSourceUnit(rawAst, scratchCfg, scratchDiag, scratchReqs);
-    if (!scratchDiag.hasError)
+    if (!scratchDiag.hasError) {
       astPtr = &loweredStorage;
+      isLoweredAst = true;
+    }
   }
   const SourceUnitAST &ast = *astPtr;
-  UnitLintEnv env{ast, index, core, options, diag, {}, {}, {}, {}, {}, {}, {}};
+  UnitLintEnv env{
+      ast, index, core, options, diag, {}, {}, {}, {}, {}, {}, {}, isLoweredAst};
   populateUnitLintEnv(env);
 
   std::unordered_set<std::string> seenModules;

@@ -1043,15 +1043,48 @@ DeclItemAST Parser::parseFirstStateDecl() {
   return d;
 }
 
-void Parser::parseStructVarInitializer(StructVarItemAST &item, bool isReg) {
+bool Parser::isStandaloneBraceInitList() const {
+  if (!check(TokKind::LBrace))
+    return false;
+  unsigned depth = 0;
+  for (size_t k = idx_; k < tokens_.size(); ++k) {
+    TokKind tk = tokens_[k].kind;
+    if (tk == TokKind::Eof)
+      return true;
+    if (tk == TokKind::LBrace || tk == TokKind::LParen ||
+        tk == TokKind::LBracket) {
+      ++depth;
+      continue;
+    }
+    if (tk == TokKind::RBrace || tk == TokKind::RParen ||
+        tk == TokKind::RBracket) {
+      if (depth == 0)
+        return true;
+      --depth;
+      if (depth == 0) {
+        TokKind next = (k + 1 < tokens_.size()) ? tokens_[k + 1].kind
+                                                : TokKind::Eof;
+        return next == TokKind::Comma || next == TokKind::Semicolon ||
+               next == TokKind::RBrace || next == TokKind::Eof;
+      }
+    }
+  }
+  return true;
+}
+
+void Parser::parseStructVarInitializer(StructVarItemAST &item, bool allowInit,
+                                       bool allowMemberInitList) {
   item.hasInit = true;
   item.initLoc = peek().loc;
-  if (!isReg)
+  if (!allowInit)
     errorAtCurrent("E2001", "struct 'wire' cannot have an initializer");
-  if (!match(TokKind::LBrace)) {
+  bool asMemberList = allowMemberInitList && check(TokKind::LBrace) &&
+                      (item.countExpr != nullptr || isStandaloneBraceInitList());
+  if (!asMemberList) {
     item.initExpr = parseExpr();
     return;
   }
+  (void)advance();
   addReq("EBNF-080");
   if (item.countExpr) {
     errorAtCurrent(
@@ -1076,7 +1109,8 @@ void Parser::parseStructVarInitializer(StructVarItemAST &item, bool isReg) {
   expect(TokKind::RBrace, "expected '}' after struct initializer list");
 }
 
-StructVarItemAST Parser::parseOneStructVarItem(bool isReg) {
+StructVarItemAST Parser::parseOneStructVarItem(bool allowInit,
+                                               bool allowMemberInitList) {
   StructVarItemAST item;
   item.loc = peek().loc;
   item.name = parseIdent("expected struct variable name");
@@ -1102,7 +1136,7 @@ StructVarItemAST Parser::parseOneStructVarItem(bool isReg) {
     }
   }
   if (match(TokKind::Assign))
-    parseStructVarInitializer(item, isReg);
+    parseStructVarInitializer(item, allowInit, allowMemberInitList);
   return item;
 }
 

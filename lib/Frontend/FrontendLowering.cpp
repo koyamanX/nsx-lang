@@ -581,6 +581,64 @@ OptVal<ConstValue> FrontendLowerer::evalConstCompoundExpr(
   return evalConstCallExpr(e, constEnv, modEnv);
 }
 
+OptVal<ConstValue> FrontendLowerer::evalConstConcatExpr(
+    const ExprAST *e,
+    const std::unordered_map<std::string, ConstValue> &constEnv,
+    const ModuleLoweringEnv *modEnv) {
+  FeAPInt acc(256, 0);
+  unsigned totalW = 0;
+  for (const auto &ch : e->children) {
+    auto cv = evalConstExpr(ch.get(), constEnv, modEnv);
+    if (!cv || !cv->isSized || cv->isReal || cv->width == 0 ||
+        totalW + cv->width > 256U) {
+      return OptVal<ConstValue>{};
+    }
+    acc = (acc << cv->width) |
+          cv->intVal.zextOrTrunc(cv->width).zextOrTrunc(256);
+    totalW += cv->width;
+  }
+  return (totalW > 0) ? makeSizedConstVal(totalW, acc)
+                      : OptVal<ConstValue>{};
+}
+
+OptVal<ConstValue> FrontendLowerer::evalConstReplicateExpr(
+    const ExprAST *e,
+    const std::unordered_map<std::string, ConstValue> &constEnv,
+    const ModuleLoweringEnv *modEnv) {
+  if (e->children.size() != 2)
+    return OptVal<ConstValue>{};
+  if (e->children[0]->kind == ExprAST::Kind::Ident &&
+      structs_.count(e->children[0]->name) &&
+      e->children[1]->kind == ExprAST::Kind::Ident) {
+    ExprAST synth;
+    synth.kind = ExprAST::Kind::StructLit;
+    synth.name = e->children[0]->name;
+    synth.loc = e->loc;
+    CallArgAST fa;
+    fa.paramName = e->children[1]->name;
+    fa.loc = e->children[1]->loc;
+    fa.expr = cloneExprBasic(e->children[1].get());
+    synth.callArgs.push_back(std::move(fa));
+    return evalConstStructLit(&synth, constEnv, modEnv);
+  }
+  FeAPInt cntVal(256, 0);
+  auto elem = evalConstExpr(e->children[1].get(), constEnv, modEnv);
+  if (!evalConstIntVal(e->children[0].get(), constEnv, cntVal, modEnv) ||
+      cntVal.isNegative() || cntVal.isZero() ||
+      cntVal.ugt(FeAPInt(256, 256)) || !elem || !elem->isSized ||
+      elem->isReal || elem->width == 0) {
+    return OptVal<ConstValue>{};
+  }
+  auto cnt = static_cast<unsigned>(cntVal.getZExtValue());
+  if (cnt * elem->width > 256U)
+    return OptVal<ConstValue>{};
+  FeAPInt acc(256, 0);
+  FeAPInt unit = elem->intVal.zextOrTrunc(elem->width).zextOrTrunc(256);
+  for (unsigned i = 0; i < cnt; ++i)
+    acc = (acc << elem->width) | unit;
+  return makeSizedConstVal(cnt * elem->width, acc);
+}
+
 OptVal<ConstValue> FrontendLowerer::evalConstExpr(
     const ExprAST *e,
     const std::unordered_map<std::string, ConstValue> &constEnv,
@@ -625,6 +683,8 @@ OptVal<ConstValue> FrontendLowerer::evalConstExpr(
   }
   case ExprAST::Kind::StructLit:
     return evalConstStructLit(e, constEnv, modEnv);
+  case ExprAST::Kind::Concat:
+    return evalConstConcatExpr(e, constEnv, modEnv);
   case ExprAST::Kind::MemberAccess: {
     if (e->children.empty())
       return OptVal<ConstValue>{};
@@ -633,22 +693,7 @@ OptVal<ConstValue> FrontendLowerer::evalConstExpr(
                 : OptVal<ConstValue>{};
   }
   case ExprAST::Kind::Replicate:
-    if (e->children.size() == 2 &&
-        e->children[0]->kind == ExprAST::Kind::Ident &&
-        structs_.count(e->children[0]->name) &&
-        e->children[1]->kind == ExprAST::Kind::Ident) {
-      ExprAST synth;
-      synth.kind = ExprAST::Kind::StructLit;
-      synth.name = e->children[0]->name;
-      synth.loc = e->loc;
-      CallArgAST fa;
-      fa.paramName = e->children[1]->name;
-      fa.loc = e->children[1]->loc;
-      fa.expr = cloneExprBasic(e->children[1].get());
-      synth.callArgs.push_back(std::move(fa));
-      return evalConstStructLit(&synth, constEnv, modEnv);
-    }
-    return OptVal<ConstValue>{};
+    return evalConstReplicateExpr(e, constEnv, modEnv);
   case ExprAST::Kind::WidthOf:
   case ExprAST::Kind::Clog2:
     return evalConstTypeQuery(e, constEnv, modEnv);
@@ -2123,6 +2168,59 @@ void FrontendLowerer::forwardStructVarDeclInto(
   out.push_back(std::move(dst));
 }
 
+const ExprAST *FrontendLowerer::resolveTypedVarInitExpr(
+    const StructVarItemAST &v, const SigType &targetType,
+    std::unique_ptr<ExprAST> &scratchOut) {
+  scratchOut.reset();
+  if (!v.hasInit)
+    return nullptr;
+  if (v.initExpr)
+    return v.initExpr.get();
+  if (!v.hasMemberInitList || v.initVals.empty())
+    return nullptr;
+
+  if (targetType.kind == SigType::Kind::Struct) {
+    auto sit = structs_.find(targetType.typeName);
+    if (sit == structs_.end())
+      return nullptr;
+    const auto &fields = sit->second.fields;
+    addReq("NSX-1.5-024");
+    if (v.initVals.size() != fields.size()) {
+      addReq("NSX-1.5-025");
+      diag_.error("E4010", "sema", v.initLoc,
+                  "struct initializer element count does not match struct '" +
+                      targetType.typeName + "'");
+      return nullptr;
+    }
+    auto sl = std::make_unique<ExprAST>();
+    sl->kind = ExprAST::Kind::StructLit;
+    sl->name = targetType.typeName;
+    sl->loc = v.initLoc;
+    sl->callArgs.reserve(fields.size());
+    for (size_t i = 0; i < fields.size(); ++i) {
+      CallArgAST ca;
+      ca.paramName = fields[i].name;
+      ca.loc = v.initVals[i] ? v.initVals[i]->loc : v.initLoc;
+      ca.expr = cloneExprBasic(v.initVals[i].get());
+      sl->callArgs.push_back(std::move(ca));
+    }
+    scratchOut = std::move(sl);
+    return scratchOut.get();
+  }
+
+  addReq("EBNF-049");
+  addReq("EBNF-082");
+  addReq("NSX-3.4-006");
+  auto cat = std::make_unique<ExprAST>();
+  cat->kind = ExprAST::Kind::Concat;
+  cat->loc = v.initLoc;
+  cat->children.reserve(v.initVals.size());
+  for (const auto &iv : v.initVals)
+    cat->children.push_back(cloneExprBasic(iv.get()));
+  scratchOut = std::move(cat);
+  return scratchOut.get();
+}
+
 void FrontendLowerer::lowerTypedRegVarsInto(const StructVarDeclAST &svd,
                                                const SigType &targetType,
                                                ModuleLoweringEnv &env,
@@ -2142,13 +2240,15 @@ void FrontendLowerer::lowerTypedRegVarsInto(const StructVarDeclAST &svd,
     rd.sig.hasExplicitWidth = (resolvedW != 1U);
     rd.sig.width = static_cast<int64_t>(resolvedW);
     rd.sig.widthLoc = v.loc;
-    if (v.hasInit && v.initExpr) {
-      auto li = lowerExpr(v.initExpr.get(), env);
+    std::unique_ptr<ExprAST> synthInit;
+    if (const ExprAST *ie =
+            resolveTypedVarInitExpr(v, targetType, synthInit)) {
+      auto li = lowerExpr(ie, env);
       checkTypeCompatibility(targetType, li.type, v.initLoc,
                              "in initializer of '" + v.name + "'");
       rd.hasInit = true;
       rd.initLoc = v.initLoc;
-      if (auto cv = evalConstExpr(v.initExpr.get(), env.consts))
+      if (auto cv = evalConstExpr(ie, env.consts, &env))
         rd.initExpr = makeBitsLitExpr(resolvedW, cv->intVal, v.initLoc);
       else
         rd.initExpr = std::move(li.expr);
@@ -2171,6 +2271,8 @@ void FrontendLowerer::lowerTypedWireOrVarInto(
                       "'");
     }
     env.sigs[v.name] = targetType;
+    if (svd.isVariable && targetType.kind == SigType::Kind::Struct)
+      env.flatStructVars.insert(v.name);
     SignalDeclAST sd;
     sd.name = v.name;
     sd.loc = v.loc;
@@ -2178,20 +2280,24 @@ void FrontendLowerer::lowerTypedWireOrVarInto(
     sd.width = static_cast<int64_t>(resolvedW);
     sd.widthLoc = v.loc;
     outDecl.wires.push_back(std::move(sd));
-    if (svd.isVariable && v.hasInit && v.initExpr) {
-      auto li = lowerExpr(v.initExpr.get(), env);
-      checkTypeCompatibility(targetType, li.type, v.initLoc,
-                             "in initializer of variable '" + v.name + "'");
-      auto asn = std::make_unique<StmtAST>();
-      asn->kind = StmtAST::Kind::Assign;
-      asn->loc = v.initLoc;
-      asn->lhsName = v.name;
-      asn->lhsLoc = v.loc;
-      asn->lhsExpr = makeIdentExpr(v.name, v.loc);
-      asn->opLoc = v.initLoc;
-      asn->isSync = false;
-      asn->rhs = std::move(li.expr);
-      varInitAssigns.push_back(std::move(asn));
+    if (svd.isVariable) {
+      std::unique_ptr<ExprAST> synthInit;
+      if (const ExprAST *ie =
+              resolveTypedVarInitExpr(v, targetType, synthInit)) {
+        auto li = lowerExpr(ie, env);
+        checkTypeCompatibility(targetType, li.type, v.initLoc,
+                               "in initializer of variable '" + v.name + "'");
+        auto asn = std::make_unique<StmtAST>();
+        asn->kind = StmtAST::Kind::Assign;
+        asn->loc = v.initLoc;
+        asn->lhsName = v.name;
+        asn->lhsLoc = v.loc;
+        asn->lhsExpr = makeIdentExpr(v.name, v.loc);
+        asn->opLoc = v.initLoc;
+        asn->isSync = false;
+        asn->rhs = std::move(li.expr);
+        varInitAssigns.push_back(std::move(asn));
+      }
     }
   }
 }

@@ -1136,11 +1136,12 @@ void Parser::parseTypedVarDeclarators(StructVarDeclAST &svd,
     expect(TokKind::KwWire, "expected 'wire', 'reg', or 'variable'");
   }
   bool allowInit = svd.isReg || svd.isVariable;
-  StructVarItemAST first = parseOneStructVarItem(allowInit);
+  bool allowMemberList = !svd.hasPrefixWidth;
+  StructVarItemAST first = parseOneStructVarItem(allowInit, allowMemberList);
   bool hadInvalid = (first.name == "<invalid>");
   svd.vars.push_back(std::move(first));
   while (match(TokKind::Comma)) {
-    StructVarItemAST next = parseOneStructVarItem(allowInit);
+    StructVarItemAST next = parseOneStructVarItem(allowInit, allowMemberList);
     if (next.name == "<invalid>")
       hadInvalid = true;
     svd.vars.push_back(std::move(next));
