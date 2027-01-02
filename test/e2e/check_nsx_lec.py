@@ -610,6 +610,61 @@ def check_mode_b_lean_backend(
         assert p_lean_bad.returncode == 1
         assert json.loads(p_lean_bad.stdout)["status"] == "NOT_EQUIVALENT"
 
+    # 多分岐動的 MUX（firtool -O2 で casez へ展開、2次元 packed array 非生成）が SMT / Lean 両バックエンドで PROVED となることを確認する。
+    mux_nsx = work / "multiway_mux_lec.nsx"
+    mux_nsx.write_text(
+        "declare MultiwayMuxLec {\n"
+        "    input off[2], fn[3], word[32];\n"
+        "    output lane[8], res[32];\n"
+        "}\n"
+        "module MultiwayMuxLec {\n"
+        "    wire b[8];\n"
+        "    b = if (off == 2'd0) word[7:0]\n"
+        "        else if (off == 2'd1) word[15:8]\n"
+        "        else if (off == 2'd2) word[23:16]\n"
+        "        else word[31:24];\n"
+        "    lane = b;\n"
+        "    res = if (fn == 3'd0) (word + {24'd0, b})\n"
+        "          else if (fn == 3'd1) (word - {24'd0, b})\n"
+        "          else if (fn == 3'd2) (word ^ {24'd0, b})\n"
+        "          else if (fn == 3'd3) (word | {24'd0, b})\n"
+        "          else if (fn == 3'd4) (word & {24'd0, b})\n"
+        "          else if (fn == 3'd5) {b, word[23:0]}\n"
+        "          else if (fn == 3'd6) {word[23:0], b}\n"
+        "          else ~word;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    mux_sv = work / "multiway_mux_lec.sv"
+    c_mux = subprocess.run(
+        [str(nsxc_bin), "-O2", "--output", str(mux_sv), str(mux_nsx)],
+        cwd=work,
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert c_mux.returncode == 0, c_mux.stderr
+    assert "][7:0]" not in mux_sv.read_text(encoding="utf-8")
+
+    p_mux_smt = run_lec(
+        nsx_bin,
+        ["--codegen", "--backend", "smt", "-O2", "--json", str(mux_nsx)],
+        cwd=work,
+        env=base_env,
+    )
+    assert p_mux_smt.returncode == 0, f"SMT codegen LEC failed:\n{p_mux_smt.stderr}\n{p_mux_smt.stdout}"
+    assert json.loads(p_mux_smt.stdout)["status"] == "PROVED"
+
+    if tv_cand.is_file() and has_lake:
+        p_mux_lean = run_lec(
+            nsx_bin,
+            ["--codegen", "--backend", "lean", "--nsx-tv", str(tv_cand), "-O2", "--json", str(mux_nsx)],
+            cwd=work,
+            env=base_env,
+        )
+        assert p_mux_lean.returncode == 0, f"Lean codegen LEC failed:\n{p_mux_lean.stderr}\n{p_mux_lean.stdout}"
+        assert json.loads(p_mux_lean.stdout)["status"] == "PROVED"
+
 
 def resolve_firtool(explicit_ft: str | None, nsxc_bin: Path) -> str | None:
     if explicit_ft:
