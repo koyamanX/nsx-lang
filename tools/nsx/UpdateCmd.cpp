@@ -107,7 +107,7 @@ bool parseDecimalUint(std::string_view s, uint64_t &valOut) {
     auto digit = static_cast<uint64_t>(c - '0');
     if (acc > (UINT64_MAX - digit) / 10U)
       return false;
-    acc = acc * 10U + digit;
+    acc = (acc * 10U) + digit;
   }
   valOut = acc;
   return true;
@@ -325,7 +325,7 @@ bool detectHostPlatform(UpdatePlatform &platOut, std::string &errOut) {
     return true;
   }
 
-#if defined(__linux__)
+#ifdef __linux__
   platOut.os = "linux";
 #elif defined(__APPLE__)
   platOut.os = "macos";
