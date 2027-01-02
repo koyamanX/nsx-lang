@@ -58,7 +58,10 @@ export default defineConfig({
   srcExclude: showV1_1Docs
     ? []
     : ['**/tutorial/riscv/**', '**/patterns/**', '**/stdlib/**'],
-  head: [['script', {}, buildAutoLocaleHeadScript(pagesBase)]],
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: `${pagesBase}favicon.svg` }],
+    ['script', {}, buildAutoLocaleHeadScript(pagesBase)],
+  ],
   locales: buildLocalesConfig(docVersionRaw, process.env.NSX_DOC_VERSIONS),
   vite: {
     define: {

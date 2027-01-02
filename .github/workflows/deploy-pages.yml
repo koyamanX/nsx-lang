@@ -51,7 +51,7 @@ on:
   workflow_dispatch:
     inputs:
       base_path:
-        description: 'Pages URL base prefix override (defaults to /<repo>/; use / for custom root domains)'
+        description: 'Pages URL base prefix override (defaults to / for nsx-lang.org; use /nsx-lang/ for project subpath)'
         required: false
         default: ''
         type: string
@@ -75,11 +75,10 @@ jobs:
           target: web
       - name: Build unified Pages bundle and run Playwright E2E check
         env:
-          REPO_FULL: ${{ github.repository }}
           INPUT_BASE_PATH: ${{ inputs.base_path }}
         run: |
           set -euo pipefail
-          DEFAULT_BASE="/${REPO_FULL#*/}/"
+          DEFAULT_BASE="/"
           export PAGES_BASE="${INPUT_BASE_PATH:-${DEFAULT_BASE}}"
           ./scripts/ci_docker_run.sh bash -ec '
             python3 scripts/build_pages_site.py \

@@ -7,8 +7,8 @@
 
 従来の「レジスタ主体」から **「動作主体」の単相同期設計** へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。
 
-- **公式ドキュメント & チュートリアル**: https://koyamanx.github.io/nsx-lang/ （ソース: [docs/](docs/)）
-- **ゼロインストール NSX Web Studio**: https://koyamanx.github.io/nsx-lang/studio/ （ソース: [web/](web/)）
+- **公式ドキュメント & チュートリアル**: https://nsx-lang.org/ （ソース: [docs/](docs/)）
+- **ゼロインストール NSX Web Studio**: https://nsx-lang.org/studio/ （ソース: [web/](web/)）
 - **仕様・設計文書**: [NSX言語仕様](specs/nsx-language-specification.md)・[CLI仕様](specs/cli.md)・[JSON出力スキーマ仕様](specs/json-schemas.md)・[標準ライブラリ nsx-std 1.0](stdlib/README.md)・[互換性ガイド](specs/COMPATIBILITY_GUIDE.md)・[検証アーキテクチャ](specs/verification-architecture.md)
 
 ## 主な特徴

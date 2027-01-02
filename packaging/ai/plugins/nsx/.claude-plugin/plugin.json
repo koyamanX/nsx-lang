@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "license": "Apache-2.0",
   "description": "NSX Hardware Description Language MCP server (nsx mcp) and RTL design skill (nsx-design)",
-  "homepage": "https://koyamanx.github.io/nsx-lang/",
+  "homepage": "https://nsx-lang.org/",
   "repository": "https://github.com/koyamanX/nsx-lang",
   "mcpServers": {
     "nsx": {
