@@ -19,7 +19,10 @@ if str(SPECS_TOOLS) not in sys.path:
     sys.path.insert(0, str(SPECS_TOOLS))
 
 from check import discover, events_match, matches, read_case  # noqa: E402
-from nsx_adapter_common import write_request_workspace  # noqa: E402
+from nsx_adapter_common import (  # noqa: E402
+    collect_file_package_flags,
+    write_request_workspace,
+)
 
 
 def run_sim_bin(
@@ -1758,6 +1761,7 @@ def _run_one_compliance_case(exe: Path, case_path: Path) -> str | None:
         ]
         for flag, val in (
             ("--top", req.get("top")),
+            ("--edition", cfg.get("edition")),
             ("--clock-edge", cfg.get("clock_edge")),
             ("-I", req.get("source_dir")),
         ):
@@ -1784,6 +1788,8 @@ def _run_one_compliance_case(exe: Path, case_path: Path) -> str | None:
         else:
             cmd.append("--check")
 
+        # 複数パッケージ適合試験の EXTRA-SOURCE 名から --file-package を付与する
+        cmd += collect_file_package_flags(req, tmp, src_path)
         cmd.append(str(src_path))
         for extra in req.get("extra_sources", []):
             cmd.append(str(tmp / extra))

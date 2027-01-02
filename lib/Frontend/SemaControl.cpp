@@ -587,6 +587,7 @@ void ModuleElaborator::recordProcFormalArgWrites(
         gs.conds = condStack;
         gs.pathKey = pathKey;
         gs.dead = isDeadBranch;
+        gs.isProcFormalWrite = true;
         gs.rhs = argE;
         gs.rhsScopeId = scopeId;
         gs.loc = callE->loc;
@@ -603,6 +604,7 @@ void ModuleElaborator::recordProcFormalArgWrites(
       gs.conds = condStack;
       gs.pathKey = pathKey;
       gs.dead = isDeadBranch;
+      gs.isProcFormalWrite = true;
       gs.rhs = argE;
       gs.rhsScopeId = scopeId;
       gs.loc = callE->loc;

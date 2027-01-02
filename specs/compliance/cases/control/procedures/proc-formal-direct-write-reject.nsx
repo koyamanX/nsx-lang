@@ -1,0 +1,27 @@
+// SPEC: NSX-8.11-001
+// EDITION: 1.1
+// TOP: ProcFormalDirectWriteReject
+// EXPECT: reject
+// DIAG-SUBSET: E4012
+
+declare ProcFormalDirectWriteReject {
+    input go;
+    input din[8];
+    output q[8];
+}
+
+module ProcFormalDirectWriteReject {
+    reg arg_r[8] = 8'd0;
+    proc_name WORK(arg_r);
+
+    if (go & (~WORK)) {
+        WORK(din);
+    }
+
+    proc WORK {
+        arg_r := arg_r + 8'd1;
+        finish();
+    }
+
+    q = arg_r;
+}

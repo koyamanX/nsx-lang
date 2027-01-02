@@ -215,8 +215,8 @@ bool loadManifestForMcp(const fs::path &searchStartDir,
   if (!findAndLoadManifest(prepOut.manifest, errOut))
     return false;
   if (!resolveBuildPlan(prepOut.manifest, prepOut.plan, errOut) ||
-      !applyManifestCircuitOptions(prepOut.manifest.options, prepOut.feOpts,
-                                   errOut)) {
+      !applyManifestPlanEditions(prepOut.manifest, prepOut.plan, prepOut.feOpts,
+                                 errOut)) {
     return false;
   }
   prepOut.usedManifest = true;

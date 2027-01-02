@@ -49,6 +49,7 @@ def test_nsx_new_and_build(nsx: Path, nsxc: Path) -> None:
         assert not (proj / "src" / "main.nsl").exists(), "src/main.nsl must not be created by default"
         toml_txt = toml_p.read_text(encoding="utf-8")
         assert 'name = "counter"' in toml_txt, toml_txt
+        assert 'edition = "1.1"' in toml_txt, toml_txt
         assert 'sources = ["src/main.nsx"]' in toml_txt, toml_txt
 
         fc = _run([str(nsx), "fmt", "--check"], cwd=proj)
@@ -238,13 +239,14 @@ def test_fmt_corpus_idempotence(nsx: Path, nsxc: Path) -> None:
         txt = p.read_text(encoding="utf-8")
         if "// EXPECT: accept" not in txt or "// EXTRA-SOURCE:" in txt or "#include" in txt:
             continue
+        edition = "1.1" if "// EDITION: 1.1" in txt else "1.0"
         # Strip runner directive lines just like check.py would before compiling directly
         stripped = "\n".join(
             ln for ln in txt.splitlines()
             if not any(
                 ln.lstrip().startswith(f"// {k}:")
                 for k in (
-                    "SPEC", "EXPECT", "TOP", "RESET", "RESET-MODE", "TARGET",
+                    "SPEC", "EXPECT", "TOP", "RESET", "RESET-MODE", "TARGET", "EDITION",
                     "CLOCK-NAME", "RESET-NAME", "CLOCK-PERIOD-NS", "FIRST-EDGE-NS",
                     "TICK", "RESET-ON", "RESET-OFF", "DRIVE", "SAMPLE", "CHECK",
                     "CHECK-PORTS", "CHECK-EVENTS", "CHECK-DETAIL", "NO-DIAGNOSTIC-AT",
@@ -255,15 +257,15 @@ def test_fmt_corpus_idempotence(nsx: Path, nsxc: Path) -> None:
         # Pick representative diversity across subdirs (~60 cases)
         subdir = p.relative_to(CASES_DIR).parts[0]
         if sum(1 for c in candidates if c[0] == subdir) < 10:
-            candidates.append((subdir, p.name, stripped))
+            candidates.append((subdir, p.name, stripped, edition))
 
     assert len(candidates) >= 50, f"Expected >=50 diverse corpus cases, got {len(candidates)}"
     with tempfile.TemporaryDirectory(prefix="nsx_cli_corpus_") as tmp:
-        for idx, (_, name, body) in enumerate(candidates):
+        for idx, (_, name, body, edition) in enumerate(candidates):
             proj = Path(tmp) / f"c_{idx}"
             proj.mkdir()
             (proj / "nsx.toml").write_text(
-                f'[package]\nname = "c_{idx}"\n[build]\nsources = ["{name}"]\n',
+                f'[package]\nname = "c_{idx}"\nedition = "{edition}"\n[build]\nsources = ["{name}"]\n',
                 encoding="utf-8",
                 newline="\n",
             )
@@ -278,7 +280,7 @@ def test_fmt_corpus_idempotence(nsx: Path, nsxc: Path) -> None:
             assert r2.returncode == 0, f"non-idempotent on {name}:\n{after1}\nstderr={r2.stderr}"
 
             # Skip TARGET: synth-only/diag nuances by running nsxc --check
-            ck = _run([str(nsxc), "--check", str(src)], cwd=proj)
+            ck = _run([str(nsxc), "--edition", edition, "--check", str(src)], cwd=proj)
             assert ck.returncode == 0, f"formatted corpus case {name} failed nsxc --check: {ck.stderr}\n{after1}"
 
 
@@ -2497,7 +2499,11 @@ def test_nsx_mcp_server_and_tools(nsx: Path, nsxc: Path) -> None:
             "nsx_test", "nsx_diagram", "nsx_ppa",
         }
         spec_sc = by_id[4]["result"]["structuredContent"]
-        assert spec_sc["catalog_total"] == 898 and spec_sc["items"][0]["id"] == "CLI-1.9-001"
+        expected_catalog_total = sum(
+            len(re.findall(r'<a id="((?:nsx|ebnf|cli)-[^"]+)"></a>', (REPO_ROOT / "specs" / doc).read_text(encoding="utf-8")))
+            for doc in ("nsx-language-specification.md", "COMPATIBILITY_GUIDE.md", "cli.md")
+        )
+        assert spec_sc["catalog_total"] == expected_catalog_total and spec_sc["items"][0]["id"] == "CLI-1.9-001"
         assert by_id[5]["result"]["isError"] is False and by_id[5]["result"]["structuredContent"]["passed"] is True
         # CLI-1.0-007: nsx.toml が存在しないディレクトリで入力省略時は isError: true で報告する。
         assert by_id[6]["result"]["isError"] is True
@@ -2514,6 +2520,140 @@ def test_nsx_mcp_server_and_tools(nsx: Path, nsxc: Path) -> None:
         assert len(cl_payload) == cl_len and hdr_end + 4 + cl_len == len(raw_out)
         cl_msg = json.loads(cl_payload.decode("utf-8"))
         assert cl_msg["id"] == 11 and "flowchart" in cl_msg["result"]["structuredContent"]["diagram"]
+
+
+def test_edition_1_1_emit_nsl_and_mixed_deps(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.0-010, CLI-1.1-005, CLI-2.0-013, CLI-2.0-014: Edition 1.1 flags, mixed-edition deps, and --emit-nsl."""
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_emit_nsl_") as tmp:
+        root = Path(tmp)
+        env = os.environ.copy()
+        env["NSXC"] = str(nsxc)
+
+        modern_src = root / "alu.nsx"
+        modern_src.write_text(
+            "#[encoding(onehot)]\n"
+            "enum Op {\n"
+            "    Add,\n"
+            "    Sub,\n"
+            "    Xor,\n"
+            "}\n\n"
+            "const W = 8;\n\n"
+            "declare Alu {\n"
+            "    input Op op;\n"
+            "    input a[W], b[W];\n"
+            "    output y[W];\n"
+            "}\n\n"
+            "module Alu {\n"
+            "    #[exhaustive]\n"
+            "    y = match (op) {\n"
+            "        Op::Add: a + b,\n"
+            "        Op::Sub: a - b,\n"
+            "        Op::Xor: a ^ b,\n"
+            "        _: 8'd0,\n"
+            "    };\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        # CLI-2.0-013: default edition 1.0 rejects Edition 1.1 syntax; --edition 1.1 / --edition=1.1 accepts; invalid rejected
+        assert _run([str(nsxc), "--check", str(modern_src)]).returncode != 0
+        assert _run([str(nsxc), "--edition", "1.0", "--check", str(modern_src)]).returncode != 0
+        assert _run([str(nsxc), "--edition", "1.1", "--check", str(modern_src)]).returncode == 0
+        assert _run([str(nsxc), "--edition=1.1", "--check", str(modern_src)]).returncode == 0
+        bad_ed = _run([str(nsxc), "--edition", "2.0", "--check", str(modern_src)])
+        assert bad_ed.returncode != 0 and bad_ed.stderr.strip()
+
+        # CLI-2.0-014: --emit-nsl FILE, --emit-nsl=FILE, stdout '-', -E conflict, path collision, pure NSL + LEC
+        out_nsl = root / "alu.nsl"
+        r_nsl = _run([str(nsxc), "--edition", "1.1", "--emit-nsl", str(out_nsl), str(modern_src)])
+        assert r_nsl.returncode == 0 and out_nsl.is_file(), r_nsl.stderr
+        r_stdout = _run([str(nsxc), "--edition=1.1", "--emit-nsl=-", str(modern_src)])
+        assert r_stdout.returncode == 0 and r_stdout.stdout == out_nsl.read_text(encoding="utf-8")
+        # -E + --emit-nsl must fail
+        assert _run([str(nsxc), "-E", "--edition", "1.1", "--emit-nsl", str(root / "bad.nsl"), str(modern_src)]).returncode != 0
+        # Output path collision with input file or --output must fail without clobbering input
+        orig_txt = modern_src.read_text(encoding="utf-8")
+        assert _run([str(nsxc), "--edition", "1.1", "--emit-nsl", str(modern_src), str(modern_src)]).returncode != 0
+        assert modern_src.read_text(encoding="utf-8") == orig_txt
+        same_out = root / "same.out"
+        assert _run([str(nsxc), "--edition", "1.1", "--output", str(same_out), "--emit-nsl", str(same_out), str(modern_src)]).returncode != 0
+        # Pure NSL compiles under --compat=nsl (Edition 1.0) and proves equivalent via nsx lec --prove
+        assert _run([str(nsxc), "--compat=nsl", "--check", str(out_nsl)]).returncode == 0
+        lec_r = _run([str(nsx), "lec", "--edition", "1.1", "--rhs-compat", "nsl", "--prove", str(modern_src), str(out_nsl)], env=env)
+        assert lec_r.returncode == 0, lec_r.stderr
+
+        # CLI-1.0-010 & CLI-1.1-005: Mixed-edition dependency graph (1.0 dep using 'match' as identifier + 1.1 root)
+        legacy_dep = root / "legacy_dep"
+        (legacy_dep / "src").mkdir(parents=True)
+        (legacy_dep / "nsx.toml").write_text(
+            '[package]\nname = "legacy_dep"\nedition = "1.0"\n[build]\nsources = ["src/legacy.nsx"]\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        # 'match', 'in', and 'pub' are valid user identifiers in Edition 1.0, proving per-package independent edition!
+        (legacy_dep / "src" / "legacy.nsx").write_text(
+            "declare LegacyCmp {\n"
+            "    input lhs[8], ref_v[8];\n"
+            "    output eq;\n"
+            "}\n"
+            "module LegacyCmp {\n"
+            "    wire in[8];\n"
+            "    wire match;\n"
+            "    wire pub;\n"
+            "    in = lhs;\n"
+            "    match = (in == ref_v);\n"
+            "    pub = match;\n"
+            "    eq = pub;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        modern_app = root / "modern_app"
+        (modern_app / "src").mkdir(parents=True)
+        (modern_app / "nsx.toml").write_text(
+            '[package]\nname = "modern_app"\nedition = "1.1"\n'
+            '[build]\nsources = ["src/top.nsx"]\ntop = "ModernTop"\n'
+            '[dependencies]\nlegacy_dep = { path = "../legacy_dep" }\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (modern_app / "src" / "top.nsx").write_text(
+            "import legacy_dep::LegacyCmp;\n"
+            "enum Sel { Zero, Pass }\n"
+            "declare ModernTop {\n"
+            "    input Sel s;\n"
+            "    input x[8];\n"
+            "    output hit;\n"
+            "}\n"
+            "module ModernTop {\n"
+            "    LegacyCmp cmp;\n"
+            "    wire chosen[8];\n"
+            "    chosen = match (s) {\n"
+            "        Sel::Pass: x,\n"
+            "        _: 8'd0,\n"
+            "    };\n"
+            "    cmp.lhs = chosen;\n"
+            "    cmp.ref_v = 8'hA5;\n"
+            "    hit = cmp.eq;\n"
+            "}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        assert _run([str(nsx), "check"], cwd=modern_app, env=env).returncode == 0
+        assert _run([str(nsx), "lint", "--deny-warnings"], cwd=modern_app, env=env).returncode == 0
+        b_def = _run([str(nsx), "build", "--emit-nsl"], cwd=modern_app, env=env)
+        assert b_def.returncode == 0, b_def.stderr
+        default_nsl = modern_app / "target" / "modern_app.nsl"
+        assert default_nsl.is_file() and (modern_app / "target" / "modern_app.sv").is_file()
+        assert _run([str(nsxc), "--compat=nsl", "--check", str(default_nsl)]).returncode == 0
+
+        custom_nsl = root / "custom_out.nsl"
+        b_cust = _run([str(nsx), "build", f"--emit-nsl={custom_nsl}"], cwd=modern_app, env=env)
+        assert b_cust.returncode == 0 and custom_nsl.is_file(), b_cust.stderr
+        assert custom_nsl.read_text(encoding="utf-8") == default_nsl.read_text(encoding="utf-8")
 
 
 CLI_CASES = [
@@ -2663,6 +2803,14 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003",
         ],
         test_nsx_mcp_server_and_tools,
+    ),
+    (
+        "edition_1_1_emit_nsl_and_mixed_deps",
+        [
+            "CLI-1.0-010", "CLI-1.1-005", "CLI-2.0-013", "CLI-2.0-014",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003", "CLI-3.0-004",
+        ],
+        test_edition_1_1_emit_nsl_and_mixed_deps,
     ),
 ]
 

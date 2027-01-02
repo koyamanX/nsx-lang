@@ -1,0 +1,55 @@
+// SPEC: NSX-8.11-001
+// EDITION: 1.1
+// TOP: ProcFormalValid
+// EXPECT: accept
+// DRIVE: go=0 seed=0
+// RESET-ON:
+// TICK:
+// RESET-OFF:
+// DRIVE: go=1 seed=5
+// TICK:
+// SAMPLE: out_val busy
+// CHECK: out_val=0 busy=1
+// DRIVE: go=0
+// TICK:
+// SAMPLE: out_val busy
+// CHECK: out_val=0 busy=1
+// TICK:
+// SAMPLE: out_val busy
+// CHECK: out_val=6 busy=0
+
+struct PipeArg {
+    tag[4];
+    val[8];
+};
+
+declare ProcFormalValid {
+    input go;
+    input seed[8];
+    output out_val[8];
+    output busy;
+}
+
+module ProcFormalValid {
+    reg arg_r[8] = 8'd0;
+    PipeArg reg pkt_r = PipeArg'(0);
+    reg out_r[8] = 8'd0;
+    proc_name STEP1(arg_r);
+    proc_name STEP2(pkt_r);
+
+    if (go & (~STEP1) & (~STEP2)) {
+        STEP1(seed);
+    }
+
+    proc STEP1 {
+        STEP2(PipeArg { tag = arg_r[3 : 0], val = arg_r + 8'd1 });
+    }
+
+    proc STEP2 {
+        out_r := pkt_r.val;
+        finish();
+    }
+
+    out_val = out_r;
+    busy = STEP1 | STEP2;
+}

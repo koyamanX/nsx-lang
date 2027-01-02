@@ -75,10 +75,21 @@ export function buildVersionSwitcherNav(
     tag: 'v1.0.0',
   };
   const current = parseSemverIgnoringBuild(currentRaw) ?? fallback;
-  const candidates = [
-    currentRaw,
-    ...(extraVersionsRaw ? extraVersionsRaw.split(',') : []),
-  ];
+  const subPath = localePrefix === '/' ? '' : localePrefix.replace(/^\/+/, '');
+  const trimmedExtra = (extraVersionsRaw ?? '').trim();
+  if (!trimmedExtra) {
+    const items: DefaultTheme.NavItemWithLink[] = [
+      { text: current.tag, link: localePrefix },
+    ];
+    if (isAtLeastV1_1(current.tag)) {
+      items.push({
+        text: 'v1.0.0',
+        link: 'https://github.com/nsx-lang/nsx-lang/releases/tag/v1.0.0',
+      });
+    }
+    return { text: current.tag, items };
+  }
+  const candidates = [currentRaw, ...trimmedExtra.split(',')];
   const byTag = new Map<string, NormalizedSemver>([[current.tag, current]]);
   for (const cand of candidates) {
     const parsed = parseSemverIgnoringBuild(cand);
@@ -87,24 +98,31 @@ export function buildVersionSwitcherNav(
     }
   }
   const sorted = [...byTag.values()].sort(compareSemverDesc);
-  const subPath = localePrefix === '/' ? '' : localePrefix.replace(/^\/+/, '');
   const rawBase = (process.env.NSX_PAGES_BASE ?? '/').trim();
   const normalizedBase =
     !rawBase || rawBase === '/'
       ? '/'
       : `/${rawBase.replace(/^\/+|\/+$/g, '')}/`;
-  const versionRootBase = normalizedBase.replace(/v\d+\.\d+\.\d+[^/]*\/$/, '');
+  const hasVersionBaseSuffix = /v\d+\.\d+\.\d+[^/]*\/$/.test(normalizedBase);
   return {
     text: current.tag,
-    items: sorted.map((ver) =>
-      ver.tag === current.tag
-        ? { text: ver.tag, link: localePrefix }
-        : {
-            text: ver.tag,
-            link: `${versionRootBase}${ver.tag}/${subPath}`,
-            target: '_self',
-          },
-    ),
+    items: sorted.map((ver) => {
+      if (ver.tag === current.tag) {
+        return { text: ver.tag, link: localePrefix };
+      }
+      if (hasVersionBaseSuffix) {
+        return {
+          text: ver.tag,
+          link: `../${ver.tag}/${subPath}`,
+          target: '_self',
+        };
+      }
+      return {
+        text: ver.tag,
+        link: `/${ver.tag}/${subPath}`,
+        target: '_self',
+      };
+    }),
   };
 }
 
@@ -126,11 +144,15 @@ interface LocaleTextPack {
   };
   tutorialTracks: {
     basics: string;
+    modernNsx: string;
     riscv: string;
   };
   sidebarIntro: { section: string; home: string };
   tutorials: [string, string, string, string, string, string];
+  modernNsxTutorials: [string, string, string];
+  riscvTutorials: [string, string, string, string, string];
   references: [string, string, string, string, string, string, string, string, string];
+  modernNsxReferenceTitle: string;
   wipLabel: string;
   communitySection: string;
   ui: {
@@ -157,6 +179,20 @@ const TUTORIAL_SLUGS = [
   '03-state-machines',
   '04-proc-and-seq',
   '05-formal-verification',
+] as const;
+
+const MODERN_NSX_TUTORIAL_SLUGS = [
+  '01-types-enums-and-match',
+  '02-const-func-and-arrays',
+  '03-generics-protocols-and-packages',
+] as const;
+
+const RISCV_TUTORIAL_SLUGS = [
+  'index',
+  '01-isa-and-alu',
+  '02-proc-pipeline',
+  '03-priv-csr-and-sv32-mmu',
+  '04-soc-verification-and-linux',
 ] as const;
 
 const REFERENCE_SLUGS = [
@@ -188,7 +224,11 @@ function buildLocaleSpecificConfig(
             text: pack.tutorialTracks.basics,
             link: `${p}/tutorial/00-hello-world`,
           },
-          { text: wip(pack.tutorialTracks.riscv), link: `${p}/tutorial/riscv/` },
+          {
+            text: pack.tutorialTracks.modernNsx,
+            link: `${p}/tutorial/modern-nsx/01-types-enums-and-match`,
+          },
+          { text: pack.tutorialTracks.riscv, link: `${p}/tutorial/riscv/` },
         ],
       }
     : {
@@ -203,7 +243,6 @@ function buildLocaleSpecificConfig(
     ...(showV1_1Docs
       ? [
           { text: pack.nav.patterns, link: `${p}/patterns/`, activeMatch: `${p}/patterns/` },
-          { text: pack.nav.stdlib, link: `${p}/stdlib/`, activeMatch: `${p}/stdlib/` },
         ]
       : []),
     { text: pack.nav.reference, link: `${p}/reference/`, activeMatch: `${p}/reference/` },
@@ -232,29 +271,47 @@ function buildLocaleSpecificConfig(
     ...(showV1_1Docs
       ? [
           {
+            text: `${pack.nav.tutorial}: ${pack.tutorialTracks.modernNsx}`,
+            collapsed: false,
+            items: MODERN_NSX_TUTORIAL_SLUGS.map((slug, idx) => ({
+              text: pack.modernNsxTutorials[idx]!,
+              link: `${p}/tutorial/modern-nsx/${slug}`,
+            })),
+          },
+          {
             text: `${pack.nav.tutorial}: ${pack.tutorialTracks.riscv}`,
             collapsed: false,
-            items: [
-              { text: wip(pack.tutorialTracks.riscv), link: `${p}/tutorial/riscv/` },
-            ],
+            items: RISCV_TUTORIAL_SLUGS.map((slug, idx) => ({
+              text: pack.riscvTutorials[idx]!,
+              link:
+                slug === 'index'
+                  ? `${p}/tutorial/riscv/`
+                  : `${p}/tutorial/riscv/${slug}`,
+            })),
           },
           {
             text: pack.nav.patterns,
             items: [{ text: wip(pack.nav.patterns), link: `${p}/patterns/` }],
-          },
-          {
-            text: pack.nav.stdlib,
-            items: [{ text: wip(pack.nav.stdlib), link: `${p}/stdlib/` }],
           },
         ]
       : []),
     {
       text: pack.nav.reference,
       collapsed: false,
-      items: REFERENCE_SLUGS.map((slug, idx) => ({
-        text: pack.references[idx]!,
-        link: slug === 'index' ? `${p}/reference/` : `${p}/reference/${slug}`,
-      })),
+      items: [
+        ...REFERENCE_SLUGS.map((slug, idx) => ({
+          text: pack.references[idx]!,
+          link: slug === 'index' ? `${p}/reference/` : `${p}/reference/${slug}`,
+        })),
+        ...(showV1_1Docs
+          ? [
+              {
+                text: pack.modernNsxReferenceTitle,
+                link: `${p}/reference/09-modern-nsx`,
+              },
+            ]
+          : []),
+      ],
     },
     {
       text: pack.nav.devGuide,
@@ -265,9 +322,9 @@ function buildLocaleSpecificConfig(
       items: [
         {
           text: 'GitHub Discussions',
-          link: 'https://github.com/koyamanX/nsx-lang/discussions',
+          link: 'https://github.com/nsx-lang/nsx-lang/discussions',
         },
-        { text: wip(pack.nav.contact), link: `${p}/contact/` },
+        { text: pack.nav.contact, link: `${p}/contact/` },
       ],
     },
   ];
@@ -315,6 +372,7 @@ const JA_PACK: LocaleTextPack = {
   },
   tutorialTracks: {
     basics: 'NSX 基礎',
+    modernNsx: 'モダン NSX',
     riscv: 'RISC-V',
   },
   sidebarIntro: { section: 'はじめに', home: 'NSX 概要・クイックスタート' },
@@ -325,6 +383,18 @@ const JA_PACK: LocaleTextPack = {
     '3. 状態機械 FSM（LED 点灯モード切替）',
     '4. 手続き proc と seq（発光パターン再生）',
     '5. SMT 形式検証（タイマと消灯の競合）',
+  ],
+  modernNsxTutorials: [
+    '1. 型安全な信号・enum・match（RGB デコーダ）',
+    '2. const func・const for と配列（PWM 調光バンク）',
+    '3. ジェネリクス・プロトコル・パッケージ',
+  ],
+  riscvTutorials: [
+    '0. NSX で作る RISC-V CPU と最小コア',
+    '1. 命令解読と ALU（enum・const func）',
+    '2. proc パイプラインと除算器',
+    '3. 特権モード・alt と仮想メモリ MMU',
+    '4. SoC 完成・形式証明と Linux 起動',
   ],
   references: [
     '1. 全体像・字句・プリプロセッサ・モジュールと端子',
@@ -337,6 +407,7 @@ const JA_PACK: LocaleTextPack = {
     '8. ツールチェーンと nsx.toml',
     '9. 診断コード・エラーコード一覧',
   ],
+  modernNsxReferenceTitle: '10. モダン NSX 言語拡張リファレンス',
   wipLabel: '準備中',
   communitySection: 'コミュニティ & お問い合わせ',
   ui: {
@@ -376,6 +447,7 @@ const EN_PACK: LocaleTextPack = {
   },
   tutorialTracks: {
     basics: 'NSX Basics',
+    modernNsx: 'Modern NSX',
     riscv: 'RISC-V',
   },
   sidebarIntro: { section: 'Getting Started', home: 'NSX Overview & Quickstart' },
@@ -386,6 +458,18 @@ const EN_PACK: LocaleTextPack = {
     '3. State Machines (LED Mode Switch)',
     '4. Procedures & seq (Blink Sequencer)',
     '5. SMT Proofs (Timer vs. Off Conflict)',
+  ],
+  modernNsxTutorials: [
+    '1. Typed Signals, enum & match (RGB Decoder)',
+    '2. const func, const for & Arrays (PWM Bank)',
+    '3. Generics, Protocols & Packages',
+  ],
+  riscvTutorials: [
+    '0. Building a RISC-V CPU & Minimal Core',
+    '1. Instruction Decode & ALU',
+    '2. proc Pipeline & Divider',
+    '3. Privilege Modes, alt & MMU',
+    '4. Complete SoC, Proof & Linux Boot',
   ],
   references: [
     '1. Overview, Lexicon, Modules & Ports',
@@ -398,6 +482,7 @@ const EN_PACK: LocaleTextPack = {
     '8. Toolchain CLI & nsx.toml',
     '9. Diagnostic & Error Codes',
   ],
+  modernNsxReferenceTitle: '10. Modern NSX Language Extensions',
   wipLabel: 'Coming Soon',
   communitySection: 'Community & Contact',
   ui: {
@@ -437,6 +522,7 @@ const ZH_PACK: LocaleTextPack = {
   },
   tutorialTracks: {
     basics: 'NSX 基础',
+    modernNsx: '现代 NSX',
     riscv: 'RISC-V',
   },
   sidebarIntro: { section: '快速入门', home: 'NSX 概览与快速开始' },
@@ -447,6 +533,18 @@ const ZH_PACK: LocaleTextPack = {
     '3. 有限状态机 FSM（点灯模式切换）',
     '4. 过程 proc 与 seq（闪烁序列播放）',
     '5. SMT 形式化验证（定时与关灯冲突）',
+  ],
+  modernNsxTutorials: [
+    '1. 类型安全信号、enum 与 match（RGB 解码器）',
+    '2. const func、const for 与数组（PWM 调光组）',
+    '3. 泛型、协议适配与多包管理',
+  ],
+  riscvTutorials: [
+    '0. 用 NSX 打造 RISC-V CPU 与最小核心',
+    '1. 指令译码与 ALU',
+    '2. proc 流水线与除法器',
+    '3. 特权模式、alt 与虚拟内存 MMU',
+    '4. 完成 SoC、形式化证明与 Linux 启动',
   ],
   references: [
     '1. 概览、词法、预处理、模块与端口',
@@ -459,6 +557,7 @@ const ZH_PACK: LocaleTextPack = {
     '8. 工具链 CLI 与 nsx.toml',
     '9. 诊断与错误代码参考',
   ],
+  modernNsxReferenceTitle: '10. 现代 NSX 语言扩展参考',
   wipLabel: '准备中',
   communitySection: '社区与联系我们',
   ui: {

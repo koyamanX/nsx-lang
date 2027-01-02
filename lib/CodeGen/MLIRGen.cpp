@@ -454,6 +454,25 @@ private:
     return circt::hw::ConstantOp::create(b_, loc, b_.getI1Type(), 0);
   }
 
+  mlir::Value buildBalancedOrTree(const std::vector<mlir::Value> &terms,
+                                  mlir::Location loc) {
+    if (terms.empty())
+      return {};
+    std::vector<mlir::Value> cur = terms;
+    while (cur.size() > 1) {
+      std::vector<mlir::Value> next;
+      next.reserve((cur.size() + 1) / 2);
+      for (size_t i = 0; i < cur.size(); i += 2) {
+        if (i + 1 < cur.size())
+          next.push_back(nsx::OrOp::create(b_, loc, cur[i], cur[i + 1]));
+        else
+          next.push_back(cur[i]);
+      }
+      cur = std::move(next);
+    }
+    return cur[0];
+  }
+
   mlir::Value buildPairwiseOrOfAnds(const std::vector<mlir::Value> &guards,
                                     mlir::Location loc) {
     mlir::Value conflictCond = {};
@@ -485,6 +504,21 @@ private:
     for (const auto &wr : r.writes) {
       guards.push_back(emitExpr(*wr.guard));
       vals.push_back(emitExpr(*wr.value));
+    }
+    if (mod_.config.target != CompileTarget::Sim && r.isProcFormalReg) {
+      // @req NSX-2.1-006
+      addCodegenReq("NSX-2.1-006");
+      mlir::Value zero = circt::hw::ConstantOp::create(b_, ctx.loc, ctx.ty, 0);
+      std::vector<mlir::Value> maskedVals;
+      maskedVals.reserve(r.writes.size());
+      for (size_t k = 0; k < r.writes.size(); ++k) {
+        maskedVals.push_back(
+            nsx::MuxOp::create(b_, ctx.loc, guards[k], vals[k], zero));
+      }
+      RegWriteDrive drive{};
+      drive.ce = buildBalancedOrTree(guards, ctx.loc);
+      drive.data = buildBalancedOrTree(maskedVals, ctx.loc);
+      return drive;
     }
     RegWriteDrive drive{};
     for (size_t k = r.writes.size(); k-- > 0;) {

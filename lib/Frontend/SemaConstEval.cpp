@@ -24,14 +24,13 @@ PureConstVal makePureBoolVal(bool b) {
   return PureConstVal{false, FeAPInt(256, b ? 1 : 0), 0.0};
 }
 
-std::optional<PureConstVal> makeFinitePureRealVal(double d) {
+PureConstOpt makeFinitePureRealVal(double d) {
   if (!std::isfinite(d))
     return std::nullopt;
   return PureConstVal{true, FeAPInt(256, 0), d};
 }
 
-std::optional<PureConstVal> evalPureIdentExpr(const ExprAST *e,
-                                              const PureParamMap *params) {
+PureConstOpt evalPureIdentExpr(const ExprAST *e, const PureParamMap *params) {
   if (!params)
     return std::nullopt;
   auto it = params->find(e->name);
@@ -49,8 +48,8 @@ bool isSupportedPureBuiltin(const std::string &bn) {
          bn == "_log10";
 }
 
-std::optional<PureConstVal>
-applyPureBuiltinCall(const std::string &bn, const std::vector<double> &args) {
+PureConstOpt applyPureBuiltinCall(const std::string &bn,
+                                  const std::vector<double> &args) {
   double d0 = args[0];
   if (bn == "_real")
     return makeFinitePureRealVal(d0);
@@ -73,8 +72,7 @@ applyPureBuiltinCall(const std::string &bn, const std::vector<double> &args) {
   return makePureIntVal(FeAPInt(256, widened, /*isSigned=*/true));
 }
 
-std::optional<PureConstVal> evalPureCallExpr(const ExprAST *e,
-                                             const PureParamMap *params) {
+PureConstOpt evalPureCallExpr(const ExprAST *e, const PureParamMap *params) {
   if (!e->callee || e->callee->kind != ExprAST::Kind::Ident)
     return std::nullopt;
   const std::string &bn = e->callee->name;
@@ -96,8 +94,7 @@ std::optional<PureConstVal> evalPureCallExpr(const ExprAST *e,
   return applyPureBuiltinCall(bn, args);
 }
 
-std::optional<PureConstVal> evalPureUnaryExpr(const ExprAST *e,
-                                              const PureParamMap *params) {
+PureConstOpt evalPureUnaryExpr(const ExprAST *e, const PureParamMap *params) {
   if (e->children.empty())
     return std::nullopt;
   auto s = evalPureConstExpr(e->children[0].get(), params);
@@ -117,8 +114,7 @@ std::optional<PureConstVal> evalPureUnaryExpr(const ExprAST *e,
   return std::nullopt;
 }
 
-std::optional<PureConstVal> evalPureRealBinaryOp(BinaryOpKind op, double ld,
-                                                 double rd) {
+PureConstOpt evalPureRealBinaryOp(BinaryOpKind op, double ld, double rd) {
   switch (op) {
   case BinaryOpKind::Add:
     return makeFinitePureRealVal(ld + rd);
@@ -152,9 +148,8 @@ unsigned clampPureShiftAmount(const FeAPInt &ri) {
                                  : static_cast<unsigned>(ri.getZExtValue());
 }
 
-std::optional<PureConstVal> evalPureIntBinaryOp(BinaryOpKind op,
-                                                const FeAPInt &li,
-                                                const FeAPInt &ri) {
+PureConstOpt evalPureIntBinaryOp(BinaryOpKind op, const FeAPInt &li,
+                                 const FeAPInt &ri) {
   switch (op) {
   case BinaryOpKind::Add:
     return makePureIntVal(li + ri);
@@ -204,13 +199,14 @@ std::optional<PureConstVal> evalPureIntBinaryOp(BinaryOpKind op,
   return std::nullopt;
 }
 
-std::optional<PureConstVal> evalPureBinaryExpr(const ExprAST *e,
-                                               const PureParamMap *params) {
+PureConstOpt evalPureBinaryExpr(const ExprAST *e, const PureParamMap *params) {
   if (e->children.size() < 2)
     return std::nullopt;
   auto l = evalPureConstExpr(e->children[0].get(), params);
+  if (!l)
+    return std::nullopt;
   auto r = evalPureConstExpr(e->children[1].get(), params);
-  if (!l || !r)
+  if (!r)
     return std::nullopt;
   if (l->isReal || r->isReal)
     return evalPureRealBinaryOp(e->binaryOp, pureConstToDouble(*l),
@@ -218,8 +214,7 @@ std::optional<PureConstVal> evalPureBinaryExpr(const ExprAST *e,
   return evalPureIntBinaryOp(e->binaryOp, l->intVal, r->intVal);
 }
 
-std::optional<PureConstVal> evalPureCondExpr(const ExprAST *e,
-                                             const PureParamMap *params) {
+PureConstOpt evalPureCondExpr(const ExprAST *e, const PureParamMap *params) {
   if (e->children.size() < 3)
     return std::nullopt;
   auto c = evalPureConstExpr(e->children[0].get(), params);
@@ -403,8 +398,7 @@ bool exprContainsStringLit(const ExprAST *e) {
   });
 }
 
-std::optional<PureConstVal> evalPureConstExpr(const ExprAST *e,
-                                              const PureParamMap *params) {
+PureConstOpt evalPureConstExpr(const ExprAST *e, const PureParamMap *params) {
   if (!e)
     return std::nullopt;
   switch (e->kind) {
@@ -433,8 +427,7 @@ std::optional<PureConstVal> evalPureConstExpr(const ExprAST *e,
 
 // @req NSX-2.2-009
 // @req NSX-2.3-029
-std::optional<FeAPInt> evalPureIntExpr(const ExprAST *e,
-                                           const PureParamMap *params) {
+PureIntOpt evalPureIntExpr(const ExprAST *e, const PureParamMap *params) {
   auto v = evalPureConstExpr(e, params);
   if (!v || v->isReal)
     return std::nullopt;
@@ -704,7 +697,7 @@ static bool signalEquiv(const SignalDeclAST &a, const SignalDeclAST &b,
     return true;
   if (!a.hasExplicitWidth || !b.hasExplicitWidth)
     return false;
-  auto getW = [&](const SignalDeclAST &s) -> std::optional<FeAPInt> {
+  auto getW = [&](const SignalDeclAST &s) -> PureIntOpt {
     if (s.widthExpr)
       return evalPureIntExpr(s.widthExpr.get(), &params);
     return FeAPInt(256, static_cast<uint64_t>(s.width), /*isSigned=*/true);

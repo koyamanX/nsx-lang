@@ -1,0 +1,23 @@
+enum Mode {
+    M0,
+    M1,
+    M2,
+}
+
+declare ExhaustiveFail {
+    input Mode m;
+    output y[8];
+}
+
+module ExhaustiveFail {
+    #[exhaustive]
+    y = match (m) {
+        Mode::M0: 8'd1,
+        Mode::M1: 8'd2,
+        _: 8'd0,
+    };
+}
+
+// SPEC: NSX-8.4-004
+// EDITION: 1.1
+// EXPECT: reject

@@ -168,9 +168,10 @@ def verify_keyword_synchronization(repo_root: Path) -> None:
 
 def verify_vscode_manifest_and_configs(repo_root: Path) -> None:
     vscode_dir = repo_root / "editors" / "vscode"
+    expected_ver = (repo_root / "VERSION").read_text(encoding="utf-8").strip()
     pkg = json.loads((vscode_dir / "package.json").read_text(encoding="utf-8"))
     assert pkg["name"] == "vscode-nsx"
-    assert pkg["version"] == "1.0.0"
+    assert pkg["version"] == expected_ver
     assert pkg["license"] == "Apache-2.0"
 
     bound_prop = pkg["contributes"]["configuration"]["properties"]["nsx.verify.bound"]

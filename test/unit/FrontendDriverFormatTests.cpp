@@ -5,14 +5,19 @@
 #include "nsx/Frontend/AST.h"
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/NSLEmit.h"
+#include "nsx/Frontend/Parser.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <system_error>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -425,6 +430,350 @@ bool testCompatNslRangeFor() {
   return true;
 }
 
+bool testExtendedFormatIdempotence(std::string &formattedOut) {
+  Manifest manifest;
+  std::string err;
+  CHECK(parseManifestToml(
+      "[package]\nname = \"pkg_ext\"\nedition = \"1.1\"\n"
+      "[build]\nsources = [\"src/a.nsx\"]\noptions = [\"--edition=1.1\"]\n",
+      manifest, err));
+  CHECK(manifest.packageEdition == "1.1");
+
+  const std::string messySrc =
+      "#[encoding(gray)]\n"
+      "enum   Phase{P0,P1,P2,P3}\n"
+      "const   W=4;\n"
+      "declare TopMod{input Phase p;input bit<W> a;output y[W];}\n"
+      "module TopMod{\n"
+      "bit<W> variable acc;\n"
+      "wire tmp[W];\n"
+      "acc=4'd0;\n"
+      "const for(i in 0..W){if(a[i]){acc=acc|(4'd1<<i);}}\n"
+      "tmp=acc;\n"
+      "#[exhaustive]\n"
+      "y=match(p,tmp){\n"
+      "(Phase::P0,4'b10?" "?):bit<W>'(2'd1),\n"
+      "(Phase::P0,0..=7|12..=15):4'd2,\n"
+      "(Phase::P1|Phase::P2|Phase::P3,0..=15):tmp,\n"
+      "_:4'd0,\n"
+      "};\n"
+      "}\n";
+  formattedOut = formatNsxSource(messySrc);
+  std::string fmt2 = formatNsxSource(formattedOut);
+  CHECK(!formattedOut.empty());
+  CHECK(formattedOut == fmt2);
+  CHECK(formattedOut.find("input bit<W> a;") != std::string::npos);
+  CHECK(formattedOut.find("bit<W>'(2'd1)") != std::string::npos);
+  CHECK(formattedOut.find("0..=7 | 12..=15") != std::string::npos);
+  return true;
+}
+
+bool testPureNslRecompile(const std::string &pureNsl,
+                          size_t expectedModules = 1) {
+  PreprocessorOptions ppNsl;
+  ppNsl.compatMode = CompatMode::Nsl;
+  ppNsl.edition = LanguageEdition::V1_0;
+  DiagnosticEngine diagNsl;
+  std::vector<std::string> reqsNsl;
+  SourceUnitAST astNsl =
+      parseSingleSourceSyntax("top.nsl", pureNsl, ppNsl, diagNsl, reqsNsl);
+  CHECK(!diagNsl.hasError);
+  CompileConfig cfgNsl;
+  cfgNsl.compatMode = CompatMode::Nsl;
+  CoreProgram progNsl = elaborateAndCheck(astNsl, cfgNsl, diagNsl, reqsNsl);
+  CHECK(!diagNsl.hasError);
+  CHECK(progNsl.modules.size() == expectedModules);
+  return true;
+}
+
+bool verifyExtendedCompileAndPureNslRoundTrip(const char *fileName,
+                                              const std::string &src,
+                                              size_t expectedModules = 1) {
+  PreprocessorOptions pp;
+  pp.edition = LanguageEdition::V1_1;
+  DiagnosticEngine diag;
+  std::vector<std::string> reqs;
+  SourceUnitAST ast =
+      parseSingleSourceSyntax(fileName, src, pp, diag, reqs);
+  CHECK(!diag.hasError);
+
+  CompileConfig cfg;
+  cfg.edition = LanguageEdition::V1_1;
+  CoreProgram prog = elaborateAndCheck(ast, cfg, diag, reqs);
+  CHECK(!diag.hasError);
+  CHECK(prog.modules.size() == expectedModules);
+
+  std::string pureNsl = lowerAndEmitPureNSL(ast, cfg, diag, reqs);
+  CHECK(!diag.hasError);
+  CHECK(!pureNsl.empty());
+  CHECK(pureNsl.find("__") == std::string::npos);
+  return testPureNslRecompile(pureNsl, expectedModules);
+}
+
+bool testExtendedFormatAndEmitNslRoundTrip() {
+  std::string fmt1;
+  if (!testExtendedFormatIdempotence(fmt1))
+    return false;
+  return verifyExtendedCompileAndPureNslRoundTrip("top.nsx", fmt1);
+}
+
+bool testStructsArraysAndConstFunc() {
+  const std::string src =
+      "struct Hdr{tag[4];flags[4];};\n"
+      "struct Pkt{Hdr hdr;data[2][8];};\n"
+      "const PW=_widthof(Pkt);\n"
+      "const IW=_clog2(4);\n"
+      "const func next_tag(bit<4> x):bit<4>{\n"
+      "wire t[4];\n"
+      "t=x+4'd1;\n"
+      "if(t==4'd0){return 4'd1;}\n"
+      "return t;\n"
+      "}\n"
+      "declare P2Mod{\n"
+      "input Pkt pin;output Pkt pout;\n"
+      "input ain[2][8];input idx[IW];\n"
+      "input pval[2][8];output pret[2][8];\n"
+      "func_in push[2](pval):pret;\n"
+      "output raw[PW];\n"
+      "}\n"
+      "module P2Mod{\n"
+      "Pkt reg cur=0;\n"
+      "Pkt mem tbl[4]={0};\n"
+      "reg slots[4][8]=0;\n"
+      "const for(k in 0..2){\n"
+      "func push[k]{slots[2'(k)]:=pval[k];return pval[k]+ain[k];}\n"
+      "}\n"
+      "Hdr wire h;\n"
+      "h=Hdr{tag=next_tag(pin.hdr.tag),flags=pin.hdr.flags};\n"
+      "cur.hdr:=h;\n"
+      "cur.data[0]:=slots[idx];\n"
+      "cur.data[1]:=ain[1];\n"
+      "tbl[idx]:=pin;\n"
+      "pout=Pkt{hdr=h,data=cur.data};\n"
+      "raw=PW'(tbl[idx]);\n"
+      "}\n";
+
+  std::string fmt1 = formatNsxSource(src);
+  std::string fmt2 = formatNsxSource(fmt1);
+  CHECK(!fmt1.empty());
+  CHECK(fmt1 == fmt2);
+  CHECK(fmt1.find("const func next_tag") != std::string::npos);
+  CHECK(fmt1.find("Pkt mem tbl[4]") != std::string::npos);
+  CHECK(fmt1.find("reg slots[4][8]") != std::string::npos);
+  return verifyExtendedCompileAndPureNslRoundTrip("p2.nsx", fmt1);
+}
+
+bool testGenericsAndProtocols() {
+  const std::string src =
+      "enum Resp<const W=2>:bit<W>{Idle=0,Ok=1,Err=(1<<W)-1,}\n"
+      "struct Box<T,const TW=4>{tag[TW];T val;};\n"
+      "const func wrap<T,const TW=4>(bit<TW> t,T v):Box<T,TW>{\n"
+      "return Box::<T,TW>{tag=t,val=v};\n"
+      "}\n"
+      "declare StoreProto<T,const D>{\n"
+      "const AW=_clog2(D);\n"
+      "input addr[AW];input T wdata;output T rdata;\n"
+      "func_in wr(addr,wdata);func_in rd(addr):rdata;\n"
+      "}\n"
+      "module RegStore<T,const D>:StoreProto<T,D>{\n"
+      "T reg cells[D]=0;\n"
+      "func wr{cells[addr]:=wdata;}\n"
+      "func rd{return cells[addr];}\n"
+      "}\n"
+      "declare Holder<T,const D,Bank:StoreProto<T,D>=RegStore<T,D>>{\n"
+      "const AW=_clog2(D);\n"
+      "input idx[AW];input T din;input we;output T dout;\n"
+      "}\n"
+      "module Holder<T,const D,Bank:StoreProto<T,D>=RegStore<T,D>>{\n"
+      "Bank b;\n"
+      "if(we){b.wr(idx,din);}\n"
+      "dout=b.rd(idx);\n"
+      "}\n"
+      "declare P3Top{\n"
+      "input a[2];input v[8];input we;output y[8];output nw[4];\n"
+      "}\n"
+      "module P3Top{\n"
+      "Holder<Box<bit<8>,4>,4> h;\n"
+      "Box<Box<bit<4>,2>,4> wire nested;\n"
+      "nested=wrap::<Box<bit<4>,2>,4>(4'd1,Box::<bit<4>,2>{tag=2'd1,val=4'd9});\n"
+      "h.idx=a;h.din=wrap::<bit<8>,4>(4'd3,v);h.we=we;\n"
+      "y=match(Resp::<3>::Ok){Resp::<3>::Ok:h.dout.val,_:8'd0};\n"
+      "nw=nested.val.val+4'(_widthof(Box<bit<4>,2>)-6);\n"
+      "}\n";
+
+  std::string fmt1 = formatNsxSource(src);
+  std::string fmt2 = formatNsxSource(fmt1);
+  CHECK(!fmt1.empty());
+  CHECK(fmt1 == fmt2);
+  CHECK(fmt1.find("Box<Box<bit<4>, 2>, 4> wire nested;") != std::string::npos);
+  CHECK(fmt1.find("wrap::<Box<bit<4>, 2>, 4>(") != std::string::npos);
+  CHECK(fmt1.find("_widthof(Box<bit<4>, 2>)") != std::string::npos);
+  return verifyExtendedCompileAndPureNslRoundTrip("p3.nsx", fmt1, 3);
+}
+
+bool testPackageImportFormatting() {
+  const std::string rawImport =
+      "import math_pkg::{Op,Pair,apply};\n"
+      "import pipe_pkg::*;\n"
+      "declare T{input a[8];output y[8];}\n"
+      "module T{y=a;}\n";
+  std::string fmt1 = formatNsxSource(rawImport);
+  std::string fmt2 = formatNsxSource(fmt1);
+  CHECK(!fmt1.empty());
+  CHECK(fmt1 == fmt2);
+  CHECK(fmt1.find("import math_pkg::{ Op, Pair, apply };") !=
+        std::string::npos);
+  CHECK(fmt1.find("import pipe_pkg::*;") != std::string::npos);
+  return true;
+}
+
+bool testPackagesAndImports() {
+  if (!testPackageImportFormatting())
+    return false;
+
+  PreprocessorOptions pp;
+  pp.edition = LanguageEdition::V1_1;
+  pp.filePackages["math.nsx"] = "math_pkg";
+  pp.filePackages["helper.nsx"] = "root_pkg";
+  pp.filePackages["top.nsx"] = "root_pkg";
+  DiagnosticEngine diag;
+  std::vector<std::string> reqs;
+  SourceUnitAST uMath = parseSingleSourceSyntax(
+      "math.nsx",
+      "const PRIV = 8'd4;\n"
+      "pub const BIAS = 8'd3;\n"
+      "pub const func add_bias(bit<8> v) : bit<8> { return v + PRIV + BIAS; }\n",
+      pp, diag, reqs);
+  SourceUnitAST uHelper = parseSingleSourceSyntax(
+      "helper.nsx",
+      "const PRIV = 8'd10;\n"
+      "const func local_inc(bit<8> v) : bit<8> { return v + PRIV; }\n",
+      pp, diag, reqs);
+  SourceUnitAST uTop = parseSingleSourceSyntax(
+      "top.nsx",
+      "import math_pkg::{ BIAS, add_bias };\n"
+      "declare RootMod { input x[8]; output y[8]; }\n"
+      "module RootMod { y = local_inc(add_bias(x)) + BIAS; }\n",
+      pp, diag, reqs);
+  CHECK(!diag.hasError);
+  SourceUnitAST merged;
+  mergeSourceUnitInto(merged, std::move(uMath));
+  mergeSourceUnitInto(merged, std::move(uHelper));
+  mergeSourceUnitInto(merged, std::move(uTop));
+
+  CompileConfig cfg;
+  cfg.edition = LanguageEdition::V1_1;
+  CoreProgram prog = elaborateAndCheck(merged, cfg, diag, reqs);
+  CHECK(!diag.hasError);
+  CHECK(prog.modules.size() == 1);
+  CHECK(prog.modules[0].name == "RootMod");
+
+  std::string pureNsl = lowerAndEmitPureNSL(merged, cfg, diag, reqs);
+  CHECK(!diag.hasError);
+  CHECK(pureNsl.find("__") == std::string::npos);
+  return testPureNslRecompile(pureNsl, 1);
+}
+
+bool testMultiHopPackageRootInference() {
+  PreprocessorOptions pp;
+  pp.edition = LanguageEdition::V1_1;
+  pp.filePackages["leaf.nsx"] = "leaf_pkg";
+  pp.filePackages["mid.nsx"] = "mid_pkg";
+  pp.filePackages["top.nsx"] = "top_pkg";
+  DiagnosticEngine diag;
+  std::vector<std::string> reqs;
+  SourceUnitAST uLeaf = parseSingleSourceSyntax(
+      "leaf.nsx", "pub const BASE = 8'd5;\n", pp, diag, reqs);
+  SourceUnitAST uMid = parseSingleSourceSyntax(
+      "mid.nsx",
+      "import leaf_pkg::BASE;\n"
+      "pub const MID_VAL = BASE + 8'd2;\n",
+      pp, diag, reqs);
+  SourceUnitAST uTop = parseSingleSourceSyntax(
+      "top.nsx",
+      "import mid_pkg::MID_VAL;\n"
+      "declare TopGeneric<const BIAS = 1> { input x[8]; output y[8]; }\n"
+      "module TopGeneric<const BIAS = 1> { y = x + MID_VAL + 8'(BIAS); }\n",
+      pp, diag, reqs);
+  CHECK(!diag.hasError);
+  SourceUnitAST merged;
+  mergeSourceUnitInto(merged, std::move(uLeaf));
+  mergeSourceUnitInto(merged, std::move(uMid));
+  mergeSourceUnitInto(merged, std::move(uTop));
+
+  CompileConfig cfg;
+  cfg.edition = LanguageEdition::V1_1;
+  CoreProgram prog = elaborateAndCheck(merged, cfg, diag, reqs);
+  CHECK(!diag.hasError);
+  CHECK(prog.modules.size() == 1);
+  CHECK(prog.modules[0].name == "TopGeneric");
+  return true;
+}
+
+bool testFuncSelfStructWireSupport() {
+  const std::string okSrc =
+      "struct Hdr { tag[4]; };\n"
+      "struct Pkt { Hdr hdr; data[8]; };\n"
+      "declare SfsMod { input Pkt pin; output Pkt pout; }\n"
+      "module SfsMod {\n"
+      "  Pkt wire arg_w;\n"
+      "  Pkt wire ret_w;\n"
+      "  func_self bump(arg_w) : ret_w;\n"
+      "  func bump {\n"
+      "    return Pkt { hdr = Hdr { tag = arg_w.hdr.tag + 4'd1 }, data = arg_w.data };\n"
+      "  }\n"
+      "  pout = bump(pin);\n"
+      "}\n";
+  if (!verifyExtendedCompileAndPureNslRoundTrip("sfs_ok.nsx", okSrc, 1))
+    return false;
+
+  auto expectReject = [](const char *name, const std::string &src,
+                         const char *expectedCode) {
+    PreprocessorOptions pp;
+    pp.edition = LanguageEdition::V1_1;
+    DiagnosticEngine diag;
+    std::vector<std::string> reqs;
+    SourceUnitAST ast = parseSingleSourceSyntax(name, src, pp, diag, reqs);
+    CompileConfig cfg;
+    cfg.edition = LanguageEdition::V1_1;
+    (void)elaborateAndCheck(ast, cfg, diag, reqs);
+    if (!diag.hasError)
+      return false;
+    return std::any_of(diag.diags.begin(), diag.diags.end(),
+                       [&](const auto &d) { return d.code == expectedCode; });
+  };
+
+  // Struct reg must still be rejected as func_self parameter (NSX-1.3-019)
+  CHECK(expectReject(
+      "sfs_reg_reject.nsx",
+      "struct Pkt { tag[4]; data[8]; };\n"
+      "declare BadReg { input Pkt pin; output Pkt pout; }\n"
+      "module BadReg {\n"
+      "  Pkt reg bad_r = 0;\n"
+      "  Pkt wire ret_w;\n"
+      "  func_self f(bad_r) : ret_w;\n"
+      "  func f { return bad_r; }\n"
+      "  pout = f(pin);\n"
+      "}\n",
+      "E4012"));
+
+  // Mismatched struct type passed to func_self must be rejected (NSX-8.6-002)
+  CHECK(expectReject(
+      "sfs_mismatch_reject.nsx",
+      "struct Pkt { tag[4]; data[8]; };\n"
+      "struct Other { a[4]; b[8]; };\n"
+      "declare BadType { input Other oin; output Pkt pout; }\n"
+      "module BadType {\n"
+      "  Pkt wire arg_w;\n"
+      "  Pkt wire ret_w;\n"
+      "  func_self f(arg_w) : ret_w;\n"
+      "  func f { return arg_w; }\n"
+      "  pout = f(oin);\n"
+      "}\n",
+      "E4031"));
+  return true;
+}
+
 } // namespace
 
 int main() {
@@ -437,6 +786,18 @@ int main() {
   if (!testFormatterIdempotenceAndPreservation())
     return 1;
   if (!testCompatNslRangeFor())
+    return 1;
+  if (!testExtendedFormatAndEmitNslRoundTrip())
+    return 1;
+  if (!testStructsArraysAndConstFunc())
+    return 1;
+  if (!testGenericsAndProtocols())
+    return 1;
+  if (!testPackagesAndImports())
+    return 1;
+  if (!testMultiHopPackageRootInference())
+    return 1;
+  if (!testFuncSelfStructWireSupport())
     return 1;
   std::cout << "nsx-unit-tests: all checks passed\n";
   return 0;

@@ -46,14 +46,16 @@ install(FILES
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
 )
 
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/stdlib/"
-  DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/stdlib"
-  PATTERN "target" EXCLUDE
-  PATTERN "build" EXCLUDE
-  PATTERN "__pycache__" EXCLUDE
-  PATTERN "*.pyc" EXCLUDE
-  PATTERN ".DS_Store" EXCLUDE
-)
+if(EXISTS "${CMAKE_SOURCE_DIR}/stdlib")
+  install(DIRECTORY "${CMAKE_SOURCE_DIR}/stdlib/"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/nsx/stdlib"
+    PATTERN "target" EXCLUDE
+    PATTERN "build" EXCLUDE
+    PATTERN "__pycache__" EXCLUDE
+    PATTERN "*.pyc" EXCLUDE
+    PATTERN ".DS_Store" EXCLUDE
+  )
+endif()
 
 install(DIRECTORY
   "${CMAKE_SOURCE_DIR}/editors/vim"
@@ -107,7 +109,7 @@ set(CPACK_PACKAGE_VERSION "${NSX_PACKAGE_VERSION}")
 set(CPACK_PACKAGE_FILE_NAME "nsx-${NSX_PACKAGE_VERSION}-${_nsx_os}-${_nsx_arch}")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
   "NSX (Next Synthesis eXtended) hardware description language compiler toolchain")
-set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/koyamanX/nsx-lang")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/nsx-lang/nsx-lang")
 set(CPACK_PACKAGE_CONTACT "koyamanX <ckoyama.1996@gmail.com>")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE.md")
 set(CPACK_PROJECT_CONFIG_FILE "${CMAKE_SOURCE_DIR}/cmake/CPackProjectConfig.cmake")
@@ -121,12 +123,12 @@ set(CPACK_DEBIAN_FILE_NAME "DEB-DEFAULT")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "koyamanX <ckoyama.1996@gmail.com>")
-set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/koyamanX/nsx-lang")
+set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/nsx-lang/nsx-lang")
 
 set(CPACK_RPM_PACKAGE_NAME "nsx-lang")
 set(CPACK_RPM_FILE_NAME "RPM-DEFAULT")
 set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0")
 set(CPACK_RPM_PACKAGE_GROUP "Development/Tools")
-set(CPACK_RPM_PACKAGE_URL "https://github.com/koyamanX/nsx-lang")
+set(CPACK_RPM_PACKAGE_URL "https://github.com/nsx-lang/nsx-lang")
 
 include(CPack)

@@ -1,0 +1,17 @@
+declare BaseProto {
+    input req[8];
+    output resp[8];
+}
+
+declare DupImpl {
+    input req[8];
+    output resp[8];
+}
+
+module DupImpl : BaseProto {
+    resp = req;
+}
+
+// SPEC: NSX-8.9-005, EBNF-112
+// EDITION: 1.1
+// EXPECT: reject

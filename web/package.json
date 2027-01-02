@@ -1,6 +1,6 @@
 {
   "name": "@nsx/web-studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Serverless NSX Web Studio 1.0 IDE with Monaco Editor, @nsx/wasm WebWorker, @nsx/ui 3-way cross-probed diagrams & waveforms, -O0 SystemVerilog preview, Sample Gallery, and Deflate+Base64URL sharing",
   "license": "Apache-2.0",
   "private": true,

@@ -120,11 +120,47 @@ struct ModuleElaborator::AssignTargetInfo {
   bool structIsReg = false;
 };
 
+void ModuleElaborator::addWholeStructWireCombWrite(const std::string &targetFq,
+                                                   const SymbolEntry &sym,
+                                                   const RawGuardedStmt &gs) {
+  if (sym.structIsReg || sym.structArrayLen > 0)
+    return;
+  auto sit = structDefs_.find(sym.structName);
+  if (sit == structDefs_.end())
+    return;
+  const auto &layout = sit->second;
+  for (const auto &ml : layout.members) {
+    std::string mFq = targetFq + "__m__" + ml.name;
+    RawGuardedStmt mgs = gs;
+    if (gs.preLoweredRhs) {
+      if (ml.msb + 1U != layout.totalWidth || ml.lsb != 0U) {
+        auto sl = std::make_shared<CoreExpr>();
+        sl->kind = CoreExpr::Kind::Slice;
+        sl->width = ml.width;
+        sl->msbIdx = ml.msb;
+        sl->lsbIdx = ml.lsb;
+        sl->loc = gs.loc;
+        sl->args.push_back(gs.preLoweredRhs);
+        mgs.preLoweredRhs = std::move(sl);
+      }
+    } else {
+      mgs.sliceMsb = static_cast<int>(ml.msb);
+      mgs.sliceLsb = static_cast<int>(ml.lsb);
+      mgs.sliceSrcW = layout.totalWidth;
+    }
+    addCombOrInoutWrite(mFq, std::move(mgs));
+  }
+}
+
 void ModuleElaborator::addCombOrInoutWrite(const std::string &targetFq,
                                            RawGuardedStmt gs) {
   auto it = syms_.find(targetFq);
   if (it == syms_.end())
     return;
+  if (it->second.kind == SymbolEntry::Kind::StructVar) {
+    addWholeStructWireCombWrite(targetFq, it->second, gs);
+    return;
+  }
   const bool isInoutTarget =
       it->second.kind == SymbolEntry::Kind::Inout || it->second.isInoutWire;
   const std::string &depKey =
@@ -2119,6 +2155,8 @@ void ModuleElaborator::collectStmt(const StmtAST *st, const StmtWalkCtx &ctx) {
   case StmtAST::Kind::Assign:
     collectAssignStmt(st, ctx.scopeId, ctx.condStack, ctx.pathKey,
                       ctx.isDeadBranch);
+    return;
+  default:
     return;
   }
 }

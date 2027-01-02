@@ -1,0 +1,42 @@
+declare BusProto<T> {
+    input T req;
+    output T resp;
+    func_in xfer(req) : resp;
+}
+
+declare NonConformingBus {
+    input req[4];
+    output resp[4];
+    func_in xfer(req) : resp;
+}
+
+module NonConformingBus {
+    func xfer {
+        return req;
+    }
+}
+
+declare Client<B : BusProto<bit<8>>> {
+    input x[8];
+    output y[8];
+}
+
+module Client<B : BusProto<bit<8>>> {
+    B bus;
+    y = bus.xfer(x);
+}
+
+declare NonConformTop {
+    input x[8];
+    output y[8];
+}
+
+module NonConformTop {
+    Client<NonConformingBus> c;
+    c.x = x;
+    y = c.y;
+}
+
+// SPEC: NSX-8.9-006, EBNF-112
+// EDITION: 1.1
+// EXPECT: reject

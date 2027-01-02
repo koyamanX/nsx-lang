@@ -54,8 +54,13 @@ function parseZipArchive(zipBuf: Buffer): Map<string, ParsedZipEntry> {
   return entries;
 }
 
-test('vscode-nsx-1.0.0.vsix is a valid, lightweight (< 2 MB), node_modules-free OPC archive', () => {
-  const vsixPath = resolve(extRoot, 'vscode-nsx-1.0.0.vsix');
+const expectedVersion = readFileSync(
+  resolve(extRoot, '..', '..', 'VERSION'),
+  'utf8',
+).trim();
+
+test(`vscode-nsx-${expectedVersion}.vsix is a valid, lightweight (< 2 MB), node_modules-free OPC archive`, () => {
+  const vsixPath = resolve(extRoot, `vscode-nsx-${expectedVersion}.vsix`);
   assert.ok(existsSync(vsixPath), `Expected packaged VSIX at ${vsixPath}`);
 
   const st = statSync(vsixPath);
@@ -92,12 +97,12 @@ test('vscode-nsx-1.0.0.vsix is a valid, lightweight (< 2 MB), node_modules-free 
 
   const manifestXml = entries.get('extension.vsixmanifest')!.data.toString('utf8');
   assert.ok(manifestXml.includes('Id="vscode-nsx"'));
-  assert.ok(manifestXml.includes('Version="1.0.0"'));
+  assert.ok(manifestXml.includes(`Version="${expectedVersion}"`));
 
   const pkgJson = JSON.parse(
     entries.get('extension/package.json')!.data.toString('utf8'),
   ) as Record<string, unknown>;
   assert.equal(pkgJson['name'], 'vscode-nsx');
-  assert.equal(pkgJson['version'], '1.0.0');
+  assert.equal(pkgJson['version'], expectedVersion);
   assert.equal(pkgJson['license'], 'Apache-2.0');
 });

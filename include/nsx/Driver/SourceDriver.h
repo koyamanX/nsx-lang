@@ -31,6 +31,7 @@ struct FrontendCompileOptions {
   bool usedCustomClkRstNames = false;
   bool usedTargetFlag = false;
   bool usedCompatFlag = false;
+  bool usedEditionFlag = false;
   bool usedOptOrDebugFlag = false;
   bool usedEmitFlag = false;
 };

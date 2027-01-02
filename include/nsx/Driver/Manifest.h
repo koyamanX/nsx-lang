@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nsx::driver {
@@ -32,6 +33,8 @@ struct Manifest {
 struct ResolvedBuildPlan {
   std::vector<Manifest> packages;
   std::vector<std::string> compileSources;
+  std::vector<std::pair<std::string, std::string>> sourceEditions;
+  std::vector<std::pair<std::string, std::string>> sourcePackages;
   std::vector<std::string> includeDirs;
 };
 

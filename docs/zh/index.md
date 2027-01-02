@@ -3,7 +3,7 @@
 layout: home
 
 hero:
-  name: "NSX 1.0"
+  name: "NSX 1.1"
   text: "面向行为主体 · 形式化验证与 AI 原生 HDL"
   tagline: "从传统的“寄存器主体”迈向“行为主体”的单相同步设计——保留 100% 周期精度，零测试平台数学证明硬件安全性，直接输出高可读 SystemVerilog。"
   actions:
@@ -24,12 +24,12 @@ features:
   - title: "四值仿真器与三视图结构图"
     details: "内置四值（0/1/X/Z）周期仿真器与框图、状态转移图、过程流程图，支持源码行、电路图与波形三向联动交叉探测，直观追踪控制与数据流。"
   - title: "内置规范的 AI 原生 MCP"
-    details: "二进制直接内置全部 898 条语言规范与合规测试（nsx mcp）。面向行为主体的简洁语法配合关联规范 ID 的 JSON 诊断，助力 AI 零幻觉设计与自我修复。"
+    details: "二进制直接内置全部 968 条语言规范与合规测试（nsx mcp）。面向行为主体的简洁语法配合关联规范 ID 的 JSON 诊断，助力 AI 零幻觉设计与自我修复。"
   - title: "单二进制极速闭环开发"
     details: "将格式化、语法检查、Lint、形式化证明、覆盖率测试与综合前面积/逻辑级数（PPA）评估融于单一命令，无需等待外部 EDA 启动。"
 ---
 
-## 一键体验 NSX 1.0
+## 一键体验 NSX 1.1
 
 示例电路是一个**8 位饱和计数器**（常用于音视频钳位与性能计数）：达到上限 `255`（`0xFF`）时不会溢出回绕到 `0`，而是**保持在 `255`（饱和）**。
 
@@ -91,7 +91,7 @@ module TbSaturatingCounter {
 ```
 :::
 
-<StudioLink target="home-quickstart" title="NSX 1.0 快速开始：8 位饱和计数器" top="SaturatingCounter" autorun="diagram" />
+<StudioLink target="home-quickstart" title="NSX 1.1 快速开始：8 位饱和计数器" top="SaturatingCounter" autorun="diagram" />
 
 ::: details 面向首次接触 HDL（硬件描述语言）的软件工程师指南
 电路并非从上到下逐行执行，而是**所有单元围绕同一时钟每周期并行运行**（**单相同步**）。NSX 以“**何时启动何种操作**（**行为主体**）”编写电路，只需以下 4 点即可读懂：
@@ -104,23 +104,23 @@ module TbSaturatingCounter {
 
 ## 安装 {#安装}
 
-可从 [GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) 下载对应操作系统的发布包进行安装。每个发行包均完整包含 `nsx`、`nsxc`、`nsxd`（LSP 服务器）、`firtool`、标准库 `nsx-std`（`share/nsx/stdlib/`）以及 Vim / Neovim / Emacs 编辑器插件（`share/nsx/editors/`）。
+可从 [GitHub Releases](https://github.com/nsx-lang/nsx-lang/releases) 下载对应操作系统的发布包进行安装。每个发行包均完整包含 `nsx`、`nsxc`、`nsxd`（LSP 服务器）、`firtool` 以及 Vim / Neovim / Emacs 编辑器插件（`share/nsx/editors/`）。
 
 ::: code-group
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb 安装包)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.deb
-sudo apt install ./nsx-1.0.0-linux-x86_64.deb
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
+sudo apt install ./nsx-1.1.0-linux-x86_64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm 安装包)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.rpm
-sudo dnf install ./nsx-1.0.0-linux-x86_64.rpm
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
+sudo dnf install ./nsx-1.1.0-linux-x86_64.rpm
 
 # 通用 Linux 发行版 (.tar.gz 压缩包)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-linux-x86_64.tar.gz
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
 mkdir -p ~/.local
-tar -xzf nsx-1.0.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+tar -xzf nsx-1.1.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
 
 nsx --version
@@ -128,9 +128,9 @@ nsx --version
 
 ```sh [macOS]
 # macOS (Apple Silicon / arm64)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-macos-arm64.tar.gz
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
 mkdir -p ~/.local
-tar -xzf nsx-1.0.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
+tar -xzf nsx-1.1.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
 
 nsx --version
@@ -139,12 +139,12 @@ nsx --version
 ```powershell [Windows]
 # Windows (x86_64 / PowerShell)
 Invoke-WebRequest `
-  -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/nsx-1.0.0-windows-x86_64.zip" `
-  -OutFile "nsx-1.0.0-windows-x86_64.zip"
+  -Uri "https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" `
+  -OutFile "nsx-1.1.0-windows-x86_64.zip"
 
-Expand-Archive -Path "nsx-1.0.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
+Expand-Archive -Path "nsx-1.1.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
 New-Item -ItemType Directory -Force -Path "$HOME\nsx" | Out-Null
-Copy-Item -Path "$HOME\nsx-temp\nsx-1.0.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
+Copy-Item -Path "$HOME\nsx-temp\nsx-1.1.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
 Remove-Item "$HOME\nsx-temp" -Recurse -Force
 
 $env:Path = "$HOME\nsx\bin;$env:Path"
@@ -154,7 +154,7 @@ nsx --version
 :::
 
 :::: details 从源码本地编译构建
-配置 CIRCT SDK（`firtool-1.164.0`）后通过 CMake + Ninja 构建（首次运行自动获取 Bitwuzla；详见 [README.md](https://github.com/koyamanX/nsx-lang/blob/develop/README.md)）：
+配置 CIRCT SDK（`firtool-1.164.0`）后通过 CMake + Ninja 构建（首次运行自动获取 Bitwuzla；详见 [README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md)）：
 
 ::: code-group
 
@@ -164,7 +164,7 @@ sudo apt-get update && sudo apt-get install -y --no-install-recommends \
   git ca-certificates curl tar xz-utils build-essential clang lld cmake ninja-build \
   python3 verilator z3 libz3-dev zlib1g-dev libxml2-dev
 
-git clone https://github.com/koyamanX/nsx-lang.git && cd nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git && cd nsx-lang
 curl -fsSL -o /tmp/circt.tar.gz \
   https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz && \
 mkdir -p .tools/circt && tar -xzf /tmp/circt.tar.gz -C .tools/circt && rm -f /tmp/circt.tar.gz
@@ -179,7 +179,7 @@ cmake --install build --prefix ~/.local
 # macOS (Apple Silicon / arm64, Xcode Command Line Tools + Homebrew)
 brew install git curl cmake ninja python verilator z3
 
-git clone https://github.com/koyamanX/nsx-lang.git && cd nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git && cd nsx-lang
 curl -fsSL -o /tmp/circt-static.tar.gz \
   https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-macos-arm64.tar.gz && \
 mkdir -p .tools/circt && tar -xzf /tmp/circt-static.tar.gz -C .tools/circt && rm -f /tmp/circt-static.tar.gz
@@ -192,7 +192,7 @@ cmake --install build --prefix ~/.local
 
 ```powershell [Windows]
 # Windows (x86_64 / Visual Studio 2022 C++ Build Tools + CMake + Ninja + 7-Zip)
-git clone https://github.com/koyamanX/nsx-lang.git; Set-Location nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git; Set-Location nsx-lang
 Invoke-WebRequest -Uri "https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-windows-x64.zip" -OutFile "$env:TEMP\circt.zip"
 New-Item -ItemType Directory -Path ".tools/circt" -Force | Out-Null
 & "C:\Program Files\7-Zip\7z.exe" x "$env:TEMP\circt.zip" "-o.tools/circt" -y
@@ -217,8 +217,8 @@ cmake --install build --prefix "$HOME\nsx"
 
 ```sh [VS Code]
 # 从 GitHub Releases 下载 .vsix 并安装至 VS Code
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.0.0/vscode-nsx-1.0.0.vsix
-code --install-extension ./vscode-nsx-1.0.0.vsix
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix
+code --install-extension ./vscode-nsx-1.1.0.vsix
 ```
 
 ```lua [Neovim (lazy.nvim)]
@@ -289,7 +289,7 @@ mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemin
 ::: details `nsx mcp` 内置提供的 7 项工具
 `nsx mcp` 是零外部运行时依赖的 JSON-RPC 2.0（stdio）MCP 服务器，向 AI 智能体提供以下 7 项工具：
 
-- **`nsx_spec_lookup`**：无幻觉检索全部 898 条 NSX 语言、EBNF 与 CLI 规范
+- **`nsx_spec_lookup`**：无幻觉检索全部 968 条 NSX 语言、EBNF 与 CLI 规范
 - **`nsx_check`**：语法、语义、位宽与确定性冲突检查，返回 `spec_id` 与自动修复建议（Fix-it）
 - **`nsx_lint`**：静态质量检查（`W5001`〜`W5005`）与修复建议
 - **`nsx_verify`**：内置 Bitwuzla BMC / k-归纳法安全性证明与反例输出
@@ -417,5 +417,5 @@ module main {
 
 ## 社区与联系我们
 
-- **讨论、提问与建议**：关于 NSX 的使用疑问、电路设计交流、功能建议与反馈，欢迎前往 **[GitHub Discussions](https://github.com/koyamanX/nsx-lang/discussions)**。
-- **邮件联系表单**：[联系我们页面](./contact/index.md)（目前准备中）
+- **讨论、提问与建议**：关于 NSX 的使用疑问、电路设计交流、功能建议与反馈，欢迎前往 **[GitHub Discussions](https://github.com/nsx-lang/nsx-lang/discussions)**。
+- **邮件与个别咨询**：[联系我们页面](./contact/index.md)（`contact@nsx-lang.org`）

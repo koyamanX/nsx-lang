@@ -7,6 +7,7 @@
 #include "nsx/Frontend/CoreIR.h"
 #include "nsx/Frontend/DebugSVGen.h"
 #include "nsx/Frontend/Diagnostic.h"
+#include "nsx/Frontend/NSLEmit.h"
 #include "nsx/Frontend/Preprocessor.h"
 #include "nsx/Frontend/Sema.h"
 #include "nsx/Frontend/SemanticIndex.h"
@@ -80,6 +81,8 @@ void printHelp() {
       << "  --top NAME                   Top module name for --emit-core-ir/--emit-trace\n"
       << "  --target synth|sim           Compilation target mode (default: synth)\n"
       << "  --compat strict|nsl          Language compatibility mode (default: strict)\n"
+      << "  --edition 1.0|1.1            Language edition (default: 1.0)\n"
+      << "  --emit-nsl FILE              Emit pure NSL source ('-' stdout)\n"
       << "  -O0, -O1, -O2                Optimization level (default: -O2)\n"
       << "  --debug                      Enable debug mode (sets -O0 and emits .debug.json)\n"
       << "  --emit-debug-map FILE        Emit debug symbol map JSON to FILE\n"
@@ -97,6 +100,7 @@ void printHelp() {
       << "  --equiv-rhs FILE             Compare LHS against RHS NSX/NSL file (repeatable)\n"
       << "  --equiv-rhs-top NAME         Top module name for RHS equivalence target\n"
       << "  --equiv-rhs-compat strict|nsl  Compatibility mode for RHS target\n"
+      << "  --equiv-rhs-edition 1.0|1.1  Language edition for RHS target\n"
       << "  --equiv-json FILE            Emit equivalence check report JSON\n"
       << "  --wave FILE                  Emit counterexample waveform (.vcd or .json)\n"
       << "  --bound K                    Unroll bound K for --emit-smt2/--verify (default: 20)\n"
@@ -163,12 +167,14 @@ struct CliOptions {
   bool usedCustomClkRstNames = false;
   bool usedTargetFlag = false;
   bool usedCompatFlag = false;
+  bool usedEditionFlag = false;
   bool usedOptOrDebugFlag = false;
   bool hasExplicitDebugMapFlag = false;
   bool hasAutoDerivedDebugMap = false;
   bool usedTopFlag = false;
   bool usedEmitFlag = false;
   std::string topName;
+  std::string emitNSLPath;
   std::string emitStructuredIRPath;
   std::string emitDebugSVDeclPath;
   std::string emitDebugSVPath;
@@ -185,6 +191,8 @@ struct CliOptions {
   bool proveMode = false;
   bool hasRhsCompatOverride = false;
   CompatMode rhsCompatOverride = CompatMode::Strict;
+  bool hasRhsEditionOverride = false;
+  LanguageEdition rhsEditionOverride = LanguageEdition::V1_0;
   std::string equivRhsTop;
   std::string equivJsonPath;
   std::vector<std::string> equivRhsFiles;
@@ -201,7 +209,7 @@ struct CliOptions {
   bool hasOrphanEquivFlag() const {
     return equivRhsFiles.empty() &&
            (!equivRhsTop.empty() || !equivJsonPath.empty() ||
-            hasRhsCompatOverride);
+            hasRhsCompatOverride || hasRhsEditionOverride);
   }
   bool hasAnyEquivFlag() const {
     return isEquivMode() || hasOrphanEquivFlag();
@@ -216,7 +224,8 @@ struct CliOptions {
   }
   bool skipsPrimarySvOutput() const {
     return checkOnly ||
-           ((isSafetyVerifyMode() || isEquivMode() || simMode) &&
+           ((isSafetyVerifyMode() || isEquivMode() || simMode ||
+             !emitNSLPath.empty()) &&
             !hasOutputFlag);
   }
   bool emitsPrimaryDebugSv() const {
@@ -227,6 +236,9 @@ struct CliOptions {
   bool hasStructuredArtifactFlag() const {
     return !emitStructuredIRPath.empty() || !emitDebugSVDeclPath.empty() ||
            !emitDebugSVPath.empty();
+  }
+  bool hasExtraSourceEmitFlag() const {
+    return hasStructuredArtifactFlag() || !emitNSLPath.empty();
   }
   bool needsStructuredIR() const {
     return config.elaborateSpecializations || hasStructuredArtifactFlag() ||
@@ -335,6 +347,51 @@ bool applyCompatMode(llvm::StringRef val, CliOptions &opts) {
   return false;
 }
 
+bool applyEditionMode(llvm::StringRef val, CliOptions &opts) {
+  if (val == "1.0" || val == "1.1") {
+    LanguageEdition ed =
+        (val == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+    opts.config.edition = ed;
+    opts.ppOpts.edition = ed;
+    return true;
+  }
+  std::cerr << "nsxc: invalid --edition '" << val.str()
+            << "' (expected '1.0' or '1.1')\n";
+  return false;
+}
+
+bool applyFileEditionSpec(llvm::StringRef spec, CliOptions &opts) {
+  size_t eq = spec.rfind('=');
+  if (eq == llvm::StringRef::npos || eq == 0U) {
+    std::cerr << "nsxc: invalid --file-edition '" << spec.str()
+              << "' (expected PATH=1.0|1.1)\n";
+    return false;
+  }
+  llvm::StringRef pathPart = spec.substr(0, eq);
+  llvm::StringRef edPart = spec.substr(eq + 1U);
+  if (edPart != "1.0" && edPart != "1.1") {
+    std::cerr << "nsxc: invalid --file-edition '" << spec.str()
+              << "' (expected PATH=1.0|1.1)\n";
+    return false;
+  }
+  opts.ppOpts.fileEditions[pathPart.str()] =
+      (edPart == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+  return true;
+}
+
+bool applyFilePackageSpec(llvm::StringRef spec, CliOptions &opts) {
+  size_t eq = spec.rfind('=');
+  if (eq == llvm::StringRef::npos || eq == 0U || eq + 1U >= spec.size()) {
+    std::cerr << "nsxc: invalid --file-package '" << spec.str()
+              << "' (expected PATH=PKG)\n";
+    return false;
+  }
+  llvm::StringRef pathPart = spec.substr(0, eq);
+  llvm::StringRef pkgPart = spec.substr(eq + 1U);
+  opts.ppOpts.filePackages[pathPart.str()] = pkgPart.str();
+  return true;
+}
+
 bool applyPortIdentifier(const char *v, const char *flagName,
                          std::string &dest) {
   dest = v;
@@ -399,6 +456,35 @@ ArgAction parseGeneralOption(const std::string &arg, int argc, char **argv,
     // @req CLI-2.0-011
     opts.usedCompatFlag = true;
     return toArgAction(applyCompatMode(llvm::StringRef(arg).substr(9), opts));
+  }
+  if (arg == "--edition") {
+    // @req CLI-2.0-013
+    opts.usedEditionFlag = true;
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    return toArgAction(v && applyEditionMode(v, opts));
+  }
+  if (llvm::StringRef(arg).starts_with("--edition=")) {
+    // @req CLI-2.0-013
+    opts.usedEditionFlag = true;
+    return toArgAction(applyEditionMode(llvm::StringRef(arg).substr(10), opts));
+  }
+  if (arg == "--file-edition") {
+    // @req CLI-1.1-005
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    return toArgAction(v && applyFileEditionSpec(v, opts));
+  }
+  if (llvm::StringRef(arg).starts_with("--file-edition=")) {
+    // @req CLI-1.1-005
+    return toArgAction(
+        applyFileEditionSpec(llvm::StringRef(arg).substr(15), opts));
+  }
+  if (arg == "--file-package") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    return toArgAction(v && applyFilePackageSpec(v, opts));
+  }
+  if (llvm::StringRef(arg).starts_with("--file-package=")) {
+    return toArgAction(
+        applyFilePackageSpec(llvm::StringRef(arg).substr(15), opts));
   }
   if (arg == "--top") {
     // @req CLI-2.0-006
@@ -537,6 +623,8 @@ bool parseSemanticCursorQuery(const char *raw, SemanticCursorQuery &out) {
 }
 
 std::string &selectNonEmptyEmitDest(llvm::StringRef flagSv, CliOptions &opts) {
+  if (flagSv == "--emit-nsl")
+    return opts.emitNSLPath;
   if (flagSv == "--emit-debug-map")
     return opts.config.emitDebugMapPath;
   if (flagSv == "--emit-debug-sv-decl")
@@ -587,7 +675,12 @@ ArgAction parseEmitAndToolOption(const std::string &arg, int argc, char **argv,
                                  int &index, CliOptions &opts) {
   // @req CLI-2.0-009
   // @req CLI-2.0-012
+  // @req CLI-2.0-014
   ArgAction act =
+      parseNonEmptyEmitFlag(arg, argc, argv, index, "--emit-nsl", opts);
+  if (act != ArgAction::Unhandled)
+    return act;
+  act =
       parseNonEmptyEmitFlag(arg, argc, argv, index, "--emit-debug-map", opts);
   if (act != ArgAction::Unhandled)
     return act;
@@ -673,6 +766,17 @@ bool applyRhsCompatMode(llvm::StringRef val, CliOptions &opts) {
   return false;
 }
 
+bool applyRhsEditionMode(llvm::StringRef val, CliOptions &opts) {
+  if (val == "1.0" || val == "1.1") {
+    opts.hasRhsEditionOverride = true;
+    opts.rhsEditionOverride =
+        (val == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+    return true;
+  }
+  std::cerr << "nsxc: invalid --equiv-rhs-edition '" << val.str() << "'\n";
+  return false;
+}
+
 ArgAction parseEquivOption(const std::string &arg, int argc, char **argv,
                            int &index, CliOptions &opts) {
   if (arg == "--equiv-rhs" || arg == "--lec-rhs") {
@@ -696,6 +800,14 @@ ArgAction parseEquivOption(const std::string &arg, int argc, char **argv,
   if (llvm::StringRef(arg).starts_with("--equiv-rhs-compat=")) {
     return toArgAction(
         applyRhsCompatMode(llvm::StringRef(arg).substr(19), opts));
+  }
+  if (arg == "--equiv-rhs-edition") {
+    const char *v = consumeOptionArg(argc, argv, index, arg);
+    return toArgAction(v && applyRhsEditionMode(v, opts));
+  }
+  if (llvm::StringRef(arg).starts_with("--equiv-rhs-edition=")) {
+    return toArgAction(
+        applyRhsEditionMode(llvm::StringRef(arg).substr(20), opts));
   }
   if (arg == "--equiv-json") {
     return assignEmitPathOption(argc, argv, index, arg, opts,
@@ -828,19 +940,18 @@ ArgAction parseSingleArg(const std::string &arg, int argc, char **argv,
 }
 
 bool skipSvSynthesis(const CliOptions &opts) {
-  return opts.checkOnly ||
-         ((opts.isSafetyVerifyMode() || opts.isEquivMode() || opts.simMode) &&
-          !opts.hasOutputFlag);
+  return opts.skipsPrimarySvOutput();
 }
 
 bool hasPrimaryArtifactEmission(const CliOptions &opts) {
-  return !skipSvSynthesis(opts) || !opts.emitMLIRPath.empty() ||
-         !opts.emitHWMLIRPath.empty() || !opts.emitCoreIRPath.empty();
+  return !skipSvSynthesis(opts) || !opts.emitNSLPath.empty() ||
+         !opts.emitMLIRPath.empty() || !opts.emitHWMLIRPath.empty() ||
+         !opts.emitCoreIRPath.empty();
 }
 
 bool nsxcHasOtherStdoutOutput(const CliOptions &opts) {
-  if (opts.emitStructuredIRPath == "-" || opts.emitDebugSVDeclPath == "-" ||
-      opts.emitDebugSVPath == "-") {
+  if (opts.emitNSLPath == "-" || opts.emitStructuredIRPath == "-" ||
+      opts.emitDebugSVDeclPath == "-" || opts.emitDebugSVPath == "-") {
     return true;
   }
   if (opts.preprocessOnly && (!opts.hasOutputFlag || opts.outputPath.empty()))
@@ -895,6 +1006,7 @@ collectActiveNsxcOutputs(const CliOptions &opts) {
   return {
       {"--output", skipSvSynthesis(opts) ? std::string() : opts.outputPath,
        StdoutClaim::None},
+      makeStdoutCapableDestination("--emit-nsl", opts.emitNSLPath),
       makeStdoutCapableDestination("--emit-structured-ir",
                                    opts.emitStructuredIRPath),
       makeStdoutCapableDestination("--emit-debug-sv-decl",
@@ -1001,6 +1113,7 @@ bool checkNsxcDebugMapNoCollisions(const CliOptions &opts,
   appendNsxcInputCandidates(opts, extra, cands);
   if (!skipSvSynthesis(opts) && !opts.preprocessOnly)
     addNsxcFileCandidate(cands, "SystemVerilog output", opts.outputPath);
+  addNsxcStdoutAwareCandidate(cands, "--emit-nsl output", opts.emitNSLPath);
   addNsxcFileCandidate(cands, "--emit-core-ir output", opts.emitCoreIRPath);
   addNsxcStdoutAwareCandidate(cands, "--emit-structured-ir output",
                               opts.emitStructuredIRPath);
@@ -1058,11 +1171,13 @@ bool checkSingleNsxcArtifactPath(
 
 bool checkNsxcStructuredIrNoCollisions(const CliOptions &opts,
                                        const NsxcDebugMapInputs &extra = {}) {
-  if (!opts.hasStructuredArtifactFlag())
+  if (!opts.hasExtraSourceEmitFlag())
     return true;
   std::vector<ArtifactPathEntry> cands;
   appendNsxcInputCandidates(opts, extra, cands);
-  return checkSingleNsxcArtifactPath("--emit-structured-ir path",
+  return checkSingleNsxcArtifactPath("--emit-nsl path", opts.emitNSLPath,
+                                     cands) &&
+         checkSingleNsxcArtifactPath("--emit-structured-ir path",
                                      opts.emitStructuredIRPath, cands) &&
          checkSingleNsxcArtifactPath("--emit-debug-sv-decl path",
                                      opts.emitDebugSVDeclPath, cands) &&
@@ -1091,6 +1206,11 @@ bool finalizeSvAndDebugMapPaths(CliOptions &opts) {
   return checkAutoDerivedDebugMapSafe(opts);
 }
 bool validateNsxcStructuredEmitDistinctness(const CliOptions &opts) {
+  if (opts.preprocessOnly && !opts.emitNSLPath.empty()) {
+    // @req CLI-2.0-014
+    std::cerr << "nsxc: --emit-nsl cannot be combined with -E\n";
+    return false;
+  }
   if (opts.preprocessOnly && !opts.emitStructuredIRPath.empty()) {
     std::cerr << "nsxc: --emit-structured-ir cannot be combined with -E\n";
     return false;
@@ -1147,8 +1267,9 @@ bool validateAndFinalizeOptions(CliOptions &opts) {
     std::cerr << "nsxc: " << outErr << "\n";
     return false;
   }
-  if (opts.hasStructuredArtifactFlag()) {
+  if (opts.hasExtraSourceEmitFlag()) {
     std::vector<OutputDestinationSpec> specs = {
+        {"--emit-nsl", opts.emitNSLPath, true},
         {"--emit-structured-ir", opts.emitStructuredIRPath, true},
         {"--emit-debug-sv-decl", opts.emitDebugSVDeclPath, true},
         {"--emit-debug-sv", opts.emitDebugSVPath, true},
@@ -1200,6 +1321,7 @@ FrontendCompileOptions makeDriverCompileOptions(const CliOptions &opts) {
   feOpts.usedCustomClkRstNames = opts.usedCustomClkRstNames;
   feOpts.usedTargetFlag = opts.usedTargetFlag;
   feOpts.usedCompatFlag = opts.usedCompatFlag;
+  feOpts.usedEditionFlag = opts.usedEditionFlag;
   feOpts.usedOptOrDebugFlag = opts.usedOptOrDebugFlag;
   feOpts.usedEmitFlag = opts.usedEmitFlag;
   return feOpts;
@@ -1370,6 +1492,13 @@ nsx::verify::EquivCliRequest makeNsxcEquivRequest(const CliOptions &opts) {
     req.rhsFe.config.compatMode = opts.rhsCompatOverride;
     req.rhsFe.ppOpts.compatMode = opts.rhsCompatOverride;
   }
+  if (opts.hasRhsEditionOverride) {
+    req.rhsFe.config.edition = opts.rhsEditionOverride;
+    req.rhsFe.ppOpts.edition = opts.rhsEditionOverride;
+  }
+  req.rhsFe.ppOpts.fileEditions.clear();
+  req.rhsFe.ppOpts.filePackages.clear();
+  req.rhsFe.ppOpts.defaultPackageName.clear();
   req.rhsFiles = opts.equivRhsFiles;
   req.lhsTopFallback = opts.topName;
   req.equivJsonPath = opts.equivJsonPath;
@@ -1438,7 +1567,7 @@ bool runSimStep(CliOptions &opts, const CoreModule *selectedMod) {
     return false;
   }
   bool hasStdoutPayload =
-      (opts.config.emitDebugMapPath == "-" ||
+      (opts.config.emitDebugMapPath == "-" || opts.emitNSLPath == "-" ||
        opts.emitStructuredIRPath == "-" || opts.emitDebugSVDeclPath == "-" ||
        opts.emitDebugSVPath == "-" ||
        opts.simInv.reportJsonPath == "-" || opts.simInv.wavePath == "-" ||
@@ -1910,6 +2039,25 @@ bool checkNsxcArtifactCollisions(const CliOptions &opts,
          checkNsxcStructuredIrNoCollisions(opts, extra);
 }
 
+bool emitPureNslArtifactIfRequested(const SourceUnitAST &ast,
+                                    const CliOptions &opts,
+                                    const NsxcDebugMapInputs &mapInputs,
+                                    DiagnosticEngine &diag,
+                                    std::vector<std::string> &reqIds) {
+  if (opts.emitNSLPath.empty())
+    return true;
+  // @req CLI-2.0-014
+  reqIds.emplace_back("CLI-2.0-014");
+  if (!checkNsxcStructuredIrNoCollisions(opts, mapInputs))
+    return false;
+  std::string nslText = lowerAndEmitPureNSL(ast, opts.config, diag, reqIds);
+  if (diag.hasError) {
+    flushDiagnostics(diag, opts.diagJsonPath);
+    return false;
+  }
+  return emitVerifyOutput(opts.emitNSLPath, nslText);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1993,6 +2141,8 @@ int main(int argc, char **argv) {
   const NsxcDebugMapInputs mapInputs{
       &parsed.includedFiles, &rhsComp.includedFiles, &finalReadMem,
       &rhsComp.readMemFiles};
+  if (!emitPureNslArtifactIfRequested(ast, opts, mapInputs, diag, reqIds))
+    return 1;
   if (opts.checkOnly)
     reqIds.emplace_back("CLI-2.0-003");
   if (isCheckOnlyWithoutBackendEmissions(opts)) {

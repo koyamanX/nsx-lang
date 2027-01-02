@@ -43,9 +43,8 @@ WORKFLOW_RULES: dict[str, dict[str, tuple[frozenset[str], tuple[str, ...]]]] = {
                 "scripts/",
                 "cmake/",
                 "packaging/",
-                ".skills/nsx-design/",
+                ".skills/",
                 "editors/",
-                "stdlib/",
                 "wasm/",
             ),
         ),
@@ -67,7 +66,7 @@ WORKFLOW_RULES: dict[str, dict[str, tuple[frozenset[str], tuple[str, ...]]]] = {
         ),
         "docs": (
             frozenset({".github/workflows/build-and-test.yml", "editors/vscode/syntaxes/nsx.tmLanguage.json", "test/e2e/check_docs.py"}) | CI_INFRA_EXACT,
-            ("docs/", "stdlib/", "specs/"),
+            ("docs/", "specs/"),
         ),
         "web": (
             frozenset({

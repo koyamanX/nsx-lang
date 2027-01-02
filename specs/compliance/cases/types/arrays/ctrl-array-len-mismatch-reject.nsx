@@ -1,0 +1,13 @@
+declare BadCtrlArrMod {
+    input arg[3][8];
+    func_in push[2](arg);
+    output y;
+}
+
+module BadCtrlArrMod {
+    y = 1'b0;
+}
+
+// SPEC: NSX-8.7-002, EBNF-109
+// EDITION: 1.1
+// EXPECT: reject

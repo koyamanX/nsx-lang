@@ -23,8 +23,17 @@ struct PreprocessorOptions {
   std::vector<std::pair<std::string, std::string>> defines;
   std::vector<std::string> undefs;
   std::unordered_map<std::string, std::string> virtualFiles;
+  std::unordered_map<std::string, LanguageEdition> fileEditions;
+  std::unordered_map<std::string, std::string> filePackages;
+  std::string defaultPackageName;
   CompatMode compatMode = CompatMode::Strict;
+  LanguageEdition edition = LanguageEdition::V1_0;
 };
+
+LanguageEdition resolveFileEditionInOpts(const std::string &filename,
+                                         const PreprocessorOptions &options);
+std::string resolveFilePackageInOpts(const std::string &filename,
+                                     const PreprocessorOptions &options);
 
 struct SourceLineOrigin {
   std::string file;

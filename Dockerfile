@@ -63,7 +63,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /opt/nsx-stage/ /usr/local/
 
-LABEL org.opencontainers.image.source="https://github.com/koyamanX/nsx-lang" \
+LABEL org.opencontainers.image.source="https://github.com/nsx-lang/nsx-lang" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.description="NSX hardware description language toolchain"
 

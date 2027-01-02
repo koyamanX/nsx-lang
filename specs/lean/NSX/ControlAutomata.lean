@@ -78,6 +78,8 @@ theorem resolveReturnObs4_undriven_is_X (w : Nat) :
 -- @req NSX-3.3-016
 -- @req NSX-3.3-017
 -- @req NSX-3.3-018
+-- @req NSX-8.4-007
+-- @req NSX-8.7-005
 inductive SeqItemKind where
   | declItem
   | labelDef
@@ -86,6 +88,8 @@ inductive SeqItemKind where
   | parallelBlock
   | ifStmt
   | altAnyStmt
+  | matchStmt
+  | dynArrayWrite
   | gotoStmt
   | nestedSeq
   deriving DecidableEq, Repr
@@ -98,6 +102,8 @@ def seqStepCost : SeqItemKind → Nat
   | .parallelBlock => 1
   | .ifStmt        => 1
   | .altAnyStmt    => 1
+  | .matchStmt     => 1
+  | .dynArrayWrite => 1
   | .gotoStmt      => 1
   | .nestedSeq     => 1
 

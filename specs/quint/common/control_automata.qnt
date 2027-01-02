@@ -79,6 +79,8 @@ module control_automata {
   // @req NSX-3.3-016
   // @req NSX-3.3-017
   // @req NSX-3.3-018
+  // @req NSX-8.4-007
+  // @req NSX-8.7-005
   type SeqItemKind =
     | SeqDecl
     | SeqLabelDef
@@ -87,6 +89,8 @@ module control_automata {
     | SeqParallelBlock
     | SeqIfStmt
     | SeqAltAnyStmt
+    | SeqMatchStmt
+    | SeqDynArrayWrite
     | SeqGotoStmt
     | SeqNestedSeq
 
@@ -99,6 +103,8 @@ module control_automata {
       | SeqParallelBlock => 1
       | SeqIfStmt => 1
       | SeqAltAnyStmt => 1
+      | SeqMatchStmt => 1
+      | SeqDynArrayWrite => 1
       | SeqGotoStmt => 1
       | SeqNestedSeq => 1
     }

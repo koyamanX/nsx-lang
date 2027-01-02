@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 9. Diagnostic & Error Codes
 
-This chapter provides a complete catalog of **all 59 diagnostic codes** emitted by the NSX 1.0 compiler (`nsxc`), project CLI (`nsx`), Language Server (`nsxd`), and AI MCP server (`nsx mcp`), along with CLI exit codes, Diagnostic 1.0 JSON format, report statuses, and executable remediation examples.
+This chapter provides a complete catalog of **all 65 diagnostic codes** emitted by the NSX (core & Modern NSX) compiler (`nsxc`), project CLI (`nsx`), Language Server (`nsxd`), and AI MCP server (`nsx mcp`), along with CLI exit codes, Diagnostic 1.0 JSON format, report statuses, and executable remediation examples.
 
 ## Code Structure, Exit Codes & Report Statuses
 
@@ -15,8 +15,8 @@ Every diagnostic code follows **`<Prefix><4-digit number>`**, where the prefix i
 | `W1010` / `I1010` / `H1010` | Warning / Info / Hint | User-defined `#pragma nsx warning\|info\|hint` diagnostics (`preprocess`) |
 | `E2001`–`E2003` | Error | EBNF parser (`parse`) |
 | `E3001`–`E3016` | Error | `generate` elaboration and compile-time `integer` variables (`sema`) |
-| `E4010`–`E4021` | Error | Semantics, bit-width, types, hierarchy, and declaration resolution (`sema`) |
-| `E4030`–`E4033` | Error | Compile-time unconditional combinational loops and double-write conflicts (`sema`) |
+| `E4001`, `E4010`–`E4021` | Error | Semantics, bit-width, types, struct literals, hierarchy, and declaration resolution (`sema`) |
+| `E4030`–`E4038` | Error | Unconditional combinational loops, double-write conflicts, and Modern NSX checks (attributes, `enum`/`match`, control arrays, `const func`, generics, protocols, `import`; `sema`) |
 | `E5001`–`E5003` | Error | `--target synth` / `simulation` constraints, `_init`, and `_readmem*` (`sema`) |
 | `W5001`–`W5005` | Warning | Static quality checks via `nsx lint` (`lint`) |
 | `V6000`–`V6005` | Warning / Error | Bitwuzla SMT safety verification via `nsx verify` (`verify`) |
@@ -89,7 +89,7 @@ Every diagnostic code follows **`<Prefix><4-digit number>`**, where the prefix i
 | Code | Severity | Stage | Cause | Remediation |
 | --- | --- | --- | --- | --- |
 | `E2001` | Error | `parse` | General EBNF syntax error (missing `;`/braces, declaration after statements, empty/duplicate/leading `else:` in `alt`/`any`, empty loop body, mixed positional & named parameters, arguments passed to `finish()`) | Place all declarations at block start and verify punctuation (including `;` after `struct { ... };`) |
-| `E2002` | Error | `parse` | Reserved word (any of the 271 keywords such as `packed`, `reg`, `state`, `module`) used as an identifier (`NSX-A.2-004`) | Choose a non-reserved identifier name |
+| `E2002` | Error | `parse` | Reserved word (271 Appendix A.2 keywords plus `match`, `pub`, and `in` in Modern NSX) used as an identifier (`NSX-A.2-004`, `NSX-8.1-002`) | Choose a non-reserved identifier name |
 | `E2003` | Error | `parse` | Concatenation `{a, b} = expr;` on transfer LHS (`NSX-3.1-027`) | Use dotted LHS unpacking syntax `.{a, b} = expr;` |
 
 ---
@@ -109,9 +109,10 @@ Every diagnostic code follows **`<Prefix><4-digit number>`**, where the prefix i
 
 | Code | Severity | Stage | Cause | Remediation |
 | --- | --- | --- | --- | --- |
+| `E4001` | Error | `sema` | Unknown, duplicate, or missing field in an Modern NSX named struct literal `S { ... }` (`NSX-8.6-004`) | Specify every expanded field of `S` exactly once |
 | `E4010` | Error | `sema` | Non-constant/non-positive width or array bound, cast or non-constant `reg` initializer, parameter type mismatch, or negative/non-constant `_delay` | Use positive integer constants for widths/bounds and direct literals (`8'd0`) for `reg` initializers |
 | `E4011` | Error | `sema` | Illegal assignment target (unindexed `mem` write, partial bit/slice write to `reg`/`mem`/`output`, invalid `.{...} =` target) | Index memory as `m[addr] := v;` and rewrite full register width via `r := {r[7:4], v};` |
-| `E4012` | Error | `sema` | Construct misuse (`=` on `reg`/`mem`, `:=` on `wire`/`output`, `finish()` outside `proc`, `goto` outside `state`, `return` outside `func`, `seq` inside `state` or conditional inside `proc`, `wire` parameter in `proc_name`) | Use `:=` for storage, `=` for combinational targets, and place control statements inside their matching blocks |
+| `E4012` | Error | `sema` | Construct misuse (`=` on `reg`/`mem`, `:=` on `wire`/`output`, `finish()` outside `proc`, `goto` outside `state`, `return` outside `func`, Modern NSX duplicate `proc_name` formal register binding or direct `:=` write: `NSX-8.11-001`) | Use `:=` for storage, `=` for combinational targets, and update `proc_name`-owned registers exclusively via procedure invocation |
 | `E4013` | Error | `sema` | Port direction or uninitialized variable error (writing own `input` or child `output`, invoking `func_in` internally or `func_out` externally, reading unassigned `variable`) | Respect port/control directions and assign `variable` before reading it |
 | `E4014` | Error | `sema` | Argument count mismatch, unknown/duplicate named argument, or mixed positional and named arguments on `func`/`proc`/instance parameters | Match the `declare`/`proc_name` signature using either all positional or all named arguments |
 | `E4015` | Error | `sema` | Out-of-bounds bit/slice index, `msb < lsb`, or non-constant/out-of-bounds submodule or struct array index | Keep bit indices within `[W-1:0]` with `msb >= lsb` and use constant `[0..N-1]` array indices |
@@ -121,10 +122,15 @@ Every diagnostic code follows **`<Prefix><4-digit number>`**, where the prefix i
 | `E4019` | Error | `sema` | Constant evaluation or math domain error (division/modulo by zero, negative shift, invalid `_sqrt`/`_log10`/`_pow`/`_int` domain or IEEE-754 overflow) | Ensure non-zero divisors, non-negative shifts, and valid finite numeric ranges |
 | `E4020` | Error | `sema` | Duplicate or conflicting declaration in the same scope (signal, `declare`, `module`, `struct` member, `state_name`, label) | Remove the duplicate declaration or rename the conflicting symbol |
 | `E4021` | Error | `sema` | Undeclared identifier/type/`state_name`/`proc_name`/module, missing `declare` before `module`, `--top` not found, or recursive module instantiation cycle | Declare or `#include` the symbol/interface beforehand and ensure the hierarchy is acyclic |
-| `E4030` | Error | `sema` | Unconditional combinational feedback loop detected at elaboration (`NSX-5.3-024`) | Break the combinational cycle with a `reg` (`:=`) |
-| `E4031` | Error | `sema` | Unconditional parallel assignments to the same `wire` or `output` (`NSX-5.3-017`) | Arbitrate drivers inside a single `alt` or `if / else` |
-| `E4032` | Error | `sema` | Unconditional parallel synchronous writes to the same `reg`, or simultaneous unconditional transitions in an FSM (`NSX-5.3-018`) | Consolidate updates into one prioritized `alt { ... }` or mutually exclusive `if / else if` |
-| `E4033` | Error | `sema` | Unconditional parallel synchronous writes to the same constant `mem` address (`NSX-5.3-019`) | Arbitrate same-address writes via `alt` or `if / else` |
+| `E4030` | Error | `sema` | Unconditional combinational feedback loop (`NSX-5.3-024`), or unknown/invalid Modern NSX `#[...]` attribute (`NSX-8.1-006`) | Break the combinational cycle with a `reg` (`:=`), or verify attribute name/arguments/target |
+| `E4031` | Error | `sema` | Unconditional parallel `wire`/`output` drivers (`NSX-5.3-017`), or Modern NSX `enum` definition/encoding error, implicit `enum`/`struct` type mixing, or `match` pattern type/width mismatch (`NSX-8.3`, `8.4`, `8.6`) | Arbitrate drivers via `alt`/`if-else`, and use explicit casts `E'(...)` across distinct types |
+| `E4032` | Error | `sema` | Unconditional parallel `reg` writes or simultaneous FSM transitions (`NSX-5.3-018`), or Modern NSX missing trailing `_`, non-exhaustive `#[exhaustive] match`, or unreachable arm (`NSX-8.4-003`–`005`) | Merge writes into one `alt`, ensure trailing `_`, cover all variants/values, and remove unreachable arms |
+| `E4033` | Error | `sema` | Unconditional parallel writes to the same constant `mem` address (`NSX-5.3-019`), or Modern NSX struct literal field type/width mismatch (`NSX-8.6-004`) | Arbitrate same-address writes via `alt`/`if-else`, and match each struct field's type and width |
+| `E4034` | Error | `sema` | Modern NSX control port array (`func_in`/`func_out`/`func_self f[N]`) argument or return port array length mismatch (`NSX-8.7-002`) | Declare all bound argument and return ports as arrays of matching length `N` |
+| `E4035` | Error | `sema` | Modern NSX `const func` purity, missing `return`, or guard-placement violation (`NSX-8.8`), or generic parameter/argument/`::<...>` mismatch (`NSX-8.9`) | Keep `const func` pure with returns on all paths, and align generic argument kinds and turbofish syntax |
+| `E4036` | Error | `sema` | Cyclic Modern NSX generic monomorphization or expansion depth limit exceeded (`NSX-8.9-003`) | Break recursive generic instantiation cycles |
+| `E4037` | Error | `sema` | Module passed to an Modern NSX protocol bound `M : Proto` does not conform to `Proto` (`NSX-8.9-006`) | Inherit via `module Impl : Proto` or match all port/control names, directions, types, and bindings |
+| `E4038` | Error | `sema` | Modern NSX package `import` error: unknown package/symbol, private (non-`pub`) cross-package symbol, or import name collision (`NSX-8.10-002`–`004`) | Mark exported items `pub`, check `[dependencies]` in `nsx.toml`, and resolve symbol collisions |
 
 ---
 

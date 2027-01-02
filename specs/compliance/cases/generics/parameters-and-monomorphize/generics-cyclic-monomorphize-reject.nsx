@@ -1,0 +1,25 @@
+declare RecMod<const N> {
+    input a;
+    output y;
+}
+
+module RecMod<const N> {
+    RecMod<N> self_sub;
+    self_sub.a = a;
+    y = self_sub.y;
+}
+
+declare CyclicMonoTop {
+    input a;
+    output y;
+}
+
+module CyclicMonoTop {
+    RecMod<4> u;
+    u.a = a;
+    y = u.y;
+}
+
+// SPEC: NSX-8.9-003, EBNF-112
+// EDITION: 1.1
+// EXPECT: reject

@@ -131,6 +131,10 @@ struct LecCmdConfig {
   CompatMode compatMode = CompatMode::Strict;
   bool hasRhsCompat = false;
   CompatMode rhsCompatMode = CompatMode::Strict;
+  bool hasEdition = false;
+  LanguageEdition editionMode = LanguageEdition::V1_0;
+  bool hasRhsEdition = false;
+  LanguageEdition rhsEditionMode = LanguageEdition::V1_0;
 
   std::string wavePath;
   nsx::verify::WaveformFormat waveFmt = nsx::verify::WaveformFormat::Vcd;
@@ -211,6 +215,19 @@ bool applyLecCompatValue(const std::string &val, const char *flagName,
   return false;
 }
 
+bool applyLecEditionValue(const std::string &val, const char *flagName,
+                          LanguageEdition &edOut) {
+  if (val == "1.0" || val == "1.1") {
+    edOut = (val == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+    return true;
+  }
+  // @req CLI-1.6-007
+  // @req CLI-3.0-002
+  std::cerr << "nsx lec: invalid " << flagName << " '" << val
+            << "' (expected '1.0' or '1.1')\n";
+  return false;
+}
+
 bool applyLecTopValue(const std::string &val, const char *flagName,
                       std::string &dest) {
   if (val.empty() || !isValidNsxIdentifier(val)) {
@@ -277,6 +294,15 @@ bool applyAttachedLecOption(const std::string &a, LecCmdConfig &cfg,
   if (a.rfind("--rhs-compat=", 0) == 0) {
     cfg.hasRhsCompat = true;
     return applyLecCompatValue(a.substr(13), "--rhs-compat", cfg.rhsCompatMode);
+  }
+  if (a.rfind("--edition=", 0) == 0) {
+    cfg.hasEdition = true;
+    return applyLecEditionValue(a.substr(10), "--edition", cfg.editionMode);
+  }
+  if (a.rfind("--rhs-edition=", 0) == 0) {
+    cfg.hasRhsEdition = true;
+    return applyLecEditionValue(a.substr(14), "--rhs-edition",
+                                cfg.rhsEditionMode);
   }
   if (a.rfind("--bound=", 0) == 0)
     return applyLecBoundValue(a.substr(8), cfg);
@@ -376,6 +402,16 @@ bool applyValuedLecOption(const std::vector<std::string> &args, size_t &idx,
     return takeNextLecValue(args, idx, "--rhs-compat", val) &&
            applyLecCompatValue(val, "--rhs-compat", cfg.rhsCompatMode);
   }
+  if (a == "--edition") {
+    cfg.hasEdition = true;
+    return takeNextLecValue(args, idx, "--edition", val) &&
+           applyLecEditionValue(val, "--edition", cfg.editionMode);
+  }
+  if (a == "--rhs-edition") {
+    cfg.hasRhsEdition = true;
+    return takeNextLecValue(args, idx, "--rhs-edition", val) &&
+           applyLecEditionValue(val, "--rhs-edition", cfg.rhsEditionMode);
+  }
   if (a == "--bound")
     return takeNextLecValue(args, idx, "--bound", val) &&
            applyLecBoundValue(val, cfg);
@@ -434,11 +470,11 @@ bool parseSingleLecArg(const std::vector<std::string> &args, size_t &idx,
 
 bool validateLecModeCombinations(const LecCmdConfig &cfg) {
   if (cfg.codegenMode) {
-    if (!cfg.rhsTopOverride.empty() || cfg.hasRhsCompat || cfg.usedBoundFlag ||
-        cfg.usedProveFlag || !cfg.wavePath.empty()) {
+    if (!cfg.rhsTopOverride.empty() || cfg.hasRhsCompat || cfg.hasRhsEdition ||
+        cfg.usedBoundFlag || cfg.usedProveFlag || !cfg.wavePath.empty()) {
       // @req CLI-1.6-007
-      std::cerr << "nsx lec: --rhs-top, --rhs-compat, --bound, --prove, and "
-                   "--wave cannot be combined with --codegen\n";
+      std::cerr << "nsx lec: --rhs-top, --rhs-compat, --rhs-edition, --bound, "
+                   "--prove, and --wave cannot be combined with --codegen\n";
       return false;
     }
     if (!cfg.nsxTvOverride.empty() && cfg.backend != "lean") {
@@ -630,6 +666,10 @@ int runCircuitVsCircuitLec(const fs::path &callerCwd, const LecCmdConfig &cfg) {
     lhsCompat = cfg.compatMode;
   lhsOpts.config.compatMode = lhsCompat;
   lhsOpts.ppOpts.compatMode = lhsCompat;
+  if (cfg.hasEdition) {
+    lhsOpts.config.edition = cfg.editionMode;
+    lhsOpts.ppOpts.edition = cfg.editionMode;
+  }
 
   FrontendCompileOptions rhsOpts = lhsOpts;
   rhsOpts.topName = cfg.rhsTopOverride;
@@ -639,6 +679,10 @@ int runCircuitVsCircuitLec(const fs::path &callerCwd, const LecCmdConfig &cfg) {
     rhsCompat = cfg.rhsCompatMode;
   rhsOpts.config.compatMode = rhsCompat;
   rhsOpts.ppOpts.compatMode = rhsCompat;
+  if (cfg.hasRhsEdition) {
+    rhsOpts.config.edition = cfg.rhsEditionMode;
+    rhsOpts.ppOpts.edition = cfg.rhsEditionMode;
+  }
 
   FrontendCompileResult lhsRes;
   FrontendCompileResult rhsRes;
@@ -736,6 +780,10 @@ int prepareCodegenInputs(const fs::path &callerCwd, const LecCmdConfig &cfg,
       effCompat = cfg.compatMode;
     feOpts.config.compatMode = effCompat;
     feOpts.ppOpts.compatMode = effCompat;
+    if (cfg.hasEdition) {
+      feOpts.config.edition = cfg.editionMode;
+      feOpts.ppOpts.edition = cfg.editionMode;
+    }
     return 0;
   }
 
@@ -748,7 +796,7 @@ int prepareCodegenInputs(const fs::path &callerCwd, const LecCmdConfig &cfg,
   }
   ResolvedBuildPlan plan;
   if (!resolveBuildPlan(m, plan, err) ||
-      !applyManifestCircuitOptions(m.options, feOpts, err)) {
+      !applyManifestPlanEditions(m, plan, feOpts, err)) {
     std::cerr << "nsx lec: " << err << "\n";
     emitCodegenJsonError(cfg, cfg.topOverride, "MANIFEST_ERROR", err);
     return 2;
@@ -762,6 +810,11 @@ int prepareCodegenInputs(const fs::path &callerCwd, const LecCmdConfig &cfg,
   if (cfg.hasCompat) {
     feOpts.config.compatMode = cfg.compatMode;
     feOpts.ppOpts.compatMode = cfg.compatMode;
+  }
+  if (cfg.hasEdition) {
+    feOpts.config.edition = cfg.editionMode;
+    feOpts.ppOpts.edition = cfg.editionMode;
+    feOpts.ppOpts.fileEditions.clear();
   }
   if (!cwdGuard.enter(m.rootDir, err)) {
     std::cerr << "nsx lec: " << err << "\n";
@@ -812,6 +865,7 @@ void buildNsxcCodegenArgs(const NsxcCodegenRequest &req,
   argsOut.emplace_back("--compat");
   argsOut.emplace_back(feOpts.config.compatMode == CompatMode::Nsl ? "nsl"
                                                                    : "strict");
+  appendNsxcEditionArgs(feOpts, argsOut);
   if (feOpts.config.debugMode) {
     argsOut.emplace_back("--debug");
     argsOut.emplace_back("--emit-debug-map");
@@ -1286,6 +1340,11 @@ bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
         return false;
       continue;
     }
+    if (tok.rfind("--edition=", 0) == 0) {
+      if (!applyFrontendSetting("edition", tok.substr(10), feOpts, errOut))
+        return false;
+      continue;
+    }
     if (tok.rfind("--", 0) != 0 || i + 1U >= manifestOpts.size()) {
       errOut = "invalid build.options entry '" + tok + "'";
       return false;
@@ -1294,6 +1353,88 @@ bool applyManifestCircuitOptions(const std::vector<std::string> &manifestOpts,
       return false;
   }
   return true;
+}
+
+bool applyManifestPlanEditions(const Manifest &m, const ResolvedBuildPlan &plan,
+                               FrontendCompileOptions &feOpts,
+                               std::string &errOut) {
+  // @req CLI-1.1-005
+  LanguageEdition rootEd = (m.packageEdition == "1.1") ? LanguageEdition::V1_1
+                                                       : LanguageEdition::V1_0;
+  feOpts.config.edition = rootEd;
+  feOpts.ppOpts.edition = rootEd;
+  if (!applyManifestCircuitOptions(m.options, feOpts, errOut))
+    return false;
+  feOpts.ppOpts.fileEditions.clear();
+  feOpts.ppOpts.filePackages.clear();
+  feOpts.ppOpts.defaultPackageName.clear();
+  if (plan.packages.size() > 1U) {
+    feOpts.ppOpts.defaultPackageName = m.packageName;
+    for (const auto &[src, pkgNm] : plan.sourcePackages)
+      feOpts.ppOpts.filePackages[src] = pkgNm;
+    bool anyDiff = false;
+    for (const auto &[src, edStr] : plan.sourceEditions) {
+      LanguageEdition ed =
+          (edStr == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+      if (ed != feOpts.ppOpts.edition)
+        anyDiff = true;
+    }
+    if (anyDiff) {
+      for (const auto &[src, edStr] : plan.sourceEditions) {
+        feOpts.ppOpts.fileEditions[src] =
+            (edStr == "1.1") ? LanguageEdition::V1_1 : LanguageEdition::V1_0;
+      }
+    }
+  }
+  return true;
+}
+
+std::vector<std::pair<std::string, std::string>> collectSortedFileEditionSpecs(
+    const std::unordered_map<std::string, LanguageEdition> &eds) {
+  std::vector<std::pair<std::string, std::string>> out;
+  out.reserve(eds.size());
+  for (const auto &[src, ed] : eds)
+    out.emplace_back(src, ed == LanguageEdition::V1_1 ? "1.1" : "1.0");
+  std::sort(out.begin(), out.end(),
+            [](const auto &a, const auto &b) { return a.first < b.first; });
+  return out;
+}
+
+std::vector<std::pair<std::string, std::string>> collectSortedFilePackageSpecs(
+    const std::unordered_map<std::string, std::string> &pkgs) {
+  std::vector<std::pair<std::string, std::string>> out(pkgs.begin(),
+                                                       pkgs.end());
+  std::sort(out.begin(), out.end(),
+            [](const auto &a, const auto &b) { return a.first < b.first; });
+  return out;
+}
+
+void appendNsxcEditionArgs(const FrontendCompileOptions &feOpts,
+                           std::vector<std::string> &argsOut) {
+  if (feOpts.config.edition == LanguageEdition::V1_1 ||
+      feOpts.usedEditionFlag) {
+    argsOut.emplace_back("--edition");
+    argsOut.emplace_back(
+        feOpts.config.edition == LanguageEdition::V1_1 ? "1.1" : "1.0");
+  }
+  auto pushSpecFlag = [&argsOut](const char *flag, const std::string &lhs,
+                                 const std::string &rhs) {
+    argsOut.emplace_back(flag);
+    std::string spec;
+    spec.reserve(lhs.size() + 1U + rhs.size());
+    spec.append(lhs);
+    spec.push_back('=');
+    spec.append(rhs);
+    argsOut.push_back(std::move(spec));
+  };
+  for (const auto &[src, edStr] :
+       collectSortedFileEditionSpecs(feOpts.ppOpts.fileEditions)) {
+    pushSpecFlag("--file-edition", src, edStr);
+  }
+  for (const auto &[src, pkgNm] :
+       collectSortedFilePackageSpecs(feOpts.ppOpts.filePackages)) {
+    pushSpecFlag("--file-package", src, pkgNm);
+  }
 }
 
 void emitRichCliDiagnostics(const std::vector<Diagnostic> &diags) {

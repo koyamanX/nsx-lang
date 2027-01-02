@@ -9,6 +9,7 @@ This chapter covers `func` bodies with `return`, finite state machines (`state_n
 - Callers support positional (`u.op(x, y)`) and named arguments (`u.op(b = y, a = x)`).
 - Referencing a control port name in an expression reads its 1-bit active status (`if (start) { ... }`).
 - A parent handles a child's `func_out done(res);` callback by defining `func u.done { ... }`.
+- **Modern NSX Control Port Arrays & Encoded Enums**: Under `edition = "1.1"`, `func_in f[N](arg): ret;`, `func_out`, and `func_self` can be declared as arrays and implemented via `const for (k in 0 .. N) { func f[k] { ... } }` (`NSX-8.7-002`–`003`, `E4034`). `enum` with `#[encoding(onehot|gray)]` provides type-safe state/mode registers.
 
 ## Finite State Machines (`state_name`, `first_state`, `state`, `goto`)
 
@@ -45,6 +46,7 @@ finish();                     // End current proc (also finish;, Worker.finish()
 ```
 
 - **Relay (`Q(x);`) vs. Parallel Fork (`Q.invoke(x);`) (`NSX-4.2-014`–`017`, `NSX-4.2-030`)**: Calling `Q(...)` directly inside `proc P` launches `Q` on the next clock edge and **automatically finishes `P`** at cycle end. Using `Q.invoke(...)` forks `Q` **without terminating `P`** (and is required when launching a `proc` from a sequential `func`). Because a `func` body detaches from the caller `proc` context, return computed values from `func_self` and call `Q(...)` / `finish()` directly inside `proc`.
+- **Modern NSX Formal Register Ownership (`NSX-8.11-001`)**: Under `edition = "1.1"` strict mode (`--compat=strict`), binding the same register to multiple `proc_name` formal slots or writing directly to a `proc_name`-owned register via `:=` outside procedure invocation is rejected at compile time with `E4012`.
 
 ## Example: FSM & `proc` Coordination (`FsmProcDemo`)
 

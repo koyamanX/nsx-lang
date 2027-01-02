@@ -8,18 +8,18 @@
 | 键 | 类型 | 说明 |
 | --- | --- | --- |
 | `package.name` | 字符串（必填） | 包名，决定 `target/<name>.sv` 名称及依赖标识 |
-| `package.version` / `edition` | 字符串（可选） | 版本（默认 `"0.1.0"`）/ 语言版本（默认 `"1.0"`） |
+| `package.version` / `edition` | 字符串（可选） | 版本（默认 `"0.1.0"`）/ 语言版本（`"1.0"` 或 `"1.1"`，省略默认 `"1.0"`，`nsx new` 默认生成 `"1.1"`） |
 | `build.sources` | 字符串数组（必填） | 可综合 `.nsx` 源码列表（按顺序编译） |
 | `build.top` | 字符串（可选） | 默认顶层模块名 |
-| `build.options` | 字符串数组（可选） | 允许 9 项电路与构建选项：`--clock-edge`、`--reset-polarity`、`--reset-mode`、`--clock-name`、`--reset-name`、`--target`、`--compat`、`-O0`/`-O1`/`-O2`、`--debug` |
+| `build.options` | 字符串数组（可选） | 允许 10 项电路与构建选项：`--clock-edge`、`--reset-polarity`、`--reset-mode`、`--clock-name`、`--reset-name`、`--target`、`--compat`、`--edition`、`-O0`/`-O1`/`-O2`、`--debug` |
 | `test.sources` | 字符串数组（可选） | 测试平台 `.nsx` 源码列表 |
-| `dependencies.<pkg>` | 内联表（可选） | `{ path = "../dir" }` 或 `{ git = "URL", tag = "v1.0.0" }` / `{ git = "URL", rev = "SHA" }` |
+| `dependencies.<pkg>` | 内联表（可选） | `{ path = "../dir" }` 或 `{ git = "URL", tag = "v1.1.0" }` / `{ git = "URL", rev = "SHA" }`（现代 NSX 使用 `pub` / `import` 引用） |
 
 ```toml
 [package]
 name = "my_acc"
 version = "0.1.0"
-edition = "1.0"
+edition = "1.1"
 
 [build]
 sources = ["src/step_acc.nsx"]
@@ -34,14 +34,14 @@ sources = ["tests/tb_step_acc.nsx"]
 
 | 子命令 | 常用选项 | 用途与退出码 |
 | --- | --- | --- |
-| `nsx new <NAME>` | — | 创建新工程目录（`nsx.toml` + `src/main.nsx`） |
+| `nsx new <NAME>` | — | 创建新工程目录（`edition = "1.1"` 的 `nsx.toml` + `src/main.nsx`） |
 | `nsx fmt` | `--check`, `--lines START:END [FILE]` | 格式化源码（`--check`：`0`=无差异、`1`=有差异、`2`=错误） |
 | `nsx check` | `-O0`, `-O1`, `-O2`, `--debug` | 不生成代码，高速执行语法、位宽与确定性冲突检查 |
 | `nsx lint` | `--deny-warnings`, `--diagnostics-json FILE` | 静态质量检查 `W5001`〜`W5005` |
 | `nsx verify` | `--top`, `--bound K`, `--prove`, `--wave FILE`, `--emit-smt2 FILE`, `--json` | Bitwuzla 有界 / k-归纳法安全证明（`0`=安全/已证、`1`=违例/未定、`2`=执行错误） |
 | `nsx sim` | `--top`, `--max-cycles`, `--reset-cycles`, `--sim-stim`, `--wave`, `--fast`, `--json` | 四值周期仿真（支持 `.vcd`/`.json` 波形与 `--fast` Verilator 加速） |
 | `nsx test` | `--filter`, `--max-cycles`, `-j N`, `--coverage`, `--coverage-json`, `--fast`, `--json` | 并行运行全部 `simulation` 测试平台并汇总覆盖率 |
-| `nsx build` | `-O0`, `-O1`, `-O2`（默认）, `--debug`, `--emit-debug-map FILE` | 输出至 `target/<package.name>.sv` |
+| `nsx build` | `-O0`, `-O1`, `-O2`（默认）, `--debug`, `--emit-debug-map FILE`, `--emit-nsl [FILE]` | 输出至 `target/<package.name>.sv`（附加 `--emit-nsl` 时同步输出纯 NSL 源码） |
 | `nsx lec` | `<LHS> <RHS> [--prove] [--wave FILE]`, `--codegen [--backend smt\|lean]` | 两电路逻辑等价证明（重构/NSL 迁移）或代码生成翻译验证 |
 | `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top`, `--output FILE` | 生成框图、FSM 状态图或过程流程图 |
 | `nsx ppa` | `--top`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--json` | 通过 Yosys 估算门数、FF/存储位宽与关键路径逻辑深度 |
@@ -58,13 +58,13 @@ nsx ppa --top StepAcc
 
 ## 独立编译器 `nsxc`、语言服务器 `nsxd` 与 `nsx mcp`
 
-- **`nsxc`**：支持 `--check`、`-E`（仅预处理）、`-I` / `-D` / `-U`、`--compat strict|nsl`、`--target synth|sim`、`-O0`〜`-O2`、`--debug`、`--diagnostics-json`。
+- **`nsxc`**：支持 `--check`、`-E`（仅预处理）、`-I` / `-D` / `-U`、`--compat strict|nsl`、`--edition 1.0|1.1`、`--emit-nsl FILE`、`--target synth|sim`、`-O0`〜`-O2`、`--debug`、`--diagnostics-json`。
 - **`nsxd`**：LSP 3.17 语言服务器（`nsxd --stdio` / `--log-stderr`），为 VS Code / Neovim / Vim / Emacs 提供实时诊断、悬停位宽、跳转与格式化。
 - **`nsx mcp`**：暴露 7 个工具（`nsx_spec_lookup`、`nsx_check`、`nsx_lint`、`nsx_verify`、`nsx_test`、`nsx_diagram`、`nsx_ppa`），支持 `manifest_dir`、`path`、`source` 与 `files` 输入。
 
 ## 诊断代码与修复指南
 
-完整的 59 个诊断与错误代码（`E1000`〜`E5003`、`W1010`/`I1010`/`H1010`、`W5001`〜`W5005`、`V6000`〜`V6203`）、CLI 退出码、Diagnostic 1.0 JSON 格式以及可执行修复示例请参阅 **[第 9 章：诊断与错误代码参考](./08-diagnostics-and-error-codes.md)**。
+完整的 65 个诊断与错误代码（`E1000`〜`E5003`、`W1010`/`I1010`/`H1010`、`W5001`〜`W5005`、`V6000`〜`V6203`）、CLI 退出码、Diagnostic 1.0 JSON 格式以及可执行修复示例请参阅 **[第 9 章：诊断与错误代码参考](./08-diagnostics-and-error-codes.md)**。
 
 | 代码范围 | 阶段 | 常见原因与修复 |
 | --- | --- | --- |

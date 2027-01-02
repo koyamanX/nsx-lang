@@ -1,0 +1,18 @@
+const func missing_ret(bit<4> x) : bit<4> {
+    if (x == 4'd0) {
+        return 4'd1;
+    }
+}
+
+declare MissingRetMod {
+    input a[4];
+    output y[4];
+}
+
+module MissingRetMod {
+    y = missing_ret(a);
+}
+
+// SPEC: NSX-8.8-003
+// EDITION: 1.1
+// EXPECT: reject

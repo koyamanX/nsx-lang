@@ -14,7 +14,12 @@ namespace nsx::fe {
 SourceUnitAST parseSourceUnit(const std::vector<Token> &tokens,
                               DiagnosticEngine &diag,
                               std::vector<std::string> &reqIds,
-                              CompatMode compatMode = CompatMode::Strict);
+                              CompatMode compatMode = CompatMode::Strict,
+                              LanguageEdition edition = LanguageEdition::V1_0);
+
+void tagSourceUnitPackage(SourceUnitAST &unit, const std::string &packageName,
+                          bool implicitPubForV10);
+void mergeSourceUnitInto(SourceUnitAST &dst, SourceUnitAST &&src);
 
 } // namespace nsx::fe
 

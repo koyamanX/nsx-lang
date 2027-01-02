@@ -1,0 +1,16 @@
+enum Op {
+    Idle,
+    Busy,
+}
+
+declare Probe {
+    output y;
+}
+
+module Probe {
+    y = 1'b0;
+}
+
+// SPEC: NSX-8.1-001
+// EDITION: 1.0
+// EXPECT: reject
