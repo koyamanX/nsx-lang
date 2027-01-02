@@ -65,4 +65,4 @@ cmake --build build -j 2
 ctest --test-dir build --output-on-failure
 ```
 
-完整本地环境搭建与各层测试命令请参阅 [GitHub 上的 README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md)。
+完整本地环境搭建与各层测试命令请参阅 [GitHub 上的 BUILD.md](https://github.com/nsx-lang/nsx-lang/blob/develop/BUILD.md)。

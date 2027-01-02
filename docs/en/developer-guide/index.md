@@ -65,4 +65,4 @@ cmake --build build -j 2
 ctest --test-dir build --output-on-failure
 ```
 
-For full local build prerequisites and verification suites, see [README.md on GitHub](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md).
+For full local build prerequisites and verification suites, see [BUILD.md on GitHub](https://github.com/nsx-lang/nsx-lang/blob/develop/BUILD.md).

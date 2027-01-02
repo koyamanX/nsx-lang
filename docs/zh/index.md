@@ -154,7 +154,7 @@ nsx --version
 :::
 
 :::: details 从源码本地编译构建
-配置 CIRCT SDK（`firtool-1.164.0`）后通过 CMake + Ninja 构建（首次运行自动获取 Bitwuzla；详见 [README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md)）：
+配置 CIRCT SDK（`firtool-1.164.0`）后通过 CMake + Ninja 构建（首次运行自动获取 Bitwuzla；详见 [BUILD.md](https://github.com/nsx-lang/nsx-lang/blob/develop/BUILD.md)）：
 
 ::: code-group
 

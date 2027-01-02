@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Verify README.md local build guide stays synchronized with CI and repository configs.
+"""Verify BUILD.md and README.md local build guides stay synchronized with CI and repository configs.
 
 Also extracts documented Ubuntu apt-get package lists and CIRCT SDK metadata from
-README.md so `.github/workflows/local-build.yml` exercises the exact packages and
-download hashes documented for zero-dependency developer setups.
+BUILD.md (and verifies README.md's Linux build block matches BUILD.md) so
+`.github/workflows/local-build.yml` exercises the exact packages and download
+hashes documented for zero-dependency developer setups.
 """
 from __future__ import annotations
 
@@ -445,19 +446,49 @@ def _check_rtm_and_commands(readme: str, specs: dict[str, object], errors: list[
     _check_checksum_and_security_rules(readme, errors)
 
 
+def _check_slim_readme_sync(readme: str, specs: dict[str, object], errors: list[str]) -> None:
+    if "[BUILD.md](BUILD.md)" not in readme:
+        errors.append("README.md must link to [BUILD.md](BUILD.md) for non-Linux and advanced builds")
+    for forbidden in ("#### macOS", "#### Windows", "emsdk", "elan-init"):
+        if forbidden in readme:
+            errors.append(f"README.md must stay Linux-only; move {forbidden!r} details to BUILD.md")
+
+    linux_block = _extract_fenced_block_after(readme, "### Ubuntu 22.04 / 24.04・Debian")
+    readme_apt = _extract_first_apt_packages(linux_block, "README Linux full build")
+    if readme_apt != list(specs["apt_full"]):
+        errors.append(f"README.md Ubuntu apt packages {readme_apt} != BUILD.md {specs['apt_full']}")
+    for label, key in (("CIRCT Linux URL", "circt_linux_url"), ("CIRCT Linux SHA-256", "circt_linux_sha256")):
+        expected = str(specs[key])
+        if not _has_exact_token(linux_block, expected):
+            errors.append(f"README.md Linux build block out of sync with BUILD.md for {label}: {expected}")
+
+    readme_cmds = _extract_active_commands(linux_block)
+    for cmd in (
+        "source scripts/env.sh",
+        "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release",
+        "cmake --build build",
+        "ctest --test-dir build --output-on-failure",
+    ):
+        if tuple(shlex.split(cmd)) not in readme_cmds:
+            errors.append(f"README.md Linux build block missing exact command: {cmd}")
+    _check_checksum_and_security_rules(readme, errors)
+
+
 def run_all_checks() -> int:
+    build_md = _read_repo_text("BUILD.md")
     readme = _read_repo_text("README.md")
-    specs = extract_readme_build_specs(readme)
+    specs = extract_readme_build_specs(build_md)
     errors: list[str] = []
-    _check_circt_consistency(readme, specs, errors)
-    _check_toolchain_versions(readme, specs, errors)
-    _check_rtm_and_commands(readme, specs, errors)
+    _check_circt_consistency(build_md, specs, errors)
+    _check_toolchain_versions(build_md, specs, errors)
+    _check_rtm_and_commands(build_md, specs, errors)
+    _check_slim_readme_sync(readme, specs, errors)
     if errors:
         for err in errors:
             print(f"[FAIL] {err}", file=sys.stderr)
         return 1
     print(
-        "[OK] README.md local build instructions, checksums, tool versions, and RTM counts match CI."
+        "[OK] BUILD.md and README.md local build instructions, checksums, tool versions, and RTM counts match CI."
     )
     return 0
 
@@ -491,7 +522,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    specs = extract_readme_build_specs(_read_repo_text("README.md"))
+    specs = extract_readme_build_specs(_read_repo_text("BUILD.md"))
     if args.print_apt_packages == "standalone":
         print(" ".join(specs["apt_standalone"]))
         return 0

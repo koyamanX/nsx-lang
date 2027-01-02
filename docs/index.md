@@ -154,7 +154,7 @@ nsx --version
 :::
 
 :::: details ソースコードからローカルビルドする場合
-CIRCT SDK（`firtool-1.164.0`）を配置して CMake + Ninja でビルドできます（Bitwuzla SMT ソルバは初回自動取得。詳細は [README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md) を参照）：
+CIRCT SDK（`firtool-1.164.0`）を配置して CMake + Ninja でビルドできます（Bitwuzla SMT ソルバは初回自動取得。詳細は [BUILD.md](https://github.com/nsx-lang/nsx-lang/blob/develop/BUILD.md) を参照）：
 
 ::: code-group
 
