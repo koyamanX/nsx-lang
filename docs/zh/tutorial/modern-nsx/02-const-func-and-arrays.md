@@ -22,9 +22,9 @@
   - 使用 `func_in boost_ch[CHANNELS]();` 声明控制端口数组（所绑定的数据端口数组长度必须同为 `CHANNELS`，否则报 `E4034`）。
 - **运行时动态索引**：`duty_r[rd_ch]` 读取、`duty_r[sel_ch] := ...;` 仅更新单个目标元素（越界索引不修改任何元素：`NSX-8.7-005`）。
 
-## 3. 现代 NSX 过程形参寄存器所有权约束（`NSX-8.11-001`）
+## 3. 现代 NSX 过程形参寄存器所有权约束
 
-在 现代 NSX 严格模式（`--compat=strict`）下，绑定为 `proc_name` 形参的寄存器由该过程 **独占所有权**：
+在现代 NSX 严格模式（`--compat=strict`）下，绑定为 `proc_name` 形参的寄存器由该过程 **独占所有权**：
 
 - 禁止将同一寄存器重复绑定到多个 `proc_name` 形参位置。
 - 除通过过程调用传参外，对 `proc_name` 独占的寄存器直接执行 `:=` 写入会在编译期立即报错 **`E4012`**。
@@ -197,4 +197,4 @@ module TbLedPwmBank {
 
 <StudioLink target="ed11-ch02-pwm" edition="1.1" title="现代 NSX 第 2 章-B：LedPwmBank（四值波形仿真）" top="LedPwmBank" autorun="sim" label="▶ 在 Web Studio 中查看调光组波形" />
 
-第 3 章将介绍 **泛型（单态化）、协议适配、多包 `pub` / `import` 管理**，以及通过 **`--emit-nsl`** 还原为纯 NSL 的方法。
+[第 3 章](./03-generics-protocols-and-packages.md)将介绍 **泛型（单态化）、协议适配、多包 `pub` / `import` 管理**，以及通过 **`--emit-nsl`** 还原为纯 NSL 的方法。

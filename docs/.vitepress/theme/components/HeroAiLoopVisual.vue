@@ -3,6 +3,10 @@
 import { useData, withBase } from 'vitepress';
 import { computed } from 'vue';
 
+declare const __NSX_SHOW_V1_1_DOCS__: boolean | undefined;
+const showV1_1 =
+  typeof __NSX_SHOW_V1_1_DOCS__ === 'boolean' ? __NSX_SHOW_V1_1_DOCS__ : false;
+
 const { lang } = useData();
 
 const localeKey = computed<'ja' | 'en' | 'zh'>(() => {
@@ -39,9 +43,9 @@ const copy = computed(() => {
       ],
       loopNote: 'Bug found → spec-linked JSON counterexample → AI auto-fixes',
       primaryCta: 'Formal Proof Tutorial →',
-      secondaryCta: 'RISC-V SoC (chibiV) →',
+      secondaryCta: showV1_1 ? 'RISC-V SoC (chibiV) →' : 'Language Reference →',
       primaryHref: withBase('/en/tutorial/05-formal-verification'),
-      secondaryHref: withBase('/en/tutorial/riscv/'),
+      secondaryHref: withBase(showV1_1 ? '/en/tutorial/riscv/' : '/en/reference/'),
     };
   }
   if (localeKey.value === 'zh') {
@@ -70,9 +74,9 @@ const copy = computed(() => {
       ],
       loopNote: '发现缺陷 → 附带规范 ID 的 JSON 反例 → AI 自动修复',
       primaryCta: '形式化验证教程 →',
-      secondaryCta: 'RISC-V SoC（chibiV）→',
+      secondaryCta: showV1_1 ? 'RISC-V SoC（chibiV）→' : '语言参考手册 →',
       primaryHref: withBase('/zh/tutorial/05-formal-verification'),
-      secondaryHref: withBase('/zh/tutorial/riscv/'),
+      secondaryHref: withBase(showV1_1 ? '/zh/tutorial/riscv/' : '/zh/reference/'),
     };
   }
   return {
@@ -100,9 +104,9 @@ const copy = computed(() => {
     ],
     loopNote: 'バグ検出 → 仕様ID付き反例 JSON → AI が自己修復して再証明',
     primaryCta: '形式検証チュートリアル →',
-    secondaryCta: 'RISC-V SoC（chibiV）→',
+    secondaryCta: showV1_1 ? 'RISC-V SoC（chibiV）→' : '言語リファレンス →',
     primaryHref: withBase('/tutorial/05-formal-verification'),
-    secondaryHref: withBase('/tutorial/riscv/'),
+    secondaryHref: withBase(showV1_1 ? '/tutorial/riscv/' : '/reference/'),
   };
 });
 </script>

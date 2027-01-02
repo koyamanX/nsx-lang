@@ -22,7 +22,7 @@ In Classic NSX, repeating channels or lanes required preprocessor `#define` macr
   - Declare control port arrays via `func_in boost_ch[CHANNELS]();` (bound argument/return ports must also be arrays of length `CHANNELS`, or `E4034` is reported).
 - **Runtime dynamic indexing**: Read `duty_r[rd_ch]` and update a single element with `duty_r[sel_ch] := ...;` (out-of-bounds indices update no element: `NSX-8.7-005`).
 
-## 3. Modern NSX `proc_name` Formal Register Ownership (`NSX-8.11-001`)
+## 3. Modern NSX `proc_name` Formal Register Ownership
 
 In Modern NSX strict mode (`--compat=strict`), any register bound as a formal parameter of `proc_name` is **exclusively owned** by that procedure:
 
@@ -197,4 +197,4 @@ module TbLedPwmBank {
 
 <StudioLink target="ed11-ch02-pwm" edition="1.1" title="Modern NSX Ch 2-B: LedPwmBank (4-State Simulation)" top="LedPwmBank" autorun="sim" label="▶ Run PWM Bank Waveform in Web Studio" />
 
-In Chapter 3, you will explore **generics (monomorphization), protocol conformance, multi-package `pub` / `import`**, and pure NSL transpilation via **`--emit-nsl`**.
+In [Chapter 3](./03-generics-protocols-and-packages.md), you will explore **generics (monomorphization), protocol conformance, multi-package `pub` / `import`**, and pure NSL transpilation via **`--emit-nsl`**.

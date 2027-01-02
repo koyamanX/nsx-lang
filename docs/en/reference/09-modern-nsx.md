@@ -53,7 +53,7 @@ This chapter summarizes all **Modern NSX** extensions (Specification Chapter 8: 
 
 ## Runnable Reference Example (`ModernNsxShowcase`)
 
-This formally proved module combines `#[encoding(gray)] enum`, `struct` ports, named literals, `const` / `_clog2` / `_widthof`, `const func`, `const for`, generic `declare` / `module` with `: Proto` inheritance, and `#[exhaustive] match`:
+This formally proved module combines `#[encoding(gray)] enum`, `struct` ports, `const` / `_clog2` / `_widthof`, `const func`, `const for`, generic `declare` / `module` with `: Proto` inheritance, and `#[exhaustive] match`:
 
 <!-- nsx-doc-test: edition=1.1 id=ref09 top=ModernNsxShowcase verify-prove -->
 ```nsx

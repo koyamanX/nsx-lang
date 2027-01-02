@@ -46,7 +46,7 @@ struct Packet {
 
 Packet reg cur_pkt = { 2'd0, 6'd0 };   // Field-order brace initializer (or scalar 0)
 Packet wire next_pkt;                  // Struct combinational net
-Packet reg queue[4] = 0;               // Struct register array (scalar init only)
+Packet reg queue[4] = 0;               // Struct register array (edition = "1.1"; scalar init only)
 ```
 
 - `struct` definitions require a trailing semicolon **`};`** (`EBNF-054`).

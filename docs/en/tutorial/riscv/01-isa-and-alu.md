@@ -280,4 +280,4 @@ module TbRv32IsaAlu {
 
 <StudioLink target="rv-ch01-isa" edition="1.1" title="RISC-V Ch.1-B: Rv32IsaAlu (Decode & ALU Waveform)" top="Rv32IsaAlu" autorun="sim" label="▶ Run Decode & ALU Waveform in Web Studio" />
 
-In the next chapter, we examine how `Rv32Core` orchestrates these pure functions via a `proc` relay pipeline alongside the parameterized M-extension divider `IntDiv<W>`.
+In [the next chapter](./02-proc-pipeline.md), we examine how `Rv32Core` orchestrates these pure functions via a `proc` relay pipeline alongside the parameterized M-extension divider `IntDiv<W>`.

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 第 3 章：泛型、协议适配、多包管理与纯 NSL 输出
 
-本章将介绍 现代 NSX 面向复用设计的核心特性：**泛型 `<T, const N, M : Proto>`**、**协议继承与结构化适配**、**`pub` / `import` 多包命名空间**，以及将 现代 NSX 电路还原为纯 NSL 的 **`--emit-nsl`**。
+本章将介绍现代 NSX 面向复用设计的核心特性：**泛型 `<T, const N, M : Proto>`**、**协议继承与结构化适配**、**`pub` / `import` 多包命名空间**，以及将现代 NSX 电路还原为纯 NSL 的 **`--emit-nsl`**。
 
 ## 1. 泛型（单态化）与 Turbofish `::<...>`
 
@@ -260,4 +260,4 @@ nsxc --edition 1.1 --top GenericPipeDemo --emit-nsl GenericPipeDemo.nsl src/Gene
 nsx lec --edition 1.1 --rhs-edition 1.0 --rhs-compat nsl --prove src/GenericPipeDemo.nsx GenericPipeDemo.nsl
 ```
 
-至此，**现代 NSX** 全部 3 章教程已完成！如需查阅经典语法与现代 NSX 对照表、语法细则与诊断代码，请参阅 **参考手册（第 10 章：现代 NSX 语言扩展参考）**。
+至此，**现代 NSX** 全部 3 章教程已完成！如需查阅经典语法与现代 NSX 对照表及语法细则，请参阅 **[参考手册（第 10 章：现代 NSX 语言扩展参考）](../../reference/09-modern-nsx.md)**；诊断代码一览请参阅 **[参考手册（第 9 章：诊断与错误代码参考）](../../reference/08-diagnostics-and-error-codes.md)**。

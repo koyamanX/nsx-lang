@@ -199,4 +199,4 @@ module TbRgbCmdDecoder {
 
 <StudioLink target="ed11-ch01-rgb" edition="1.1" title="现代 NSX 第 1 章-B：RgbCmdDecoder（四值波形仿真）" top="RgbCmdDecoder" autorun="sim" label="▶ 在 Web Studio 中查看仿真波形" />
 
-下一章将学习 `const`、纯函数 `const func`、`const for` 展开、通用数组与控制端口数组、动态索引，以及 现代 NSX 的过程参数寄存器独占所有权规则（`NSX-8.11-001`）。
+[下一章](./02-const-func-and-arrays.md)将学习 `const`、纯函数 `const func`、`const for` 展开、通用数组与控制端口数组、动态索引，以及现代 NSX 的过程参数寄存器独占所有权规则。

@@ -475,4 +475,4 @@ module TbSv32MmuDemo {
 
 <StudioLink target="rv-ch03-mmu" edition="1.1" title="RISC-V Ch.3-B: Sv32MmuDemo (Page Walk & Fault Waveform)" top="Sv32MmuDemo" autorun="sim" label="▶ Run Sv32 Page Walk Waveform in Web Studio" />
 
-In the final chapter, we wire `Clint`, `Uart8250`, `syscon`, and external RAM into `ChibiVSoc`, verify the full SoC with SMT formal proofs, and boot unmodified Linux 5.11 on Verilator.
+In [the final chapter](./04-soc-verification-and-linux.md), we wire `Clint`, `Uart8250`, `syscon`, and external RAM into `ChibiVSoc`, verify the full SoC with SMT formal proofs, and boot unmodified Linux 5.11 on Verilator.

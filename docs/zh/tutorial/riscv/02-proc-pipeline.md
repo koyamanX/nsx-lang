@@ -277,4 +277,4 @@ module TbIntDiv {
 
 <StudioLink target="rv-ch02-div" edition="1.1" title="RISC-V 第2章-B: IntDiv32（除法接力波形）" top="IntDiv32" autorun="sim" label="▶ 在 Web Studio 中查看 M 扩展除法器波形" />
 
-下一章将剖析启动 Linux 的关键核心：`M / S / U` 特权模式、CSR 的 `alt` 冲突聚合，以及嵌入 `proc xlat_stage` 的两级 `Sv32` 硬件页表遍历器。
+[下一章](./03-priv-csr-and-sv32-mmu.md)将剖析启动 Linux 的关键核心：`M / S / U` 特权模式、CSR 的 `alt` 冲突聚合，以及嵌入 `proc xlat_stage` 的两级 `Sv32` 硬件页表遍历器。

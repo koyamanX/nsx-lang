@@ -32,6 +32,13 @@ features:
     details: "整形・構文検査・Lint・形式証明・カバレッジ計測・合成前の面積/段数見積もり（PPA）までを単一バイナリに統合。外部 EDA の起動待ちなしで高速に設計・検証を回せます。"
 ---
 
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+declare const __NSX_SHOW_V1_1_DOCS__: boolean | undefined;
+const showV1_1 =
+  typeof __NSX_SHOW_V1_1_DOCS__ === 'boolean' ? __NSX_SHOW_V1_1_DOCS__ : false;
+</script>
+
 ## なぜ AI は従来の Verilog / SystemVerilog で失敗するのか？
 
 ソフトウェア開発は AI エージェントで劇的に加速した一方、従来の HDL では「AI に書かせても壊れた回路が出やすく、検証コストが膨らむ」という壁がありました。NSX は **AI と人間が安全に協働できるハードウェア開発基盤** として設計されています。
@@ -44,7 +51,7 @@ features:
 | **既存資産との接続** | 新言語は現場の EDA フローや既存 IP に持ち込めない | **1:1 デバッグ SystemVerilog** を出力し、既存の Vivado / Verilator / SV IP と即連携 |
 
 ::: tip 実戦規模の検証事例：約 1,300 行で Linux が起動する RISC-V SoC（chibiV）
-NSX の表現力と形式検証は、小さなカウンタだけにとどまりません。RV32IMA + Sv32 MMU を備え Linux が起動する実用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)** も約 1,300 行の NSX で記述され、`nsx verify` で安全性が証明されています。段階的に学べる [RISC-V CPU 制作チュートリアル](./tutorial/riscv/index.md) も用意しています。
+NSX の表現力と形式検証は、小さなカウンタだけにとどまりません。RV32IMA + Sv32 MMU を備え Linux が起動する実用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)** も約 1,300 行の NSX で記述され、`nsx verify` で安全性が証明されています。<span v-if="showV1_1">段階的に学べる <a :href="withBase('/tutorial/riscv/')">RISC-V CPU 制作チュートリアル</a> も用意しています。</span>
 :::
 
 ## 1クリックで NSX 1.1 を体験する {#quickstart}
@@ -128,8 +135,8 @@ module TbSaturatingCounter {
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb パッケージ)
-curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
-sudo apt install ./nsx-1.1.0-linux-x86_64.deb
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-lang_1.1.0_amd64.deb
+sudo apt install ./nsx-lang_1.1.0_amd64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm パッケージ)
 curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
@@ -357,6 +364,7 @@ nsx build
 | `nsx lec` | 2回路（`<old> <new>`）の論理等価性証明、または生成 SV の翻訳検証（`--codegen`） |
 | `nsx ppa` | Yosys 連携で合成前のゲート面積・FF/メモリビット数・論理段数を見積もり |
 | `nsx mcp` | AI エージェント連携用の MCP（JSON-RPC 2.0 / stdio）サーバを起動 |
+| `nsx update` | 導入種別（`deb`/`rpm`/`archive`/`source`）を自動判定し、最新リリースを SHA-256 検証付きで更新（`--check`, `--version TAG`, `--json`） |
 :::
 
 ::: details `nsx new` で生成されるプロジェクト構成

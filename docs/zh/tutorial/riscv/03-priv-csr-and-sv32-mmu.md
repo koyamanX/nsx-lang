@@ -475,4 +475,4 @@ module TbSv32MmuDemo {
 
 <StudioLink target="rv-ch03-mmu" edition="1.1" title="RISC-V 第3章-B: Sv32MmuDemo（两级遍历与缺页波形）" top="Sv32MmuDemo" autorun="sim" label="▶ 在 Web Studio 中查看 Sv32 页表遍历波形" />
 
-最后一章将讲解把 `Clint`、`Uart8250`、`syscon` 与外部 RAM 集成起来的 `ChibiVSoc` 总线设计、全芯片 SMT 证明以及 Verilator 上的未修改 Linux 5.11 启动流程。
+[最后一章](./04-soc-verification-and-linux.md)将讲解把 `Clint`、`Uart8250`、`syscon` 与外部 RAM 集成起来的 `ChibiVSoc` 总线设计、全芯片 SMT 证明以及 Verilator 上的未修改 Linux 5.11 启动流程。

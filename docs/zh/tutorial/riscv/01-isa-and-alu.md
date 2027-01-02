@@ -280,4 +280,4 @@ module TbRv32IsaAlu {
 
 <StudioLink target="rv-ch01-isa" edition="1.1" title="RISC-V 第1章-B: Rv32IsaAlu（译码与 ALU 波形）" top="Rv32IsaAlu" autorun="sim" label="▶ 在 Web Studio 中查看 ALU 与译码波形" />
 
-下一章将讲解驱动这些纯组合函数的 `Rv32Core` `proc` 接力流水线以及参数化 M 扩展除法器 `IntDiv<W>`。
+[下一章](./02-proc-pipeline.md)将讲解驱动这些纯组合函数的 `Rv32Core` `proc` 接力流水线以及参数化 M 扩展除法器 `IntDiv<W>`。

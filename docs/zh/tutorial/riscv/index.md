@@ -51,11 +51,11 @@ CPU 听起来庞大，但它的核心工作其实非常简单——**不断从�
 | `0x1110_0000` - `0x111F_FFFF` | 1 MiB | `syscon`（电源控制） | 写入 `0x5555` 优雅关机，`0x7777` 重启 |
 
 > [!NOTE]
-> **关于仓库与实机 FPGA 部署**：[nsx-lang/chibiV](https://github.com/nsx-lang/chibiV) 作为独立仓库持续更新。`ChibiVSoc` 的核心与外设均可直接综合，但 64 MiB 主存（`ram_*`）以外部端口引出。Linux 仿真时连接的是 Verilator C++ 内存模型，**若要部署到实机 FPGA 开发板运行 Linux，需额外连接板载 SDRAM / DDR 内存控制器等外围接口**（小型裸机程序可直接连接 FPGA 片内 Block RAM 运行）。
+> **关于仓库与实机 FPGA 部署**：[nsx-lang/chibiV](https://github.com/nsx-lang/chibiV) 作为独立仓库持续更新。`ChibiVSoc` 的核心与外设均可直接综合，但 64 MiB 主存（`ram_*`）以外部端口引出。Linux 仿真时连接的是 Verilator C++ 内存模型，**若要部署到实机 FPGA 开发板运行 Linux，需额外连接板载 SDRAM / DDR 内存控制器与串口物理层（UART 波特率收发电路）等外围接口**（小型裸机程序可直接连接 FPGA 片内 Block RAM 运行）。
 
-## 3. 先在浏览器里跑通 100 行最小 RISC-V CPU（`MiniRv32`）
+## 3. 先在浏览器里跑通最小 RISC-V CPU（`MiniRv32`）
 
-在阅读完整 `chibiV` 之前，我们先运行把上述 5 步浓缩到约 100 行的最小 CPU `MiniRv32`。它只实现了 4 类基本指令：
+在阅读完整 `chibiV` 之前，我们先运行把上述 5 步浓缩到约 160 行的最小 CPU `MiniRv32`。它只实现了 4 类基本指令：
 
 - **`OPIMM`（如 `addi x3, x0, 6`）**：给寄存器加上一个小常数
 - **`OP`（如 `add x4, x1, x2`）**：将两个寄存器相加

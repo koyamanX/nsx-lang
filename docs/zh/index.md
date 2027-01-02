@@ -32,6 +32,13 @@ features:
     details: "将格式化、语法检查、Lint、形式化证明、覆盖率测试与综合前 PPA 评估融于单一命令，无需等待外部 EDA 启动。"
 ---
 
+<script setup lang="ts">
+import { withBase } from 'vitepress';
+declare const __NSX_SHOW_V1_1_DOCS__: boolean | undefined;
+const showV1_1 =
+  typeof __NSX_SHOW_V1_1_DOCS__ === 'boolean' ? __NSX_SHOW_V1_1_DOCS__ : false;
+</script>
+
 ## 为什么 AI 智能体在传统 Verilog / SystemVerilog 上容易失败？
 
 软件开发已因 AI 编程智能体大幅提速，但在传统 HDL 领域，AI 生成的 RTL 容易引入锁存器、竞态冲突，且 AI 自己编写的测试平台往往会漏掉关键缺陷。NSX 从底层设计为 **AI 与工程师安全协作的硬件开发基础设施**。
@@ -44,7 +51,7 @@ features:
 | **工程落地** | 新语言难以接入既有 EDA 流程与商业 IP | **1:1 可调试 SystemVerilog** 无缝接入 Vivado、Verilator 与既有 IP |
 
 ::: tip 实战级验证案例：约 1,300 行可启动 Linux 的 RISC-V SoC（chibiV）
-NSX 的表达力与形式化验证远不止于小型计数器。具备 RV32IMA + Sv32 MMU、可启动 Linux 的实用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)** 仅用约 1,300 行 NSX 编写，并通过 `nsx verify` 完成安全性证明。欢迎查阅循序渐进的 [RISC-V CPU 实战教程](./tutorial/riscv/index.md)。
+NSX 的表达力与形式化验证远不止于小型计数器。具备 RV32IMA + Sv32 MMU、可启动 Linux 的实用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)** 仅用约 1,300 行 NSX 编写，并通过 `nsx verify` 完成安全性证明。<span v-if="showV1_1">欢迎查阅循序渐进的 <a :href="withBase('/zh/tutorial/riscv/')">RISC-V CPU 实战教程</a>。</span>
 :::
 
 ## 一键体验 NSX 1.1 {#quickstart}
@@ -128,8 +135,8 @@ module TbSaturatingCounter {
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb 安装包)
-curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
-sudo apt install ./nsx-1.1.0-linux-x86_64.deb
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-lang_1.1.0_amd64.deb
+sudo apt install ./nsx-lang_1.1.0_amd64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm 安装包)
 curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
@@ -357,6 +364,7 @@ nsx build
 | `nsx lec` | 证明两设计（`<old> <new>`）逻辑等价或验证生成 SV（`--codegen`） |
 | `nsx ppa` | 联动 Yosys 评估综合前面积、FF/存储位数与逻辑级数 |
 | `nsx mcp` | 启动面向 AI 智能体的 MCP（JSON-RPC 2.0 / stdio）服务器 |
+| `nsx update` | 自动识别安装方式（`deb`/`rpm`/`archive`/`source`），校验 SHA-256 并从发布版本自动升级（`--check`、`--version TAG`、`--json`） |
 :::
 
 ::: details `nsx new` 生成的项目目录结构
