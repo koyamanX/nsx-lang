@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { useData } from 'vitepress';
+import { useData, withBase } from 'vitepress';
 import { computed } from 'vue';
 
 const { lang } = useData();
@@ -22,7 +22,7 @@ const copy = computed(() => {
           num: '01',
           tag: 'AI Agent + Spec MCP',
           title: 'Generate RTL without hallucination',
-          detail: 'Claude Code / Codex / agy queries all 968 spec rules via nsx_spec_lookup & nsx_check.',
+          detail: 'Claude Code / Codex / agy queries all 972 spec rules via nsx_spec_lookup & nsx_check.',
         },
         {
           num: '02',
@@ -38,10 +38,10 @@ const copy = computed(() => {
         },
       ],
       loopNote: 'Bug found → spec-linked JSON counterexample → AI auto-fixes',
-      tryCta: '▶ Try in Browser',
-      mcpCta: 'Setup MCP in 30s',
-      tryHref: '#quickstart',
-      mcpHref: '#ai-mcp',
+      primaryCta: 'Formal Proof Tutorial →',
+      secondaryCta: 'RISC-V SoC (chibiV) →',
+      primaryHref: withBase('/en/tutorial/05-formal-verification'),
+      secondaryHref: withBase('/en/tutorial/riscv/'),
     };
   }
   if (localeKey.value === 'zh') {
@@ -53,7 +53,7 @@ const copy = computed(() => {
           num: '01',
           tag: 'AI 智能体 + 规范 MCP',
           title: '零幻觉生成清晰 RTL',
-          detail: 'Claude Code / Codex / agy 通过 nsx_spec_lookup 实时查询全部 968 条规范。',
+          detail: 'Claude Code / Codex / agy 通过 nsx_spec_lookup 实时查询全部 972 条规范。',
         },
         {
           num: '02',
@@ -69,10 +69,10 @@ const copy = computed(() => {
         },
       ],
       loopNote: '发现缺陷 → 附带规范 ID 的 JSON 反例 → AI 自动修复',
-      tryCta: '▶ 浏览器体验',
-      mcpCta: '30 秒接入 MCP',
-      tryHref: '#quickstart',
-      mcpHref: '#ai-mcp',
+      primaryCta: '形式化验证教程 →',
+      secondaryCta: 'RISC-V SoC（chibiV）→',
+      primaryHref: withBase('/zh/tutorial/05-formal-verification'),
+      secondaryHref: withBase('/zh/tutorial/riscv/'),
     };
   }
   return {
@@ -83,7 +83,7 @@ const copy = computed(() => {
         num: '01',
         tag: 'AI エージェント + 仕様 MCP',
         title: 'ハルシネーションなしで RTL 生成',
-        detail: 'Claude Code / Codex / agy が全968項目の言語仕様を nsx_spec_lookup で参照。',
+        detail: 'Claude Code / Codex / agy が全972項目の言語仕様を nsx_spec_lookup で参照。',
       },
       {
         num: '02',
@@ -99,10 +99,10 @@ const copy = computed(() => {
       },
     ],
     loopNote: 'バグ検出 → 仕様ID付き反例 JSON → AI が自己修復して再証明',
-    tryCta: '▶ ブラウザで体験',
-    mcpCta: '30秒で MCP 接続',
-    tryHref: '#quickstart',
-    mcpHref: '#ai-mcp',
+    primaryCta: '形式検証チュートリアル →',
+    secondaryCta: 'RISC-V SoC（chibiV）→',
+    primaryHref: withBase('/tutorial/05-formal-verification'),
+    secondaryHref: withBase('/tutorial/riscv/'),
   };
 });
 </script>
@@ -136,11 +136,11 @@ const copy = computed(() => {
     </div>
 
     <div class="nsx-hv-footer">
-      <a class="nsx-hv-link nsx-hv-link-primary" :href="copy.tryHref">
-        {{ copy.tryCta }}
+      <a class="nsx-hv-link nsx-hv-link-primary" :href="copy.primaryHref">
+        {{ copy.primaryCta }}
       </a>
-      <a class="nsx-hv-link nsx-hv-link-secondary" :href="copy.mcpHref">
-        {{ copy.mcpCta }}
+      <a class="nsx-hv-link nsx-hv-link-secondary" :href="copy.secondaryHref">
+        {{ copy.secondaryCta }}
       </a>
     </div>
   </div>

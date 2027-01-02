@@ -128,6 +128,13 @@
 }
 
 /* Hero AI Self-Repair Loop Visual */
+@media (max-width: 959px) {
+  .VPHero.has-image .image {
+    order: 2;
+    margin: 28px 0 0;
+  }
+}
+
 .VPHero.has-image .image-container {
   width: 100% !important;
   height: auto !important;
@@ -136,6 +143,8 @@
 }
 
 .nsx-hero-visual {
+  position: relative;
+  z-index: 1;
   width: 100%;
   border-radius: 14px;
   border: 1px solid var(--vp-c-divider);
