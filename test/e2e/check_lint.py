@@ -39,15 +39,17 @@ def run_project_lint(
     *,
     deny_warnings: bool = False,
     options: list[str] | None = None,
+    edition: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[dict]]:
     proj = workdir / name
     (proj / "src").mkdir(parents=True, exist_ok=True)
+    ed_line = f'edition = "{edition}"\n' if edition else ""
     opt_line = ""
     if options:
         rendered = ", ".join(f'"{o}"' for o in options)
         opt_line = f"options = [{rendered}]\n"
     (proj / "nsx.toml").write_text(
-        f'[package]\nname = "{name}"\n\n[build]\nsources = ["src/main.nsx"]\n{opt_line}',
+        f'[package]\nname = "{name}"\n{ed_line}\n[build]\nsources = ["src/main.nsx"]\n{opt_line}',
         encoding="utf-8",
         newline="\n",
     )
@@ -672,6 +674,107 @@ def verify_nsx_new_and_vendored_dep_isolation(nsx: Path, workdir: Path) -> None:
             unread_hdr.chmod(0o644)
 
 
+def verify_w5003_generic_const_if_specializations(nsx: Path, workdir: Path) -> None:
+    # Multi-specialization generic module with `const if` (e.g. SdpBram<16, ..., BYPASS=1>
+    # alongside SdpBram<64, ..., BYPASS=0>) and inlined `const func` helper wires at the
+    # same source location must not leak widths across specializations via SemanticIndex.
+    clean_src = (
+        "const func eval_lane_hit(bit<5> dx, bit<5> dy) : bit<2> {\n"
+        "    bit<2> variable hit = 2'b00;\n"
+        "    if (dx < 5'd8 && dy < 5'd8) {\n"
+        "        hit = 2'b01;\n"
+        "    } else if (dx < 5'd16) {\n"
+        "        hit = 2'b10;\n"
+        "    }\n"
+        "    return hit;\n"
+        "}\n"
+        "declare GenSdpBram<const DATA_W = 16, const DEPTH = 16, const BYPASS = 1> {\n"
+        "    input we, waddr[_clog2(DEPTH)], wdata[DATA_W], raddr[_clog2(DEPTH)];\n"
+        "    output rdata[DATA_W];\n"
+        "}\n"
+        "module GenSdpBram<const DATA_W = 16, const DEPTH = 16, const BYPASS = 1> {\n"
+        "    mem ram[DEPTH][DATA_W];\n"
+        "    reg raddr_r[_clog2(DEPTH)] = 0;\n"
+        "    if (we) { ram[waddr] := wdata; }\n"
+        "    raddr_r := raddr;\n"
+        "    const if (BYPASS != 0) {\n"
+        "        reg byp_v = 0;\n"
+        "        reg byp_d[DATA_W] = 0;\n"
+        "        byp_v := we && (waddr == raddr);\n"
+        "        byp_d := wdata;\n"
+        "        rdata = if (byp_v) byp_d else ram[raddr_r];\n"
+        "    } else {\n"
+        "        rdata = ram[raddr_r];\n"
+        "    }\n"
+        "}\n"
+        "declare GenSpecTop {\n"
+        "    input we, a4[4], d16[16], d64[64], dx[5], dy[5];\n"
+        "    output q16[16], q64[64], hit_o[2];\n"
+        "}\n"
+        "module GenSpecTop {\n"
+        "    GenSdpBram<16, 16, 1> u_narrow;\n"
+        "    GenSdpBram<64, 16, 0> u_wide;\n"
+        "    u_narrow.we = we;\n"
+        "    u_narrow.waddr = a4;\n"
+        "    u_narrow.wdata = d16;\n"
+        "    u_narrow.raddr = a4;\n"
+        "    u_wide.we = we;\n"
+        "    u_wide.waddr = a4;\n"
+        "    u_wide.wdata = d64;\n"
+        "    u_wide.raddr = a4;\n"
+        "    q16 = u_narrow.rdata;\n"
+        "    q64 = u_wide.rdata;\n"
+        "    hit_o = eval_lane_hit(dx, dy);\n"
+        "}\n"
+    )
+    ok_proc, ok_diags = run_project_lint(
+        nsx,
+        workdir,
+        "w5003_gen_const_if_clean",
+        clean_src,
+        deny_warnings=True,
+        edition="1.1",
+    )
+    assert ok_proc.returncode == 0 and ok_diags == [], (
+        f"unexpected lint warnings on clean generic const-if specializations: {ok_diags}\n{ok_proc.stderr}"
+    )
+
+    # Genuine truncation inside a taken `const if (1)` branch must still emit W5003,
+    # whereas an untaken `const if (0)` branch must not emit W5003.
+    mixed_src = (
+        "declare ConstIfTrunc<const TAKE_BAD = 0> {\n"
+        "    input x[16];\n"
+        "    output y[8];\n"
+        "}\n"
+        "module ConstIfTrunc<const TAKE_BAD = 0> {\n"
+        "    const if (TAKE_BAD != 0) {\n"
+        "        y = x;\n"
+        "    } else {\n"
+        "        y = x[7:0];\n"
+        "    }\n"
+        "}\n"
+        "declare ConstIfTruncTop { input x[16]; output y0[8], y1[8]; }\n"
+        "module ConstIfTruncTop {\n"
+        "    ConstIfTrunc<0> u_ok;\n"
+        "    ConstIfTrunc<1> u_bad;\n"
+        "    u_ok.x = x;\n"
+        "    u_bad.x = x;\n"
+        "    y0 = u_ok.y;\n"
+        "    y1 = u_bad.y;\n"
+        "}\n"
+    )
+    bad_proc, bad_diags = run_project_lint(
+        nsx,
+        workdir,
+        "w5003_gen_const_if_taken",
+        mixed_src,
+        deny_warnings=True,
+        edition="1.1",
+    )
+    assert bad_proc.returncode == 1
+    assert len(bad_diags) == 1 and bad_diags[0]["code"] == "W5003", bad_diags
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     repo_root = Path(__file__).resolve().parents[2]
@@ -686,6 +789,7 @@ def main() -> int:
         verify_w5001_unused_symbols(nsx_bin, workdir)
         verify_w5002_undriven_and_never_written(nsx_bin, workdir)
         verify_w5003_truncation_and_sign_mixing(nsx_bin, workdir)
+        verify_w5003_generic_const_if_specializations(nsx_bin, workdir)
         verify_w5004_fsm_unreachable_and_deadlock(nsx_bin, workdir)
         verify_w5005_intra_module_comb_cycles(nsx_bin, standalone_bin, workdir)
         verify_nsx_new_and_vendored_dep_isolation(nsx_bin, workdir)

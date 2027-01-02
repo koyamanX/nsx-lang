@@ -549,7 +549,7 @@ bool compilePatternForTargets(FrontendLowerer &low, const PatternAST *pat,
 }
 
 std::vector<TernaryCube>
-buildValidDomainCubes(FrontendLowerer &low,
+buildValidDomainCubes(const FrontendLowerer &low,
                       const std::vector<MatchTargetInfo> &targets) {
   std::vector<TernaryCube> dom;
   for (size_t j = 0; j < targets.size(); ++j) {
@@ -662,7 +662,7 @@ bool allCubesCoveredBySet(const std::vector<TernaryCube> &armCubes,
 bool analyzeMatchArms(FrontendLowerer &low, const SourceLoc &matchLoc,
                       const std::vector<MatchTargetInfo> &targets,
                       const std::vector<const PatternAST *> &rawPatterns,
-                      ModuleLoweringEnv &env, MatchArmAnalysis &resOut) {
+                      const ModuleLoweringEnv &env, MatchArmAnalysis &resOut) {
   if (!verifyMatchWildcardPlacement(low, matchLoc, rawPatterns))
     return false;
 

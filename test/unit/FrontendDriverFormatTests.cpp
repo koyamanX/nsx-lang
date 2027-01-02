@@ -774,6 +774,90 @@ bool testFuncSelfStructWireSupport() {
   return true;
 }
 
+const CoreModule *findCoreModuleByName(const CoreProgram &prog,
+                                       const std::string &name) {
+  for (const auto &m : prog.modules) {
+    if (m.name == name)
+      return &m;
+  }
+  return nullptr;
+}
+
+std::string lookupCoreRegInitHex(const CoreModule &m,
+                                 const std::string &rname) {
+  for (const auto &r : m.registers) {
+    if (r.name == rname && r.hasInit)
+      return r.initHexVal;
+  }
+  return "";
+}
+
+bool testTypedVarBraceInitializers() {
+  const std::string cleanSrc =
+      "struct Pair { hi[4]; lo[4]; };\n"
+      "const func pack_rgb565(bit<5> r, bit<6> g, bit<5> b) : bit<16> {\n"
+      "  bit<16> variable px = { r, g, b };\n"
+      "  return px;\n"
+      "}\n"
+      "const func pack_gen<T>(bit<4> a, bit<4> b) : T {\n"
+      "  T variable acc = { a, b };\n"
+      "  return acc;\n"
+      "}\n"
+      "const func pack_pair_ct(bit<4> a, bit<4> b) : bit<8> {\n"
+      "  Pair variable p = { a, b };\n"
+      "  return { p.hi, p.lo };\n"
+      "}\n"
+      "declare GenInitChild<T> { input x[4], y[4]; output q[8], r_out[8]; }\n"
+      "module GenInitChild<T> {\n"
+      "  T reg r_init = { 4'hC, 4'h3 };\n"
+      "  T variable v_cat = { x, y };\n"
+      "  q = v_cat;\n"
+      "  r_out = r_init;\n"
+      "}\n"
+      "declare BraceInitTop {\n"
+      "  input r[5], g[6], b[5], x[4], y[4];\n"
+      "  output px_hw[16], gen_hw[8], child_q[8], child_r[8], mod_var[8], reg_sum[16];\n"
+      "}\n"
+      "module BraceInitTop {\n"
+      "  GenInitChild<bit<8>> u_child;\n"
+      "  bit<16> reg r_explicit = { 8'hAA, 8'h55 };\n"
+      "  bit<16> reg r_ct_rgb = pack_rgb565(5'h15, 6'h2A, 5'h0F);\n"
+      "  bit<8> reg r_ct_gen = pack_gen::<bit<8>>(4'h9, 4'h6);\n"
+      "  bit<8> reg r_ct_pair = pack_pair_ct(4'hE, 4'h1);\n"
+      "  bit<8> variable mv = { x, y } ^ 8'h0F;\n"
+      "  Pair variable mp = { x, y };\n"
+      "  u_child.x = mp.hi;\n"
+      "  u_child.y = mp.lo;\n"
+      "  px_hw = pack_rgb565(r, g, b);\n"
+      "  gen_hw = pack_gen::<bit<8>>(x, y);\n"
+      "  child_q = u_child.q;\n"
+      "  child_r = u_child.r_out;\n"
+      "  mod_var = mv;\n"
+      "  reg_sum = r_explicit ^ r_ct_rgb ^ { r_ct_gen, r_ct_pair };\n"
+      "}\n";
+  if (!verifyExtendedCompileAndPureNslRoundTrip("brace_init.nsx", cleanSrc, 2))
+    return false;
+
+  PreprocessorOptions pp;
+  pp.edition = LanguageEdition::V1_1;
+  DiagnosticEngine diag;
+  std::vector<std::string> reqs;
+  SourceUnitAST ast =
+      parseSingleSourceSyntax("brace_init.nsx", cleanSrc, pp, diag, reqs);
+  CompileConfig cfg;
+  cfg.edition = LanguageEdition::V1_1;
+  CoreProgram prog = elaborateAndCheck(ast, cfg, diag, reqs);
+  const CoreModule *top = findCoreModuleByName(prog, "BraceInitTop");
+  if (diag.hasError || top == nullptr)
+    return false;
+  // 5'h15 (10101), 6'h2A (101010), 5'h0F (01111) -> 1010_1101_0100_1111 = 0xAD4F
+  return lookupCoreRegInitHex(*top, "r_explicit") == "AA55" &&
+         lookupCoreRegInitHex(*top, "r_ct_rgb") == "AD4F" &&
+         lookupCoreRegInitHex(*top, "r_ct_gen") == "96" &&
+         lookupCoreRegInitHex(*top, "r_ct_pair") == "E1" &&
+         lookupCoreRegInitHex(*top, "u_child__r_init") == "C3";
+}
+
 } // namespace
 
 int main() {
@@ -798,6 +882,8 @@ int main() {
   if (!testMultiHopPackageRootInference())
     return 1;
   if (!testFuncSelfStructWireSupport())
+    return 1;
+  if (!testTypedVarBraceInitializers())
     return 1;
   std::cout << "nsx-unit-tests: all checks passed\n";
   return 0;

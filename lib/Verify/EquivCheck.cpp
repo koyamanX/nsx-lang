@@ -518,6 +518,68 @@ MiterInoutCycleTerms buildInoutCycleDiff(const CoreModule &lhsMod,
   return entry;
 }
 
+bool hasAnyMemInitZ(const CoreMem &m) {
+  return std::any_of(m.initHasZVals.begin(), m.initHasZVals.end(),
+                     [](bool z) { return z; });
+}
+
+bool canPairInitialMemState(const CoreMem &lm, const CoreMem &rm) {
+  if (lm.depth != rm.depth || lm.width != rm.width || lm.hasInit != rm.hasInit)
+    return false;
+  if (!lm.hasInit)
+    return true;
+  return !hasAnyMemInitZ(lm) && !hasAnyMemInitZ(rm) &&
+         lm.initHexVals == rm.initHexVals;
+}
+
+void addSharedInitialStateConstraints(const CoreModule &lhsMod,
+                                      const CoreModule &rhsMod,
+                                      MiterSession &ms) {
+  std::unordered_map<std::string, const CoreReg *> rhsRegs;
+  rhsRegs.reserve(rhsMod.registers.size());
+  for (const auto &rr : rhsMod.registers)
+    rhsRegs[rr.name] = &rr;
+
+  for (const auto &lr : lhsMod.registers) {
+    if (lr.hasInit || lr.powerOnZero)
+      continue;
+    auto rit = rhsRegs.find(lr.name);
+    if (rit == rhsRegs.end())
+      continue;
+    const CoreReg &rr = *rit->second;
+    if (rr.hasInit || rr.powerOnZero || lr.width != rr.width)
+      continue;
+    if (ms.lhsEnc.hasSignal(0U, lr.name) && ms.rhsEnc.hasSignal(0U, rr.name)) {
+      ms.miterConstraints.push_back(
+          ms.tm.mk_term(bitwuzla::Kind::EQUAL,
+                        {ms.lhsEnc.getSignalTerm(0U, lr.name),
+                         ms.rhsEnc.getSignalTerm(0U, rr.name)}));
+    }
+  }
+
+  std::unordered_map<std::string, const CoreMem *> rhsMems;
+  rhsMems.reserve(rhsMod.memories.size());
+  for (const auto &rm : rhsMod.memories)
+    rhsMems[rm.name] = &rm;
+
+  for (const auto &lm : lhsMod.memories) {
+    auto mit = rhsMems.find(lm.name);
+    if (mit == rhsMems.end())
+      continue;
+    const CoreMem &rm = *mit->second;
+    if (!canPairInitialMemState(lm, rm))
+      continue;
+    if (ms.lhsEnc.hasMemory(0U, lm.name) && ms.rhsEnc.hasMemory(0U, rm.name) &&
+        ms.lhsEnc.getMemoryAddrWidth(lm.name) ==
+            ms.rhsEnc.getMemoryAddrWidth(rm.name)) {
+      ms.miterConstraints.push_back(
+          ms.tm.mk_term(bitwuzla::Kind::EQUAL,
+                        {ms.lhsEnc.getMemoryTerm(0U, lm.name),
+                         ms.rhsEnc.getMemoryTerm(0U, rm.name)}));
+    }
+  }
+}
+
 void buildMiterSession(const MiterPairContext &ctx, unsigned bound,
                        InitialStateMode initMode, MiterSession &ms) {
   SMTUnrollOptions lOpts;
@@ -539,6 +601,8 @@ void buildMiterSession(const MiterPairContext &ctx, unsigned bound,
                              ms.rhsEnc.constraints().begin(),
                              ms.rhsEnc.constraints().end());
 
+  if (initMode == InitialStateMode::ResetInit)
+    addSharedInitialStateConstraints(ctx.lhsMod, ctx.rhsMod, ms);
   addSharedClockConstraints(ctx.lhsMod, ctx.rhsMod, nCyc, ms);
   addSharedResetConstraints(ctx.lhsMod, ctx.rhsMod, nCyc, ms);
 
@@ -948,6 +1012,7 @@ EquivCounterexample extractEquivCounterexample(const MiterPairContext &ctx,
 struct CandidateInvariant {
   bool isFsmRange = false;
   bool isLhsFsm = false;
+  bool isMemEq = false;
   std::string lhsReg;
   std::string rhsReg;
   unsigned width = 1;
@@ -956,6 +1021,11 @@ struct CandidateInvariant {
 
 bitwuzla::Term encodeInvariantAtCycle(const CandidateInvariant &inv,
                                       unsigned cycle, MiterSession &ms) {
+  if (inv.isMemEq) {
+    return ms.tm.mk_term(bitwuzla::Kind::EQUAL,
+                         {ms.lhsEnc.getMemoryTerm(cycle, inv.lhsReg),
+                          ms.rhsEnc.getMemoryTerm(cycle, inv.rhsReg)});
+  }
   if (inv.isFsmRange) {
     SMTEncoder &enc = inv.isLhsFsm ? ms.lhsEnc : ms.rhsEnc;
     unsigned cmpW = std::max(inv.width + 1U, 32U);
@@ -971,6 +1041,36 @@ bitwuzla::Term encodeInvariantAtCycle(const CandidateInvariant &inv,
                         ms.rhsEnc.getSignalTerm(cycle, inv.rhsReg)});
 }
 
+void collectBaseValidMemInvariants(const CoreModule &lhsMod,
+                                   const CoreModule &rhsMod,
+                                   MiterSession &bmcMs,
+                                   bitwuzla::Bitwuzla &bmcSolver,
+                                   std::vector<CandidateInvariant> &out) {
+  size_t memPairsChecked = 0;
+  for (const auto &lm : lhsMod.memories) {
+    if (!bmcMs.lhsEnc.hasMemory(0U, lm.name))
+      continue;
+    unsigned lAddrW = bmcMs.lhsEnc.getMemoryAddrWidth(lm.name);
+    for (const auto &rm : rhsMod.memories) {
+      if (lm.width != rm.width || lm.depth != rm.depth)
+        continue;
+      if (!bmcMs.rhsEnc.hasMemory(0U, rm.name) ||
+          lAddrW != bmcMs.rhsEnc.getMemoryAddrWidth(rm.name)) {
+        continue;
+      }
+      if (memPairsChecked >= 64U && lm.name != rm.name)
+        continue;
+      ++memPairsChecked;
+      CandidateInvariant cand{false,   false,   true,    lm.name,
+                              rm.name, lm.width, 0U};
+      bitwuzla::Term bad0 = bmcMs.tm.mk_term(
+          bitwuzla::Kind::NOT, {encodeInvariantAtCycle(cand, 0U, bmcMs)});
+      if (bmcSolver.check_sat({bad0}) != bitwuzla::Result::SAT)
+        out.push_back(std::move(cand));
+    }
+  }
+}
+
 void collectBaseValidInvariants(const CoreModule &lhsMod,
                                 const CoreModule &rhsMod, MiterSession &bmcMs,
                                 bitwuzla::Bitwuzla &bmcSolver,
@@ -979,7 +1079,7 @@ void collectBaseValidInvariants(const CoreModule &lhsMod,
     for (const auto &r : mod.registers) {
       if (!r.isFsmState || r.fsmStateNames.empty())
         continue;
-      CandidateInvariant cand{true,   isLhs,  r.name,
+      CandidateInvariant cand{true,   isLhs,  false, r.name,
                               "",     r.width, r.fsmStateNames.size()};
       bitwuzla::Term bad0 = bmcMs.tm.mk_term(
           bitwuzla::Kind::NOT, {encodeInvariantAtCycle(cand, 0U, bmcMs)});
@@ -998,13 +1098,15 @@ void collectBaseValidInvariants(const CoreModule &lhsMod,
       if (regPairsChecked >= 256U && lr.name != rr.name)
         continue;
       ++regPairsChecked;
-      CandidateInvariant cand{false, false, lr.name, rr.name, lr.width, 0U};
+      CandidateInvariant cand{false,   false,   false,   lr.name,
+                              rr.name, lr.width, 0U};
       bitwuzla::Term bad0 = bmcMs.tm.mk_term(
           bitwuzla::Kind::NOT, {encodeInvariantAtCycle(cand, 0U, bmcMs)});
       if (bmcSolver.check_sat({bad0}) != bitwuzla::Result::SAT)
         out.push_back(std::move(cand));
     }
   }
+  collectBaseValidMemInvariants(lhsMod, rhsMod, bmcMs, bmcSolver, out);
 }
 
 std::vector<CandidateInvariant>

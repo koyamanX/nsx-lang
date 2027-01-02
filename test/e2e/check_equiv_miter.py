@@ -2254,6 +2254,142 @@ def check_round5_lhs_err_rhs_headers_modes_and_pp(binary: Path, work: Path) -> N
         assert null_ir.is_symlink() and null_eq.is_symlink()
 
 
+def check_unreset_regs_and_sdp_bram_equivalence(binary: Path, work: Path) -> None:
+    # 1. Equivalent designs with intentionally unreset BRAM output register `reg rdata_r[16];`
+    #    and uninitialized `mem ram[16][16];` must pass BOTH BMC and `--prove` k-induction,
+    #    plus test Edition 1.1 `{ ... }` concatenation initializers in `nsx lec`.
+    bram_lhs = work / "bram_unreset_lhs.nsx"
+    bram_rhs = work / "bram_unreset_rhs.nsx"
+    bram_lhs.write_text(
+        """\
+declare SdpPipeLhs {
+    input we, waddr[4], wdata[16], raddr[4];
+    output dout[16];
+}
+module SdpPipeLhs {
+    mem ram[16][16];
+    reg rdata_r[16];
+    bit<16> reg mask_r = { 8'hAA, 8'h55 };
+    if (we) {
+        ram[waddr] := wdata;
+    }
+    rdata_r := ram[raddr];
+    dout = rdata_r ^ mask_r;
+}
+""",
+        encoding="utf-8",
+    )
+    bram_rhs.write_text(
+        """\
+const func make_mask(bit<8> hi, bit<8> lo) : bit<16> {
+    bit<16> variable cat_val = { hi, lo };
+    return cat_val;
+}
+declare SdpPipeRhs {
+    input we, waddr[4], wdata[16], raddr[4];
+    output dout[16];
+}
+module SdpPipeRhs {
+    mem ram[16][16];
+    reg rdata_r[16];
+    bit<16> reg mask_r = make_mask(8'hAA, 8'h55);
+    wire rd_word[16];
+    if (we) {
+        ram[waddr] := wdata;
+    }
+    rd_word = ram[raddr];
+    rdata_r := rd_word;
+    dout = rdata_r ^ mask_r;
+}
+""",
+        encoding="utf-8",
+    )
+    p_bmc, rep_bmc, diags_bmc, _ = invoke_equiv(
+        binary,
+        [bram_lhs],
+        [bram_rhs],
+        work,
+        "bram_unreset_bmc",
+        bound=6,
+        prove=False,
+        extra_flags=["--edition", "1.1"],
+    )
+    assert p_bmc.returncode == 0 and rep_bmc["status"] == "EQUIVALENT", (
+        f"expected EQUIVALENT for unreset BRAM output reg, got {rep_bmc}: {p_bmc.stderr}"
+    )
+    assert diags_bmc == []
+
+    p_prv, rep_prv, diags_prv, _ = invoke_equiv(
+        binary,
+        [bram_lhs],
+        [bram_rhs],
+        work,
+        "bram_unreset_prove",
+        bound=6,
+        prove=True,
+        extra_flags=["--edition", "1.1"],
+    )
+    assert p_prv.returncode == 0 and rep_prv["status"] == "PROVED", (
+        f"expected PROVED for unreset BRAM output reg, got {rep_prv}: {p_prv.stderr}"
+    )
+    assert diags_prv == []
+
+    # 2. Mismatched reset vs unreset register (`reg r[8];` vs `reg r[8] = 8'h00;`)
+    #    must still be rejected as NOT_EQUIVALENT at cycle 0 (`V6103`).
+    unrst_lhs = work / "unrst_mismatch_lhs.nsx"
+    rst_rhs = work / "unrst_mismatch_rhs.nsx"
+    unrst_lhs.write_text(
+        "declare UnrstLhs { input d[8]; output q[8]; }\n"
+        "module UnrstLhs { reg r[8]; r := d; q = r; }\n",
+        encoding="utf-8",
+    )
+    rst_rhs.write_text(
+        "declare RstRhs { input d[8]; output q[8]; }\n"
+        "module RstRhs { reg r[8] = 8'h00; r := d; q = r; }\n",
+        encoding="utf-8",
+    )
+    p_mis, rep_mis, diags_mis, _ = invoke_equiv(
+        binary, [unrst_lhs], [rst_rhs], work, "unrst_vs_rst", bound=3, prove=False
+    )
+    assert p_mis.returncode != 0 and rep_mis["status"] == "NOT_EQUIVALENT"
+    assert rep_mis["violation_cycle"] == 0
+    assert any(d["code"] == "V6103" for d in diags_mis)
+
+    # 3. Genuine datapath write bug into shared uninitialized memory must still be caught.
+    bram_bug = work / "bram_unreset_bug.nsx"
+    bram_bug.write_text(
+        """\
+declare SdpPipeBug {
+    input we, waddr[4], wdata[16], raddr[4];
+    output dout[16];
+}
+module SdpPipeBug {
+    mem ram[16][16];
+    reg rdata_r[16];
+    bit<16> reg mask_r = 16'hAA55;
+    if (we) {
+        ram[waddr] := wdata ^ 16'h0001;
+    }
+    rdata_r := ram[raddr];
+    dout = rdata_r ^ mask_r;
+}
+""",
+        encoding="utf-8",
+    )
+    p_bug, rep_bug, diags_bug, _ = invoke_equiv(
+        binary,
+        [bram_lhs],
+        [bram_bug],
+        work,
+        "bram_unreset_bug_chk",
+        bound=4,
+        prove=False,
+        extra_flags=["--edition", "1.1"],
+    )
+    assert p_bug.returncode != 0 and rep_bug["status"] == "NOT_EQUIVALENT"
+    assert any(d["code"] == "V6103" for d in diags_bug)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--standalone", type=Path, default=None)
@@ -2289,6 +2425,7 @@ def main() -> None:
             check_round3_rhs_safety_clock_tristate_and_deep_mem(binary, sub)
             check_round4_headers_nul_discard_and_index(binary, sub)
             check_round5_lhs_err_rhs_headers_modes_and_pp(binary, sub)
+            check_unreset_regs_and_sdp_bram_equivalence(binary, sub)
 
     print("check_equiv_miter: all CoreIR <-> CoreIR miter equivalence E2E tests passed")
 
