@@ -273,7 +273,7 @@ python3 test/e2e/check_packaging_and_pages.py --build-dir build --expected-versi
 
 ### 2. 言語仕様・CLI 適合試験スイート（1,431 ケース）と形式検証・RTM 検査
 
-仕様正本から 4値ネイティブシミュレータ、生成 SystemVerilog（Verilator）、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器（`nsx-tv`）、および 968 項目の要件トレーサビリティマトリクス（RTM）までを一貫して検証できます。
+仕様正本から 4値ネイティブシミュレータ、生成 SystemVerilog（Verilator）、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器（`nsx-tv`）、および 972 項目の要件トレーサビリティマトリクス（RTM）までを一貫して検証できます。
 
 ```sh
 source scripts/env.sh
@@ -294,7 +294,7 @@ python3 specs/tools/check.py -j "$(nproc)" --timeout 60 specs/compliance/cases -
 specs/lean/.lake/build/bin/nsx-itf-check build/Acc.core.json build/Acc_accComplianceTraceTest_0.itf.json
 specs/lean/.lake/build/bin/nsx-tv --prove build/Acc.core.json build/Acc.sv build/Acc.trace.json --out-lean build/TV_Acc.lean
 
-# 4. 968項目 要件トレーサビリティマトリクス（RTM）および README.md / BUILD.md 同期検査
+# 4. 972項目 要件トレーサビリティマトリクス（RTM）および README.md / BUILD.md 同期検査
 python3 specs/tools/rtm.py --check --require-phase 5
 python3 scripts/check_readme_local_build.py --check
 ```
@@ -338,5 +338,5 @@ cpack --config build-pkg/CPackConfig.cmake -G "TGZ;DEB" -B dist
 | [editors/](editors/) | エディタ統合（VS Code 拡張 [`vscode-nsx`](editors/vscode/README.md)、[Vim / Neovim](editors/vim/README.md)、[Emacs `nsx-mode`](editors/emacs/README.md)） |
 | [cmake/](cmake/)・[packaging/](packaging/)・[Dockerfile](Dockerfile) | `install` / CPack パッケージング設定、Bitwuzla 静的ビルド設定（[Bitwuzla.cmake](cmake/Bitwuzla.cmake)）、第三者ライセンス表記（[THIRD_PARTY_NOTICES.md](packaging/THIRD_PARTY_NOTICES.md)）、OCI コンテナ定義 |
 | [specs/](specs/)・[specs/quint/](specs/quint/)・[specs/lean/](specs/lean/) | NSX言語仕様とEBNF、[用語集](specs/Glossary.md)、[CLI仕様](specs/cli.md)、[JSON出力スキーマ仕様](specs/json-schemas.md)、Quint ゴールデンモデル、Lean 4 普遍証明・翻訳検証器 `nsx-tv` |
-| [specs/traceability/](specs/traceability/)・[specs/compliance/](specs/compliance/README.md) | 仕様・EBNF・CLI 全968項目（`NSX-*` 784件・`EBNF-*` 100件・`CLI-*` 84件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)）および適合試験回路 1,431件 |
+| [specs/traceability/](specs/traceability/)・[specs/compliance/](specs/compliance/README.md) | 仕様・EBNF・CLI 全972項目（`NSX-*` 784件・`EBNF-*` 100件・`CLI-*` 88件）の要件トレーサビリティマトリクス（[rtm.json](specs/traceability/rtm.json)）および適合試験回路 1,431件 |
 | [test/](test/)・[scripts/](scripts/) | CMake/CTest 統合・E2E テストスイート、ツールチェーン環境設定（[scripts/env.sh](scripts/env.sh)）、サブモジュール回帰試験（[scripts/test_submodules.sh](scripts/test_submodules.sh)）、Pages ビルド・検証スクリプト |

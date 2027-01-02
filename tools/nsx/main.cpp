@@ -4,6 +4,7 @@
 #include "McpCmd.h"
 #include "PpaCmd.h"
 #include "SimTestCmd.h"
+#include "UpdateCmd.h"
 #include "nsx/Driver/Manifest.h"
 #include "nsx/Driver/SourceDriver.h"
 #include "nsx/Format/Format.h"
@@ -71,6 +72,9 @@ void printHelp() {
             << "  mcp             Start Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio\n"
             << "                  (nsx_spec_lookup, nsx_check, nsx_lint, nsx_verify,\n"
             << "                   nsx_test, nsx_diagram, nsx_ppa)\n"
+            << "  update [opts]   Check for and install newer nsx releases for the current install type\n"
+            << "                  (--check, --yes/-y, --version TAG,\n"
+            << "                   --install-type auto|deb|rpm|archive|source, --json)\n"
             << "  build [options] Compile project sources to target/<package.name>.sv\n"
             << "                  (-O0, -O1, -O2, --debug, --emit-debug-map FILE,\n"
             << "                   --emit-nsl [FILE])\n\n"
@@ -1258,6 +1262,8 @@ int main(int argc, char **argv) {
     return cmdPpa(argv[0], subArgs);
   if (cmd == "mcp")
     return cmdMcp(argv[0], subArgs);
+  if (cmd == "update")
+    return cmdUpdate(argv[0], subArgs);
   if (cmd == "build")
     return cmdCheckOrBuild(argv[0], subArgs, /*checkMode=*/false);
 

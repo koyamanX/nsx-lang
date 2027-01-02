@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nsx-lang.org/schemas/1.0/update-report.schema.json",
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "title": "NSX 1.0 Self-Update Report Schema",
+  "description": "Toolchain self-update check and execution report emitted by nsx update --json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "check_only",
+    "update_available",
+    "updated",
+    "install_type",
+    "os",
+    "arch",
+    "current_version",
+    "target_version",
+    "release_tag",
+    "install_path",
+    "asset_name",
+    "asset_sha256"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "up_to_date",
+        "update_available",
+        "updated",
+        "unsupported_source_build",
+        "failed"
+      ]
+    },
+    "check_only": {
+      "type": "boolean"
+    },
+    "update_available": {
+      "type": "boolean"
+    },
+    "updated": {
+      "type": "boolean"
+    },
+    "install_type": {
+      "type": "string",
+      "enum": [
+        "deb",
+        "rpm",
+        "archive",
+        "source"
+      ]
+    },
+    "os": {
+      "type": "string",
+      "enum": [
+        "linux",
+        "macos",
+        "windows"
+      ]
+    },
+    "arch": {
+      "type": "string",
+      "enum": [
+        "x86_64",
+        "arm64"
+      ]
+    },
+    "current_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "release_tag": {
+      "type": "string",
+      "minLength": 1
+    },
+    "install_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "asset_name": {
+      "type": "string"
+    },
+    "asset_sha256": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64})?$"
+    }
+  }
+}

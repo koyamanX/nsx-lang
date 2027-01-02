@@ -46,6 +46,7 @@ sources = ["tests/tb_step_acc.nsx"]
 | `nsx diagram` | `--kind block\|fsm\|flow`, `--format json\|svg\|mermaid`, `--top`, `--output FILE` | 生成框图、FSM 状态图或过程流程图 |
 | `nsx ppa` | `--top`, `--yosys PATH`, `-O0\|-O1\|-O2\|--debug`, `--json` | 通过 Yosys 估算门数、FF/存储位宽与关键路径逻辑深度 |
 | `nsx mcp` | `--help` | 启动面向 AI 编程代理的 MCP（JSON-RPC 2.0 / stdio）服务器 |
+| `nsx update` | `--check`, `--yes` / `-y`, `--version TAG`, `--install-type TYPE`, `--json` | 自动识别安装方式（`deb`/`rpm`/`archive`/`source`），校验 SHA-256 并从发布版本自动升级（`0`=成功/已是最新、`1`=拒绝/校验失败、`2`=执行错误） |
 
 ```sh
 # 常用完整验证流水线

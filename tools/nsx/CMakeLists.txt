@@ -54,6 +54,8 @@ add_llvm_executable(nsx
   PpaAnalysis.cpp
   PpaCmd.cpp
   SimTestCmd.cpp
+  UpdateCmd.cpp
+  UpdateInstall.cpp
 )
 
 add_dependencies(nsx NSXSpecDbIncGen)

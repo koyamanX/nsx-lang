@@ -24,7 +24,7 @@ features:
   - title: "4-State Sim & 3-View Diagrams"
     details: "Includes a built-in 4-state (0/1/X/Z) cycle simulator plus block, FSM, and procedure flow diagrams, linked by 3-way cross-probing across source code, circuit diagrams, and waveforms."
   - title: "Spec-Embedded AI-Native MCP"
-    details: "Embeds all 968 language spec rules and compliance tests into the binary (nsx mcp). Concise behavior-centric syntax plus spec-linked JSON diagnostics let AI agents design and self-repair without hallucination."
+    details: "Embeds all 972 language spec rules and compliance tests into the binary (nsx mcp). Concise behavior-centric syntax plus spec-linked JSON diagnostics let AI agents design and self-repair without hallucination."
   - title: "Fast Single-Binary Design Loop"
     details: "Unifies formatting, syntax checks, lint, formal proofs, coverage testing, and pre-synthesis area/depth (PPA) estimation into one fast CLI with zero external EDA startup wait."
 ---
@@ -289,7 +289,7 @@ mkdir -p ~/.gemini/config/plugins && ln -sfn /usr/share/nsx/plugins/nsx ~/.gemin
 ::: details 7 Built-In Tools Exposed by `nsx mcp`
 `nsx mcp` runs a zero-dependency JSON-RPC 2.0 (stdio) MCP server exposing 7 hardware design tools:
 
-- **`nsx_spec_lookup`**: Zero-hallucination search across all 968 NSX language, EBNF, and CLI specification rules
+- **`nsx_spec_lookup`**: Zero-hallucination search across all 972 NSX language, EBNF, and CLI specification rules
 - **`nsx_check`**: Syntax, semantic, bit-width, and unconditional conflict checking with `spec_id` & Fix-it hints
 - **`nsx_lint`**: Static quality analysis (`W5001`–`W5005`) with structured Fix-its
 - **`nsx_verify`**: Built-in Bitwuzla BMC & k-induction safety proofs with counterexample reports

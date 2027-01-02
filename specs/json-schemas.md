@@ -9,7 +9,7 @@ NSX 1.0 ツールチェーンが出力する構造化 JSON ペイロードはす
 
 ### 1.1 `schema_version: "1.0"` の配置規則
 
-- ルートが JSON オブジェクトである形式（CoreIR、トレーサビリティ、デバッグシンボルマップ、カバレッジ、形式検証レポート・反例波形、シミュレーションレポート・波形、パッケージテストレポート、等価検証レポート・差分反例波形、回路構造図、早期 PPA レポート）は、ルートオブジェクト直下に `"schema_version": "1.0"` を持つ。
+- ルートが JSON オブジェクトである形式（CoreIR、トレーサビリティ、デバッグシンボルマップ、カバレッジ、形式検証レポート・反例波形、シミュレーションレポート・波形、パッケージテストレポート、等価検証レポート・差分反例波形、回路構造図、早期 PPA レポート、自己更新レポート）は、ルートオブジェクト直下に `"schema_version": "1.0"` を持つ。
 - ルートが JSON 配列である診断出力（`--diagnostics-json FILE`）は、配列の各要素オブジェクト（Diagnostic 1.0 オブジェクト）直下に `"schema_version": "1.0"` を持つ。また、他レポートの `"diagnostics"` フィールドに埋め込まれる診断配列の各要素も同じ Diagnostic 1.0 オブジェクト構造に従う。
 
 ### 1.2 後方互換性と凍結規則
@@ -47,6 +47,7 @@ NSX 1.0 ツールチェーンが出力する構造化 JSON ペイロードはす
 | [`lec-report.schema.json`](schemas/lec-report.schema.json) | 論理等価検証レポート・差分反例波形 | `nsx lec --json`、`nsx lec --wave FILE.json`、`nsx lec --codegen --json` | `object` | `CLI-1.6-002`、`CLI-1.6-003`、`CLI-1.6-005` |
 | [`diagram.schema.json`](schemas/diagram.schema.json) | ELK 互換回路構造図グラフ | `nsx diagram --kind block\|fsm\|flow --format json` | `object` | `CLI-1.7-002`、`CLI-1.7-003` |
 | [`ppa-report.schema.json`](schemas/ppa-report.schema.json) | 早期 PPA 見積もりレポート | `nsx ppa --json` | `object` | `CLI-1.8-002`、`CLI-1.8-003` |
+| [`update-report.schema.json`](schemas/update-report.schema.json) | 自己更新レポート | `nsx update --json` | `object` | `CLI-1.10-002` |
 
 ---
 
@@ -233,6 +234,31 @@ NSX 上の論理シンボル（端子・内部配線・レジスタ・メモリ�
       "max_logic_depth": 5
     }
   ]
+}
+```
+
+### 3.11 自己更新レポート（`update-report.schema.json`）
+
+`nsx update --json` が出力するツールチェーン導入種別・リリース比較・更新結果レポートを定める。
+
+- **必須プロパティ**：`schema_version`、`status`（`up_to_date`・`update_available`・`updated`・`unsupported_source_build`・`failed`）、`check_only`、`update_available`、`updated`、`install_type`（`deb`・`rpm`・`archive`・`source`）、`os`（`linux`・`macos`・`windows`）、`arch`（`x86_64`・`arm64`）、`current_version`、`target_version`、`release_tag`、`install_path`、`asset_name`、`asset_sha256`（空文字列または64桁の小文字16進 SHA-256 ダイジェスト）
+
+```json
+{
+  "schema_version": "1.0",
+  "status": "update_available",
+  "check_only": true,
+  "update_available": true,
+  "updated": false,
+  "install_type": "deb",
+  "os": "linux",
+  "arch": "x86_64",
+  "current_version": "1.1.0",
+  "target_version": "1.2.0",
+  "release_tag": "v1.2.0",
+  "install_path": "/usr/bin/nsx",
+  "asset_name": "nsx-lang_1.2.0_amd64.deb",
+  "asset_sha256": ""
 }
 ```
 

@@ -2,15 +2,21 @@
 # SPDX-License-Identifier: Apache-2.0
 """CLI compliance test suite for nsx and nsxc (CLI-1.0-* through CLI-3.0-*)."""
 import argparse
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
+import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CASES_DIR = REPO_ROOT / "specs" / "compliance" / "cases"
@@ -2656,6 +2662,319 @@ def test_edition_1_1_emit_nsl_and_mixed_deps(nsx: Path, nsxc: Path) -> None:
         assert custom_nsl.read_text(encoding="utf-8") == default_nsl.read_text(encoding="utf-8")
 
 
+def _update_host_platform() -> tuple[str, str]:
+    """テスト実行環境の OS・アーキテクチャ識別子を返す。"""
+    sys_name = platform.system().lower()
+    if sys_name == "darwin":
+        os_tag = "macos"
+    elif sys_name == "windows":
+        os_tag = "windows"
+    else:
+        os_tag = "linux"
+    mach = platform.machine().lower()
+    arch_tag = "arm64" if mach in ("arm64", "aarch64") else "x86_64"
+    return os_tag, arch_tag
+
+
+def _make_mock_release_archive(
+    dest_dir: Path, ver: str, os_tag: str, arch_tag: str
+) -> Path:
+    """更新後の実行ファイルと share マーカーを含む配布アーカイブを作成する。"""
+    top_dir = f"nsx-{ver}-{os_tag}-{arch_tag}"
+    stage = dest_dir / f"stage_{ver}"
+    (stage / top_dir / "bin").mkdir(parents=True, exist_ok=True)
+    (stage / top_dir / "share" / "nsx").mkdir(parents=True, exist_ok=True)
+    (stage / top_dir / "share" / "nsx" / "upgraded.txt").write_text(
+        f"upgraded-{ver}\n", encoding="utf-8"
+    )
+    if os_tag == "windows":
+        stub = stage / top_dir / "bin" / "nsx.exe"
+        stub.write_bytes(b"mock-windows-nsx-binary")
+        archive = dest_dir / f"{top_dir}.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in sorted((stage / top_dir).rglob("*")):
+                if item.is_file():
+                    zf.write(item, item.relative_to(stage).as_posix())
+        return archive
+
+    stub = stage / top_dir / "bin" / "nsx"
+    stub.write_text(f"#!/bin/sh\necho 'nsx {ver}'\n", encoding="utf-8")
+    stub.chmod(0o755)
+    archive = dest_dir / f"{top_dir}.tar.gz"
+    with tarfile.open(archive, "w:gz") as tf:
+        tf.add(stage / top_dir, arcname=top_dir)
+    return archive
+
+
+def _start_update_http_server(routes: dict[str, bytes]) -> tuple[ThreadingHTTPServer, str]:
+    """ローカル HTTP モックリリースサーバをエフェメラルポートで起動する。"""
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = routes.get(self.path)
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, f"http://127.0.0.1:{port}"
+
+
+def _write_exec_script(path: Path, body: str) -> None:
+    """POSIX 用の実行可能モックスクリプトを書き出す。"""
+    path.write_text(body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _check_update_deb_and_rpm(
+    nsx: Path, root: Path, routes: dict[str, bytes], base_url: str
+) -> None:
+    """CLI-1.10-001/003/004: POSIX 上で deb / rpm の自動検出・SHA256SUMS・更新実行を検証する。"""
+    deb_pkg = b"mock-deb-payload-99.2.0"
+    deb_name = "nsx-lang_99.2.0_amd64.deb"
+    deb_sha = hashlib.sha256(deb_pkg).hexdigest()
+    rpm_pkg = b"mock-rpm-payload-99.2.0"
+    rpm_name = "nsx-lang-99.2.0-1.x86_64.rpm"
+    rpm_sha = hashlib.sha256(rpm_pkg).hexdigest()
+    sums_bytes = f"{deb_sha}  {deb_name}\n{rpm_sha}  {rpm_name}\n".encode("utf-8")
+
+    routes[f"/files/{deb_name}"] = deb_pkg
+    routes["/files/SHA256SUMS"] = sums_bytes
+    routes[f"/files/{rpm_name}"] = rpm_pkg
+    routes[f"/files/{rpm_name}.sha256"] = f"{rpm_sha}  {rpm_name}\n".encode("utf-8")
+    rel_99_2 = json.dumps(
+        {
+            "tag_name": "v99.2.0",
+            "assets": [
+                {"name": deb_name, "browser_download_url": f"{base_url}/files/{deb_name}"},
+                {"name": "SHA256SUMS", "browser_download_url": f"{base_url}/files/SHA256SUMS"},
+                {"name": rpm_name, "browser_download_url": f"{base_url}/files/{rpm_name}"},
+                {"name": f"{rpm_name}.sha256", "browser_download_url": f"{base_url}/files/{rpm_name}.sha256"},
+            ],
+        }
+    ).encode("utf-8")
+    routes["/releases/tags/v99.2.0"] = rel_99_2
+
+    # 1. deb 自動検出（dpkg -S が nsx-lang を返し、SHA256SUMS 経由で検証後に apt-get を呼ぶ）
+    deb_prefix = root / "deb_inst"
+    (deb_prefix / "bin").mkdir(parents=True)
+    deb_nsx = deb_prefix / "bin" / nsx.name
+    shutil.copy2(nsx, deb_nsx)
+    deb_mocks = root / "deb_mocks"
+    deb_mocks.mkdir()
+    apt_log = root / "apt_log.txt"
+    _write_exec_script(
+        deb_mocks / "dpkg",
+        "#!/bin/sh\nif [ \"$1\" = \"-S\" ]; then echo \"nsx-lang: $2\"; exit 0; fi\nexit 1\n",
+    )
+    _write_exec_script(
+        deb_mocks / "apt-get",
+        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{apt_log}'\nexit 0\n",
+    )
+    deb_env = os.environ.copy()
+    deb_env["PATH"] = f"{deb_mocks}{os.pathsep}{deb_env.get('PATH', '')}"
+    deb_env["NSX_UPDATE_API_URL"] = f"{base_url}/releases"
+    deb_env["NSX_UPDATE_PLATFORM"] = "linux-x86_64"
+    deb_env["NSX_UPDATE_NO_SUDO"] = "1"
+    r_deb = _run([str(deb_nsx), "update", "--version", "99.2.0", "-y", "--json"], cwd=root, env=deb_env)
+    assert r_deb.returncode == 0, f"deb update failed: {r_deb.stderr}\n{r_deb.stdout}"
+    deb_rep = json.loads(r_deb.stdout)
+    assert deb_rep["install_type"] == "deb" and deb_rep["status"] == "updated", deb_rep
+    assert deb_rep["asset_name"] == deb_name and deb_rep["asset_sha256"] == deb_sha, deb_rep
+    apt_args = apt_log.read_text(encoding="utf-8").splitlines()
+    assert apt_args[:3] == ["install", "-y", "--"] and apt_args[3].endswith(deb_name), apt_args
+
+    # 2. rpm 自動検出（dpkg は非所有、rpm -qf が nsx-lang を返し、dnf upgrade -y を呼ぶ）
+    rpm_mocks = root / "rpm_mocks"
+    rpm_mocks.mkdir()
+    dnf_log = root / "dnf_log.txt"
+    _write_exec_script(rpm_mocks / "dpkg", "#!/bin/sh\nexit 1\n")
+    _write_exec_script(
+        rpm_mocks / "rpm",
+        "#!/bin/sh\nif [ \"$1\" = \"-qf\" ]; then echo 'nsx-lang'; exit 0; fi\nexit 1\n",
+    )
+    _write_exec_script(
+        rpm_mocks / "dnf",
+        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{dnf_log}'\nexit 0\n",
+    )
+    rpm_env = dict(deb_env)
+    rpm_env["PATH"] = f"{rpm_mocks}{os.pathsep}{os.environ.get('PATH', '')}"
+    r_rpm = _run([str(deb_nsx), "update", "--version=v99.2.0", "--json"], cwd=root, env=rpm_env)
+    assert r_rpm.returncode == 0, f"rpm update failed: {r_rpm.stderr}\n{r_rpm.stdout}"
+    rpm_rep = json.loads(r_rpm.stdout)
+    assert rpm_rep["install_type"] == "rpm" and rpm_rep["status"] == "updated", rpm_rep
+    assert rpm_rep["asset_name"] == rpm_name and rpm_rep["asset_sha256"] == rpm_sha, rpm_rep
+    dnf_args = dnf_log.read_text(encoding="utf-8").splitlines()
+    assert dnf_args[:2] == ["upgrade", "-y"] and dnf_args[2].endswith(rpm_name), dnf_args
+
+
+def test_nsx_update_detection_and_upgrade(nsx: Path, nsxc: Path) -> None:
+    """CLI-1.10-001..004: nsx update の導入種別判定・検証・アーカイブ/deb/rpm 更新・異常系を検証する。"""
+    _ = nsxc
+    os_tag, arch_tag = _update_host_platform()
+    with tempfile.TemporaryDirectory(prefix="nsx_cli_update_") as tmp:
+        root = Path(tmp)
+        arch_file = _make_mock_release_archive(root, "99.1.0", os_tag, arch_tag)
+        arch_bytes = arch_file.read_bytes()
+        arch_sha = hashlib.sha256(arch_bytes).hexdigest()
+
+        routes: dict[str, bytes] = {}
+        server, base_url = _start_update_http_server(routes)
+        try:
+            bad_asset_name = f"nsx-99.9.9-{os_tag}-{arch_tag}" + (".zip" if os_tag == "windows" else ".tar.gz")
+            routes[f"/files/{arch_file.name}"] = arch_bytes
+            routes[f"/files/{arch_file.name}.sha256"] = f"{arch_sha}  {arch_file.name}\n".encode("utf-8")
+            routes[f"/files/{bad_asset_name}.badsha256"] = f"{'0' * 64}  {bad_asset_name}\n".encode("utf-8")
+            routes["/releases/latest"] = json.dumps(
+                {
+                    "tag_name": "v99.1.0",
+                    "assets": [
+                        {"name": arch_file.name, "browser_download_url": f"{base_url}/files/{arch_file.name}"},
+                        {
+                            "name": f"{arch_file.name}.sha256",
+                            "browser_download_url": f"{base_url}/files/{arch_file.name}.sha256",
+                        },
+                    ],
+                }
+            ).encode("utf-8")
+            routes["/releases/tags/v0.1.0"] = json.dumps(
+                {
+                    "tag_name": "v0.1.0",
+                    "assets": [
+                        {
+                            "name": f"nsx-0.1.0-{os_tag}-{arch_tag}" + (".zip" if os_tag == "windows" else ".tar.gz"),
+                            "browser_download_url": f"{base_url}/files/none",
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+            routes["/releases/tags/v99.9.9"] = json.dumps(
+                {
+                    "tag_name": "v99.9.9",
+                    "assets": [
+                        {
+                            "name": bad_asset_name,
+                            "browser_download_url": f"{base_url}/files/{arch_file.name}",
+                        },
+                        {
+                            "name": f"{bad_asset_name}.sha256",
+                            "browser_download_url": f"{base_url}/files/{bad_asset_name}.badsha256",
+                        },
+                    ],
+                }
+            ).encode("utf-8")
+            routes["/releases/tags/v98.0.0"] = json.dumps({"tag_name": "v98.0.0", "assets": []}).encode("utf-8")
+
+            env = os.environ.copy()
+            env["NSX_UPDATE_API_URL"] = f"{base_url}/releases"
+
+            # 1. CMake ビルドディレクトリ内のバイナリは source と自動判定され、--check は成功・更新実行は拒否される。
+            if (nsx.parent / "CMakeCache.txt").is_file() or (nsx.parent.parent / "CMakeCache.txt").is_file():
+                r_src_chk = _run([str(nsx), "update", "--check", "--json"], cwd=root, env=env)
+                assert r_src_chk.returncode == 0, f"source --check failed: {r_src_chk.stderr}"
+                src_rep = json.loads(r_src_chk.stdout)
+                assert src_rep["install_type"] == "source" and src_rep["status"] == "update_available", src_rep
+                assert src_rep["update_available"] is True and src_rep["updated"] is False, src_rep
+
+                r_src_upd = _run([str(nsx), "update", "--json"], cwd=root, env=env)
+                assert r_src_upd.returncode == 1 and r_src_upd.stderr.strip(), (r_src_upd.returncode, r_src_upd.stderr)
+                src_upd_rep = json.loads(r_src_upd.stdout)
+                assert src_upd_rep["status"] == "unsupported_source_build", src_upd_rep
+
+            # 2. ポータブルアーカイブ導入先 (<prefix>/bin/nsx) の判定・最新時スキップ・チェックサム不一致拒否・自己更新。
+            opt_prefix = root / "opt_nsx"
+            (opt_prefix / "bin").mkdir(parents=True)
+            opt_nsx = opt_prefix / "bin" / nsx.name
+            shutil.copy2(nsx, opt_nsx)
+
+            # 古い版が latest の場合は更新不要として終了コード 0 を返す（file:// URL 経由も併せて検証）。
+            file_api = root / "file_api"
+            file_api.mkdir()
+            (file_api / "latest").write_text(
+                json.dumps(
+                    {
+                        "tag_name": "v0.1.0",
+                        "assets": [
+                            {
+                                "name": f"nsx-0.1.0-{os_tag}-{arch_tag}" + (".zip" if os_tag == "windows" else ".tar.gz"),
+                                "browser_download_url": (file_api / "unused").as_uri(),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            file_env = dict(env)
+            file_env["NSX_UPDATE_API_URL"] = file_api.as_uri()
+            r_uptodate = _run([str(opt_nsx), "update", "--json"], cwd=root, env=file_env)
+            assert r_uptodate.returncode == 0, f"up_to_date failed: {r_uptodate.stderr}"
+            utd_rep = json.loads(r_uptodate.stdout)
+            assert utd_rep["install_type"] == "archive" and utd_rep["status"] == "up_to_date", utd_rep
+            assert utd_rep["update_available"] is False and utd_rep["updated"] is False, utd_rep
+
+            # --check はファイルを変更せず更新可能を報告する。
+            r_chk = _run([str(opt_nsx), "update", "--check", "--json"], cwd=root, env=env)
+            assert r_chk.returncode == 0, f"archive --check failed: {r_chk.stderr}"
+            chk_rep = json.loads(r_chk.stdout)
+            assert chk_rep["install_type"] == "archive" and chk_rep["status"] == "update_available", chk_rep
+            assert chk_rep["asset_name"] == arch_file.name and not (opt_prefix / "share" / "nsx" / "upgraded.txt").exists()
+
+            # SHA-256 不一致時は終了コード 1 を返し、既存バイナリを変更しない。
+            orig_sha = hashlib.sha256(opt_nsx.read_bytes()).hexdigest()
+            r_bad_sha = _run([str(opt_nsx), "update", "--version", "v99.9.9", "--json"], cwd=root, env=env)
+            assert r_bad_sha.returncode == 1 and "SHA-256" in r_bad_sha.stderr, (r_bad_sha.returncode, r_bad_sha.stderr)
+            assert hashlib.sha256(opt_nsx.read_bytes()).hexdigest() == orig_sha
+
+            # 正常な .tar.gz / .zip で自己更新し、share と更新後の bin/nsx が配置される。
+            r_upd = _run([str(opt_nsx), "update", "--json"], cwd=root, env=env)
+            assert r_upd.returncode == 0, f"archive self-update failed: {r_upd.stderr}\n{r_upd.stdout}"
+            upd_rep = json.loads(r_upd.stdout)
+            assert upd_rep["status"] == "updated" and upd_rep["updated"] is True, upd_rep
+            assert upd_rep["asset_sha256"] == arch_sha, upd_rep
+            assert (opt_prefix / "share" / "nsx" / "upgraded.txt").read_text(encoding="utf-8").strip() == "upgraded-99.1.0"
+            if os_tag != "windows":
+                r_ver = _run([str(opt_nsx), "--version"], cwd=root)
+                assert r_ver.returncode == 0 and r_ver.stdout.strip() == "nsx 99.1.0", (r_ver.returncode, r_ver.stdout)
+
+            # 3. bin/ 配下でない孤立バイナリへの archive 更新はプレフィックス不明のため終了コード 1 で拒否する。
+            stray_dir = root / "stray_tools"
+            stray_dir.mkdir()
+            stray_nsx = stray_dir / nsx.name
+            shutil.copy2(nsx, stray_nsx)
+            r_stray = _run([str(stray_nsx), "update", "--install-type=archive"], cwd=root, env=env)
+            assert r_stray.returncode == 1 and r_stray.stderr.strip(), (r_stray.returncode, r_stray.stderr)
+
+            # 4. POSIX 上で deb / rpm 自動検出と更新コマンド呼び出しを検証する。
+            if os_tag != "windows":
+                _check_update_deb_and_rpm(nsx, root, routes, base_url)
+
+            # 5. オプション不正・バージョン書式不正・対応アセット欠落はいずれも終了コード 2 を返す。
+            for bad_args in (
+                ["update", "--bogus"],
+                ["update", "--version"],
+                ["update", "--version", "../evil"],
+                ["update", "--install-type", "snap"],
+                ["update", "--install-type=archive", "--version", "v98.0.0"],
+            ):
+                r_err = _run([str(nsx), *bad_args], cwd=root, env=env)
+                assert r_err.returncode == 2 and r_err.stderr.strip(), (
+                    f"expected exit 2 for {bad_args}, got {r_err.returncode}: {r_err.stderr}"
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 CLI_CASES = [
     ("nsx_new_and_build", ["CLI-1.0-001", "CLI-1.0-006", "CLI-1.1-001", "CLI-1.1-002"], test_nsx_new_and_build),
     ("upward_manifest_and_relative_paths", ["CLI-1.0-005", "CLI-1.0-007", "CLI-1.0-008", "CLI-3.0-001"], test_upward_manifest_and_relative_paths),
@@ -2811,6 +3130,14 @@ CLI_CASES = [
             "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003", "CLI-3.0-004",
         ],
         test_edition_1_1_emit_nsl_and_mixed_deps,
+    ),
+    (
+        "nsx_update_detection_and_upgrade",
+        [
+            "CLI-1.10-001", "CLI-1.10-002", "CLI-1.10-003", "CLI-1.10-004",
+            "CLI-3.0-001", "CLI-3.0-002", "CLI-3.0-003", "CLI-3.0-004",
+        ],
+        test_nsx_update_detection_and_upgrade,
     ),
 ]
 
