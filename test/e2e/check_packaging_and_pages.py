@@ -729,6 +729,94 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
+def verify_packaging_cmake_guards(cmake_exe: str, repo_root: Path) -> None:
+    """Verify NSXPackaging.cmake rejects shared SDKs and non-portable bundled firtool binaries when NSX_EMBED_BUILD_PATHS=OFF."""
+    pkg_cmake = (repo_root / "cmake" / "NSXPackaging.cmake").resolve().as_posix()
+    with tempfile.TemporaryDirectory(prefix="nsx_pkg_guard_test_") as td:
+        work = Path(td)
+
+        # Case 1: Shared LLVM/MLIR/CIRCT SDK with NSX_EMBED_BUILD_PATHS=OFF MUST fail at configure time.
+        src_shared = work / "src_shared"
+        src_shared.mkdir()
+        (src_shared / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.20)\n"
+            "project(nsx_pkg_guard_shared LANGUAGES NONE)\n"
+            "set(CMAKE_INSTALL_LIBDIR lib)\n"
+            "include(GNUInstallDirs)\n"
+            f'set(CMAKE_SOURCE_DIR "{repo_root.as_posix()}")\n'
+            'set(NSX_PACKAGE_VERSION "1.1.0")\n'
+            "set(NSX_EMBED_BUILD_PATHS OFF)\n"
+            "set(NSX_BUNDLE_FIRTOOL OFF)\n"
+            "set(CIRCT_DIR \"/fake/shared-circt\")\n"
+            "set(LLVM_ENABLE_SHARED_LIBS ON)\n"
+            "add_library(LLVMSupport SHARED IMPORTED)\n"
+            f'include("{pkg_cmake}")\n',
+            encoding="utf-8",
+        )
+        res_shared = subprocess.run(
+            [cmake_exe, "-S", str(src_shared), "-B", str(work / "build_shared")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res_shared.returncode == 0:
+            raise AssertionError(
+                "Expected NSXPackaging.cmake to reject shared CIRCT/LLVM SDK when NSX_EMBED_BUILD_PATHS=OFF"
+            )
+        shared_err_norm = " ".join(res_shared.stderr.split())
+        if "NSX_EMBED_BUILD_PATHS is OFF" not in shared_err_norm:
+            raise AssertionError(f"Unexpected CMake stderr for shared SDK guard:\n{res_shared.stderr}")
+
+        # Case 2 (Linux with readelf + C compiler): Bundled firtool dynamically linking libz3/libCIRCT MUST fail.
+        if sys.platform.startswith("linux") and shutil.which("readelf"):
+            cc = shutil.which("clang") or shutil.which("cc") or shutil.which("gcc")
+            if cc:
+                fake_so = work / "libCIRCTFakeGuard.so"
+                fake_bin = work / "fake_firtool"
+                (work / "lib.c").write_text("int nsx_guard_sym(void) { return 42; }\n", encoding="utf-8")
+                (work / "main.c").write_text(
+                    "extern int nsx_guard_sym(void);\nint main(void) { return nsx_guard_sym(); }\n",
+                    encoding="utf-8",
+                )
+                run_cmd([cc, "-shared", "-fPIC", str(work / "lib.c"), "-o", str(fake_so)], work)
+                run_cmd(
+                    [cc, str(work / "main.c"), f"-L{work}", "-lCIRCTFakeGuard", "-o", str(fake_bin)],
+                    work,
+                )
+                src_dyn_ft = work / "src_dyn_ft"
+                src_dyn_ft.mkdir()
+                (src_dyn_ft / "CMakeLists.txt").write_text(
+                    "cmake_minimum_required(VERSION 3.20)\n"
+                    "project(nsx_pkg_guard_firtool LANGUAGES NONE)\n"
+                    "set(CMAKE_INSTALL_LIBDIR lib)\n"
+                    "include(GNUInstallDirs)\n"
+                    f'set(CMAKE_SOURCE_DIR "{repo_root.as_posix()}")\n'
+                    'set(NSX_PACKAGE_VERSION "1.1.0")\n'
+                    "set(NSX_EMBED_BUILD_PATHS OFF)\n"
+                    "set(NSX_BUNDLE_FIRTOOL ON)\n"
+                    f'set(NSX_BUNDLE_FIRTOOL_PATH "{fake_bin.as_posix()}")\n'
+                    "set(LLVM_ENABLE_SHARED_LIBS OFF)\n"
+                    "add_library(LLVMSupport STATIC IMPORTED)\n"
+                    f'include("{pkg_cmake}")\n',
+                    encoding="utf-8",
+                )
+                res_ft = subprocess.run(
+                    [cmake_exe, "-S", str(src_dyn_ft), "-B", str(work / "build_dyn_ft")],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if res_ft.returncode == 0:
+                    raise AssertionError(
+                        "Expected NSXPackaging.cmake to reject dynamically linked bundled firtool when NSX_EMBED_BUILD_PATHS=OFF"
+                    )
+                ft_err_norm = " ".join(res_ft.stderr.split())
+                if "dynamically links non-base library" not in ft_err_norm:
+                    raise AssertionError(
+                        f"Unexpected CMake stderr for bundled firtool guard:\n{res_ft.stderr}"
+                    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for multi-OS packaging, VSIX, LSP, and Pages E2E checks."""
     args = parse_args(argv if argv is not None else sys.argv[1:])
@@ -782,8 +870,9 @@ def main(argv: list[str] | None = None) -> int:
                 can_build_sv=can_build_sv,
                 layout=layout,
             )
+        verify_packaging_cmake_guards(args.cmake, REPO_ROOT)
         verify_repo_pages_and_workflow_configs(REPO_ROOT)
-        print("[packaging-e2e] OK: verified cmake --install layout, multi-package, nsxd LSP, and Pages config")
+        print("[packaging-e2e] OK: verified cmake --install layout, packaging guards, multi-package, nsxd LSP, and Pages config")
         ran_any = True
 
     if not ran_any:

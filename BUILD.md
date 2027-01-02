@@ -320,13 +320,34 @@ git submodule update --init --recursive
 ./scripts/test_submodules.sh --install-apt   # 初回のみ RISC-V クロスツールチェーン等も導入する場合
 ./scripts/test_submodules.sh                 # 通常実行（--with-linux で Linux 5.11 + BusyBox 起動検証も実行）
 
-# 配布パッケージ（.tar.gz / .deb / Docker）生成と ip-arch/NSLSamples 全11スイート検証
+# 配布パッケージ（Linux x86_64: .tar.gz / .deb）生成と ip-arch/NSLSamples 全11スイート検証
+# ※ 再配布パッケージはクリーン環境で単体動作させるため、静的リンク版 CIRCT SDK とスタンドアロン firtool を使用します
+#    （macOS arm64 / Windows x86_64 は §1 で導入済みの静的 CIRCT SDK をそのまま -DCMAKE_PREFIX_PATH に指定できます）
+if [ ! -d .tools/circt-static/firtool-1.164.0 ]; then
+  curl -fsSL -o /tmp/circt-static.tar.gz \
+    https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-linux-x64.tar.gz && \
+  echo "bfc4ac67ade0a5fab88b73d20ecf98374a78efb21784e5737b721af5c43f32ea  /tmp/circt-static.tar.gz" | sha256sum -c - && \
+  mkdir -p .tools/circt-static && \
+  tar -xzf /tmp/circt-static.tar.gz -C .tools/circt-static && \
+  rm -f /tmp/circt-static.tar.gz
+fi
+if [ ! -x .tools/firtool-bin/firtool-1.164.0/bin/firtool ]; then
+  curl -fsSL -o /tmp/firrtl-bin.tar.gz \
+    https://github.com/llvm/circt/releases/download/firtool-1.164.0/firrtl-bin-linux-x64.tar.gz && \
+  echo "f6a59900c75cadb790880492f7328e569ca0dec56bda72bd2ca48613ac23162a  /tmp/firrtl-bin.tar.gz" | sha256sum -c - && \
+  mkdir -p .tools/firtool-bin && \
+  tar -xzf /tmp/firrtl-bin.tar.gz -C .tools/firtool-bin && \
+  rm -f /tmp/firrtl-bin.tar.gz
+fi
 cmake -S . -B build-pkg -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DNSX_EMBED_BUILD_PATHS=OFF -DNSX_BUNDLE_FIRTOOL=ON
+  -DCMAKE_PREFIX_PATH="$PWD/.tools/circt-static/firtool-1.164.0" \
+  -DNSX_EMBED_BUILD_PATHS=OFF \
+  -DNSX_BUNDLE_FIRTOOL=ON \
+  -DNSX_BUNDLE_FIRTOOL_PATH="$PWD/.tools/firtool-bin/firtool-1.164.0/bin/firtool"
 cmake --build build-pkg --target nsx nsxc nsxd nsx-opt
 cpack --config build-pkg/CPackConfig.cmake -G "TGZ;DEB" -B dist
 ./scripts/test_package_nslsamples.sh --tarball dist/nsx-*.tar.gz
-./scripts/test_package_nslsamples.sh --deb dist/nsx-*.deb
+./scripts/test_package_nslsamples.sh --deb dist/nsx-lang_*.deb
 ```
 
 ## リポジトリ構成

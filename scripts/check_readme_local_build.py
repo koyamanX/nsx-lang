@@ -214,6 +214,22 @@ def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list
         pkg,
         "package-and-release.yml Windows CIRCT SHA-256",
     ).group(1)
+    linux_static_sha = _require_match(
+        r"CIRCT_STATIC_LINUX_X64_SHA256=([0-9a-f]{64})",
+        ci_docker,
+        "docker/ci.Dockerfile Linux static CIRCT SHA-256",
+    ).group(1)
+    firrtl_bin_sha = _require_match(
+        r"FIRRTL_BIN_LINUX_X64_SHA256=([0-9a-f]{64})",
+        ci_docker,
+        "docker/ci.Dockerfile Linux standalone firtool SHA-256",
+    ).group(1)
+
+    dockerfile = _read_repo_text("Dockerfile")
+    if not _has_exact_token(dockerfile, linux_static_sha):
+        errors.append(f"Dockerfile missing Linux static CIRCT SHA-256 {linux_static_sha}")
+    if not _has_exact_token(dockerfile, firrtl_bin_sha):
+        errors.append(f"Dockerfile missing Linux standalone firtool SHA-256 {firrtl_bin_sha}")
 
     macos_url = (
         f"https://github.com/llvm/circt/releases/download/{tag}/"
@@ -223,14 +239,26 @@ def _check_circt_consistency(readme: str, specs: dict[str, object], errors: list
         f"https://github.com/llvm/circt/releases/download/{tag}/"
         "circt-full-static-windows-x64.zip"
     )
+    linux_static_url = (
+        f"https://github.com/llvm/circt/releases/download/{tag}/"
+        "circt-full-static-linux-x64.tar.gz"
+    )
+    firrtl_bin_url = (
+        f"https://github.com/llvm/circt/releases/download/{tag}/"
+        "firrtl-bin-linux-x64.tar.gz"
+    )
     for item_label, needle in (
         ("macOS static CIRCT URL", macos_url),
         ("macOS static CIRCT SHA-256", macos_sha),
         ("Windows static CIRCT URL", win_url),
         ("Windows static CIRCT SHA-256", win_sha),
+        ("Linux static CIRCT URL", linux_static_url),
+        ("Linux static CIRCT SHA-256", linux_static_sha),
+        ("Linux standalone firtool URL", firrtl_bin_url),
+        ("Linux standalone firtool SHA-256", firrtl_bin_sha),
     ):
         if not _has_exact_token(readme, needle):
-            errors.append(f"README.md out of sync for {item_label}: expected {needle}")
+            errors.append(f"BUILD.md out of sync for {item_label}: expected {needle}")
 
     _validate_windows_powershell_gate(str(specs["sec1_windows_block"]), win_url, win_sha, errors)
 
