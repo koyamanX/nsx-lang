@@ -385,12 +385,12 @@ module TbChibiVMmioSubsys {
 
 ## 4. chibiV 全体を形式証明して Linux 5.11 を動かしてみよう！
 
-ここまでの 4 モジュールを統合した完全版 SoC は [koyamanX/chibiV](https://github.com/koyamanX/chibiV) で公開されています。手元の環境で `nsx`（1.1+）と Docker を用意すれば、形式証明から Linux 5.11 シェル起動までをそのまま再現できます。
+ここまでの 4 モジュールを統合した完全版 SoC は [nsx-lang/chibiV](https://github.com/nsx-lang/chibiV) で公開されています。手元の環境で `nsx`（1.1+）と Docker を用意すれば、形式証明から Linux 5.11 シェル起動までをそのまま再現できます。
 
 ### ステップ 1：完全版 SoC の整形・Lint・SMT 形式証明・32 項目テスト
 
 ```sh
-git clone https://github.com/koyamanX/chibiV.git
+git clone https://github.com/nsx-lang/chibiV.git
 cd chibiV
 
 # 1. nsx fmt --check / nsx check / nsx lint --deny-warnings / nsx verify --prove / nsx test を一括実行

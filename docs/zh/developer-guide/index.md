@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 开发者指南
 
-本页简要介绍 `nsx-lang` 仓库的目录结构以及参与开发和提交贡献的规则。完整政策请参阅 [CONTRIBUTION.md](https://github.com/koyamanX/nsx-lang/blob/develop/CONTRIBUTION.md)。
+本页简要介绍 `nsx-lang` 仓库的目录结构以及参与开发和提交贡献的规则。完整政策请参阅 [CONTRIBUTION.md](https://github.com/nsx-lang/nsx-lang/blob/develop/CONTRIBUTION.md)。
 
 ## 仓库目录结构
 
@@ -27,7 +27,7 @@ nsx-lang/
 包括代码、测试、规范与文档在内的所有修改，均需按以下步骤提交：
 
 1. **关联 Issue**：复用已有的对应 Issue，或在发起 PR 前先创建新 Issue。
-2. **确认合规并签署（`git commit -s`）**：由人类提交者亲自核对修改内容，确认符合 [LICENSE.md](https://github.com/koyamanX/nsx-lang/blob/develop/LICENSE.md)（Apache-2.0）与 [NOTICE.md](https://github.com/koyamanX/nsx-lang/blob/develop/NOTICE.md)（独立洁净室实现声明），并为每个提交附上本人的 `Signed-off-by: 姓名 <邮箱>`。
+2. **确认合规并签署（`git commit -s`）**：由人类提交者亲自核对修改内容，确认符合 [LICENSE.md](https://github.com/nsx-lang/nsx-lang/blob/develop/LICENSE.md)（Apache-2.0）与 [NOTICE.md](https://github.com/nsx-lang/nsx-lang/blob/develop/NOTICE.md)（独立洁净室实现声明），并为每个提交附上本人的 `Signed-off-by: 姓名 <邮箱>`。
 3. **发起 Pull Request**：在 PR 描述中注明 `関連 #123`（或自动关闭时写 `Closes #123`），并附上改动要点与验证结果。
 4. **通过必选检查与评审**：通过 `NSX contribution policy`、`NSX specification` 与 `NSX build and tests` 全部检查，并按规定获得最新提交的评审批准后合并。
 
@@ -65,4 +65,4 @@ cmake --build build -j 2
 ctest --test-dir build --output-on-failure
 ```
 
-完整本地环境搭建与各层测试命令请参阅 [GitHub 上的 README.md](https://github.com/koyamanX/nsx-lang/blob/develop/README.md)。
+完整本地环境搭建与各层测试命令请参阅 [GitHub 上的 README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md)。

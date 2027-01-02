@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 第0章：NSX で作る RISC-V CPU と最小コア（chibiV 入門）
 
-このトラックでは、モダン NSX で書かれた実用 RISC-V SoC **[chibiV](https://github.com/koyamanX/chibiV)**（Apache-2.0 ライセンス）を題材に、「RISC-V CPU を自分の手で作るとき、NSX を使うとどれほど素直に・安全に・短く書けるか」を全 5 章で体験します。
+このトラックでは、モダン NSX で書かれた実用 RISC-V SoC **[chibiV](https://github.com/nsx-lang/chibiV)**（Apache-2.0 ライセンス）を題材に、「RISC-V CPU を自分の手で作るとき、NSX を使うとどれほど素直に・安全に・短く書けるか」を全 5 章で体験します。
 
 ## 1. CPU は何をしている回路？ なぜ NSX だと作りやすいのか
 
@@ -51,7 +51,7 @@ CPU の中身は複雑に見えますが、基本の仕組みは **「メモリ�
 | `0x1110_0000` - `0x111F_FFFF` | 1 MiB | `syscon`（電源制御） | `0x5555` 書き込みでクリーン終了、`0x7777` で再起動 |
 
 > [!NOTE]
-> **リポジトリと実機 FPGA への展開について**：[koyamanX/chibiV](https://github.com/koyamanX/chibiV) は独立リポジトリとして継続更新されています。また、`ChibiVSoc` のコアと周辺回路は論理合成可能ですが、64 MiB のメインメモリ（`ram_*`）は外部ポートとして切り出されています。Linux 起動の検証では Verilator の C++ メモリモデルを接続しており、**実機 FPGA ボードへ載せて Linux を動かす場合はボード上の SDRAM / DDR コントローラ等が別途必要**です（小規模なベアメタルプログラムであれば FPGA 内蔵 Block RAM だけで動作します）。
+> **リポジトリと実機 FPGA への展開について**：[nsx-lang/chibiV](https://github.com/nsx-lang/chibiV) は独立リポジトリとして継続更新されています。また、`ChibiVSoc` のコアと周辺回路は論理合成可能ですが、64 MiB のメインメモリ（`ram_*`）は外部ポートとして切り出されています。Linux 起動の検証では Verilator の C++ メモリモデルを接続しており、**実機 FPGA ボードへ載せて Linux を動かす場合はボード上の SDRAM / DDR コントローラ等が別途必要**です（小規模なベアメタルプログラムであれば FPGA 内蔵 Block RAM だけで動作します）。
 
 ## 3. まずは 100 行の最小 RISC-V CPU をブラウザで動かす（`MiniRv32`）
 

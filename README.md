@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # nsx-lang — NSX 1.1
 
-![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/koyamanX/nsx-lang?utm_source=oss&utm_medium=github&utm_campaign=koyamanX%2Fnsx-lang&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
+![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/nsx-lang/nsx-lang?utm_source=oss&utm_medium=github&utm_campaign=nsx-lang%2Fnsx-lang&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
 
 **動作主体で書く、形式検証・AIネイティブ HDL（Next Synthesis eXtended）**
 
 従来の「レジスタ主体」から **「動作主体」の単相同期設計** へ。100%のサイクル精度を保ったまま簡潔に記述し、テストベンチなしで安全性を数学的に証明して、そのまま読める SystemVerilog を生成します。従来の NSX / NSL 構文との完全互換を保ちつつ、**モダン NSX** では `bit<W>`・`enum`・`#[exhaustive] match`・`const func`・`const if`/`const for`・ジェネリクス＆プロトコル適合・`pub`/`import` パッケージ・純粋 NSL 出力（`--emit-nsl`）を提供します。
 
-- **公式ドキュメント & チュートリアル**: https://koyamanx.github.io/nsx-lang/ （ソース: [docs/](docs/)）
-- **ゼロインストール NSX Web Studio**: https://koyamanx.github.io/nsx-lang/studio/ （ソース: [web/](web/)）
+- **公式ドキュメント & チュートリアル**: https://nsx-lang.org/ （ソース: [docs/](docs/)）
+- **ゼロインストール NSX Web Studio**: https://nsx-lang.org/studio/ （ソース: [web/](web/)）
 - **仕様・設計文書**: [NSX言語仕様](specs/nsx-language-specification.md)・[CLI仕様](specs/cli.md)・[JSON出力スキーマ仕様](specs/json-schemas.md)・[互換性ガイド](specs/COMPATIBILITY_GUIDE.md)・[検証アーキテクチャ](specs/verification-architecture.md)
 
 ## 主な特徴
@@ -95,32 +95,32 @@ module TbSaturatingCounter {
 
 ## インストール（配布パッケージ）
 
-[GitHub Releases](https://github.com/koyamanX/nsx-lang/releases) から OS 別の配布パッケージを導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、および Vim / Neovim / Emacs 用エディタ定義（`share/nsx/editors/`）が同梱されています。
+[GitHub Releases](https://github.com/nsx-lang/nsx-lang/releases) から OS 別の配布パッケージを導入できます。各パッケージには `nsx`・`nsxc`・`nsxd`（LSP サーバ）・`firtool`、および Vim / Neovim / Emacs 用エディタ定義（`share/nsx/editors/`）が同梱されています。
 
 - **Linux（`x86_64`）**
   ```sh
   # Ubuntu / Debian (.deb)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
+  curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
   sudo apt install ./nsx-1.1.0-linux-x86_64.deb
 
   # Fedora / RHEL / Rocky Linux (.rpm)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
+  curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
   sudo dnf install ./nsx-1.1.0-linux-x86_64.rpm
 
   # 任意の Linux (.tar.gz)
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
+  curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
   mkdir -p ~/.local && tar -xzf nsx-1.1.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
   export PATH="$HOME/.local/bin:$PATH"
   ```
 - **macOS（Apple Silicon / `arm64`）**
   ```sh
-  curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
+  curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
   mkdir -p ~/.local && tar -xzf nsx-1.1.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
   export PATH="$HOME/.local/bin:$PATH"
   ```
 - **Windows（`x86_64` / PowerShell）**
   ```powershell
-  Invoke-WebRequest -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" -OutFile "nsx-1.1.0-windows-x86_64.zip"
+  Invoke-WebRequest -Uri "https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" -OutFile "nsx-1.1.0-windows-x86_64.zip"
   Expand-Archive -Path "nsx-1.1.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
   New-Item -ItemType Directory -Force -Path "$HOME\nsx" | Out-Null
   Copy-Item -Path "$HOME\nsx-temp\nsx-1.1.0-windows-x86_64\*" -Destination "$HOME\nsx" -Recurse -Force
@@ -132,7 +132,7 @@ module TbSaturatingCounter {
 
 同梱の Language Server **`nsxd`** により、リアルタイム診断・Lint 警告・解決済みビット幅ホバー・定義ジャンプ・参照検索・シンボルリネーム・コード整形（`nsx fmt`）を利用できます。
 
-- **VS Code（`vscode-nsx`）**: `curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix && code --install-extension ./vscode-nsx-1.1.0.vsix`
+- **VS Code（`vscode-nsx`）**: `curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix && code --install-extension ./vscode-nsx-1.1.0.vsix`
 - **Neovim（`lazy.nvim` + Neovim 0.11+）**: `dir = "/usr/share/nsx/editors/vim"`（`.tar.gz` 展開時は `~/.local/share/nsx/editors/vim`）を指定し、`vim.lsp.config("nsxd", { cmd = { "nsxd", "--stdio" }, filetypes = { "nsx" }, root_markers = { "nsx.toml", ".git" } })` を有効化（詳細: [editors/vim/README.md](editors/vim/README.md)）
 - **Vim**: `mkdir -p ~/.vim/pack/nsx/start && ln -s /usr/share/nsx/editors/vim ~/.vim/pack/nsx/start/vim-nsx`
 - **Emacs**: `/usr/share/nsx/editors/emacs` の `nsx-mode.el` を読み込み `eglot-ensure` と連携（詳細: [editors/emacs/README.md](editors/emacs/README.md)）
@@ -200,7 +200,7 @@ sudo apt-get install -y --no-install-recommends \
   verilator z3 libz3-dev zlib1g-dev libxml2-dev
 
 # 2. リポジトリの取得
-git clone https://github.com/koyamanX/nsx-lang.git
+git clone https://github.com/nsx-lang/nsx-lang.git
 cd nsx-lang
 
 # 3. CIRCT SDK（firtool-1.164.0）の導入（SHA-256 検証成功時のみ展開）
@@ -230,7 +230,7 @@ xcode-select --install
 brew install git curl cmake ninja python verilator z3
 
 # 3. リポジトリの取得と CIRCT SDK（firtool-1.164.0）の導入（SHA-256 検証成功時のみ展開）
-git clone https://github.com/koyamanX/nsx-lang.git
+git clone https://github.com/nsx-lang/nsx-lang.git
 cd nsx-lang
 curl -fsSL -o /tmp/circt-static.tar.gz \
   https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-macos-arm64.tar.gz && \
@@ -264,7 +264,7 @@ $env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";
   [System.Environment]::GetEnvironmentVariable("Path", "User")
 
 # 2. リポジトリの取得と静的 CIRCT SDK（firtool-1.164.0）の導入（SHA-256 検証付き）
-git clone https://github.com/koyamanX/nsx-lang.git
+git clone https://github.com/nsx-lang/nsx-lang.git
 Set-Location nsx-lang
 $zipPath = Join-Path $env:TEMP "circt-static-windows-x64.zip"
 Invoke-WebRequest -Uri "https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-windows-x64.zip" -OutFile $zipPath

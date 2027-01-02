@@ -84,7 +84,7 @@ export function buildVersionSwitcherNav(
     if (isAtLeastV1_1(current.tag)) {
       items.push({
         text: 'v1.0.0',
-        link: 'https://github.com/koyamanX/nsx-lang/releases/tag/v1.0.0',
+        link: 'https://github.com/nsx-lang/nsx-lang/releases/tag/v1.0.0',
       });
     }
     return { text: current.tag, items };
@@ -322,9 +322,9 @@ function buildLocaleSpecificConfig(
       items: [
         {
           text: 'GitHub Discussions',
-          link: 'https://github.com/koyamanX/nsx-lang/discussions',
+          link: 'https://github.com/nsx-lang/nsx-lang/discussions',
         },
-        { text: wip(pack.nav.contact), link: `${p}/contact/` },
+        { text: pack.nav.contact, link: `${p}/contact/` },
       ],
     },
   ];

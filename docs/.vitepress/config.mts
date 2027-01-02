@@ -64,7 +64,10 @@ export default defineConfig({
         '**/stdlib/**',
         '**/reference/09-modern-nsx.md',
       ],
-  head: [['script', {}, buildAutoLocaleHeadScript(pagesBase)]],
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: `${pagesBase}favicon.svg` }],
+    ['script', {}, buildAutoLocaleHeadScript(pagesBase)],
+  ],
   locales: buildLocalesConfig(docVersionRaw, process.env.NSX_DOC_VERSIONS),
   vite: {
     define: {
@@ -79,10 +82,11 @@ export default defineConfig({
     },
   },
   themeConfig: {
+    logo: '/favicon.svg',
     socialLinks: [
       {
         icon: 'github',
-        link: 'https://github.com/koyamanX/nsx-lang',
+        link: 'https://github.com/nsx-lang/nsx-lang',
         ariaLabel: 'GitHub Repository',
       },
     ],

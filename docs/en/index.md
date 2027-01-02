@@ -104,21 +104,21 @@ Circuits don't execute top-to-bottom—**every element runs in parallel on a sin
 
 ## Installation {#installation}
 
-Download the prebuilt release package for your OS from [GitHub Releases](https://github.com/koyamanX/nsx-lang/releases). Every package bundles `nsx`, `nsxc`, `nsxd` (LSP server), `firtool`, and editor plugins for Vim / Neovim / Emacs (`share/nsx/editors/`).
+Download the prebuilt release package for your OS from [GitHub Releases](https://github.com/nsx-lang/nsx-lang/releases). Every package bundles `nsx`, `nsxc`, `nsxd` (LSP server), `firtool`, and editor plugins for Vim / Neovim / Emacs (`share/nsx/editors/`).
 
 ::: code-group
 
 ```sh [Linux]
 # Ubuntu / Debian (.deb package)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.deb
 sudo apt install ./nsx-1.1.0-linux-x86_64.deb
 
 # Fedora / RHEL / Rocky Linux (.rpm package)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.rpm
 sudo dnf install ./nsx-1.1.0-linux-x86_64.rpm
 
 # Generic Linux (.tar.gz archive)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-linux-x86_64.tar.gz
 mkdir -p ~/.local
 tar -xzf nsx-1.1.0-linux-x86_64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
@@ -128,7 +128,7 @@ nsx --version
 
 ```sh [macOS]
 # macOS (Apple Silicon / arm64)
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-macos-arm64.tar.gz
 mkdir -p ~/.local
 tar -xzf nsx-1.1.0-macos-arm64.tar.gz -C ~/.local --strip-components=1
 export PATH="$HOME/.local/bin:$PATH"
@@ -139,7 +139,7 @@ nsx --version
 ```powershell [Windows]
 # Windows (x86_64 / PowerShell)
 Invoke-WebRequest `
-  -Uri "https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" `
+  -Uri "https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/nsx-1.1.0-windows-x86_64.zip" `
   -OutFile "nsx-1.1.0-windows-x86_64.zip"
 
 Expand-Archive -Path "nsx-1.1.0-windows-x86_64.zip" -DestinationPath "$HOME\nsx-temp" -Force
@@ -154,7 +154,7 @@ nsx --version
 :::
 
 :::: details Building Locally from Source
-Unpack the CIRCT SDK (`firtool-1.164.0`) and build with CMake + Ninja (Bitwuzla SMT is fetched automatically on first configure; see [README.md](https://github.com/koyamanX/nsx-lang/blob/develop/README.md) for details):
+Unpack the CIRCT SDK (`firtool-1.164.0`) and build with CMake + Ninja (Bitwuzla SMT is fetched automatically on first configure; see [README.md](https://github.com/nsx-lang/nsx-lang/blob/develop/README.md) for details):
 
 ::: code-group
 
@@ -164,7 +164,7 @@ sudo apt-get update && sudo apt-get install -y --no-install-recommends \
   git ca-certificates curl tar xz-utils build-essential clang lld cmake ninja-build \
   python3 verilator z3 libz3-dev zlib1g-dev libxml2-dev
 
-git clone https://github.com/koyamanX/nsx-lang.git && cd nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git && cd nsx-lang
 curl -fsSL -o /tmp/circt.tar.gz \
   https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-shared-linux-x64.tar.gz && \
 mkdir -p .tools/circt && tar -xzf /tmp/circt.tar.gz -C .tools/circt && rm -f /tmp/circt.tar.gz
@@ -179,7 +179,7 @@ cmake --install build --prefix ~/.local
 # macOS (Apple Silicon / arm64, Xcode Command Line Tools + Homebrew)
 brew install git curl cmake ninja python verilator z3
 
-git clone https://github.com/koyamanX/nsx-lang.git && cd nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git && cd nsx-lang
 curl -fsSL -o /tmp/circt-static.tar.gz \
   https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-macos-arm64.tar.gz && \
 mkdir -p .tools/circt && tar -xzf /tmp/circt-static.tar.gz -C .tools/circt && rm -f /tmp/circt-static.tar.gz
@@ -192,7 +192,7 @@ cmake --install build --prefix ~/.local
 
 ```powershell [Windows]
 # Windows (x86_64 / Visual Studio 2022 C++ Build Tools + CMake + Ninja + 7-Zip)
-git clone https://github.com/koyamanX/nsx-lang.git; Set-Location nsx-lang
+git clone https://github.com/nsx-lang/nsx-lang.git; Set-Location nsx-lang
 Invoke-WebRequest -Uri "https://github.com/llvm/circt/releases/download/firtool-1.164.0/circt-full-static-windows-x64.zip" -OutFile "$env:TEMP\circt.zip"
 New-Item -ItemType Directory -Path ".tools/circt" -Force | Out-Null
 & "C:\Program Files\7-Zip\7z.exe" x "$env:TEMP\circt.zip" "-o.tools/circt" -y
@@ -217,7 +217,7 @@ The bundled Language Server **`nsxd`** provides real-time syntax/semantic diagno
 
 ```sh [VS Code]
 # Download .vsix from GitHub Releases and install into VS Code
-curl -fLO https://github.com/koyamanX/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix
+curl -fLO https://github.com/nsx-lang/nsx-lang/releases/download/v1.1.0/vscode-nsx-1.1.0.vsix
 code --install-extension ./vscode-nsx-1.1.0.vsix
 ```
 
@@ -417,5 +417,5 @@ Runs all `declare ... simulation` testbenches in parallel on the built-in 4-stat
 
 ## Community & Contact
 
-- **Discussions, Questions & Proposals**: Join **[GitHub Discussions](https://github.com/koyamanX/nsx-lang/discussions)** for usage questions, circuit design advice, feature requests, and feedback.
-- **Contact Form**: [Contact Page](./contact/index.md) (Coming Soon)
+- **Discussions, Questions & Proposals**: Join **[GitHub Discussions](https://github.com/nsx-lang/nsx-lang/discussions)** for usage questions, circuit design advice, feature requests, and feedback.
+- **Email & Private Inquiries**: [Contact Page](./contact/index.md) (`contact@nsx-lang.org`)
